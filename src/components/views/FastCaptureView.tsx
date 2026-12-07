@@ -1,0 +1,1363 @@
+import { useStore } from '@tanstack/react-store';
+import {
+  ArrowRight,
+  ArrowUpLeft,
+  CornerDownLeft,
+  Eye,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Target,
+} from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { estimateTextWidth } from '../../core/geometry/textLayout';
+import { getSubtreeIds, getVisibleNodeIds } from '../../core/model/document';
+import {
+  CLEAN_V4_PALETTE,
+  adaptBranchColorForDark,
+  isDarkBackgroundColor,
+  isDarkThemeId,
+  lightenHex,
+  resolveCanvasBackground,
+  tintForTheme,
+} from '../../core/model/palettes';
+import type { MapDocument, MindNode, Point } from '../../core/model/types';
+import { useResolvedUiDark } from '../../core/store/appSettingsStore';
+import type { EditorController } from '../../core/store/editorStore';
+
+export interface BubbleNodeLayout {
+  id: string;
+  node: MindNode;
+  x: number;
+  y: number;
+  radius: number;
+  depth: number;
+  groupRootId: string;
+  fontSize: number;
+  lineH: number;
+  lines: string[];
+}
+
+export interface GroupHalo {
+  groupId: string;
+  cx: number;
+  cy: number;
+  radius: number;
+  color: string;
+}
+
+function tokenizeForBubbleWrap(text: string): string[] {
+  const rawWords = text.trim().split(/\s+/).filter(Boolean);
+  const tokens: string[] = [];
+  for (const word of rawWords) {
+    // Разрешаем аккуратный перенос составных слов по дефису («Инженерно-архитектурный», «Механизм-дизайн»)
+    if (word.length > 12 && word.includes('-') && !word.startsWith('-')) {
+      const parts = word.split('-');
+      parts.forEach((p, idx) => {
+        if (!p) return;
+        tokens.push(idx < parts.length - 1 ? `${p}-` : p);
+      });
+    } else {
+      tokens.push(word);
+    }
+  }
+  return tokens.length > 0 ? tokens : ['…'];
+}
+
+function fitBubbleMetrics(
+  node: MindNode,
+  depth: number,
+): { radius: number; fontSize: number; lineH: number; lines: string[] } {
+  const iconPrefix = node.attachments.icons?.length ? node.attachments.icons.join('') + ' ' : '';
+  const fullText = `${iconPrefix}${node.text.trim() || '…'}`;
+  const tokens = tokenizeForBubbleWrap(fullText);
+  const longestTokenChars = tokens.reduce((m, t) => Math.max(m, t.length), 0);
+
+  const bold = depth <= 1;
+  const fontSize =
+    node.kind === 'central' || depth === 0
+      ? 15
+      : depth === 1
+        ? 13
+        : longestTokenChars >= 15
+          ? 11
+          : 11.8;
+
+  const fontFamily = node.style.fontFamily || 'Inter';
+  const maxTokenW = tokens.reduce(
+    (m, t) => Math.max(m, estimateTextWidth(t, fontSize, fontFamily, bold)),
+    0,
+  );
+  const baseTargetW = depth === 0 ? 124 : depth === 1 ? 104 : 88;
+  const targetLineWidth = Math.max(baseTargetW, Math.min(148, maxTokenW + 2));
+
+  // Собираем строки с мягкой склейкой дефисных частей, если они помещаются на одну строку
+  const allLines: string[] = [];
+  let cur = '';
+  for (const tok of tokens) {
+    if (!cur) {
+      cur = tok;
+      continue;
+    }
+    const glue = cur.endsWith('-') ? '' : ' ';
+    const candidate = `${cur}${glue}${tok}`;
+    if (estimateTextWidth(candidate, fontSize, fontFamily, bold) <= targetLineWidth) {
+      cur = candidate;
+    } else {
+      allLines.push(cur);
+      cur = tok;
+    }
+  }
+  if (cur) allLines.push(cur);
+
+  const maxLines = 4;
+  let lines = allLines.slice(0, maxLines);
+  if (allLines.length > maxLines) {
+    let last = lines[maxLines - 1]!;
+    while (
+      last.length > 4 &&
+      estimateTextWidth(`${last}…`, fontSize, fontFamily, bold) > targetLineWidth + 8
+    ) {
+      last = last.slice(0, -1).trimEnd();
+    }
+    lines[maxLines - 1] = `${last}…`;
+  }
+
+  const lineH = fontSize * 1.24;
+  const padX = depth === 0 ? 15 : 11;
+  const minR = node.kind === 'central' || depth === 0 ? 64 : depth === 1 ? 46 : 36;
+
+  // Строгий расчёт радиуса по теореме Пифагора: все углы каждой строки гарантированно внутри круга
+  let requiredR = Math.max(minR, (lines.length * lineH) / 2 + 13);
+  lines.forEach((ln, idx) => {
+    const w = estimateTextWidth(ln, fontSize, fontFamily, bold);
+    const yCenter = (idx - (lines.length - 1) / 2) * lineH;
+    const cornerX = w / 2 + padX;
+    const cornerY = Math.abs(yCenter) + fontSize * 0.56;
+    requiredR = Math.max(requiredR, Math.hypot(cornerX, cornerY));
+  });
+
+  return {
+    radius: Math.ceil(requiredR),
+    fontSize,
+    lineH,
+    lines,
+  };
+}
+
+interface PackedCluster {
+  headId: string;
+  bubbles: BubbleNodeLayout[];
+  cx: number;
+  cy: number;
+  encloseRadius: number;
+}
+
+function translateCluster(cluster: PackedCluster, dx: number, dy: number): void {
+  cluster.cx += dx;
+  cluster.cy += dy;
+  for (const b of cluster.bubbles) {
+    b.x += dx;
+    b.y += dy;
+  }
+}
+
+function recomputeClusterBounds(cluster: PackedCluster): void {
+  if (cluster.bubbles.length === 0) return;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const b of cluster.bubbles) {
+    minX = Math.min(minX, b.x - b.radius);
+    minY = Math.min(minY, b.y - b.radius);
+    maxX = Math.max(maxX, b.x + b.radius);
+    maxY = Math.max(maxY, b.y + b.radius);
+  }
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  let maxR = 0;
+  for (const b of cluster.bubbles) {
+    maxR = Math.max(maxR, Math.hypot(b.x - cx, b.y - cy) + b.radius);
+  }
+  cluster.cx = cx;
+  cluster.cy = cy;
+  cluster.encloseRadius = maxR;
+}
+
+function packSubtreeCluster(
+  doc: MapDocument,
+  visibleSet: Set<string>,
+  nodeId: string,
+  depth: number,
+  outwardAngle: number,
+  groupRootId: string,
+): PackedCluster {
+  const node = doc.nodes[nodeId]!;
+  const metrics = fitBubbleMetrics(node, depth);
+  const selfBubble: BubbleNodeLayout = {
+    id: nodeId,
+    node,
+    x: 0,
+    y: 0,
+    radius: metrics.radius,
+    depth,
+    groupRootId,
+    fontSize: metrics.fontSize,
+    lineH: metrics.lineH,
+    lines: metrics.lines,
+  };
+
+  const kids = node.collapsed ? [] : node.childrenIds.filter((cid) => visibleSet.has(cid));
+  if (kids.length === 0) {
+    return {
+      headId: nodeId,
+      bubbles: [selfBubble],
+      cx: 0,
+      cy: 0,
+      encloseRadius: selfBubble.radius,
+    };
+  }
+
+  // Веер дочерних подкластеров наружу от родителя, чтобы нити не пересекали сам узел
+  const fanSpan =
+    kids.length === 1
+      ? 0
+      : kids.length <= 4
+        ? Math.min(Math.PI * 1.15, 0.54 * kids.length)
+        : Math.min(Math.PI * 1.5, 0.42 * kids.length);
+  const startAngle = outwardAngle - fanSpan / 2;
+
+  const childClusters: PackedCluster[] = kids.map((kidId, idx) => {
+    const t = kids.length === 1 ? 0.5 : idx / (kids.length - 1);
+    const childAngle = kids.length === 1 ? outwardAngle : startAngle + t * fanSpan;
+    return packSubtreeCluster(doc, visibleSet, kidId, depth + 1, childAngle, groupRootId);
+  });
+
+  const totalChildSpan = childClusters.reduce((acc, c) => acc + c.encloseRadius * 2 + 18, 0);
+  const arcOrbit = fanSpan > 0.2 ? totalChildSpan / (fanSpan + 0.35) : 0;
+
+  childClusters.forEach((childCluster, idx) => {
+    const t = kids.length === 1 ? 0.5 : idx / (kids.length - 1);
+    const angle = kids.length === 1 ? outwardAngle : startAngle + t * fanSpan;
+    const minClear = selfBubble.radius + childCluster.encloseRadius + 22;
+    const dist = Math.max(minClear, arcOrbit * 0.78) + (kids.length >= 5 ? (idx % 2) * 22 : 0);
+    const targetCx = Math.cos(angle) * dist;
+    const targetCy = Math.sin(angle) * dist;
+    translateCluster(childCluster, targetCx - childCluster.cx, targetCy - childCluster.cy);
+  });
+
+  // Жёстко разводим подкластеры детей друг от друга и от родительского пузыря
+  for (let iter = 0; iter < 28; iter++) {
+    let moved = false;
+    for (let i = 0; i < childClusters.length; i++) {
+      const ci = childClusters[i]!;
+      const dRoot = Math.hypot(ci.cx, ci.cy);
+      const minRootDist = selfBubble.radius + ci.encloseRadius + 16;
+      if (dRoot < minRootDist) {
+        moved = true;
+        const push = minRootDist - Math.max(0.5, dRoot);
+        const ux = dRoot > 0.5 ? ci.cx / dRoot : Math.cos(outwardAngle);
+        const uy = dRoot > 0.5 ? ci.cy / dRoot : Math.sin(outwardAngle);
+        translateCluster(ci, ux * push, uy * push);
+      }
+
+      for (let j = i + 1; j < childClusters.length; j++) {
+        const cj = childClusters[j]!;
+        const dx = cj.cx - ci.cx;
+        const dy = cj.cy - ci.cy;
+        const d = Math.hypot(dx, dy);
+        const minDist = ci.encloseRadius + cj.encloseRadius + 16;
+        if (d < minDist) {
+          moved = true;
+          const overlap = (minDist - Math.max(0.5, d)) * 0.52;
+          const ux = d > 0.5 ? dx / d : Math.cos(i + j);
+          const uy = d > 0.5 ? dy / d : Math.sin(i + j);
+          translateCluster(ci, -ux * overlap, -uy * overlap);
+          translateCluster(cj, ux * overlap, uy * overlap);
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
+  const allBubbles: BubbleNodeLayout[] = [selfBubble];
+  for (const cc of childClusters) {
+    allBubbles.push(...cc.bubbles);
+  }
+
+  // Финальная мягкая релаксация внутри самого кластера
+  for (let iter = 0; iter < 12; iter++) {
+    let moved = false;
+    for (let i = 0; i < allBubbles.length; i++) {
+      const a = allBubbles[i]!;
+      for (let j = i + 1; j < allBubbles.length; j++) {
+        const b = allBubbles[j]!;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        const minDist = a.radius + b.radius + 14;
+        if (d < minDist) {
+          moved = true;
+          const overlap = minDist - Math.max(0.5, d);
+          const ux = d > 0.5 ? dx / d : Math.cos(i + j);
+          const uy = d > 0.5 ? dy / d : Math.sin(i + j);
+          if (i === 0) {
+            b.x += ux * overlap;
+            b.y += uy * overlap;
+          } else {
+            a.x -= ux * overlap * 0.5;
+            a.y -= uy * overlap * 0.5;
+            b.x += ux * overlap * 0.5;
+            b.y += uy * overlap * 0.5;
+          }
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
+  const packed: PackedCluster = {
+    headId: nodeId,
+    bubbles: allBubbles,
+    cx: 0,
+    cy: 0,
+    encloseRadius: selfBubble.radius,
+  };
+  recomputeClusterBounds(packed);
+  return packed;
+}
+
+export function computeBubbleWebLayout(doc: MapDocument): {
+  bubbles: BubbleNodeLayout[];
+  byId: Map<string, BubbleNodeLayout>;
+  halos: GroupHalo[];
+} {
+  const visibleSet = new Set(getVisibleNodeIds(doc));
+  const bubbles: BubbleNodeLayout[] = [];
+  const byId = new Map<string, BubbleNodeLayout>();
+  const pinnedCustom = new Set<string>();
+
+  interface RootTreeLayout {
+    rootBubble: BubbleNodeLayout;
+    groupClusters: PackedCluster[];
+    allTreeBubbles: BubbleNodeLayout[];
+    minX: number;
+    maxX: number;
+  }
+
+  const rootTrees: RootTreeLayout[] = [];
+
+  for (const rootId of doc.rootIds) {
+    const root = doc.nodes[rootId];
+    if (!root || !visibleSet.has(rootId)) continue;
+
+    const rootMetrics = fitBubbleMetrics(root, 0);
+    const rootBubble: BubbleNodeLayout = {
+      id: rootId,
+      node: root,
+      x: 0,
+      y: 0,
+      radius: rootMetrics.radius,
+      depth: 0,
+      groupRootId: rootId,
+      fontSize: rootMetrics.fontSize,
+      lineH: rootMetrics.lineH,
+      lines: rootMetrics.lines,
+    };
+
+    const visibleLvl1 = root.collapsed
+      ? []
+      : root.childrenIds.filter((cid) => visibleSet.has(cid));
+
+    const groupClusters: PackedCluster[] = [];
+    if (visibleLvl1.length > 0) {
+      // Предварительные углы направлений вокруг корня (для 4 квадрантов — ровно по 4 углам)
+      const baseStartAngle = visibleLvl1.length === 4 ? -Math.PI * 0.38 : -Math.PI / 2;
+      const prelimClusters = visibleLvl1.map((cid, idx) => {
+        const prelimAngle = baseStartAngle + (Math.PI * 2 * idx) / visibleLvl1.length;
+        return packSubtreeCluster(doc, visibleSet, cid, 1, prelimAngle, cid);
+      });
+
+      // Перераспределяем угловые сектора пропорционально реальному радиусу каждого кластера
+      const weights = prelimClusters.map((c) => c.encloseRadius + 30);
+      const sumWeights = weights.reduce((a, b) => a + b, 0) || 1;
+      const totalCircumference = prelimClusters.reduce(
+        (acc, c) => acc + (c.encloseRadius + 18) * 2 + 34,
+        0,
+      );
+      const ringOrbit = totalCircumference / (Math.PI * 2);
+
+      let angleCursor = baseStartAngle;
+      prelimClusters.forEach((cluster, idx) => {
+        const slice = (Math.PI * 2 * weights[idx]!) / sumWeights;
+        const midAngle =
+          visibleLvl1.length === 4 && idx === 0
+            ? baseStartAngle
+            : angleCursor + slice / 2;
+        if (!(visibleLvl1.length === 4 && idx === 0)) {
+          angleCursor += slice;
+        } else {
+          angleCursor = baseStartAngle + slice / 2;
+        }
+
+        const haloPad = cluster.bubbles.length >= 2 ? 18 : 0;
+        const minRootClear = rootBubble.radius + cluster.encloseRadius + haloPad + 36;
+        const orbit = Math.max(minRootClear, ringOrbit);
+        const targetCx = Math.cos(midAngle) * orbit;
+        const targetCy = Math.sin(midAngle) * orbit;
+        translateCluster(cluster, targetCx - cluster.cx, targetCy - cluster.cy);
+        groupClusters.push(cluster);
+      });
+
+      // Строгое разведение ореолов групп (GroupHalo) друг от друга и от корня дерева
+      for (let iter = 0; iter < 45; iter++) {
+        let moved = false;
+        for (let i = 0; i < groupClusters.length; i++) {
+          const gi = groupClusters[i]!;
+          const haloPadI = gi.bubbles.length >= 2 ? 18 : 4;
+          const ri = gi.encloseRadius + haloPadI;
+
+          const dRoot = Math.hypot(gi.cx, gi.cy);
+          const minRootDist = rootBubble.radius + ri + 24;
+          if (dRoot < minRootDist) {
+            moved = true;
+            const push = minRootDist - Math.max(0.5, dRoot);
+            const ux = dRoot > 0.5 ? gi.cx / dRoot : 1;
+            const uy = dRoot > 0.5 ? gi.cy / dRoot : 0;
+            translateCluster(gi, ux * push, uy * push);
+          }
+
+          for (let j = i + 1; j < groupClusters.length; j++) {
+            const gj = groupClusters[j]!;
+            const haloPadJ = gj.bubbles.length >= 2 ? 18 : 4;
+            const rj = gj.encloseRadius + haloPadJ;
+
+            const dx = gj.cx - gi.cx;
+            const dy = gj.cy - gi.cy;
+            const d = Math.hypot(dx, dy);
+            const minDist = ri + rj + 26;
+            if (d < minDist) {
+              moved = true;
+              const overlap = (minDist - Math.max(0.5, d)) * 0.52;
+              const ux = d > 0.5 ? dx / d : Math.cos(i + j);
+              const uy = d > 0.5 ? dy / d : Math.sin(i + j);
+              translateCluster(gi, -ux * overlap, -uy * overlap);
+              translateCluster(gj, ux * overlap, uy * overlap);
+            }
+          }
+        }
+        if (!moved) break;
+      }
+    }
+
+    const allTreeBubbles: BubbleNodeLayout[] = [rootBubble];
+    let minX = -rootBubble.radius;
+    let maxX = rootBubble.radius;
+    for (const gc of groupClusters) {
+      const haloPad = gc.bubbles.length >= 2 ? 18 : 0;
+      minX = Math.min(minX, gc.cx - gc.encloseRadius - haloPad);
+      maxX = Math.max(maxX, gc.cx + gc.encloseRadius + haloPad);
+      allTreeBubbles.push(...gc.bubbles);
+    }
+
+    rootTrees.push({
+      rootBubble,
+      groupClusters,
+      allTreeBubbles,
+      minX,
+      maxX,
+    });
+  }
+
+  // Разводим несколько корневых деревьев (MultiMap) по горизонтали с гарантированным коридором 160 px
+  if (rootTrees.length > 0) {
+    const treeGap = 160;
+    const shifts: number[] = [];
+    let cursorRight = 0;
+    rootTrees.forEach((tree, idx) => {
+      if (idx === 0) {
+        shifts.push(0);
+        cursorRight = tree.maxX;
+      } else {
+        const shiftX = cursorRight + treeGap - tree.minX;
+        shifts.push(shiftX);
+        cursorRight = tree.maxX + shiftX;
+      }
+    });
+
+    // Центрируем всю композицию мульти-карты вокруг x = 0
+    const overallMinX = rootTrees[0]!.minX + shifts[0]!;
+    const overallMaxX = rootTrees[rootTrees.length - 1]!.maxX + shifts[shifts.length - 1]!;
+    const centerOffset = rootTrees.length > 1 ? -(overallMinX + overallMaxX) * 0.5 : 0;
+
+    rootTrees.forEach((tree, idx) => {
+      const dx = shifts[idx]! + centerOffset;
+      if (Math.abs(dx) > 1e-3) {
+        for (const b of tree.allTreeBubbles) {
+          b.x += dx;
+        }
+        for (const gc of tree.groupClusters) {
+          gc.cx += dx;
+        }
+      }
+      for (const b of tree.allTreeBubbles) {
+        bubbles.push(b);
+        byId.set(b.id, b);
+      }
+    });
+  }
+
+  // Применяем пользовательские ручные позиции (capturePos), если человек перетаскивал отдельные пузыри
+  for (const b of bubbles) {
+    if (b.node.geometry.capturePos) {
+      b.x = b.node.geometry.capturePos.x;
+      b.y = b.node.geometry.capturePos.y;
+      pinnedCustom.add(b.id);
+    }
+  }
+
+  if (pinnedCustom.size > 0) {
+    for (let iter = 0; iter < 16; iter++) {
+      let movedAny = false;
+      for (let i = 0; i < bubbles.length; i++) {
+        const a = bubbles[i]!;
+        for (let j = i + 1; j < bubbles.length; j++) {
+          const b = bubbles[j]!;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dist = Math.hypot(dx, dy);
+          const minGap = a.groupRootId === b.groupRootId ? 14 : 26;
+          const minDist = a.radius + b.radius + minGap;
+
+          if (dist < minDist) {
+            movedAny = true;
+            const overlap = minDist - Math.max(0.5, dist);
+            const ux = dist > 0.5 ? dx / dist : Math.cos(i + j);
+            const uy = dist > 0.5 ? dy / dist : Math.sin(i + j);
+
+            const aFixed = a.depth === 0 || pinnedCustom.has(a.id);
+            const bFixed = b.depth === 0 || pinnedCustom.has(b.id);
+
+            if (aFixed && !bFixed) {
+              b.x += ux * overlap;
+              b.y += uy * overlap;
+            } else if (!aFixed && bFixed) {
+              a.x -= ux * overlap;
+              a.y -= uy * overlap;
+            } else if (!aFixed && !bFixed) {
+              a.x -= ux * overlap * 0.5;
+              a.y -= uy * overlap * 0.5;
+              b.x += ux * overlap * 0.5;
+              b.y += uy * overlap * 0.5;
+            }
+          }
+        }
+      }
+      if (!movedAny) break;
+    }
+  }
+
+  // Строим ореолы цветовых групп (Bubble Groups) по ограничивающей окружности каждого кластера 1-го уровня
+  const groupsMap = new Map<string, BubbleNodeLayout[]>();
+  for (const b of bubbles) {
+    if (b.depth >= 1) {
+      const arr = groupsMap.get(b.groupRootId) ?? [];
+      arr.push(b);
+      groupsMap.set(b.groupRootId, arr);
+    }
+  }
+
+  const halos: GroupHalo[] = [];
+  for (const [groupId, members] of groupsMap.entries()) {
+    if (members.length < 2) continue;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const m of members) {
+      minX = Math.min(minX, m.x - m.radius);
+      minY = Math.min(minY, m.y - m.radius);
+      maxX = Math.max(maxX, m.x + m.radius);
+      maxY = Math.max(maxY, m.y + m.radius);
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    let maxR = 0;
+    for (const m of members) {
+      maxR = Math.max(maxR, Math.hypot(m.x - cx, m.y - cy) + m.radius + 18);
+    }
+    halos.push({
+      groupId,
+      cx,
+      cy,
+      radius: maxR,
+      color: members[0]!.node.style.branchColor,
+    });
+  }
+
+  return { bubbles, byId, halos };
+}
+
+interface FastCaptureViewProps {
+  editor: EditorController;
+}
+
+export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
+  const doc = useStore(editor.store, (s) => s.doc);
+  const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
+  const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
+  const selectedSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
+
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const captureInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [captureTargetId, setCaptureTargetId] = useState<string>(
+    selectedNodeId ?? doc.rootIds[0] ?? '',
+  );
+  const [lastCreatedId, setLastCreatedId] = useState<string | null>(null);
+  const [recentPopId, setRecentPopId] = useState<string | null>(null);
+  const [draftIdea, setDraftIdea] = useState('');
+  const [focusFlowMode, setFocusFlowMode] = useState(false);
+
+  const [pan, setPan] = useState({ x: 0, y: -24 });
+  const [zoom, setZoom] = useState(0.95);
+  const [panning, setPanning] = useState<{ lastX: number; lastY: number } | null>(null);
+  const [draggingBubble, setDraggingBubble] = useState<{
+    nodeId: string;
+    startClientX: number;
+    startClientY: number;
+    worldPos: Point;
+    moved: boolean;
+    dropTargetId: string | null;
+  } | null>(null);
+  const [editingBubble, setEditingBubble] = useState<{ nodeId: string; text: string } | null>(
+    null,
+  );
+
+  // Держим валидный узел-прицел быстрого потока
+  useEffect(() => {
+    if (!doc.nodes[captureTargetId] && doc.rootIds[0]) {
+      setCaptureTargetId(doc.rootIds[0]);
+    }
+  }, [doc.nodes, doc.rootIds, captureTargetId]);
+
+  useEffect(() => {
+    captureInputRef.current?.focus();
+  }, []);
+
+  const uiIsDark = useResolvedUiDark();
+  const effectiveBg = resolveCanvasBackground(
+    doc.settings.backgroundColor,
+    doc.settings.themeId,
+    uiIsDark,
+  );
+  const isDark = isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(effectiveBg);
+  const palette = doc.settings.palette.length > 0 ? doc.settings.palette : CLEAN_V4_PALETTE;
+
+  const layout = useMemo(() => computeBubbleWebLayout(doc), [doc]);
+  const fittedMapIdRef = useRef<string | null>(null);
+
+  const fitBubbleConstellation = () => {
+    if (layout.bubbles.length === 0) return;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const b of layout.bubbles) {
+      minX = Math.min(minX, b.x - b.radius);
+      minY = Math.min(minY, b.y - b.radius);
+      maxX = Math.max(maxX, b.x + b.radius);
+      maxY = Math.max(maxY, b.y + b.radius);
+    }
+    for (const h of layout.halos) {
+      minX = Math.min(minX, h.cx - h.radius);
+      minY = Math.min(minY, h.cy - h.radius);
+      maxX = Math.max(maxX, h.cx + h.radius);
+      maxY = Math.max(maxY, h.cy + h.radius);
+    }
+    const spanW = Math.max(320, maxX - minX + 120);
+    const spanH = Math.max(260, maxY - minY + 180);
+    const viewW =
+      svgRef.current?.clientWidth ||
+      (typeof window !== 'undefined' ? window.innerWidth : 1280);
+    const viewH =
+      (svgRef.current?.clientHeight ||
+        (typeof window !== 'undefined' ? window.innerHeight : 800)) - 110;
+    const targetZ = Math.max(0.26, Math.min(0.96, Math.min(viewW / spanW, viewH / spanH)));
+    const midX = (minX + maxX) * 0.5;
+    const midY = (minY + maxY) * 0.5;
+    setZoom(targetZ);
+    setPan({ x: -midX * targetZ, y: -midY * targetZ - 26 });
+  };
+
+  useEffect(() => {
+    if (fittedMapIdRef.current !== doc.id && layout.bubbles.length > 0) {
+      fittedMapIdRef.current = doc.id;
+      fitBubbleConstellation();
+    }
+  }, [doc.id, layout]);
+
+  const clientToWorld = (clientX: number, clientY: number): Point => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    const cx = (rect?.width ?? window.innerWidth) / 2 + pan.x;
+    const cy = (rect?.height ?? window.innerHeight) / 2 + pan.y;
+    const lx = clientX - (rect?.left ?? 0);
+    const ly = clientY - (rect?.top ?? 0);
+    return {
+      x: (lx - cx) / zoom,
+      y: (ly - cy) / zoom,
+    };
+  };
+
+  // Колесо / тачпад для зума и панорамирования облака пузырей
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        const factor = Math.exp(-e.deltaY * 0.0042);
+        setZoom((z) => Math.max(0.15, Math.min(2.6, z * factor)));
+      } else {
+        setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Глобальное панорамирование холста
+  useEffect(() => {
+    if (!panning) return;
+    const onMove = (e: PointerEvent) => {
+      setPan((p) => ({ x: p.x + (e.clientX - panning.lastX), y: p.y + (e.clientY - panning.lastY) }));
+      setPanning({ lastX: e.clientX, lastY: e.clientY });
+    };
+    const onUp = () => setPanning(null);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [panning]);
+
+  // Перетаскивание пузыря + определение drop-цели для перепривязки в другую группу
+  useEffect(() => {
+    if (!draggingBubble) return;
+    const forbiddenSubtree = new Set(getSubtreeIds(doc, draggingBubble.nodeId, true));
+
+    const onMove = (e: PointerEvent) => {
+      const distScreen = Math.hypot(
+        e.clientX - draggingBubble.startClientX,
+        e.clientY - draggingBubble.startClientY,
+      );
+      if (!draggingBubble.moved && distScreen < 5) return;
+
+      const world = clientToWorld(e.clientX, e.clientY);
+
+      let candidateTarget: string | null = null;
+      const draggedNode = doc.nodes[draggingBubble.nodeId];
+      if (draggedNode && draggedNode.kind !== 'central') {
+        for (const b of layout.bubbles) {
+          if (forbiddenSubtree.has(b.id) || b.id === draggedNode.parentId) continue;
+          const d = Math.hypot(world.x - b.x, world.y - b.y);
+          if (d <= b.radius + 14) {
+            candidateTarget = b.id;
+            break;
+          }
+        }
+      }
+
+      setDraggingBubble({
+        ...draggingBubble,
+        worldPos: world,
+        moved: true,
+        dropTargetId: candidateTarget,
+      });
+    };
+
+    const onUp = () => {
+      if (draggingBubble.moved) {
+        if (draggingBubble.dropTargetId) {
+          editor.reparentNode(draggingBubble.nodeId, draggingBubble.dropTargetId);
+          setCaptureTargetId(draggingBubble.dropTargetId);
+        } else {
+          editor.setNodeCapturePosition(draggingBubble.nodeId, draggingBubble.worldPos);
+        }
+      }
+      setDraggingBubble(null);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [draggingBubble, doc, editor, layout.bubbles]);
+
+  // Множество активных узлов для режима «Фокус потока» (снижение визуального шума)
+  const focusedSet = useMemo(() => {
+    if (!focusFlowMode || !captureTargetId || !doc.nodes[captureTargetId]) return null;
+    const active = new Set<string>([captureTargetId]);
+    for (const cid of doc.nodes[captureTargetId]!.childrenIds) {
+      active.add(cid);
+    }
+    let cur = doc.nodes[captureTargetId]!.parentId
+      ? doc.nodes[doc.nodes[captureTargetId]!.parentId!]
+      : undefined;
+    while (cur) {
+      active.add(cur.id);
+      cur = cur.parentId ? doc.nodes[cur.parentId] : undefined;
+    }
+    return active;
+  }, [focusFlowMode, captureTargetId, doc.nodes]);
+
+  const submitCapturedIdea = (diveIntoCreated = false) => {
+    const cleaned = draftIdea.trim();
+    const targetId = doc.nodes[captureTargetId] ? captureTargetId : (doc.rootIds[0] ?? '');
+    if (!cleaned || !targetId) return;
+
+    const newId = editor.addChildNode(targetId, 'organic', {
+      text: cleaned,
+      startEdit: false,
+    });
+    setDraftIdea('');
+    if (newId) {
+      setLastCreatedId(newId);
+      setRecentPopId(newId);
+      if (diveIntoCreated) {
+        setCaptureTargetId(newId);
+      } else {
+        editor.selectNode(targetId);
+      }
+    }
+    captureInputRef.current?.focus();
+  };
+
+  const targetNode = doc.nodes[captureTargetId];
+  const selectedNode = selectedNodeId ? doc.nodes[selectedNodeId] : undefined;
+  const selectedBubble = selectedNodeId ? layout.byId.get(selectedNodeId) : undefined;
+
+  const getEffectivePos = (b: BubbleNodeLayout): Point => {
+    if (draggingBubble?.moved && draggingBubble.nodeId === b.id) {
+      return draggingBubble.worldPos;
+    }
+    return { x: b.x, y: b.y };
+  };
+
+  const stageCenterX =
+    (svgRef.current?.clientWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1280)) /
+      2 +
+    pan.x;
+  const stageCenterY =
+    (svgRef.current?.clientHeight ?? (typeof window !== 'undefined' ? window.innerHeight : 800)) /
+      2 +
+    pan.y;
+
+  return (
+    <div className="fast-capture-wrapper">
+      <svg
+        ref={svgRef}
+        className={`canvas-stage fast-capture-stage ${panning ? 'panning' : ''}`}
+        style={{ backgroundColor: effectiveBg }}
+        onPointerDown={(e) => {
+          if (e.target === svgRef.current) {
+            setPanning({ lastX: e.clientX, lastY: e.clientY });
+          }
+        }}
+      >
+        <g transform={`translate(${stageCenterX}, ${stageCenterY}) scale(${zoom})`}>
+          {/* 1. Ореолы цветовых групп (Bubble Groups) */}
+          {layout.halos.map((halo) => {
+            const dimmed = focusedSet && !focusedSet.has(halo.groupId);
+            return (
+              <circle
+                key={`halo-${halo.groupId}`}
+                className="bubble-group-halo"
+                cx={halo.cx}
+                cy={halo.cy}
+                r={halo.radius}
+                fill={halo.color}
+                fillOpacity={dimmed ? 0.04 : isDark ? 0.12 : 0.14}
+                stroke={halo.color}
+                strokeOpacity={dimmed ? 0.08 : 0.32}
+                strokeWidth={1.6}
+                strokeDasharray="6 6"
+                pointerEvents="none"
+              />
+            );
+          })}
+
+          {/* 2. Упругие нити паутины между пузырями */}
+          {layout.bubbles.map((b) => {
+            if (!b.node.parentId) return null;
+            const parentBubble = layout.byId.get(b.node.parentId);
+            if (!parentBubble) return null;
+            const p0 = getEffectivePos(parentBubble);
+            const p1 = getEffectivePos(b);
+            const dimmed = focusedSet && (!focusedSet.has(b.id) || !focusedSet.has(parentBubble.id));
+
+            return (
+              <line
+                key={`thread-${b.id}`}
+                x1={p0.x}
+                y1={p0.y}
+                x2={p1.x}
+                y2={p1.y}
+                stroke={b.node.style.branchColor}
+                strokeWidth={b.depth === 1 ? 3 : 2}
+                strokeOpacity={dimmed ? 0.14 : 0.55}
+                pointerEvents="none"
+              />
+            );
+          })}
+
+          {/* 3. Сами пузыри идей (Idea Bubbles) */}
+          {layout.bubbles.map((b) => {
+            const pos = getEffectivePos(b);
+            const isSelected = selectedSet.has(b.id);
+            const isTarget = captureTargetId === b.id;
+            const isDropTarget = draggingBubble?.dropTargetId === b.id;
+            const isPopped = recentPopId === b.id;
+            const dimmed = focusedSet && !focusedSet.has(b.id);
+
+            const strokeColor = adaptBranchColorForDark(b.node.style.branchColor, isDark);
+            const fill =
+              b.depth === 0
+                ? isDark
+                  ? '#1a2334'
+                  : '#ffffff'
+                : b.depth === 1
+                  ? tintForTheme(strokeColor, isDark)
+                  : isDark
+                    ? '#141b29'
+                    : lightenHex(strokeColor, 0.91);
+
+            const { fontSize, lines, lineH } = b;
+            const startY = pos.y - ((lines.length - 1) * lineH) / 2;
+
+            return (
+              <g
+                key={b.id}
+                className={`capture-bubble-node ${isPopped ? 'bubble-pop-in' : ''}`}
+                opacity={dimmed ? 0.2 : 1}
+                style={{ cursor: b.node.locked ? 'default' : 'grab' }}
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.stopPropagation();
+                  const isMod = e.metaKey || e.ctrlKey;
+                  if (e.shiftKey) {
+                    e.preventDefault();
+                    editor.selectSiblingRange(b.id, { orderMode: 'tree', additive: isMod });
+                    setCaptureTargetId(b.id);
+                    return;
+                  }
+                  if (isMod) {
+                    e.preventDefault();
+                    editor.toggleNodeSelection(b.id);
+                    setCaptureTargetId(b.id);
+                    return;
+                  }
+                  editor.selectNode(b.id);
+                  setCaptureTargetId(b.id);
+                  if (b.node.locked) return;
+                  setDraggingBubble({
+                    nodeId: b.id,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    worldPos: pos,
+                    moved: false,
+                    dropTargetId: null,
+                  });
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (b.node.locked) return;
+                  setEditingBubble({ nodeId: b.id, text: b.node.text });
+                }}
+              >
+                {/* Ореол активного прицела потока ввода */}
+                {isTarget && (
+                  <circle
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={b.radius + 7}
+                    fill="none"
+                    stroke={b.node.style.branchColor}
+                    strokeWidth={2}
+                    strokeDasharray="5 4"
+                    opacity={0.85}
+                  />
+                )}
+
+                {/* Кольцо захвата при перетаскивании другого пузыря внутрь этой группы */}
+                {isDropTarget && (
+                  <circle
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={b.radius + 12}
+                    fill={b.node.style.branchColor}
+                    fillOpacity={0.22}
+                    stroke="#10b981"
+                    strokeWidth={3.5}
+                  />
+                )}
+
+                <circle
+                  cx={pos.x}
+                  cy={pos.y}
+                  r={b.radius}
+                  fill={fill}
+                  stroke={isSelected ? '#38bdf8' : strokeColor}
+                  strokeWidth={b.depth === 0 ? 5.5 : isSelected ? 3.8 : 2.8}
+                />
+
+                {b.depth === 0 && (
+                  <circle
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={b.radius - 6}
+                    fill="none"
+                    stroke={strokeColor}
+                    strokeOpacity={0.35}
+                    strokeWidth={1.8}
+                  />
+                )}
+
+                <text
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontSize={fontSize}
+                  fontWeight={b.depth <= 1 ? 650 : 500}
+                  fill={isDark ? '#e6edf7' : '#0f172a'}
+                  pointerEvents="none"
+                >
+                  {lines.map((ln, idx) => (
+                    <tspan key={idx} x={pos.x} y={startY + idx * lineH}>
+                      {ln}
+                    </tspan>
+                  ))}
+                </text>
+
+                <title>
+                  {b.node.text} (клик — выбрать целью потока, двойной клик — изменить, перетащить на другой пузырь — сменить группу)
+                </title>
+              </g>
+            );
+          })}
+
+          {/* 4. Плавающие быстрые кнопки над выбранным пузырём */}
+          {selectedNode && selectedBubble && !draggingBubble?.moved && !editingBubble && (
+            <g
+              transform={`translate(${selectedBubble.x}, ${
+                selectedBubble.y - selectedBubble.radius - 22
+              })`}
+            >
+              {/* Переименовать */}
+              <g
+                transform="translate(-34, 0)"
+                style={{ cursor: 'pointer' }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setEditingBubble({ nodeId: selectedNode.id, text: selectedNode.text });
+                }}
+              >
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={12}
+                  fill={isDark ? '#1e2738' : '#ffffff'}
+                  stroke={isDark ? '#334155' : '#cbd5e1'}
+                  strokeWidth={1.5}
+                />
+                <text
+                  x={0}
+                  y={4}
+                  textAnchor="middle"
+                  fontSize={11}
+                  fill={isDark ? '#e6edf7' : '#0f172a'}
+                >
+                  ✎
+                </text>
+                <title>Редактировать текст пузыря</title>
+              </g>
+
+              {/* Отметить звездой */}
+              <g
+                transform="translate(0, 0)"
+                style={{ cursor: 'pointer' }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  editor.toggleNodeIcon(selectedNode.id, '⭐');
+                }}
+              >
+                <circle
+                  cx={0}
+                  cy={0}
+                  r={12}
+                  fill={isDark ? '#1e2738' : '#ffffff'}
+                  stroke={isDark ? '#334155' : '#cbd5e1'}
+                  strokeWidth={1.5}
+                />
+                <text x={0} y={4} textAnchor="middle" fontSize={11}>
+                  ⭐
+                </text>
+                <title>Пометить ключевую идею (⭐)</title>
+              </g>
+
+              {/* Удалить пузырь */}
+              {(selectedNode.kind !== 'central' || doc.rootIds.length > 1) && (
+                <g
+                  transform="translate(34, 0)"
+                  style={{ cursor: 'pointer' }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const fallbackTarget = selectedNode.parentId ?? doc.rootIds[0] ?? '';
+                    editor.deleteNode(selectedNode.id);
+                    setCaptureTargetId(fallbackTarget);
+                    captureInputRef.current?.focus();
+                  }}
+                >
+                  <circle
+                    cx={0}
+                    cy={0}
+                    r={12}
+                    fill={isDark ? '#3a1b22' : '#fef2f2'}
+                    stroke={isDark ? '#b91c1c' : '#fca5a5'}
+                    strokeWidth={1.5}
+                  />
+                  <text
+                    x={0}
+                    y={4}
+                    textAnchor="middle"
+                    fontSize={12}
+                    fill={isDark ? '#f87171' : '#dc2626'}
+                    fontWeight={700}
+                  >
+                    ×
+                  </text>
+                  <title>Удалить пузырь</title>
+                </g>
+              )}
+            </g>
+          )}
+        </g>
+      </svg>
+
+      {/* Подсказка при перетаскивании пузыря поверх другой группы */}
+      {draggingBubble?.dropTargetId && doc.nodes[draggingBubble.dropTargetId] && (
+        <div className="connecting-banner" style={{ bottom: 108, background: '#059669' }}>
+          <span>
+            Отпустите, чтобы перенести в группу «{doc.nodes[draggingBubble.dropTargetId]!.text}»
+          </span>
+        </div>
+      )}
+
+      {/* Инлайн-редактирование текста существующего пузыря */}
+      {editingBubble && (
+        <div className="inline-editor-overlay" style={{ left: '50%', top: '46%' }}>
+          <div
+            className="floating-panel"
+            style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 260 }}
+          >
+            <div style={{ fontSize: 12, fontWeight: 650, color: 'var(--text-secondary)' }}>
+              Редактирование пузыря
+            </div>
+            <input
+              type="text"
+              className="input-control"
+              autoFocus
+              value={editingBubble.text}
+              onChange={(e) => setEditingBubble({ ...editingBubble, text: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  editor.updateNodeText(editingBubble.nodeId, editingBubble.text);
+                  setEditingBubble(null);
+                  captureInputRef.current?.focus();
+                } else if (e.key === 'Escape') {
+                  setEditingBubble(null);
+                  captureInputRef.current?.focus();
+                }
+              }}
+            />
+            <div style={{ display: 'flex', gap: 5, justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 4 }}>
+                {palette.slice(0, 6).map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    className="color-swatch"
+                    style={{ width: 18, height: 18, backgroundColor: hex }}
+                    onClick={() => editor.setBranchColor(editingBubble.nodeId, hex)}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ height: 30, fontSize: 12 }}
+                onClick={() => {
+                  editor.updateNodeText(editingBubble.nodeId, editingBubble.text);
+                  setEditingBubble(null);
+                  captureInputRef.current?.focus();
+                }}
+              >
+                Готово
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Нижний пульт скоростного ввода идей (Fast Capture Bar) */}
+      <div
+        className="floating-panel fast-capture-dock"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        <div className="fast-capture-top-meta">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span
+              style={{
+                fontSize: 11.5,
+                fontWeight: 700,
+                color: 'var(--text-secondary)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <Target size={13} color="var(--accent)" /> Куда добавляем:
+            </span>
+
+            {targetNode && (
+              <span className="capture-target-pill">
+                <span
+                  className="outline-dot"
+                  style={{ backgroundColor: targetNode.style.branchColor }}
+                />
+                <span>{targetNode.text || 'Центр'}</span>
+                {targetNode.parentId && (
+                  <button
+                    type="button"
+                    className="capture-up-btn"
+                    title="Подняться к родительской группе (Shift + Tab)"
+                    onClick={() => {
+                      setCaptureTargetId(targetNode.parentId!);
+                      captureInputRef.current?.focus();
+                    }}
+                  >
+                    <ArrowUpLeft size={13} />
+                  </button>
+                )}
+              </span>
+            )}
+
+            <span className="capture-hotkeys-hint">
+              <code>Enter</code> — выстрелить пузырь · <code>Tab</code> — уйти вглубь ·{' '}
+              <code>Shift+Tab</code> — выше
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className={`popup-chip ${focusFlowMode ? 'active' : ''}`}
+              onClick={() => setFocusFlowMode((v) => !v)}
+              title="Приглушить соседние ветки для фокуса на текущем потоке мыслей"
+            >
+              <Eye size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+              Фокус потока
+            </button>
+
+            <button
+              type="button"
+              className="popup-chip"
+              onClick={() => {
+                editor.resetCapturePositions();
+                window.setTimeout(() => fitBubbleConstellation(), 0);
+              }}
+              title="Автоматически разложить облако пузырей"
+            >
+              <RefreshCw size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+              Упорядочить
+            </button>
+
+            <button
+              type="button"
+              className="popup-chip active"
+              onClick={() => {
+                editor.cleanUpLayout();
+                editor.setViewMode('organic');
+              }}
+              title="Разложить все собранные пузыри в органическую интеллект-карту"
+            >
+              <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+              В карту <ArrowRight size={12} style={{ verticalAlign: 'middle' }} />
+            </button>
+          </div>
+        </div>
+
+        <div className="fast-capture-input-row">
+          <input
+            ref={captureInputRef}
+            type="text"
+            className="fast-capture-input"
+            placeholder={`Быстрая мысль в «${targetNode?.text || 'Центр'}»…`}
+            value={draftIdea}
+            onChange={(e) => setDraftIdea(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                submitCapturedIdea(false);
+                return;
+              }
+              if (e.key === 'Tab' && !e.shiftKey) {
+                e.preventDefault();
+                if (draftIdea.trim()) {
+                  submitCapturedIdea(true);
+                } else if (lastCreatedId && doc.nodes[lastCreatedId]) {
+                  setCaptureTargetId(lastCreatedId);
+                  editor.selectNode(lastCreatedId);
+                }
+                return;
+              }
+              if (e.key === 'Tab' && e.shiftKey) {
+                e.preventDefault();
+                if (targetNode?.parentId && doc.nodes[targetNode.parentId]) {
+                  setCaptureTargetId(targetNode.parentId);
+                  editor.selectNode(targetNode.parentId);
+                }
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                if (doc.rootIds[0]) {
+                  setCaptureTargetId(doc.rootIds[0]);
+                  editor.selectNode(doc.rootIds[0]);
+                }
+              }
+            }}
+          />
+
+          <button
+            type="button"
+            className="btn btn-primary fast-capture-send-btn"
+            disabled={!draftIdea.trim()}
+            onClick={() => submitCapturedIdea(false)}
+          >
+            <Send size={15} />
+            <span>Добавить</span>
+            <CornerDownLeft size={13} opacity={0.8} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

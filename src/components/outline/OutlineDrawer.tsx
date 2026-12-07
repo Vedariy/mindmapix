@@ -1,0 +1,228 @@
+import { useStore } from '@tanstack/react-store';
+import { ChevronDown, ChevronRight, Plus, Search, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import type { EditorController } from '../../core/store/editorStore';
+
+interface OutlineDrawerProps {
+  editor: EditorController;
+  onClose: () => void;
+}
+
+export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose }) => {
+  const doc = useStore(editor.store, (s) => s.doc);
+  const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
+  const selectedRelIds = useStore(editor.store, (s) => s.selectedRelIds);
+  const selectedSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
+  const selectedRelSet = useMemo(() => new Set(selectedRelIds), [selectedRelIds]);
+  const [query, setQuery] = useState('');
+
+  const matchingIds = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    const matched = new Set<string>();
+    for (const node of Object.values(doc.nodes)) {
+      const filesHay = (node.attachments.attachedFiles ?? []).map((f) => f.name).join(' ');
+      const hay = `${node.text} ${node.attachments.notesHtml ?? ''} ${filesHay}`.toLowerCase();
+      if (hay.includes(q)) {
+        matched.add(node.id);
+        // Подсвечиваем цепочку предков, чтобы сохранить контекст дерева
+        let cur = node.parentId ? doc.nodes[node.parentId] : undefined;
+        while (cur) {
+          matched.add(cur.id);
+          cur = cur.parentId ? doc.nodes[cur.parentId] : undefined;
+        }
+      }
+    }
+    return matched;
+  }, [doc.nodes, query]);
+
+  const filteredRelationships = useMemo(() => {
+    const rels = doc.relationships ?? [];
+    const q = query.trim().toLowerCase();
+    if (!q) return rels;
+    return rels.filter((rel) => {
+      const srcText = doc.nodes[rel.sourceNodeId]?.text ?? '';
+      const tgtText = doc.nodes[rel.targetNodeId]?.text ?? '';
+      const filesHay = (rel.attachments?.attachedFiles ?? []).map((f) => f.name).join(' ');
+      const hay =
+        `${rel.label ?? ''} ${rel.attachments?.notesHtml ?? ''} ${filesHay} ${srcText} ${tgtText}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [doc.relationships, doc.nodes, query]);
+
+  const renderTreeItem = (nodeId: string, depth: number): React.ReactNode => {
+    if (matchingIds && !matchingIds.has(nodeId)) return null;
+    const node = doc.nodes[nodeId];
+    if (!node) return null;
+
+    const isSelected = selectedSet.has(nodeId);
+    const hasChildren = node.childrenIds.length > 0;
+    const showChildren = hasChildren && (!node.collapsed || Boolean(matchingIds));
+
+    return (
+      <div key={nodeId}>
+        <div
+          className={`outline-row ${isSelected ? 'selected' : ''}`}
+          style={{ paddingLeft: `${10 + depth * 16}px` }}
+          onMouseDown={(e) => {
+            if (e.shiftKey || e.metaKey || e.ctrlKey) {
+              e.preventDefault();
+            }
+          }}
+          onClick={(e) => {
+            const isMod = e.metaKey || e.ctrlKey;
+            if (e.shiftKey) {
+              editor.selectSiblingRange(nodeId, { orderMode: 'tree', additive: isMod });
+              return;
+            }
+            if (isMod) {
+              editor.toggleNodeSelection(nodeId);
+              return;
+            }
+            editor.focusNodeInViewport(nodeId, window.innerWidth, window.innerHeight);
+          }}
+        >
+          {hasChildren ? (
+            <button
+              type="button"
+              className="outline-chevron"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (node.kind !== 'central') {
+                  editor.toggleCollapse(nodeId);
+                }
+              }}
+            >
+              {node.collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+            </button>
+          ) : (
+            <span style={{ width: 18, flexShrink: 0 }} />
+          )}
+
+          <span
+            className="outline-dot"
+            style={{ backgroundColor: node.style.branchColor }}
+          />
+
+          <span className="outline-label">
+            {node.attachments.icons?.join('')} {node.text || '(без текста)'}
+          </span>
+
+          {node.locked && <span title="Заблокирован">🔒</span>}
+          {node.attachments.notesHtml && <span title="Заметка">📝</span>}
+          {(node.attachments.attachedFiles?.length ?? 0) > 0 && <span title="Файлы">📎</span>}
+          {node.attachments.links.length > 0 && <span title="Ссылка">🔗</span>}
+
+          <button
+            type="button"
+            className="outline-add-btn"
+            title="Добавить дочернюю ветку"
+            onClick={(e) => {
+              e.stopPropagation();
+              editor.addChildNode(nodeId, 'organic');
+            }}
+          >
+            <Plus size={13} />
+          </button>
+        </div>
+
+        {showChildren &&
+          node.childrenIds.map((cid) => renderTreeItem(cid, depth + 1))}
+      </div>
+    );
+  };
+
+  return (
+    <aside className="floating-panel outline-drawer" aria-label="Структура карты и поиск">
+      <div className="inspector-header">
+        <span style={{ fontSize: 13.5, fontWeight: 700 }}>Структура и поиск</span>
+        <button type="button" className="icon-btn" onClick={onClose} title="Закрыть панель">
+          <X size={16} />
+        </button>
+      </div>
+
+      <div style={{ padding: '10px 12px 6px' }}>
+        <div className="search-input-wrap" style={{ maxWidth: '100%' }}>
+          <Search size={14} />
+          <input
+            type="search"
+            className="search-input"
+            style={{ height: 34, fontSize: 13 }}
+            placeholder="Найти узел или заметку…"
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="outline-tree-scroll">
+        {doc.rootIds.map((rid) => renderTreeItem(rid, 0))}
+
+        {filteredRelationships.length > 0 && (
+          <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+            <div
+              style={{
+                padding: '4px 12px 6px',
+                fontSize: 11,
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              Соединительные линии ({filteredRelationships.length})
+            </div>
+            {filteredRelationships.map((rel) => {
+              const srcText = doc.nodes[rel.sourceNodeId]?.text || 'Узел';
+              const tgtText = doc.nodes[rel.targetNodeId]?.text || 'Узел';
+              const isRelSelected = selectedRelSet.has(rel.id);
+              const titleText = rel.label
+                ? `${rel.attachments?.icons?.join('') ?? ''} ${rel.label}`.trim()
+                : `${srcText} → ${tgtText}`;
+              return (
+                <div
+                  key={`outline-rel-${rel.id}`}
+                  className={`outline-row ${isRelSelected ? 'selected' : ''}`}
+                  style={{ paddingLeft: 14 }}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey) {
+                      editor.selectRelationship(rel.id, true);
+                      return;
+                    }
+                    editor.focusRelationshipInViewport(
+                      rel.id,
+                      window.innerWidth,
+                      window.innerHeight,
+                    );
+                  }}
+                >
+                  <span
+                    className="outline-dot"
+                    style={{ backgroundColor: rel.color || '#65a30d' }}
+                  />
+                  <span className="outline-label" title={`${srcText} → ${tgtText}`}>
+                    {titleText}
+                  </span>
+                  {rel.attachments?.notesHtml && <span title="Заметка связи">📝</span>}
+                  {(rel.attachments?.attachedFiles?.length ?? 0) > 0 && (
+                    <span title="Прикреплённые файлы">📎</span>
+                  )}
+                  {(rel.attachments?.links?.length ?? 0) > 0 && (
+                    <span title="Ссылка связи">🔗</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {matchingIds && matchingIds.size === 0 && filteredRelationships.length === 0 && (
+          <div style={{ padding: 20, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>
+            Совпадений не найдено
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+};

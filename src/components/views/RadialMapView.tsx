@@ -1,0 +1,471 @@
+import { useStore } from '@tanstack/react-store';
+import { Crosshair, Edit3, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  adaptBranchColorForDark,
+  isDarkBackgroundColor,
+  isDarkThemeId,
+  lightenHex,
+  resolveCanvasBackground,
+  tintForTheme,
+} from '../../core/model/palettes';
+import type { MindNode } from '../../core/model/types';
+import { useResolvedUiDark } from '../../core/store/appSettingsStore';
+import type { EditorController } from '../../core/store/editorStore';
+
+interface RadialSector {
+  node: MindNode;
+  depth: number;
+  startAngle: number;
+  endAngle: number;
+  innerRadius: number;
+  outerRadius: number;
+}
+
+function computeSubtreeLeafWeight(
+  nodes: Record<string, MindNode>,
+  nodeId: string,
+  visited = new Set<string>(),
+): number {
+  if (visited.has(nodeId)) return 1;
+  visited.add(nodeId);
+  const node = nodes[nodeId];
+  if (!node || node.collapsed || node.childrenIds.length === 0) {
+    return 1;
+  }
+  let sum = 0;
+  for (const cid of node.childrenIds) {
+    sum += computeSubtreeLeafWeight(nodes, cid, visited);
+  }
+  return Math.max(1, sum);
+}
+
+function annularSectorPath(
+  rInner: number,
+  rOuter: number,
+  startAngle: number,
+  endAngle: number,
+): string {
+  const span = Math.min(Math.PI * 2 - 0.002, Math.max(0.008, endAngle - startAngle));
+  const a0 = startAngle + 0.003;
+  const a1 = startAngle + span;
+  const largeArc = span > Math.PI ? 1 : 0;
+
+  const x0 = Math.cos(a0) * rOuter;
+  const y0 = Math.sin(a0) * rOuter;
+  const x1 = Math.cos(a1) * rOuter;
+  const y1 = Math.sin(a1) * rOuter;
+  const x2 = Math.cos(a1) * rInner;
+  const y2 = Math.sin(a1) * rInner;
+  const x3 = Math.cos(a0) * rInner;
+  const y3 = Math.sin(a0) * rInner;
+
+  const f = (n: number) => n.toFixed(2);
+  return [
+    `M ${f(x0)} ${f(y0)}`,
+    `A ${f(rOuter)} ${f(rOuter)} 0 ${largeArc} 1 ${f(x1)} ${f(y1)}`,
+    `L ${f(x2)} ${f(y2)}`,
+    `A ${f(rInner)} ${f(rInner)} 0 ${largeArc} 0 ${f(x3)} ${f(y3)}`,
+    'Z',
+  ].join(' ');
+}
+
+interface RadialMapViewProps {
+  editor: EditorController;
+}
+
+export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
+  const doc = useStore(editor.store, (s) => s.doc);
+  const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
+  const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
+  const selectedSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
+
+  const [focusRootId, setFocusRootId] = useState<string>(doc.rootIds[0] ?? '');
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [radialZoom, setRadialZoom] = useState(1);
+  const [panning, setPanning] = useState<{ lastX: number; lastY: number } | null>(null);
+  const [editingText, setEditingText] = useState<{ nodeId: string; value: string } | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    if (!doc.nodes[focusRootId] && doc.rootIds[0]) {
+      setFocusRootId(doc.rootIds[0]);
+    }
+  }, [doc.nodes, doc.rootIds, focusRootId]);
+
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        const factor = Math.exp(-e.deltaY * 0.004);
+        setRadialZoom((z) => Math.max(0.3, Math.min(3, z * factor)));
+      } else {
+        setPanOffset((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  useEffect(() => {
+    if (!panning) return;
+    const onMove = (e: PointerEvent) => {
+      const dx = e.clientX - panning.lastX;
+      const dy = e.clientY - panning.lastY;
+      setPanOffset((p) => ({ x: p.x + dx, y: p.y + dy }));
+      setPanning({ lastX: e.clientX, lastY: e.clientY });
+    };
+    const onUp = () => setPanning(null);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [panning]);
+
+  const uiIsDark = useResolvedUiDark();
+  const effectiveBg = resolveCanvasBackground(
+    doc.settings.backgroundColor,
+    doc.settings.themeId,
+    uiIsDark,
+  );
+  const isDark = isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(effectiveBg);
+  const centerRadius = 78;
+  const ringWidth = 96;
+
+  const { centerNode, sectors } = useMemo(() => {
+    const root = doc.nodes[focusRootId];
+    if (!root) return { centerNode: undefined, sectors: [] as RadialSector[] };
+
+    const out: RadialSector[] = [];
+    const buildRing = (
+      parentId: string,
+      depth: number,
+      startAngle: number,
+      endAngle: number,
+    ) => {
+      const parent = doc.nodes[parentId];
+      if (!parent || parent.collapsed || parent.childrenIds.length === 0) return;
+
+      const weights = parent.childrenIds.map((cid) => computeSubtreeLeafWeight(doc.nodes, cid));
+      const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+      let cursor = startAngle;
+
+      parent.childrenIds.forEach((cid, idx) => {
+        const child = doc.nodes[cid];
+        if (!child) return;
+        const span = ((endAngle - startAngle) * weights[idx]!) / totalWeight;
+        const nextCursor = cursor + span;
+        const rIn = centerRadius + (depth - 1) * ringWidth;
+        const rOut = rIn + ringWidth - 3;
+
+        out.push({
+          node: child,
+          depth,
+          startAngle: cursor,
+          endAngle: nextCursor,
+          innerRadius: rIn,
+          outerRadius: rOut,
+        });
+
+        buildRing(cid, depth + 1, cursor, nextCursor);
+        cursor = nextCursor;
+      });
+    };
+
+    buildRing(root.id, 1, -Math.PI / 2, Math.PI * 1.5);
+    return { centerNode: root, sectors: out };
+  }, [doc.nodes, focusRootId]);
+
+  const selectedNode = selectedNodeId ? doc.nodes[selectedNodeId] : undefined;
+  const isFocusedSubtree = centerNode && centerNode.parentId !== null;
+
+  return (
+    <div style={{ width: '100%', height: '100%', position: 'relative' }}>
+      {/* Верхняя плашка выбора корня MultiMaps или возврата из Focus In */}
+      {(doc.rootIds.length > 1 || isFocusedSubtree) && (
+        <div
+          className="floating-panel"
+          style={{
+            position: 'absolute',
+            top: 66,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 18,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '5px 10px',
+          }}
+        >
+          {isFocusedSubtree && centerNode?.parentId && (
+            <button
+              type="button"
+              className="btn"
+              style={{ height: 28, fontSize: 12 }}
+              onClick={() => setFocusRootId(centerNode.parentId!)}
+            >
+              <RotateCcw size={13} /> На уровень выше
+            </button>
+          )}
+          {doc.rootIds.map((rid) => {
+            const rNode = doc.nodes[rid];
+            if (!rNode) return null;
+            return (
+              <button
+                key={rid}
+                type="button"
+                className={`popup-chip ${focusRootId === rid ? 'active' : ''}`}
+                onClick={() => setFocusRootId(rid)}
+              >
+                {rNode.text || 'Центр'}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <svg
+        ref={svgRef}
+        className={`canvas-stage ${panning ? 'panning' : ''}`}
+        style={{ backgroundColor: effectiveBg }}
+        onPointerDown={(e) => {
+          if (e.target === svgRef.current) {
+            editor.selectNode(null);
+            setPanning({ lastX: e.clientX, lastY: e.clientY });
+          }
+        }}
+      >
+        <g
+          transform={`translate(${window.innerWidth / 2 + panOffset.x}, ${
+            window.innerHeight / 2 + panOffset.y
+          }) scale(${radialZoom})`}
+        >
+          {sectors.map((sec) => {
+            const isSelected = selectedSet.has(sec.node.id);
+            const d = annularSectorPath(
+              sec.innerRadius,
+              sec.outerRadius,
+              sec.startAngle,
+              sec.endAngle,
+            );
+
+            const midAngle = (sec.startAngle + sec.endAngle) / 2;
+            const midRadius = (sec.innerRadius + sec.outerRadius) / 2;
+            const lx = Math.cos(midAngle) * midRadius;
+            const ly = Math.sin(midAngle) * midRadius;
+
+            const secColor = adaptBranchColorForDark(sec.node.style.branchColor, isDark);
+            const arcLength = (sec.endAngle - sec.startAngle) * midRadius;
+            const fill =
+              sec.depth === 1
+                ? isDark
+                  ? tintForTheme(secColor, true)
+                  : lightenHex(secColor, 0.72)
+                : tintForTheme(secColor, isDark);
+
+            // Поворачиваем текст вдоль радиуса так, чтобы он никогда не оказывался вверх ногами
+            let deg = (midAngle * 180) / Math.PI;
+            const normalizedDeg = ((deg % 360) + 360) % 360;
+            if (normalizedDeg > 90 && normalizedDeg < 270) {
+              deg += 180;
+            }
+            const showHorizontal = arcLength > 110 && sec.depth === 1;
+            const maxChars = Math.max(4, Math.floor(Math.max(arcLength, ringWidth - 16) / 7.5));
+            const label =
+              sec.node.text.length > maxChars
+                ? sec.node.text.slice(0, maxChars - 1) + '…'
+                : sec.node.text;
+
+            return (
+              <g
+                key={sec.node.id}
+                className="radial-sector"
+                style={{ cursor: 'pointer' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const isMod = e.metaKey || e.ctrlKey;
+                  if (e.shiftKey) {
+                    editor.selectSiblingRange(sec.node.id, { orderMode: 'tree', additive: isMod });
+                  } else if (isMod) {
+                    editor.toggleNodeSelection(sec.node.id);
+                  } else {
+                    editor.selectNode(sec.node.id);
+                  }
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setEditingText({ nodeId: sec.node.id, value: sec.node.text });
+                }}
+              >
+                <path
+                  d={d}
+                  fill={fill}
+                  stroke={isSelected ? '#38bdf8' : secColor}
+                  strokeWidth={isSelected ? 3.5 : 1.8}
+                />
+                {arcLength > 22 && label && (
+                  <text
+                    x={lx}
+                    y={ly}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    transform={showHorizontal ? undefined : `rotate(${deg.toFixed(1)}, ${lx.toFixed(1)}, ${ly.toFixed(1)})`}
+                    fontSize={Math.max(11, Math.min(15, 16 - sec.depth))}
+                    fontWeight={sec.depth === 1 ? 650 : 500}
+                    fill={isDark ? '#f8fafc' : '#0f172a'}
+                    pointerEvents="none"
+                  >
+                    {label}
+                  </text>
+                )}
+                <title>{sec.node.text}</title>
+              </g>
+            );
+          })}
+
+          {/* Центральный круг Radial Map */}
+          {centerNode && (
+            <g
+              style={{ cursor: 'pointer' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                const isMod = e.metaKey || e.ctrlKey;
+                if (e.shiftKey) {
+                  editor.selectSiblingRange(centerNode.id, { orderMode: 'tree', additive: isMod });
+                } else if (isMod) {
+                  editor.toggleNodeSelection(centerNode.id);
+                } else {
+                  editor.selectNode(centerNode.id);
+                }
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setEditingText({ nodeId: centerNode.id, value: centerNode.text });
+              }}
+            >
+              <circle
+                cx={0}
+                cy={0}
+                r={centerRadius - 4}
+                fill={isDark ? '#1e293b' : '#ffffff'}
+                stroke={centerNode.style.branchColor}
+                strokeWidth={selectedSet.has(centerNode.id) ? 6 : 4.5}
+              />
+              <text
+                x={0}
+                y={0}
+                textAnchor="middle"
+                dominantBaseline="central"
+                fontSize={16}
+                fontWeight={700}
+                fill={isDark ? '#f8fafc' : '#0f172a'}
+                pointerEvents="none"
+              >
+                {centerNode.text.length > 18
+                  ? centerNode.text.slice(0, 17) + '…'
+                  : centerNode.text}
+              </text>
+            </g>
+          )}
+        </g>
+      </svg>
+
+      {/* Быстрые действия над выбранным сектором в Radial View */}
+      {selectedNode && !editingText && (
+        <div
+          className="floating-panel"
+          style={{
+            position: 'absolute',
+            bottom: 18,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 20,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '6px 10px',
+          }}
+        >
+          <span
+            style={{
+              fontSize: 13,
+              fontWeight: 650,
+              maxWidth: 200,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              padding: '0 6px',
+            }}
+          >
+            {selectedNode.text || '(без текста)'}
+          </span>
+          <div className="toolbar-divider" />
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => editor.addChildNode(selectedNode.id, 'organic', { startEdit: false })}
+          >
+            <Plus size={15} /> Сектор
+          </button>
+          {selectedNode.childrenIds.length > 0 && selectedNode.id !== focusRootId && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setFocusRootId(selectedNode.id)}
+            >
+              <Crosshair size={15} /> Фокус внутрь
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setEditingText({ nodeId: selectedNode.id, value: selectedNode.text })}
+          >
+            <Edit3 size={15} /> Текст
+          </button>
+          {(selectedNode.kind !== 'central' || doc.rootIds.length > 1) && (
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ color: 'var(--danger)' }}
+              onClick={() => editor.deleteNode(selectedNode.id)}
+            >
+              <Trash2 size={15} />
+            </button>
+          )}
+        </div>
+      )}
+
+      {editingText && (
+        <div
+          className="inline-editor-overlay"
+          style={{ left: '50%', top: '50%' }}
+        >
+          <input
+            type="text"
+            className="inline-editor-textarea"
+            autoFocus
+            value={editingText.value}
+            onChange={(e) => setEditingText({ ...editingText, value: e.target.value })}
+            onBlur={() => {
+              editor.updateNodeText(editingText.nodeId, editingText.value);
+              setEditingText(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                editor.updateNodeText(editingText.nodeId, editingText.value);
+                setEditingText(null);
+              } else if (e.key === 'Escape') {
+                setEditingText(null);
+              }
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+};

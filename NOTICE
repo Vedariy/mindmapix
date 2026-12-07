@@ -1,0 +1,12 @@
+mirMindMap — Local-First Organic Mind Mapping Suite
+Copyright 2026 mirMindMap Contributors
+
+Licensing Summary (Clean Architecture Boundary):
+- Core Engine, Geometry, Codecs (.omx / .imx), Storage, UI Shell, and Plugin SDK
+  (`src/core/`, `src/io/`, `src/components/`, `src/routes/`):
+  Licensed under the MIT License (see `LICENSE` and `LICENSES/MIT.txt`).
+
+- Official First-Party Plugins (`src/plugins/*`, including `p2p-collab`,
+  `aqal-methodology`, and `markdown-export`) and `docs/methodologies/`:
+  Licensed under the Apache License, Version 2.0 (see `src/plugins/LICENSE`
+  and `LICENSES/Apache-2.0.txt`).

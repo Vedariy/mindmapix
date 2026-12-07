@@ -1,0 +1,225 @@
+import { useStore } from '@tanstack/react-store';
+import { Store } from '@tanstack/store';
+import { useEffect, useState } from 'react';
+import type { WorkspaceViewMode } from '../model/types';
+
+export type GridPatternStyle = 'dots' | 'lines' | 'none';
+export type UiAppearanceMode = 'light' | 'dark' | 'system';
+
+export interface AppSettings {
+  uiAppearance: UiAppearanceMode;
+  uiControlScale: number;
+  canvasControlScale: number;
+  gridStyle: GridPatternStyle;
+  gridStep: number;
+  gridDotRadius: number;
+  gridOpacityLight: number;
+  gridOpacityDark: number;
+  defaultThemeId: string;
+  defaultViewMode: WorkspaceViewMode;
+  defaultFontFamily: string;
+  autoFlipSubtreeOnDrag: boolean;
+  zoomSensitivity: number;
+  showSelectionHints: boolean;
+  autoSaveDelayMs: number;
+}
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  uiAppearance: 'light',
+  uiControlScale: 1.15,
+  canvasControlScale: 1.25,
+  gridStyle: 'dots',
+  gridStep: 36,
+  gridDotRadius: 1.25,
+  gridOpacityLight: 0.75,
+  gridOpacityDark: 0.42,
+  defaultThemeId: 'clean-v4',
+  defaultViewMode: 'organic',
+  defaultFontFamily: 'Helvetica Neue',
+  autoFlipSubtreeOnDrag: true,
+  zoomSensitivity: 1,
+  showSelectionHints: true,
+  autoSaveDelayMs: 400,
+};
+
+const STORAGE_KEY = 'mirMindMap:appSettings:v1';
+
+function clamp(val: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.min(max, val));
+}
+
+function sanitizeSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
+  const s = raw ?? {};
+  const uiAppearance: UiAppearanceMode =
+    s.uiAppearance === 'light' || s.uiAppearance === 'dark' || s.uiAppearance === 'system'
+      ? s.uiAppearance
+      : DEFAULT_APP_SETTINGS.uiAppearance;
+  const gridStyle: GridPatternStyle =
+    s.gridStyle === 'dots' || s.gridStyle === 'lines' || s.gridStyle === 'none'
+      ? s.gridStyle
+      : DEFAULT_APP_SETTINGS.gridStyle;
+  const defaultViewMode: WorkspaceViewMode =
+    s.defaultViewMode === 'organic' ||
+    s.defaultViewMode === 'speed' ||
+    s.defaultViewMode === 'radial' ||
+    s.defaultViewMode === 'capture'
+      ? s.defaultViewMode
+      : DEFAULT_APP_SETTINGS.defaultViewMode;
+
+  return {
+    uiAppearance,
+    uiControlScale:
+      Math.round(
+        clamp(Number(s.uiControlScale), 0.9, 1.4, DEFAULT_APP_SETTINGS.uiControlScale) * 20,
+      ) / 20,
+    canvasControlScale:
+      Math.round(
+        clamp(Number(s.canvasControlScale), 0.85, 1.8, DEFAULT_APP_SETTINGS.canvasControlScale) *
+          20,
+      ) / 20,
+    gridStyle,
+    gridStep: Math.round(clamp(Number(s.gridStep), 20, 64, DEFAULT_APP_SETTINGS.gridStep)),
+    gridDotRadius:
+      Math.round(clamp(Number(s.gridDotRadius), 0.7, 2.6, DEFAULT_APP_SETTINGS.gridDotRadius) * 20) /
+      20,
+    gridOpacityLight:
+      Math.round(
+        clamp(Number(s.gridOpacityLight), 0.08, 1, DEFAULT_APP_SETTINGS.gridOpacityLight) * 100,
+      ) / 100,
+    gridOpacityDark:
+      Math.round(
+        clamp(Number(s.gridOpacityDark), 0.08, 1, DEFAULT_APP_SETTINGS.gridOpacityDark) * 100,
+      ) / 100,
+    defaultThemeId:
+      typeof s.defaultThemeId === 'string' && s.defaultThemeId.trim()
+        ? s.defaultThemeId
+        : DEFAULT_APP_SETTINGS.defaultThemeId,
+    defaultViewMode,
+    defaultFontFamily:
+      typeof s.defaultFontFamily === 'string' && s.defaultFontFamily.trim()
+        ? s.defaultFontFamily
+        : DEFAULT_APP_SETTINGS.defaultFontFamily,
+    autoFlipSubtreeOnDrag:
+      typeof s.autoFlipSubtreeOnDrag === 'boolean'
+        ? s.autoFlipSubtreeOnDrag
+        : DEFAULT_APP_SETTINGS.autoFlipSubtreeOnDrag,
+    zoomSensitivity:
+      Math.round(clamp(Number(s.zoomSensitivity), 0.4, 2.2, DEFAULT_APP_SETTINGS.zoomSensitivity) * 10) /
+      10,
+    showSelectionHints:
+      typeof s.showSelectionHints === 'boolean'
+        ? s.showSelectionHints
+        : DEFAULT_APP_SETTINGS.showSelectionHints,
+    autoSaveDelayMs: Math.round(
+      clamp(Number(s.autoSaveDelayMs), 200, 3000, DEFAULT_APP_SETTINGS.autoSaveDelayMs),
+    ),
+  };
+}
+
+function loadInitialSettings(): AppSettings {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { ...DEFAULT_APP_SETTINGS };
+  }
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_APP_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return sanitizeSettings(parsed);
+  } catch {
+    return { ...DEFAULT_APP_SETTINGS };
+  }
+}
+
+function persistSettings(next: AppSettings): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Игнорируем переполнение или приватный режим браузера
+  }
+}
+
+export function applyDocumentControlScaleVars(settings: Pick<AppSettings, 'uiControlScale' | 'canvasControlScale'>): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.style.setProperty('--ui-control-scale', String(settings.uiControlScale));
+  document.documentElement.style.setProperty(
+    '--canvas-control-scale',
+    String(settings.canvasControlScale),
+  );
+}
+
+const initialSettings = loadInitialSettings();
+applyDocumentControlScaleVars(initialSettings);
+
+export const appSettingsStore = new Store<AppSettings>(initialSettings);
+
+export function updateAppSettings(patch: Partial<AppSettings>): void {
+  appSettingsStore.setState((prev) => {
+    const next = sanitizeSettings({ ...prev, ...patch });
+    persistSettings(next);
+    applyDocumentControlScaleVars(next);
+    return next;
+  });
+}
+
+export function resetAppSettings(): void {
+  const next = { ...DEFAULT_APP_SETTINGS };
+  persistSettings(next);
+  applyDocumentControlScaleVars(next);
+  appSettingsStore.setState(() => next);
+}
+
+export function useAppSettings(): AppSettings {
+  return useStore(appSettingsStore, (s) => s);
+}
+
+export function getSystemPrefersDark(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-color-scheme: dark)').matches;
+}
+
+export function resolveUiIsDark(mode: UiAppearanceMode): boolean {
+  if (mode === 'dark') return true;
+  if (mode === 'light') return false;
+  return getSystemPrefersDark();
+}
+
+export function applyDocumentUiThemeAttribute(isDark: boolean): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+}
+
+export function toggleUiDarkAppearance(): void {
+  const cur = appSettingsStore.state.uiAppearance;
+  const currentlyDark = resolveUiIsDark(cur);
+  const nextMode: UiAppearanceMode = currentlyDark ? 'light' : 'dark';
+  updateAppSettings({ uiAppearance: nextMode });
+  applyDocumentUiThemeAttribute(nextMode === 'dark');
+}
+
+export function useResolvedUiDark(): boolean {
+  const mode = useStore(appSettingsStore, (s) => s.uiAppearance);
+  const [sysDark, setSysDark] = useState<boolean>(() => getSystemPrefersDark());
+
+  useEffect(() => {
+    if (mode !== 'system' || typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    setSysDark(mql.matches);
+    const onChange = (e: MediaQueryListEvent) => setSysDark(e.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, [mode]);
+
+  const isDark = mode === 'dark' ? true : mode === 'light' ? false : sysDark;
+
+  useEffect(() => {
+    applyDocumentUiThemeAttribute(isDark);
+  }, [isDark]);
+
+  return isDark;
+}

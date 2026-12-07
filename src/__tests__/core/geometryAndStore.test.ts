@@ -1,0 +1,638 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  absControlPointToRel,
+  computeBranchCurve,
+  getNodeExitDirection,
+  relControlPointToAbs,
+} from '../../core/geometry/bezier';
+import {
+  BOX_ROLE_PRESETS,
+  BOX_SHAPES,
+  CENTRAL_SHAPES,
+  buildBoxShapeGeometry,
+  buildCentralShapeGeometry,
+  getBoxAnchorInsetX,
+} from '../../core/geometry/boxShapes';
+import { computeTaperedBranchPath } from '../../core/geometry/taperedPolygon';
+import {
+  computeCentralDimensions,
+  computeTextPathD,
+  isLeftHemisphere,
+} from '../../core/geometry/textLayout';
+import { createEmptyMapDocument } from '../../core/model/document';
+import {
+  DEFAULT_APP_SETTINGS,
+  appSettingsStore,
+  resetAppSettings,
+  updateAppSettings,
+} from '../../core/store/appSettingsStore';
+import { createEditorStore } from '../../core/store/editorStore';
+import { renderPreviewSvg, renderStandaloneSvg } from '../../io/exporters/svgExporter';
+import { importImxArchive } from '../../io/imx/imxImporter';
+
+describe('Geometry Kernel & Editor Store (Undo/Redo + Transactions + SmartLayout)', () => {
+  it('обратимо переводит относительные и абсолютные контрольные точки Безье', () => {
+    const p0 = { x: 100, y: 200 };
+    const p3 = { x: 420, y: 120 };
+    const rel = { t: 0.32, offset: -28.5 };
+
+    const abs = relControlPointToAbs(p0, p3, rel);
+    const roundTrip = absControlPointToRel(p0, p3, abs);
+
+    expect(roundTrip.t).toBeCloseTo(rel.t, 5);
+    expect(roundTrip.offset).toBeCloseTo(rel.offset, 5);
+  });
+
+  it('строит замкнутый сужающийся полигон и разворачивает textPath в левом полушарии', () => {
+    const doc = createEmptyMapDocument('Тест');
+    const editor = createEditorStore(doc);
+    const rootId = doc.rootIds[0]!;
+
+    const leftBranchId = editor.addChildNode(rootId, 'organic', {
+      position: { x: -240, y: -60 },
+      text: 'Левая ветка',
+    })!;
+    const rightBranchId = editor.addChildNode(rootId, 'organic', {
+      position: { x: 240, y: -60 },
+      text: 'Правая ветка',
+    })!;
+
+    const state = editor.store.state.doc;
+    const root = state.nodes[rootId]!;
+    const leftCurve = computeBranchCurve(state.nodes[leftBranchId]!, root);
+    const rightCurve = computeBranchCurve(state.nodes[rightBranchId]!, root);
+
+    expect(isLeftHemisphere(leftCurve)).toBe(true);
+    expect(isLeftHemisphere(rightCurve)).toBe(false);
+
+    const leftPath = computeTextPathD(leftCurve);
+    expect(leftPath.startsWith(`M ${leftCurve.p3.x.toFixed(2)}`)).toBe(true);
+
+    const poly = computeTaperedBranchPath(rightCurve, 35, 5, 24);
+    expect(poly.startsWith('M ')).toBe(true);
+    expect(poly.endsWith('Z')).toBe(true);
+  });
+
+  it('поддерживает более 100 шагов Undo/Redo и группирует drag-транзакцию в один шаг', () => {
+    const editor = createEditorStore(createEmptyMapDocument('История'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const childId = editor.addChildNode(rootId, 'organic', { text: 'Шаг 0' })!;
+
+    for (let i = 1; i <= 115; i++) {
+      editor.updateNodeText(childId, `Шаг ${i}`);
+    }
+    expect(editor.store.state.past.length).toBeGreaterThanOrEqual(115);
+
+    // 105 откатов подряд
+    for (let i = 0; i < 105; i++) {
+      editor.undo();
+    }
+    expect(editor.store.state.doc.nodes[childId]?.text).toBe('Шаг 10');
+
+    editor.redo();
+    expect(editor.store.state.doc.nodes[childId]?.text).toBe('Шаг 11');
+
+    // Drag-транзакция из 20 кадров должна записать ровно 1 шаг истории
+    const historyBeforeDrag = editor.store.state.past.length;
+    editor.beginTransaction('Перетаскивание');
+    for (let step = 0; step < 20; step++) {
+      editor.moveNodeBy(childId, 5, 3, true);
+    }
+    editor.commitTransaction();
+    expect(editor.store.state.past.length).toBe(historyBeforeDrag + 1);
+  });
+
+  it('сохраняет координаты закреплённых (pinned) веток при Clean Up раскладке', () => {
+    const editor = createEditorStore(createEmptyMapDocument('Раскладка'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+
+    const pinnedId = editor.addChildNode(rootId, 'organic', {
+      position: { x: 333, y: -177 },
+      text: 'Закреплена',
+    })!;
+    const freeId = editor.addChildNode(rootId, 'box', {
+      position: { x: 333, y: -175 },
+      text: 'Свободный блок',
+    })!;
+
+    editor.togglePin(pinnedId);
+    const pinnedBefore = { ...editor.store.state.doc.nodes[pinnedId]!.geometry };
+
+    editor.cleanUpLayout();
+
+    const pinnedAfter = editor.store.state.doc.nodes[pinnedId]!.geometry;
+    const freeAfter = editor.store.state.doc.nodes[freeId]!.geometry;
+
+    expect(pinnedAfter.x).toBe(pinnedBefore.x);
+    expect(pinnedAfter.y).toBe(pinnedBefore.y);
+    expect(freeAfter.y).not.toBe(-175);
+  });
+
+  it('зеркально разворачивает поддерево при переносе ветки в другое полушарие (кейс Cognitive Architecture)', () => {
+    const imxPath = resolve(
+      __dirname,
+      '../../../fixtures/imx/Research_Notes_v7.imx',
+    );
+    const { document: doc } = importImxArchive(
+      new Uint8Array(readFileSync(imxPath)),
+      'Research_Notes_v7.imx',
+    );
+    const editor = createEditorStore(doc);
+
+    const authorNode = Object.values(editor.store.state.doc.nodes).find(
+      (n) => n.text.trim() === 'Cognitive Architecture',
+    )!;
+    const root = editor.store.state.doc.nodes[doc.rootIds[0]!]!;
+
+    // Изначально Author Theory справа от центра, и все 3 её дочерние ветки смотрят вправо
+    expect(authorNode.geometry.x).toBeGreaterThan(root.geometry.x);
+    const initialChildOffsets = authorNode.childrenIds.map((cid) => {
+      const c = editor.store.state.doc.nodes[cid]!;
+      expect(c.geometry.x).toBeGreaterThan(authorNode.geometry.x);
+      return c.geometry.x - authorNode.geometry.x;
+    });
+
+    // Перетаскиваем Author Theory влево-вверх за центральную идею по кадрам транзакции
+    const targetX = root.geometry.x - 420;
+    const targetY = root.geometry.y - 460;
+    const totalDx = targetX - authorNode.geometry.x;
+    const totalDy = targetY - authorNode.geometry.y;
+
+    editor.beginTransaction('Перенос Author Theory влево');
+    for (let i = 0; i < 10; i++) {
+      editor.moveNodeBy(authorNode.id, totalDx / 10, totalDy / 10, true);
+    }
+    editor.commitTransaction();
+
+    const movedDoc = editor.store.state.doc;
+    const movedAuthor = movedDoc.nodes[authorNode.id]!;
+    expect(getNodeExitDirection(movedDoc, authorNode.id)).toBe(-1);
+
+    // Все дочерние ветки обязаны зеркально развернуться влево с сохранением длин полок
+    movedAuthor.childrenIds.forEach((cid, idx) => {
+      const c = movedDoc.nodes[cid]!;
+      expect(c.geometry.x).toBeLessThan(movedAuthor.geometry.x);
+      expect(movedAuthor.geometry.x - c.geometry.x).toBeCloseTo(initialChildOffsets[idx]!, 4);
+    });
+
+    // Undo полностью возвращает ветку и её поддерево в исходное правое положение
+    editor.undo();
+    const restoredDoc = editor.store.state.doc;
+    const restoredAuthor = restoredDoc.nodes[authorNode.id]!;
+    restoredAuthor.childrenIds.forEach((cid, idx) => {
+      const c = restoredDoc.nodes[cid]!;
+      expect(c.geometry.x - restoredAuthor.geometry.x).toBeCloseTo(initialChildOffsets[idx]!, 4);
+    });
+  });
+
+  it('разворачивает поддерево по знаку X конечного вектора C2 -> P3 при изгибе контрольной точкой', () => {
+    const editor = createEditorStore(createEmptyMapDocument('Касательная C2 -> P3'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+
+    // Родительская ветка справа от центра (x = +300, y = -120)
+    const parentBranchId = editor.addChildNode(rootId, 'organic', {
+      position: { x: 300, y: -120 },
+      text: 'Родитель',
+      startEdit: false,
+    })!;
+    const childAId = editor.addChildNode(parentBranchId, 'organic', {
+      position: { x: 480, y: -150 },
+      text: 'Подветка А',
+      startEdit: false,
+    })!;
+    const grandChildId = editor.addChildNode(childAId, 'organic', {
+      position: { x: 630, y: -150 },
+      text: 'Внучатая ветка',
+      startEdit: false,
+    })!;
+
+    const initialChildX = editor.store.state.doc.nodes[childAId]!.geometry.x;
+    const initialGrandChildX = editor.store.state.doc.nodes[grandChildId]!.geometry.x;
+    expect(getNodeExitDirection(editor.store.state.doc, parentBranchId)).toBe(1);
+
+    // Выгибаем контрольную точку C2 правее кончика P3 (x = 460 > 300),
+    // так что конечная линия C2 -> P3 входит в кончик справа налево (знак X < 0)
+    editor.updateControlPoint(parentBranchId, 1, { x: 460, y: -120 });
+
+    const bentDoc = editor.store.state.doc;
+    const parentAfterBend = bentDoc.nodes[parentBranchId]!;
+    const childAfterBend = bentDoc.nodes[childAId]!;
+    const grandChildAfterBend = bentDoc.nodes[grandChildId]!;
+
+    expect(parentAfterBend.geometry.x).toBe(300); // Сам кончик остался справа от центра
+    expect(getNodeExitDirection(bentDoc, parentBranchId)).toBe(-1); // Но C2 -> P3 смотрит влево!
+    expect(childAfterBend.geometry.x).toBeCloseTo(2 * 300 - initialChildX, 4);
+    expect(grandChildAfterBend.geometry.x).toBeCloseTo(2 * 300 - initialGrandChildX, 4);
+
+    // Добавление новой дочерней ветки через Tab / пульт тоже идёт влево по C2 -> P3
+    const newChildId = editor.addChildNode(parentBranchId, 'organic', {
+      text: 'Новая по касательной',
+      startEdit: false,
+    })!;
+    expect(editor.store.state.doc.nodes[newChildId]!.geometry.x).toBeLessThan(300);
+
+    // Сброс контрольных точек возвращает касательную вправо и разворачивает всё поддерево обратно вправо
+    editor.resetControlPoints(parentBranchId);
+    const resetDoc = editor.store.state.doc;
+    expect(getNodeExitDirection(resetDoc, parentBranchId)).toBe(1);
+    expect(resetDoc.nodes[childAId]!.geometry.x).toBeCloseTo(initialChildX, 4);
+    expect(resetDoc.nodes[grandChildId]!.geometry.x).toBeCloseTo(initialGrandChildX, 4);
+    expect(resetDoc.nodes[newChildId]!.geometry.x).toBeGreaterThan(300);
+  });
+
+  it('масштабирует, вращает и зеркалирует изображения на ветке с поддержкой Undo и SVG-экспорта', () => {
+    const editor = createEditorStore(createEmptyMapDocument('Картинки'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const branchId = editor.addChildNode(rootId, 'organic', {
+      position: { x: 260, y: -80 },
+      text: 'Ветка с фото',
+      startEdit: false,
+    })!;
+
+    editor.registerAssetAndAttach(
+      branchId,
+      {
+        id: 'asset-photo-1',
+        mimeType: 'image/png',
+        byteSize: 128,
+        width: 200,
+        height: 300,
+      },
+      'branch',
+    );
+
+    const attached = editor.store.state.doc.nodes[branchId]!.attachments.branchImages[0]!;
+    expect(attached).toBeDefined();
+
+    // Транзакция масштабирования + поворота на 30°
+    editor.beginTransaction('Ресайз и поворот фото');
+    editor.updateBranchImage(
+      branchId,
+      attached.id,
+      { width: 240, height: 360, offsetX: 35, rotation: 30 },
+      true,
+    );
+    editor.commitTransaction();
+
+    const updated = editor.store.state.doc.nodes[branchId]!.attachments.branchImages[0]!;
+    expect(updated.width).toBe(240);
+    expect(updated.height).toBe(360);
+    expect(updated.offsetX).toBe(35);
+    expect(updated.rotation).toBe(30);
+
+    // В SVG-экспорте присутствует rotate(30.00)
+    const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const svg = renderStandaloneSvg(editor.store.state.doc, { 'asset-photo-1': fakePng });
+    expect(svg).toContain('rotate(30.00)');
+
+    // При переносе ветки через центр влево offsetX и угол поворота зеркалируются
+    editor.moveNodeBy(branchId, -520, 0);
+    const mirrored = editor.store.state.doc.nodes[branchId]!.attachments.branchImages[0]!;
+    expect(mirrored.offsetX).toBe(-35);
+    expect(mirrored.rotation).toBe(-30);
+
+    // Undo возвращает ветку и фото обратно
+    editor.undo();
+    const afterUndoMove = editor.store.state.doc.nodes[branchId]!.attachments.branchImages[0]!;
+    expect(afterUndoMove.offsetX).toBe(35);
+    expect(afterUndoMove.rotation).toBe(30);
+  });
+
+  it('выделяет ряд одноранговых ветвей через Shift и произвольные узлы/связи через Cmd с групповыми операциями', () => {
+    const editor = createEditorStore(createEmptyMapDocument('Мультивыделение'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+
+    const groupParentId = editor.addChildNode(rootId, 'organic', {
+      position: { x: 240, y: 0 },
+      text: 'Группа',
+      startEdit: false,
+    })!;
+    const s1 = editor.addChildNode(groupParentId, 'organic', {
+      position: { x: 420, y: -120 },
+      text: 'Элемент 1',
+      startEdit: false,
+    })!;
+    const s2 = editor.addChildNode(groupParentId, 'organic', {
+      position: { x: 420, y: -40 },
+      text: 'Элемент 2',
+      startEdit: false,
+    })!;
+    const s3 = editor.addChildNode(groupParentId, 'organic', {
+      position: { x: 420, y: 40 },
+      text: 'Элемент 3',
+      startEdit: false,
+    })!;
+    const s4 = editor.addChildNode(groupParentId, 'organic', {
+      position: { x: 420, y: 120 },
+      text: 'Элемент 4',
+      startEdit: false,
+    })!;
+    const otherBranch = editor.addChildNode(rootId, 'organic', {
+      position: { x: -240, y: 0 },
+      text: 'Другая ветка',
+      startEdit: false,
+    })!;
+    const relId = editor.addRelationship(s1, otherBranch, 'Связь')!;
+
+    // 1. Shift-диапазон одноранговых ветвей: от s1 до s4 -> [s1, s2, s3, s4]
+    editor.selectNode(s1);
+    editor.selectSiblingRange(s4);
+    expect(editor.store.state.selectedNodeIds).toEqual([s1, s2, s3, s4]);
+
+    // Сужение диапазона от того же якоря (s1 -> s2) работает без потери якоря
+    editor.selectSiblingRange(s2);
+    expect(editor.store.state.selectedNodeIds).toEqual([s1, s2]);
+
+    // Обратный порядок: якорь s4 -> Shift+клик s2 -> [s2, s3, s4]
+    editor.selectNode(s4);
+    editor.selectSiblingRange(s2);
+    expect(editor.store.state.selectedNodeIds).toEqual([s2, s3, s4]);
+
+    // 2. Cmd-добавление произвольного узла из другой ветки и связи
+    editor.toggleNodeSelection(otherBranch);
+    expect(editor.store.state.selectedNodeIds).toEqual([s2, s3, s4, otherBranch]);
+
+    // Повторный Cmd-клик по s3 снимает выделение только с s3
+    editor.toggleNodeSelection(s3);
+    expect(editor.store.state.selectedNodeIds).toEqual([s2, s4, otherBranch]);
+
+    // Cmd-клик по стрелке связи добавляет её в selectedRelIds не сбрасывая ветки
+    editor.selectRelationship(relId, true);
+    expect(editor.store.state.selectedRelIds).toEqual([relId]);
+    expect(editor.store.state.selectedNodeIds).toEqual([s2, s4, otherBranch]);
+
+    // 3. Групповое перемещение не двигает дочернюю ветку дважды, если выделены родитель + потомок
+    editor.setSelectedNodes([groupParentId, s1]);
+    const s1BeforeX = editor.store.state.doc.nodes[s1]!.geometry.x;
+    editor.moveNodesBy([groupParentId, s1], 50, 20);
+    expect(editor.store.state.doc.nodes[s1]!.geometry.x).toBeCloseTo(s1BeforeX + 50, 4);
+
+    // 4. Групповая стилизация и удаление в один шаг Undo
+    editor.setSelectedNodes([s2, s3, s4]);
+    editor.setBranchesColor([s2, s3, s4], '#d0103a');
+    expect(editor.store.state.doc.nodes[s2]!.style.branchColor).toBe('#d0103a');
+    expect(editor.store.state.doc.nodes[s3]!.style.branchColor).toBe('#d0103a');
+    expect(editor.store.state.doc.nodes[s4]!.style.branchColor).toBe('#d0103a');
+
+    editor.deleteNodes([s2, s3, s4]);
+    expect(editor.store.state.doc.nodes[s2]).toBeUndefined();
+    expect(editor.store.state.doc.nodes[s3]).toBeUndefined();
+    expect(editor.store.state.doc.nodes[s4]).toBeUndefined();
+
+    // Один Undo возвращает сразу все 3 удалённые ветки
+    editor.undo();
+    expect(editor.store.state.doc.nodes[s2]).toBeDefined();
+    expect(editor.store.state.doc.nodes[s3]).toBeDefined();
+    expect(editor.store.state.doc.nodes[s4]).toBeDefined();
+  });
+
+  it('флаг lock жёстко блокирует ручные правки, перемещение, стиль и удаление узла до разблокировки', () => {
+    const editor = createEditorStore(createEmptyMapDocument('Блокировка'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const parentId = editor.addChildNode(rootId, 'organic', {
+      position: { x: 220, y: 0 },
+      text: 'Родитель',
+      startEdit: false,
+    })!;
+    const lockedId = editor.addChildNode(parentId, 'organic', {
+      position: { x: 420, y: -40 },
+      text: 'Защищённая ветка',
+      startEdit: false,
+    })!;
+
+    const before = structuredClone(editor.store.state.doc.nodes[lockedId]!);
+    editor.toggleLock(lockedId);
+    expect(editor.store.state.doc.nodes[lockedId]!.locked).toBe(true);
+
+    // Все ручные мутации должны игнорироваться
+    editor.moveNodeBy(lockedId, 120, 80);
+    editor.moveNodeBy(parentId, 60, 40); // Даже при сдвиге родителя заблокированный потомок остаётся на месте
+    editor.updateNodeText(lockedId, 'Попытка переименовать');
+    editor.setBranchColor(lockedId, '#d0103a');
+    editor.setNodeKind(lockedId, 'box');
+    editor.updateNodeStyle(lockedId, { bold: true, fontSize: 32 });
+    editor.updateControlPoint(lockedId, 1, { x: 500, y: 100 });
+    editor.setNotesHtml(lockedId, '<p>Заметка</p>');
+    editor.addLink(lockedId, 'https://example.com');
+    editor.startEditing(lockedId);
+    editor.deleteNode(lockedId);
+    editor.deleteNode(parentId); // Родителя с заблокированным потомком тоже нельзя случайно удалить
+
+    const afterLocked = editor.store.state.doc.nodes[lockedId]!;
+    expect(afterLocked).toBeDefined();
+    expect(afterLocked.geometry.x).toBe(before.geometry.x);
+    expect(afterLocked.geometry.y).toBe(before.geometry.y);
+    expect(afterLocked.text).toBe(before.text);
+    expect(afterLocked.style.branchColor).toBe(before.style.branchColor);
+    expect(afterLocked.kind).toBe('organic');
+    expect(afterLocked.geometry.controlPoints).toBeUndefined();
+    expect(afterLocked.attachments.notesHtml).toBeUndefined();
+    expect(afterLocked.attachments.links.length).toBe(0);
+    expect(editor.store.state.editingNodeId).toBeNull();
+
+    // После разблокировки правки снова работают
+    editor.toggleLock(lockedId);
+    expect(editor.store.state.doc.nodes[lockedId]!.locked).toBeUndefined();
+    editor.updateNodeText(lockedId, 'Теперь можно менять');
+    expect(editor.store.state.doc.nodes[lockedId]!.text).toBe('Теперь можно менять');
+  });
+
+  it('сохраняет и сбрасывает настройки приложения (яркость сетки, стиль, авто-разворот, размеры контролов)', () => {
+    resetAppSettings();
+    expect(appSettingsStore.state.gridOpacityDark).toBe(DEFAULT_APP_SETTINGS.gridOpacityDark);
+    expect(appSettingsStore.state.gridOpacityDark).toBeGreaterThan(0.4);
+    expect(appSettingsStore.state.uiControlScale).toBe(1.15);
+    expect(appSettingsStore.state.canvasControlScale).toBe(1.25);
+
+    updateAppSettings({
+      gridStyle: 'lines',
+      gridOpacityDark: 0.62,
+      gridStep: 44,
+      autoFlipSubtreeOnDrag: false,
+      uiControlScale: 1.3,
+      canvasControlScale: 1.55,
+    });
+    expect(appSettingsStore.state.gridStyle).toBe('lines');
+    expect(appSettingsStore.state.gridOpacityDark).toBe(0.62);
+    expect(appSettingsStore.state.gridStep).toBe(44);
+    expect(appSettingsStore.state.autoFlipSubtreeOnDrag).toBe(false);
+    expect(appSettingsStore.state.uiControlScale).toBe(1.3);
+    expect(appSettingsStore.state.canvasControlScale).toBe(1.55);
+
+    resetAppSettings();
+    expect(appSettingsStore.state).toEqual(DEFAULT_APP_SETTINGS);
+  });
+
+  it('автоматически расширяет высоту Центральной идеи под многострочный заголовок и рендерит подписи связей поверх центра в SVG', () => {
+    const editor = createEditorStore(createEmptyMapDocument('AQAL 2.0 Кентавр · Мышление'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const rootNode = editor.store.state.doc.nodes[rootId]!;
+    const cDims = computeCentralDimensions(rootNode);
+    expect(cDims.height).toBeGreaterThan(124);
+
+    const aId = editor.addChildNode(rootId, 'box', {
+      position: { x: -240, y: -120 },
+      text: 'Узел А',
+      startEdit: false,
+    })!;
+    const bId = editor.addChildNode(rootId, 'box', {
+      position: { x: 240, y: 120 },
+      text: 'Узел Б',
+      startEdit: false,
+    })!;
+    editor.addRelationship(aId, bId, 'Мост через центр');
+
+    const svg = renderStandaloneSvg(editor.store.state.doc);
+    const centralTextPos = svg.indexOf('AQAL 2.0');
+    const relLabelPos = svg.indexOf('Мост через центр');
+    expect(centralTextPos).toBeGreaterThan(-1);
+    expect(relLabelPos).toBeGreaterThan(centralTextPos);
+  });
+
+  it('поддерживает 9 форм блоков (boxShape): геометрия, авторазмер, групповое переключение, lock, Undo и SVG-экспорт', () => {
+    // 1. Все 9 форм строят уникальные замкнутые SVG-контуры, а заметка имеет линию сгиба
+    const seenPaths = new Set<string>();
+    for (const meta of BOX_SHAPES) {
+      const geom = buildBoxShapeGeometry(meta.id, 0, 0, 180, 64, 0);
+      expect(geom.pathD.startsWith('M ')).toBe(true);
+      expect(geom.pathD.endsWith('Z')).toBe(true);
+      seenPaths.add(geom.pathD);
+      if (meta.id === 'note') {
+        expect(geom.detailPathD).toBeTruthy();
+      }
+    }
+    expect(seenPaths.size).toBe(BOX_SHAPES.length);
+    expect(getBoxAnchorInsetX('parallelogram', 180, 64)).toBeGreaterThan(0);
+    expect(getBoxAnchorInsetX('diamond', 180, 64)).toBe(0);
+
+    // 2. Store: переключение формы адаптирует габариты, уважает lock, наследуется соседом и откатывается за 1 Undo
+    const editor = createEditorStore(createEmptyMapDocument('Фигуры блоков'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const boxA = editor.addChildNode(rootId, 'box', {
+      text: 'Условие запуска?',
+      startEdit: false,
+    })!;
+    const boxB = editor.addChildNode(rootId, 'box', {
+      text: 'Артефакт отчёта',
+      startEdit: false,
+    })!;
+    const lockedBox = editor.addChildNode(rootId, 'box', {
+      text: 'Заблокированный блок',
+      startEdit: false,
+    })!;
+    editor.toggleLock(lockedBox);
+
+    const roundedHeight = editor.store.state.doc.nodes[boxA]!.geometry.height!;
+    editor.setBoxShape(boxA, 'diamond');
+    const diamondNode = editor.store.state.doc.nodes[boxA]!;
+    expect(diamondNode.style.boxShape).toBe('diamond');
+    expect(diamondNode.geometry.height!).toBeGreaterThan(roundedHeight);
+
+    // Соседний блок наследует форму ромба
+    const siblingId = editor.addSiblingNode(boxA, false)!;
+    expect(editor.store.state.doc.nodes[siblingId]!.kind).toBe('box');
+    expect(editor.store.state.doc.nodes[siblingId]!.style.boxShape).toBe('diamond');
+
+    // Групповое переключение меняет разблокированные узлы за 1 Undo, пропуская locked
+    editor.setBoxesShape([boxA, boxB, lockedBox], 'note');
+    expect(editor.store.state.doc.nodes[boxA]!.style.boxShape).toBe('note');
+    expect(editor.store.state.doc.nodes[boxB]!.style.boxShape).toBe('note');
+    expect(editor.store.state.doc.nodes[lockedBox]!.style.boxShape).toBeUndefined();
+
+    // Возврат к карточке восстанавливает компактную высоту (когда !userSized)
+    editor.setBoxShape(boxA, 'rounded');
+    expect(editor.store.state.doc.nodes[boxA]!.geometry.height!).toBeLessThan(
+      diamondNode.geometry.height!,
+    );
+
+    editor.undo(); // отменяет возврат к rounded -> снова note
+    expect(editor.store.state.doc.nodes[boxA]!.style.boxShape).toBe('note');
+    editor.undo(); // одним шагом отменяет групповой note для boxA и boxB
+    expect(editor.store.state.doc.nodes[boxA]!.style.boxShape).toBe('diamond');
+    expect(editor.store.state.doc.nodes[boxB]!.style.boxShape).toBeUndefined();
+
+    // 3. SVG-экспорт и миниатюра рендерят фигурные контуры (включая сгиб заметки)
+    editor.setBoxShape(boxB, 'note');
+    const standalone = renderStandaloneSvg(editor.store.state.doc);
+    const preview = renderPreviewSvg(editor.store.state.doc);
+    expect(standalone).toContain('opacity="0.78"'); // линия сгиба у note
+    expect(standalone).toContain('Условие запуска?');
+    expect(preview).toContain('<path d="M ');
+  });
+
+  it('поддерживает пресеты ролей (Гипотеза, Риск, Решение и др.) и 6 форм Центральной идеи', () => {
+    // 1. Все 6 форм центральной идеи строят уникальные контуры + внутреннюю обводку (pad < 0)
+    const centralPaths = new Set<string>();
+    for (const meta of CENTRAL_SHAPES) {
+      const outer = buildCentralShapeGeometry(meta.id, -110, -62, 220, 124, 0);
+      const inner = buildCentralShapeGeometry(meta.id, -110, -62, 220, 124, -6);
+      expect(outer.pathD.startsWith('M ')).toBe(true);
+      expect(outer.pathD.endsWith('Z')).toBe(true);
+      expect(inner.pathD).not.toBe(outer.pathD);
+      centralPaths.add(outer.pathD);
+    }
+    expect(centralPaths.size).toBe(CENTRAL_SHAPES.length);
+    expect(BOX_ROLE_PRESETS.length).toBe(8);
+
+    // 2. Пресет роли переводит органическую ветку в стилизованный блок за 1 Undo, уважая lock
+    const editor = createEditorStore(createEmptyMapDocument('Роли и центр'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const organicId = editor.addChildNode(rootId, 'organic', {
+      text: 'Критичный блокер',
+      startEdit: false,
+    })!;
+    const lockedId = editor.addChildNode(rootId, 'organic', {
+      text: 'Защищённая ветка',
+      startEdit: false,
+    })!;
+    editor.toggleLock(lockedId);
+
+    editor.applyBoxRolePreset([organicId, lockedId], 'risk');
+    const riskNode = editor.store.state.doc.nodes[organicId]!;
+    expect(riskNode.kind).toBe('box');
+    expect(riskNode.style.boxShape).toBe('rect');
+    expect(riskNode.style.branchColor).toBe('#dc2626');
+    expect(riskNode.style.bold).toBe(true);
+    expect(editor.store.state.doc.nodes[lockedId]!.kind).toBe('organic');
+
+    editor.undo();
+    expect(editor.store.state.doc.nodes[organicId]!.kind).toBe('organic');
+
+    // Тёмная тема: пресет роли подбирает приглушённую тёмную заливку
+    editor.applyThemePreset('midnight-dark');
+    editor.applyBoxRolePreset([organicId], 'hypothesis');
+    const darkHypNode = editor.store.state.doc.nodes[organicId]!;
+    expect(darkHypNode.style.boxShape).toBe('cloud');
+    expect(darkHypNode.style.fillColor).not.toBe('#ffffff');
+
+    // 3. Смена формы центральной идеи, адаптация размеров, lock и экспорт SVG
+    editor.setCentralShape(rootId, 'diamond');
+    expect(editor.store.state.doc.nodes[rootId]!.style.centralShape).toBe('diamond');
+    expect(editor.store.state.doc.nodes[rootId]!.geometry.height).toBeGreaterThan(124);
+
+    editor.toggleLock(rootId);
+    editor.setCentralShape(rootId, 'hexagon');
+    expect(editor.store.state.doc.nodes[rootId]!.style.centralShape).toBe('diamond');
+
+    editor.toggleLock(rootId);
+    editor.setCentralShape(rootId, 'hexagon');
+    expect(editor.store.state.doc.nodes[rootId]!.style.centralShape).toBe('hexagon');
+
+    const hexGeom = buildCentralShapeGeometry(
+      'hexagon',
+      editor.store.state.doc.nodes[rootId]!.geometry.x -
+        (editor.store.state.doc.nodes[rootId]!.geometry.width ?? 220) / 2,
+      editor.store.state.doc.nodes[rootId]!.geometry.y -
+        (editor.store.state.doc.nodes[rootId]!.geometry.height ?? 124) / 2,
+      editor.store.state.doc.nodes[rootId]!.geometry.width ?? 220,
+      editor.store.state.doc.nodes[rootId]!.geometry.height ?? 124,
+      0,
+    );
+    const svg = renderStandaloneSvg(editor.store.state.doc);
+    const preview = renderPreviewSvg(editor.store.state.doc);
+    expect(svg).toContain(hexGeom.pathD);
+    expect(preview).toContain(hexGeom.pathD);
+  });
+});

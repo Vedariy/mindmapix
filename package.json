@@ -1,0 +1,63 @@
+{
+  "name": "mirmindmap",
+  "version": "0.1.0",
+  "description": "Local-first organic mind map editor with legacy .imx (v7–v11) archive support, bubble Fast Capture, 360° Radial view, and E2EE P2P collaboration over WebRTC + Yjs.",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "mindmap",
+    "mind-mapping",
+    "local-first",
+    "imx",
+    "organic-mindmap",
+    "yjs",
+    "webrtc",
+    "crdt",
+    "e2ee",
+    "react",
+    "svg"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "signaling": "node scripts/signaling-server.mjs",
+    "generate:demos": "node scripts/generate-demo-imx.mjs",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.66.0",
+    "@tanstack/react-router": "^1.114.0",
+    "@tanstack/react-store": "^0.7.0",
+    "@tanstack/store": "^0.7.0",
+    "dompurify": "^3.2.4",
+    "fflate": "^0.8.2",
+    "idb": "^8.0.2",
+    "immer": "^10.1.1",
+    "lib0": "^0.2.120",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "trystero": "^0.27.0",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
+  },
+  "devDependencies": {
+    "@types/dompurify": "^3.0.5",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.5",
+    "ws": "^8.23.1"
+  }
+}

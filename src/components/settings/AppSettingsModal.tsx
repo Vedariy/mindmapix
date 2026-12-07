@@ -1,0 +1,409 @@
+import { Monitor, Moon, RotateCcw, Settings, Sun, X } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { AVAILABLE_FONT_FAMILIES, MAP_THEME_PRESETS } from '../../core/model/palettes';
+import type { WorkspaceViewMode } from '../../core/model/types';
+import {
+  type GridPatternStyle,
+  type UiAppearanceMode,
+  resetAppSettings,
+  updateAppSettings,
+  useAppSettings,
+} from '../../core/store/appSettingsStore';
+
+interface AppSettingsModalProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClose }) => {
+  const settings = useAppSettings();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="app-settings-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Настройки приложения"
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div className="floating-panel app-settings-dialog" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="app-settings-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <Settings size={18} style={{ color: 'var(--accent)' }} />
+            <span style={{ fontSize: 15, fontWeight: 700 }}>Настройки приложения</span>
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} title="Закрыть (Esc)">
+            <X size={17} />
+          </button>
+        </div>
+
+        <div className="app-settings-body">
+          {/* Секция 0: Тема интерфейса */}
+          <section className="app-settings-section">
+            <h3 className="app-settings-section-title">Внешний вид и тёмная тема</h3>
+            <div className="field-group">
+              <span className="field-label">Режим интерфейса и адаптации холста</span>
+              <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+                {(
+                  [
+                    { id: 'light', label: 'Светлая', Icon: Sun },
+                    { id: 'dark', label: 'Тёмная', Icon: Moon },
+                    { id: 'system', label: 'Система', Icon: Monitor },
+                  ] as Array<{ id: UiAppearanceMode; label: string; Icon: typeof Sun }>
+                ).map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`btn ${settings.uiAppearance === id ? 'btn-primary' : ''}`}
+                    style={{ height: 34, fontSize: 12.5, padding: '0 8px' }}
+                    onClick={() => updateAppSettings({ uiAppearance: id })}
+                  >
+                    <Icon size={14} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                В тёмном режиме панели, инспектор и светлые карты мягко адаптируются под тёмный
+                сланец без изменения сохранённых цветов документа.
+              </div>
+            </div>
+
+            <div className="field-group" style={{ marginTop: 4 }}>
+              <span className="field-label">Размер элементов управления</span>
+              <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+                {(
+                  [
+                    { label: 'Компактный', ui: 0.95, canvas: 1.0 },
+                    { label: 'Крупный', ui: 1.15, canvas: 1.25 },
+                    { label: 'Очень крупный', ui: 1.3, canvas: 1.5 },
+                  ] as const
+                ).map((preset) => {
+                  const isActive =
+                    Math.abs(settings.uiControlScale - preset.ui) < 0.03 &&
+                    Math.abs(settings.canvasControlScale - preset.canvas) < 0.04;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className={`btn ${isActive ? 'btn-primary' : ''}`}
+                      style={{ height: 32, fontSize: 12, padding: '0 8px' }}
+                      onClick={() =>
+                        updateAppSettings({
+                          uiControlScale: preset.ui,
+                          canvasControlScale: preset.canvas,
+                        })
+                      }
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="app-settings-grid-2">
+              <div className="field-group">
+                <span className="field-label">
+                  Иконки панелей и меню: {Math.round(settings.uiControlScale * 100)}%
+                </span>
+                <input
+                  type="range"
+                  aria-label="Размер иконок панелей и меню"
+                  min={90}
+                  max={140}
+                  step={5}
+                  value={Math.round(settings.uiControlScale * 100)}
+                  onChange={(e) =>
+                    updateAppSettings({
+                      uiControlScale: Number.parseInt(e.target.value, 10) / 100,
+                    })
+                  }
+                />
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">
+                  Элементы на холсте (пульт, бейджи, ручки):{' '}
+                  {Math.round(settings.canvasControlScale * 100)}%
+                </span>
+                <input
+                  type="range"
+                  aria-label="Размер элементов управления на холсте"
+                  min={85}
+                  max={180}
+                  step={5}
+                  value={Math.round(settings.canvasControlScale * 100)}
+                  onChange={(e) =>
+                    updateAppSettings({
+                      canvasControlScale: Number.parseInt(e.target.value, 10) / 100,
+                    })
+                  }
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Секция 1: Холст и сетка */}
+          <section className="app-settings-section">
+            <h3 className="app-settings-section-title">Холст и сетка</h3>
+
+            <div className="field-group">
+              <span className="field-label">Стиль сетки</span>
+              <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+                {(
+                  [
+                    { id: 'dots', label: 'Точки' },
+                    { id: 'lines', label: 'Линии' },
+                    { id: 'none', label: 'Без сетки' },
+                  ] as Array<{ id: GridPatternStyle; label: string }>
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`btn ${settings.gridStyle === item.id ? 'btn-primary' : ''}`}
+                    style={{ height: 32, fontSize: 12.5, padding: '0 8px' }}
+                    onClick={() => updateAppSettings({ gridStyle: item.id })}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="app-settings-grid-2">
+              <div className="field-group">
+                <span className="field-label">
+                  Яркость сетки (тёмная тема): {Math.round(settings.gridOpacityDark * 100)}%
+                </span>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={2}
+                  value={Math.round(settings.gridOpacityDark * 100)}
+                  onChange={(e) =>
+                    updateAppSettings({
+                      gridOpacityDark: Number.parseInt(e.target.value, 10) / 100,
+                    })
+                  }
+                />
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">
+                  Яркость сетки (светлая тема): {Math.round(settings.gridOpacityLight * 100)}%
+                </span>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={2}
+                  value={Math.round(settings.gridOpacityLight * 100)}
+                  onChange={(e) =>
+                    updateAppSettings({
+                      gridOpacityLight: Number.parseInt(e.target.value, 10) / 100,
+                    })
+                  }
+                />
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">Шаг сетки: {settings.gridStep} px</span>
+                <input
+                  type="range"
+                  min={20}
+                  max={60}
+                  step={2}
+                  value={settings.gridStep}
+                  onChange={(e) =>
+                    updateAppSettings({ gridStep: Number.parseInt(e.target.value, 10) })
+                  }
+                />
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">
+                  Размер точек: {settings.gridDotRadius.toFixed(2)} px
+                </span>
+                <input
+                  type="range"
+                  min={0.8}
+                  max={2.4}
+                  step={0.05}
+                  value={settings.gridDotRadius}
+                  disabled={settings.gridStyle !== 'dots'}
+                  onChange={(e) =>
+                    updateAppSettings({ gridDotRadius: Number.parseFloat(e.target.value) })
+                  }
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Секция 2: Новые карты по умолчанию */}
+          <section className="app-settings-section">
+            <h3 className="app-settings-section-title">Новые карты по умолчанию</h3>
+
+            <div className="app-settings-grid-2">
+              <div className="field-group">
+                <span className="field-label">Тема оформления</span>
+                <select
+                  className="input-control"
+                  value={settings.defaultThemeId}
+                  onChange={(e) => updateAppSettings({ defaultThemeId: e.target.value })}
+                >
+                  {MAP_THEME_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">Режим отображения</span>
+                <select
+                  className="input-control"
+                  value={settings.defaultViewMode}
+                  onChange={(e) =>
+                    updateAppSettings({ defaultViewMode: e.target.value as WorkspaceViewMode })
+                  }
+                >
+                  <option value="organic">Органика (iMindMap)</option>
+                  <option value="speed">Speed Map (Капсулы)</option>
+                  <option value="radial">Радиус 360°</option>
+                  <option value="capture">Пузыри (Fast Capture)</option>
+                </select>
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">Шрифт новых узлов</span>
+                <select
+                  className="input-control"
+                  value={settings.defaultFontFamily}
+                  onChange={(e) => updateAppSettings({ defaultFontFamily: e.target.value })}
+                >
+                  {AVAILABLE_FONT_FAMILIES.map((font) => (
+                    <option key={font} value={font}>
+                      {font}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">
+                  Задержка автосохранения: {settings.autoSaveDelayMs} мс
+                </span>
+                <input
+                  type="range"
+                  min={200}
+                  max={2000}
+                  step={100}
+                  value={settings.autoSaveDelayMs}
+                  onChange={(e) =>
+                    updateAppSettings({ autoSaveDelayMs: Number.parseInt(e.target.value, 10) })
+                  }
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Секция 3: Поведение и навигация */}
+          <section className="app-settings-section">
+            <h3 className="app-settings-section-title">Поведение и навигация</h3>
+
+            <label className="app-settings-toggle-row">
+              <div>
+                <div className="app-settings-toggle-title">
+                  Авто-разворот поддерева по касательной C2 → P3
+                </div>
+                <div className="app-settings-toggle-desc">
+                  Зеркально отражать дочерние ветки при переносе через центр или изгибе контрольной
+                  точкой C2
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.autoFlipSubtreeOnDrag}
+                onChange={(e) => updateAppSettings({ autoFlipSubtreeOnDrag: e.target.checked })}
+              />
+            </label>
+
+            <label className="app-settings-toggle-row">
+              <div>
+                <div className="app-settings-toggle-title">
+                  Подсказка мультивыделения на холсте
+                </div>
+                <div className="app-settings-toggle-desc">
+                  Показывать нижнюю плашку счётчика и подсказок при выделении нескольких объектов
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.showSelectionHints}
+                onChange={(e) => updateAppSettings({ showSelectionHints: e.target.checked })}
+              />
+            </label>
+
+            <div className="field-group" style={{ marginTop: 4 }}>
+              <span className="field-label">
+                Чувствительность масштабирования: {settings.zoomSensitivity.toFixed(1)}×
+              </span>
+              <input
+                type="range"
+                min={0.5}
+                max={2.0}
+                step={0.1}
+                value={settings.zoomSensitivity}
+                onChange={(e) =>
+                  updateAppSettings({ zoomSensitivity: Number.parseFloat(e.target.value) })
+                }
+              />
+            </div>
+          </section>
+        </div>
+
+        <div className="app-settings-footer">
+          <button
+            type="button"
+            className="btn"
+            style={{ height: 34, fontSize: 12.5 }}
+            onClick={() => resetAppSettings()}
+          >
+            <RotateCcw size={14} />
+            <span>Сбросить по умолчанию</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ height: 34, fontSize: 13 }}
+            onClick={onClose}
+          >
+            Готово
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

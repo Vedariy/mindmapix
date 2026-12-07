@@ -1,0 +1,2184 @@
+import { Store } from '@tanstack/store';
+import { type Patch, applyPatches, enablePatches, produceWithPatches } from 'immer';
+import { computeRelationshipCurve } from '../geometry/annotations';
+import {
+  absControlPointToRel,
+  computeBranchCurve,
+  getNodeExitDirection,
+  mirrorNodeOwnAttachmentsAndCurve,
+  relControlPointToAbs,
+} from '../geometry/bezier';
+import { type BoxRolePresetId, getBoxRolePreset } from '../geometry/boxShapes';
+import {
+  adjustOrganicBranchLengthForText,
+  computeBoxDimensions,
+  computeMapBoundingBox,
+} from '../geometry/textLayout';
+import {
+  alignSubtreeToExitDirection,
+  applySmartLayoutInPlace,
+  computeNewChildPlacement,
+} from '../layout/smartLayout';
+import { appSettingsStore } from './appSettingsStore';
+import {
+  createCentralNode,
+  createChildNode,
+  createEmptyMapDocument,
+  createId,
+  getSubtreeIds,
+  getVisibleNodeIds,
+} from '../model/document';
+import {
+  MAP_THEME_PRESETS,
+  isDarkBackgroundColor,
+  isDarkThemeId,
+  lightenHex,
+  tintForTheme,
+} from '../model/palettes';
+import type {
+  AssetMeta,
+  AttachedFile,
+  BoxShape,
+  BranchImage,
+  CentralShape,
+  MapDocument,
+  MindNode,
+  NodeKind,
+  NodeLink,
+  Point,
+  Relationship,
+  RelationshipAttachments,
+  RelationshipStyle,
+  WorkspaceViewMode,
+} from '../model/types';
+
+enablePatches();
+
+export interface HistoryEntry {
+  label: string;
+  patches: Patch[];
+  inversePatches: Patch[];
+}
+
+export interface ActiveTransaction {
+  label: string;
+  patches: Patch[];
+  inversePatches: Patch[];
+}
+
+export interface ExternalUndoAdapter {
+  undo: () => void;
+  redo: () => void;
+  stopCapturing?: () => void;
+}
+
+export interface EditorState {
+  doc: MapDocument;
+  selectedNodeId: string | null;
+  selectedNodeIds: string[];
+  selectionAnchorId: string | null;
+  selectedRelIds: string[];
+  editingNodeId: string | null;
+  editingRelId: string | null;
+  hoveredNodeId: string | null;
+  past: HistoryEntry[];
+  future: HistoryEntry[];
+  collabCanUndo: boolean;
+  collabCanRedo: boolean;
+  collabActive: boolean;
+  activeTransaction: ActiveTransaction | null;
+  saveStatus: 'saved' | 'saving' | 'unsaved';
+  revision: number;
+  lastChangeOrigin: 'local' | 'remote';
+}
+
+const MAX_HISTORY_STEPS = 150;
+
+function getMinimalTopLevelNodeIds(doc: MapDocument, nodeIds: string[]): string[] {
+  const unique = Array.from(new Set(nodeIds.filter((id) => Boolean(doc.nodes[id]))));
+  if (unique.length <= 1) return unique;
+  const set = new Set(unique);
+  return unique.filter((id) => {
+    let cur = doc.nodes[id];
+    const visited = new Set<string>();
+    while (cur && cur.parentId && !visited.has(cur.id)) {
+      visited.add(cur.id);
+      if (set.has(cur.parentId)) return false;
+      cur = doc.nodes[cur.parentId];
+    }
+    return true;
+  });
+}
+
+function computeSiblingRange(
+  doc: MapDocument,
+  anchorId: string,
+  targetId: string,
+  orderMode: 'visual' | 'tree' = 'visual',
+): string[] | null {
+  const anchor = doc.nodes[anchorId];
+  const target = doc.nodes[targetId];
+  if (!anchor || !target) return null;
+  if (anchor.parentId !== target.parentId) return null;
+
+  let ordered: string[];
+  if (anchor.parentId === null) {
+    ordered = doc.rootIds.filter((id) => Boolean(doc.nodes[id]));
+  } else {
+    const parent = doc.nodes[anchor.parentId];
+    if (!parent) return null;
+    const base = parent.childrenIds.filter((id) => Boolean(doc.nodes[id]));
+    if (orderMode === 'tree') {
+      ordered = base;
+    } else {
+      const indexMap = new Map<string, number>();
+      base.forEach((id, idx) => indexMap.set(id, idx));
+
+      if (parent.kind === 'central') {
+        const anchorRight = anchor.geometry.x >= parent.geometry.x;
+        const targetRight = target.geometry.x >= parent.geometry.x;
+        if (anchorRight === targetRight) {
+          ordered = base
+            .filter((id) => (doc.nodes[id]!.geometry.x >= parent.geometry.x) === anchorRight)
+            .sort((a, b) => {
+              const dy = doc.nodes[a]!.geometry.y - doc.nodes[b]!.geometry.y;
+              if (Math.abs(dy) > 1e-3) return dy;
+              return (indexMap.get(a) ?? 0) - (indexMap.get(b) ?? 0);
+            });
+        } else {
+          ordered = base;
+        }
+      } else {
+        ordered = [...base].sort((a, b) => {
+          const dy = doc.nodes[a]!.geometry.y - doc.nodes[b]!.geometry.y;
+          if (Math.abs(dy) > 1e-3) return dy;
+          return (indexMap.get(a) ?? 0) - (indexMap.get(b) ?? 0);
+        });
+      }
+    }
+  }
+
+  const i1 = ordered.indexOf(anchorId);
+  const i2 = ordered.indexOf(targetId);
+  if (i1 === -1 || i2 === -1) return null;
+  const start = Math.min(i1, i2);
+  const end = Math.max(i1, i2);
+  return ordered.slice(start, end + 1);
+}
+
+function pruneSelectionForDoc(
+  doc: MapDocument,
+  prev: Pick<EditorState, 'selectedNodeId' | 'selectedNodeIds' | 'selectionAnchorId' | 'selectedRelIds'>,
+  fallbackToFirstRoot = true,
+): Pick<EditorState, 'selectedNodeId' | 'selectedNodeIds' | 'selectionAnchorId' | 'selectedRelIds'> {
+  const validIds = Array.from(new Set(prev.selectedNodeIds.filter((id) => Boolean(doc.nodes[id]))));
+  const relIdSet = new Set((doc.relationships ?? []).map((r) => r.id));
+  const nextRelIds = prev.selectedRelIds.filter((rid) => relIdSet.has(rid));
+
+  let primary: string | null =
+    prev.selectedNodeId && doc.nodes[prev.selectedNodeId]
+      ? prev.selectedNodeId
+      : (validIds[validIds.length - 1] ?? null);
+
+  if (!primary && nextRelIds.length === 0 && fallbackToFirstRoot) {
+    primary = doc.rootIds[0] ?? null;
+  }
+
+  const nextSelectedNodeIds = primary
+    ? validIds.includes(primary)
+      ? validIds
+      : [...validIds, primary]
+    : validIds;
+
+  const anchor =
+    prev.selectionAnchorId && doc.nodes[prev.selectionAnchorId]
+      ? prev.selectionAnchorId
+      : primary;
+
+  return {
+    selectedNodeId: primary,
+    selectedNodeIds: nextSelectedNodeIds,
+    selectionAnchorId: anchor,
+    selectedRelIds: nextRelIds,
+  };
+}
+
+function ensureRelationshipAttachments(rel: Relationship): RelationshipAttachments {
+  if (!rel.attachments) {
+    rel.attachments = {
+      links: [],
+      branchImages: [],
+    };
+  } else {
+    if (!rel.attachments.links) rel.attachments.links = [];
+    if (!rel.attachments.branchImages) rel.attachments.branchImages = [];
+  }
+  return rel.attachments;
+}
+
+function ensureRelationshipStyle(rel: Relationship): RelationshipStyle {
+  if (!rel.style) {
+    rel.style = {};
+  }
+  return rel.style;
+}
+
+export function createEditorStore(initialDoc?: MapDocument) {
+  const doc = initialDoc ?? createEmptyMapDocument();
+  const initialSelected = doc.rootIds[0] ?? null;
+  let externalUndoAdapter: ExternalUndoAdapter | null = null;
+
+  const store = new Store<EditorState>({
+    doc,
+    selectedNodeId: initialSelected,
+    selectedNodeIds: initialSelected ? [initialSelected] : [],
+    selectionAnchorId: initialSelected,
+    selectedRelIds: [],
+    editingNodeId: null,
+    editingRelId: null,
+    hoveredNodeId: null,
+    past: [],
+    future: [],
+    collabCanUndo: false,
+    collabCanRedo: false,
+    collabActive: false,
+    activeTransaction: null,
+    saveStatus: 'saved',
+    revision: 0,
+    lastChangeOrigin: 'local',
+  });
+
+  const applyDocRecipe = (
+    label: string,
+    recipe: (draft: MapDocument) => void,
+    options?: { recordHistory?: boolean; inTransaction?: boolean },
+  ) => {
+    const recordHistory = options?.recordHistory ?? true;
+    const inTransaction = options?.inTransaction ?? false;
+
+    store.setState((prev) => {
+      const [nextDoc, patches, inversePatches] = produceWithPatches(prev.doc, (draft) => {
+        recipe(draft);
+        draft.meta.updatedAt = new Date().toISOString();
+      });
+
+      if (patches.length === 0) {
+        return prev;
+      }
+
+      if (inTransaction && prev.activeTransaction) {
+        return {
+          ...prev,
+          doc: nextDoc,
+          activeTransaction: {
+            label: prev.activeTransaction.label,
+            patches: [...prev.activeTransaction.patches, ...patches],
+            inversePatches: [...inversePatches, ...prev.activeTransaction.inversePatches],
+          },
+          saveStatus: 'unsaved',
+          revision: prev.revision + 1,
+          lastChangeOrigin: 'local',
+        };
+      }
+
+      if (!recordHistory) {
+        return {
+          ...prev,
+          doc: nextDoc,
+          saveStatus: 'unsaved',
+          revision: prev.revision + 1,
+          lastChangeOrigin: 'local',
+        };
+      }
+
+      const nextPast = [...prev.past, { label, patches, inversePatches }];
+      if (nextPast.length > MAX_HISTORY_STEPS) {
+        nextPast.splice(0, nextPast.length - MAX_HISTORY_STEPS);
+      }
+
+      return {
+        ...prev,
+        doc: nextDoc,
+        past: nextPast,
+        future: [],
+        saveStatus: 'unsaved',
+        revision: prev.revision + 1,
+        lastChangeOrigin: 'local',
+      };
+    });
+  };
+
+  return {
+    store,
+
+    setExternalUndoAdapter(
+      adapter: ExternalUndoAdapter | null,
+      flags?: { canUndo: boolean; canRedo: boolean },
+    ) {
+      externalUndoAdapter = adapter;
+      store.setState((prev) => ({
+        ...prev,
+        collabActive: Boolean(adapter),
+        collabCanUndo: flags?.canUndo ?? false,
+        collabCanRedo: flags?.canRedo ?? false,
+      }));
+    },
+
+    updateCollabUndoFlags(canUndo: boolean, canRedo: boolean) {
+      store.setState((prev) =>
+        prev.collabCanUndo === canUndo && prev.collabCanRedo === canRedo
+          ? prev
+          : { ...prev, collabCanUndo: canUndo, collabCanRedo: canRedo },
+      );
+    },
+
+    applyRemoteDocument(remoteDoc: MapDocument) {
+      store.setState((prev) => {
+        // Строго сохраняем локальные viewport и viewMode текущего участника
+        const mergedDoc: MapDocument = {
+          ...remoteDoc,
+          viewport: prev.doc.viewport,
+          settings: {
+            ...remoteDoc.settings,
+            viewMode: prev.doc.settings.viewMode,
+          },
+        };
+        const nextSelection = pruneSelectionForDoc(mergedDoc, prev, true);
+        const editingStillExists =
+          prev.editingNodeId && Boolean(mergedDoc.nodes[prev.editingNodeId]);
+        const editingRelStillExists =
+          prev.editingRelId &&
+          Boolean(mergedDoc.relationships?.some((r) => r.id === prev.editingRelId));
+
+        return {
+          ...prev,
+          doc: mergedDoc,
+          ...nextSelection,
+          editingNodeId: editingStillExists ? prev.editingNodeId : null,
+          editingRelId: editingRelStillExists ? prev.editingRelId : null,
+          saveStatus: 'unsaved',
+          revision: prev.revision + 1,
+          lastChangeOrigin: 'remote',
+        };
+      });
+    },
+
+    loadDocument(nextDoc: MapDocument) {
+      const firstRoot = nextDoc.rootIds[0] ?? null;
+      store.setState((prev) => ({
+        doc: nextDoc,
+        selectedNodeId: firstRoot,
+        selectedNodeIds: firstRoot ? [firstRoot] : [],
+        selectionAnchorId: firstRoot,
+        selectedRelIds: [],
+        editingNodeId: null,
+        editingRelId: null,
+        hoveredNodeId: null,
+        past: [],
+        future: [],
+        collabCanUndo: prev.collabCanUndo,
+        collabCanRedo: prev.collabCanRedo,
+        collabActive: prev.collabActive,
+        activeTransaction: null,
+        saveStatus: 'saved',
+        revision: 0,
+        lastChangeOrigin: 'remote',
+      }));
+    },
+
+    setSaveStatus(saveStatus: EditorState['saveStatus']) {
+      store.setState((prev) => ({ ...prev, saveStatus }));
+    },
+
+    selectNode(nodeId: string | null) {
+      store.setState((prev) => ({
+        ...prev,
+        selectedNodeId: nodeId,
+        selectedNodeIds: nodeId ? [nodeId] : [],
+        selectionAnchorId: nodeId,
+        selectedRelIds: [],
+        editingNodeId: prev.editingNodeId && prev.editingNodeId !== nodeId ? null : prev.editingNodeId,
+        editingRelId: null,
+      }));
+    },
+
+    toggleNodeSelection(nodeId: string) {
+      store.setState((prev) => {
+        if (!prev.doc.nodes[nodeId]) return prev;
+        const exists = prev.selectedNodeIds.includes(nodeId);
+        const nextIds = exists
+          ? prev.selectedNodeIds.filter((id) => id !== nodeId)
+          : [...prev.selectedNodeIds, nodeId];
+        const nextPrimary = exists
+          ? (nextIds[nextIds.length - 1] ?? null)
+          : nodeId;
+        return {
+          ...prev,
+          selectedNodeId: nextPrimary,
+          selectedNodeIds: nextIds,
+          selectionAnchorId: nextPrimary,
+          editingNodeId: null,
+          editingRelId: null,
+        };
+      });
+    },
+
+    selectSiblingRange(
+      targetNodeId: string,
+      options?: { orderMode?: 'visual' | 'tree'; additive?: boolean },
+    ) {
+      store.setState((prev) => {
+        if (!prev.doc.nodes[targetNodeId]) return prev;
+        const anchorId = prev.selectionAnchorId ?? prev.selectedNodeId;
+        const additive = options?.additive ?? false;
+
+        if (!anchorId || !prev.doc.nodes[anchorId]) {
+          return {
+            ...prev,
+            selectedNodeId: targetNodeId,
+            selectedNodeIds: [targetNodeId],
+            selectionAnchorId: targetNodeId,
+            selectedRelIds: additive ? prev.selectedRelIds : [],
+            editingNodeId: null,
+            editingRelId: null,
+          };
+        }
+
+        const range = computeSiblingRange(
+          prev.doc,
+          anchorId,
+          targetNodeId,
+          options?.orderMode ?? 'visual',
+        );
+
+        if (!range) {
+          // Узлы не являются одноранговыми с одним родителем
+          if (additive) {
+            const nextIds = prev.selectedNodeIds.includes(targetNodeId)
+              ? prev.selectedNodeIds
+              : [...prev.selectedNodeIds, targetNodeId];
+            return {
+              ...prev,
+              selectedNodeId: targetNodeId,
+              selectedNodeIds: nextIds,
+              selectionAnchorId: targetNodeId,
+              editingNodeId: null,
+              editingRelId: null,
+            };
+          }
+          return {
+            ...prev,
+            selectedNodeId: targetNodeId,
+            selectedNodeIds: [targetNodeId],
+            selectionAnchorId: targetNodeId,
+            selectedRelIds: [],
+            editingNodeId: null,
+            editingRelId: null,
+          };
+        }
+
+        const nextIds = additive
+          ? Array.from(new Set([...prev.selectedNodeIds, ...range]))
+          : range;
+
+        return {
+          ...prev,
+          selectedNodeId: targetNodeId,
+          selectedNodeIds: nextIds,
+          selectionAnchorId: anchorId,
+          selectedRelIds: additive ? prev.selectedRelIds : [],
+          editingNodeId: null,
+          editingRelId: null,
+        };
+      });
+    },
+
+    setSelectedNodes(nodeIds: string[], primaryId?: string | null) {
+      store.setState((prev) => {
+        const valid = Array.from(new Set(nodeIds.filter((id) => Boolean(prev.doc.nodes[id]))));
+        const primary =
+          primaryId && valid.includes(primaryId)
+            ? primaryId
+            : (valid[valid.length - 1] ?? null);
+        return {
+          ...prev,
+          selectedNodeId: primary,
+          selectedNodeIds: valid,
+          selectionAnchorId: valid[0] ?? null,
+          selectedRelIds: [],
+          editingNodeId: null,
+          editingRelId: null,
+        };
+      });
+    },
+
+    selectRelationship(relId: string | null, additive = false) {
+      store.setState((prev) => {
+        if (!relId) {
+          return prev.selectedRelIds.length === 0 && prev.editingRelId === null
+            ? prev
+            : { ...prev, selectedRelIds: [], editingRelId: null };
+        }
+        const existsInDoc = Boolean(prev.doc.relationships?.some((r) => r.id === relId));
+        if (!existsInDoc) return prev;
+        if (additive) {
+          const already = prev.selectedRelIds.includes(relId);
+          return {
+            ...prev,
+            selectedRelIds: already
+              ? prev.selectedRelIds.filter((id) => id !== relId)
+              : [...prev.selectedRelIds, relId],
+            editingNodeId: null,
+            editingRelId: null,
+          };
+        }
+        return {
+          ...prev,
+          selectedNodeId: null,
+          selectedNodeIds: [],
+          selectionAnchorId: null,
+          selectedRelIds: [relId],
+          editingNodeId: null,
+          editingRelId: prev.editingRelId && prev.editingRelId !== relId ? null : prev.editingRelId,
+        };
+      });
+    },
+
+    setHoveredNode(nodeId: string | null) {
+      store.setState((prev) =>
+        prev.hoveredNodeId === nodeId ? prev : { ...prev, hoveredNodeId: nodeId },
+      );
+    },
+
+    startEditing(nodeId: string) {
+      const target = store.state.doc.nodes[nodeId];
+      if (!target || target.locked) return;
+      store.setState((prev) => ({
+        ...prev,
+        selectedNodeId: nodeId,
+        selectedNodeIds: [nodeId],
+        selectionAnchorId: nodeId,
+        selectedRelIds: [],
+        editingNodeId: nodeId,
+        editingRelId: null,
+      }));
+    },
+
+    startEditingRelationship(relId: string) {
+      const exists = Boolean(store.state.doc.relationships?.some((r) => r.id === relId));
+      if (!exists) return;
+      store.setState((prev) => ({
+        ...prev,
+        selectedNodeId: null,
+        selectedNodeIds: [],
+        selectionAnchorId: null,
+        selectedRelIds: [relId],
+        editingNodeId: null,
+        editingRelId: relId,
+      }));
+    },
+
+    stopEditing() {
+      store.setState((prev) =>
+        prev.editingNodeId === null && prev.editingRelId === null
+          ? prev
+          : { ...prev, editingNodeId: null, editingRelId: null },
+      );
+    },
+
+    beginTransaction(label: string) {
+      store.setState((prev) => ({
+        ...prev,
+        activeTransaction: prev.activeTransaction ?? {
+          label,
+          patches: [],
+          inversePatches: [],
+        },
+      }));
+    },
+
+    commitTransaction() {
+      externalUndoAdapter?.stopCapturing?.();
+      store.setState((prev) => {
+        const tx = prev.activeTransaction;
+        if (!tx || tx.patches.length === 0) {
+          return { ...prev, activeTransaction: null };
+        }
+        const nextPast = [
+          ...prev.past,
+          {
+            label: tx.label,
+            patches: tx.patches,
+            inversePatches: tx.inversePatches,
+          },
+        ];
+        if (nextPast.length > MAX_HISTORY_STEPS) {
+          nextPast.splice(0, nextPast.length - MAX_HISTORY_STEPS);
+        }
+        return {
+          ...prev,
+          past: nextPast,
+          future: [],
+          activeTransaction: null,
+        };
+      });
+    },
+
+    undo() {
+      if (externalUndoAdapter) {
+        externalUndoAdapter.undo();
+        return;
+      }
+      store.setState((prev) => {
+        if (prev.past.length === 0) return prev;
+        const entry = prev.past[prev.past.length - 1]!;
+        const restoredDoc = applyPatches(prev.doc, entry.inversePatches);
+        const nextSelection = pruneSelectionForDoc(restoredDoc, prev, true);
+        return {
+          ...prev,
+          doc: restoredDoc,
+          ...nextSelection,
+          editingNodeId: null,
+          editingRelId: null,
+          past: prev.past.slice(0, -1),
+          future: [entry, ...prev.future],
+          activeTransaction: null,
+          saveStatus: 'unsaved',
+          revision: prev.revision + 1,
+          lastChangeOrigin: 'local',
+        };
+      });
+    },
+
+    redo() {
+      if (externalUndoAdapter) {
+        externalUndoAdapter.redo();
+        return;
+      }
+      store.setState((prev) => {
+        if (prev.future.length === 0) return prev;
+        const [entry, ...restFuture] = prev.future;
+        const reappliedDoc = applyPatches(prev.doc, entry!.patches);
+        const nextSelection = pruneSelectionForDoc(reappliedDoc, prev, true);
+        return {
+          ...prev,
+          doc: reappliedDoc,
+          ...nextSelection,
+          editingNodeId: null,
+          editingRelId: null,
+          past: [...prev.past, entry!],
+          future: restFuture,
+          activeTransaction: null,
+          saveStatus: 'unsaved',
+          revision: prev.revision + 1,
+          lastChangeOrigin: 'local',
+        };
+      });
+    },
+
+    setViewport(viewport: { x: number; y: number; zoom: number }) {
+      const clampedZoom = Math.max(0.12, Math.min(4, viewport.zoom));
+      store.setState((prev) => ({
+        ...prev,
+        doc: {
+          ...prev.doc,
+          viewport: {
+            x: viewport.x,
+            y: viewport.y,
+            zoom: clampedZoom,
+          },
+        },
+        saveStatus: 'unsaved',
+      }));
+    },
+
+    panBy(dx: number, dy: number) {
+      const vp = store.state.doc.viewport;
+      this.setViewport({ x: vp.x + dx, y: vp.y + dy, zoom: vp.zoom });
+    },
+
+    zoomAtScreenPoint(factor: number, screenX: number, screenY: number) {
+      const vp = store.state.doc.viewport;
+      const nextZoom = Math.max(0.12, Math.min(4, vp.zoom * factor));
+      const worldX = (screenX - vp.x) / vp.zoom;
+      const worldY = (screenY - vp.y) / vp.zoom;
+      this.setViewport({
+        x: screenX - worldX * nextZoom,
+        y: screenY - worldY * nextZoom,
+        zoom: nextZoom,
+      });
+    },
+
+    fitToViewport(canvasWidth: number, canvasHeight: number) {
+      const bbox = computeMapBoundingBox(store.state.doc, 90);
+      const scaleX = canvasWidth / bbox.width;
+      const scaleY = canvasHeight / bbox.height;
+      const zoom = Math.max(0.18, Math.min(1.5, Math.min(scaleX, scaleY)));
+      const x = canvasWidth / 2 - bbox.centerX * zoom;
+      const y = canvasHeight / 2 - bbox.centerY * zoom;
+      this.setViewport({ x, y, zoom });
+    },
+
+    setMapTitle(title: string) {
+      applyDocRecipe('Переименование карты', (draft) => {
+        draft.meta.title = title.trim() || 'Без названия';
+      });
+    },
+
+    addCentralIdea(position?: Point, text = 'Новая идея'): string {
+      let createdId = '';
+      applyDocRecipe('Добавление центральной идеи', (draft) => {
+        const bbox = computeMapBoundingBox(draft, 40);
+        const pos = position ?? {
+          x: bbox.maxX + 260,
+          y: bbox.centerY,
+        };
+        const palette = draft.settings.palette;
+        const color = palette[draft.rootIds.length % Math.max(1, palette.length)] ?? '#0088ce';
+        const node = createCentralNode({
+          text,
+          x: pos.x,
+          y: pos.y,
+          branchColor: color,
+        });
+        createdId = node.id;
+        draft.nodes[node.id] = node;
+        draft.rootIds.push(node.id);
+      });
+      if (createdId) {
+        this.startEditing(createdId);
+      }
+      return createdId;
+    },
+
+    addChildNode(
+      parentId: string,
+      kind: Exclude<NodeKind, 'central'> = 'organic',
+      options?: { position?: Point; text?: string; startEdit?: boolean; boxShape?: BoxShape },
+    ): string | null {
+      if (!store.state.doc.nodes[parentId]) return null;
+      let createdId = '';
+
+      applyDocRecipe('Добавление дочерней ветки', (draft) => {
+        const parent = draft.nodes[parentId];
+        if (!parent) return;
+        parent.collapsed = false;
+        const pos = options?.position ?? computeNewChildPlacement(draft, parentId, kind);
+        const child = createChildNode({
+          doc: draft,
+          parentId,
+          kind,
+          text: options?.text,
+          x: pos.x,
+          y: pos.y,
+          boxShape: options?.boxShape,
+        });
+        createdId = child.id;
+        draft.nodes[child.id] = child;
+        parent.childrenIds.push(child.id);
+        if (child.kind === 'organic') {
+          adjustOrganicBranchLengthForText(draft, child.id);
+        } else if (child.kind === 'box' && child.style.boxShape) {
+          child.geometry.width = undefined;
+          child.geometry.height = undefined;
+          const dims = computeBoxDimensions(child);
+          child.geometry.width = dims.width;
+          child.geometry.height = dims.height;
+        }
+      });
+
+      if (createdId) {
+        if (options?.startEdit ?? true) {
+          this.startEditing(createdId);
+        } else {
+          this.selectNode(createdId);
+        }
+      }
+      return createdId || null;
+    },
+
+    addSiblingNode(
+      referenceNodeId: string,
+      placeAbove = false,
+      kindOverride?: Exclude<NodeKind, 'central'>,
+    ): string | null {
+      const refNode = store.state.doc.nodes[referenceNodeId];
+      if (!refNode) return null;
+      if (!refNode.parentId) {
+        return this.addChildNode(referenceNodeId, kindOverride ?? 'organic');
+      }
+
+      let createdId = '';
+      applyDocRecipe('Добавление соседней ветки', (draft) => {
+        const ref = draft.nodes[referenceNodeId];
+        if (!ref || !ref.parentId) return;
+        const parent = draft.nodes[ref.parentId];
+        if (!parent) return;
+
+        const kind = kindOverride ?? (ref.kind === 'box' ? 'box' : 'organic');
+        const offsetY = placeAbove ? -64 : 64;
+        const child = createChildNode({
+          doc: draft,
+          parentId: parent.id,
+          kind,
+          x: ref.geometry.x,
+          y: ref.geometry.y + offsetY,
+          branchColor: parent.kind === 'central' ? undefined : ref.style.branchColor,
+          boxShape: kind === 'box' && ref.kind === 'box' ? ref.style.boxShape : undefined,
+        });
+        createdId = child.id;
+        draft.nodes[child.id] = child;
+
+        const idx = parent.childrenIds.indexOf(referenceNodeId);
+        if (idx === -1) {
+          parent.childrenIds.push(child.id);
+        } else {
+          parent.childrenIds.splice(placeAbove ? idx : idx + 1, 0, child.id);
+        }
+        if (child.kind === 'organic') {
+          adjustOrganicBranchLengthForText(draft, child.id);
+        } else if (child.kind === 'box' && child.style.boxShape) {
+          child.geometry.width = undefined;
+          child.geometry.height = undefined;
+          const dims = computeBoxDimensions(child);
+          child.geometry.width = dims.width;
+          child.geometry.height = dims.height;
+        }
+      });
+
+      if (createdId) {
+        this.startEditing(createdId);
+      }
+      return createdId || null;
+    },
+
+    updateNodeText(nodeId: string, text: string) {
+      applyDocRecipe('Изменение текста узла', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        node.text = text;
+        if (node.kind === 'organic') {
+          adjustOrganicBranchLengthForText(draft, nodeId);
+        } else if (node.kind === 'box' && !node.geometry.userSized) {
+          const dims = computeBoxDimensions(node);
+          node.geometry.width = dims.width;
+          node.geometry.height = dims.height;
+        }
+      });
+    },
+
+    deleteNode(nodeId: string) {
+      const state = store.state;
+      const target = state.doc.nodes[nodeId];
+      if (!target) return;
+
+      // Не удаляем заблокированную ветку и поддеревья, содержащие заблокированные узлы
+      if (getSubtreeIds(state.doc, nodeId, true).some((id) => state.doc.nodes[id]?.locked)) {
+        return;
+      }
+
+      // Не удаляем единственную корневую центральную идею на карте
+      if (target.kind === 'central' && state.doc.rootIds.length <= 1) {
+        return;
+      }
+
+      let nextSelected: string | null = target.parentId;
+
+      applyDocRecipe('Удаление ветки', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node) return;
+
+        if (node.parentId) {
+          const parent = draft.nodes[node.parentId];
+          if (parent) {
+            const idx = parent.childrenIds.indexOf(nodeId);
+            if (idx !== -1) {
+              parent.childrenIds.splice(idx, 1);
+              nextSelected =
+                parent.childrenIds[Math.min(idx, parent.childrenIds.length - 1)] ?? parent.id;
+            }
+          }
+        } else {
+          draft.rootIds = draft.rootIds.filter((id) => id !== nodeId);
+          nextSelected = draft.rootIds[0] ?? null;
+        }
+
+        const subtreeIds = getSubtreeIds(draft, nodeId, true);
+        const deletedSet = new Set(subtreeIds);
+        for (const id of subtreeIds) {
+          delete draft.nodes[id];
+        }
+        if (draft.boundaries) {
+          draft.boundaries = draft.boundaries.filter((b) => !deletedSet.has(b.nodeId));
+        }
+        if (draft.relationships) {
+          draft.relationships = draft.relationships.filter(
+            (r) => !deletedSet.has(r.sourceNodeId) && !deletedSet.has(r.targetNodeId),
+          );
+        }
+      });
+
+      this.selectNode(nextSelected);
+    },
+
+    deleteNodes(nodeIds: string[]) {
+      const currentDoc = store.state.doc;
+      const topIds = getMinimalTopLevelNodeIds(currentDoc, nodeIds);
+      if (topIds.length === 0) return;
+      if (topIds.length === 1) {
+        this.deleteNode(topIds[0]!);
+        return;
+      }
+
+      let nextSelected: string | null = null;
+      applyDocRecipe('Удаление выделенных веток', (draft) => {
+        const deletedSet = new Set<string>();
+        let remainingRoots = draft.rootIds.length;
+
+        for (const nodeId of topIds) {
+          const node = draft.nodes[nodeId];
+          if (!node) continue;
+          const subtreeIds = getSubtreeIds(draft, nodeId, true);
+          if (subtreeIds.some((sid) => draft.nodes[sid]?.locked)) continue;
+          if (node.kind === 'central') {
+            if (remainingRoots <= 1) continue;
+            remainingRoots -= 1;
+            draft.rootIds = draft.rootIds.filter((id) => id !== nodeId);
+          } else if (node.parentId) {
+            const parent = draft.nodes[node.parentId];
+            if (parent) {
+              parent.childrenIds = parent.childrenIds.filter((id) => id !== nodeId);
+              if (!nextSelected) nextSelected = parent.id;
+            }
+          }
+          for (const sid of subtreeIds) {
+            deletedSet.add(sid);
+          }
+        }
+
+        for (const id of deletedSet) {
+          delete draft.nodes[id];
+        }
+        if (draft.boundaries) {
+          draft.boundaries = draft.boundaries.filter((b) => !deletedSet.has(b.nodeId));
+        }
+        if (draft.relationships) {
+          draft.relationships = draft.relationships.filter(
+            (r) => !deletedSet.has(r.sourceNodeId) && !deletedSet.has(r.targetNodeId),
+          );
+        }
+
+        if (!nextSelected || !draft.nodes[nextSelected]) {
+          nextSelected = draft.rootIds[0] ?? null;
+        }
+      });
+
+      this.selectNode(nextSelected);
+    },
+
+    removeRelationships(relIds: string[]) {
+      if (relIds.length === 0) return;
+      const toRemove = new Set(relIds);
+      applyDocRecipe('Удаление связей', (draft) => {
+        if (!draft.relationships) return;
+        draft.relationships = draft.relationships.filter((r) => !toRemove.has(r.id));
+      });
+      store.setState((prev) => ({
+        ...prev,
+        selectedRelIds: prev.selectedRelIds.filter((id) => !toRemove.has(id)),
+        editingRelId: prev.editingRelId && toRemove.has(prev.editingRelId) ? null : prev.editingRelId,
+      }));
+    },
+
+    insertParentNode(nodeId: string): string | null {
+      const target = store.state.doc.nodes[nodeId];
+      if (!target || !target.parentId || target.locked) return null;
+
+      let insertedId = '';
+      applyDocRecipe('Вставка промежуточной родительской ветки', (draft) => {
+        const child = draft.nodes[nodeId];
+        if (!child || !child.parentId) return;
+        const oldParent = draft.nodes[child.parentId];
+        if (!oldParent) return;
+
+        const dir: 1 | -1 = getNodeExitDirection(draft, nodeId);
+        const midX = (oldParent.geometry.x + child.geometry.x) * 0.5;
+        const midY = (oldParent.geometry.y + child.geometry.y) * 0.5;
+
+        const intermediate = createChildNode({
+          doc: draft,
+          parentId: oldParent.id,
+          kind: 'organic',
+          text: 'Ветка',
+          x: Math.abs(midX - oldParent.geometry.x) < 110 ? oldParent.geometry.x + dir * 130 : midX,
+          y: midY,
+          branchColor: child.style.branchColor,
+        });
+        insertedId = intermediate.id;
+        draft.nodes[intermediate.id] = intermediate;
+
+        // Переподключаем oldParent -> intermediate -> child
+        const idx = oldParent.childrenIds.indexOf(nodeId);
+        if (idx !== -1) {
+          oldParent.childrenIds[idx] = intermediate.id;
+        } else {
+          oldParent.childrenIds.push(intermediate.id);
+        }
+        intermediate.childrenIds = [child.id];
+        child.parentId = intermediate.id;
+
+        // Отодвигаем дочернее поддерево наружу, чтобы освободить место новой ветке
+        const shiftX = dir * 135;
+        const subtreeIds = getSubtreeIds(draft, child.id, true);
+        for (const sid of subtreeIds) {
+          const sn = draft.nodes[sid];
+          if (sn) sn.geometry.x += shiftX;
+        }
+      });
+
+      if (insertedId) {
+        this.startEditing(insertedId);
+      }
+      return insertedId || null;
+    },
+
+    toggleBoundary(nodeId: string) {
+      if (!store.state.doc.nodes[nodeId]) return;
+      applyDocRecipe('Облачная граница поддерева', (draft) => {
+        if (!draft.boundaries) draft.boundaries = [];
+        const existingIdx = draft.boundaries.findIndex((b) => b.nodeId === nodeId);
+        if (existingIdx !== -1) {
+          draft.boundaries.splice(existingIdx, 1);
+          return;
+        }
+        const node = draft.nodes[nodeId]!;
+        draft.boundaries.push({
+          id: createId(),
+          nodeId,
+          color: node.style.branchColor,
+          fillColor: lightenHex(node.style.branchColor, 0.88),
+          style: 'cloud',
+        });
+      });
+    },
+
+    addRelationship(sourceNodeId: string, targetNodeId: string, label?: string): string | null {
+      if (
+        !sourceNodeId ||
+        !targetNodeId ||
+        sourceNodeId === targetNodeId ||
+        !store.state.doc.nodes[sourceNodeId] ||
+        !store.state.doc.nodes[targetNodeId]
+      ) {
+        return null;
+      }
+
+      let relId = '';
+      applyDocRecipe('Добавление связи между узлами', (draft) => {
+        if (!draft.relationships) draft.relationships = [];
+        const duplicate = draft.relationships.find(
+          (r) =>
+            (r.sourceNodeId === sourceNodeId && r.targetNodeId === targetNodeId) ||
+            (r.sourceNodeId === targetNodeId && r.targetNodeId === sourceNodeId),
+        );
+        if (duplicate) {
+          relId = duplicate.id;
+          return;
+        }
+        relId = createId();
+        draft.relationships.push({
+          id: relId,
+          sourceNodeId,
+          targetNodeId,
+          label: label?.trim() || undefined,
+          color: '#65a30d',
+          curvatureOffset: -60,
+        });
+      });
+      return relId || null;
+    },
+
+    updateRelationshipLabel(relId: string, label: string) {
+      applyDocRecipe('Подпись связи', (draft) => {
+        const rel = draft.relationships?.find((r) => r.id === relId);
+        if (rel) {
+          rel.label = label.trim() || undefined;
+        }
+      });
+    },
+
+    removeRelationship(relId: string) {
+      this.removeRelationships([relId]);
+    },
+
+    setRelationshipsColor(relIds: string[], color: string) {
+      if (relIds.length === 0) return;
+      const targetSet = new Set(relIds);
+      applyDocRecipe('Цвет соединительной линии', (draft) => {
+        if (!draft.relationships) return;
+        for (const rel of draft.relationships) {
+          if (targetSet.has(rel.id)) {
+            rel.color = color;
+          }
+        }
+      });
+    },
+
+    updateRelationshipsStyle(relIds: string[], patch: Partial<RelationshipStyle>) {
+      if (relIds.length === 0) return;
+      const targetSet = new Set(relIds);
+      applyDocRecipe('Стиль соединительной линии', (draft) => {
+        if (!draft.relationships) return;
+        for (const rel of draft.relationships) {
+          if (!targetSet.has(rel.id)) continue;
+          const st = ensureRelationshipStyle(rel);
+          if (patch.lineStyle !== undefined) st.lineStyle = patch.lineStyle;
+          if (patch.strokeWidth !== undefined) {
+            st.strokeWidth = Math.max(1.5, Math.min(8, Math.round(patch.strokeWidth * 10) / 10));
+          }
+          if (patch.arrowEnds !== undefined) st.arrowEnds = patch.arrowEnds;
+          if (patch.fillColor !== undefined) st.fillColor = patch.fillColor;
+          if (patch.fontFamily !== undefined) st.fontFamily = patch.fontFamily;
+          if (patch.fontSize !== undefined) {
+            st.fontSize = Math.max(10, Math.min(36, Math.round(patch.fontSize)));
+          }
+          if (patch.bold !== undefined) st.bold = patch.bold;
+          if (patch.italic !== undefined) st.italic = patch.italic;
+          if (patch.textColor !== undefined) st.textColor = patch.textColor;
+        }
+      });
+    },
+
+    updateRelationshipCurvature(relId: string, curvatureOffset: number, inTransaction = false) {
+      applyDocRecipe(
+        'Изгиб соединительной линии',
+        (draft) => {
+          const rel = draft.relationships?.find((r) => r.id === relId);
+          if (!rel) return;
+          rel.curvatureOffset = Math.round(curvatureOffset * 10) / 10;
+        },
+        { inTransaction },
+      );
+    },
+
+    reverseRelationshipDirection(relId: string) {
+      applyDocRecipe('Разворот направления связи', (draft) => {
+        const rel = draft.relationships?.find((r) => r.id === relId);
+        if (!rel) return;
+        const prevSource = rel.sourceNodeId;
+        rel.sourceNodeId = rel.targetNodeId;
+        rel.targetNodeId = prevSource;
+        // Инвертируем знак смещения нормали, чтобы дуга осталась на том же месте визуально
+        rel.curvatureOffset = -(rel.curvatureOffset ?? -60);
+      });
+    },
+
+    setRelationshipNotesHtml(relId: string, notesHtml: string) {
+      applyDocRecipe('Заметка связи', (draft) => {
+        const rel = draft.relationships?.find((r) => r.id === relId);
+        if (!rel) return;
+        const att = ensureRelationshipAttachments(rel);
+        const trimmed = notesHtml.trim();
+        att.notesHtml = trimmed.length > 0 ? notesHtml : undefined;
+      });
+    },
+
+    addRelationshipLink(relId: string, url: string, kind: NodeLink['kind'] = 'WEB') {
+      const cleaned = url.trim();
+      if (!cleaned) return;
+      applyDocRecipe('Ссылка связи', (draft) => {
+        const rel = draft.relationships?.find((r) => r.id === relId);
+        if (!rel) return;
+        const att = ensureRelationshipAttachments(rel);
+        att.links.push({
+          id: createId(),
+          url: cleaned,
+          kind,
+        });
+      });
+    },
+
+    removeRelationshipLink(relId: string, linkId: string) {
+      applyDocRecipe('Удаление ссылки связи', (draft) => {
+        const rel = draft.relationships?.find((r) => r.id === relId);
+        if (!rel?.attachments) return;
+        rel.attachments.links = rel.attachments.links.filter((l) => l.id !== linkId);
+      });
+    },
+
+    attachFileToRelationship(relId: string, assetMeta: AssetMeta) {
+      applyDocRecipe('Прикрепление файла к связи', (draft) => {
+        const rel = draft.relationships?.find((r) => r.id === relId);
+        if (!rel) return;
+        draft.assets[assetMeta.id] = assetMeta;
+        const att = ensureRelationshipAttachments(rel);
+        const item: AttachedFile = {
+          id: createId(),
+          assetId: assetMeta.id,
+          name: assetMeta.originalName || 'file',
+          mimeType: assetMeta.mimeType || 'application/octet-stream',
+          byteSize: assetMeta.byteSize,
+        };
+        att.attachedFiles = [...(att.attachedFiles ?? []), item];
+      });
+    },
+
+    removeFileFromRelationship(relId: string, fileId: string) {
+      applyDocRecipe('Удаление файла из связи', (draft) => {
+        const rel = draft.relationships?.find((r) => r.id === relId);
+        if (!rel?.attachments?.attachedFiles) return;
+        const next = rel.attachments.attachedFiles.filter((f) => f.id !== fileId);
+        rel.attachments.attachedFiles = next.length > 0 ? next : undefined;
+      });
+    },
+
+    attachImageToRelationship(relId: string, assetMeta: AssetMeta) {
+      applyDocRecipe('Прикрепление изображения к связи', (draft) => {
+        const rel = draft.relationships?.find((r) => r.id === relId);
+        if (!rel) return;
+        draft.assets[assetMeta.id] = assetMeta;
+        const att = ensureRelationshipAttachments(rel);
+        const maxSide = 150;
+        const rawW = assetMeta.width ?? 140;
+        const rawH = assetMeta.height ?? 100;
+        const scale = Math.min(1, maxSide / Math.max(rawW, rawH));
+        const w = Math.round(rawW * scale);
+        const h = Math.round(rawH * scale);
+        att.branchImages.push({
+          id: createId(),
+          assetId: assetMeta.id,
+          width: w,
+          height: h,
+          offsetX: 0,
+          offsetY: -(h / 2 + 24),
+        });
+      });
+    },
+
+    updateRelationshipImage(
+      relId: string,
+      imageId: string,
+      patch: Partial<Pick<BranchImage, 'width' | 'height' | 'offsetX' | 'offsetY' | 'rotation'>>,
+      inTransaction = false,
+    ) {
+      applyDocRecipe(
+        'Перемещение изображения связи',
+        (draft) => {
+          const rel = draft.relationships?.find((r) => r.id === relId);
+          const img = rel?.attachments?.branchImages?.find((b) => b.id === imageId);
+          if (!img) return;
+          if (patch.width !== undefined) {
+            img.width = Math.max(32, Math.min(1600, Math.round(patch.width)));
+          }
+          if (patch.height !== undefined) {
+            img.height = Math.max(32, Math.min(1600, Math.round(patch.height)));
+          }
+          if (patch.offsetX !== undefined) {
+            img.offsetX = Math.round(patch.offsetX * 10) / 10;
+          }
+          if (patch.offsetY !== undefined) {
+            img.offsetY = Math.round(patch.offsetY * 10) / 10;
+          }
+          if (patch.rotation !== undefined) {
+            const norm = ((((patch.rotation + 180) % 360) + 360) % 360) - 180;
+            img.rotation = Math.abs(norm) < 0.05 ? undefined : Math.round(norm * 10) / 10;
+          }
+        },
+        { inTransaction },
+      );
+    },
+
+    removeRelationshipImage(relId: string, imageId: string) {
+      applyDocRecipe('Удаление изображения связи', (draft) => {
+        const rel = draft.relationships?.find((r) => r.id === relId);
+        if (!rel?.attachments?.branchImages) return;
+        rel.attachments.branchImages = rel.attachments.branchImages.filter(
+          (img) => img.id !== imageId,
+        );
+      });
+    },
+
+    toggleRelationshipIcon(relId: string, icon: string) {
+      applyDocRecipe('Иконка связи', (draft) => {
+        const rel = draft.relationships?.find((r) => r.id === relId);
+        if (!rel) return;
+        const att = ensureRelationshipAttachments(rel);
+        const current = [...(att.icons ?? [])];
+        const idx = current.indexOf(icon);
+        if (idx !== -1) {
+          current.splice(idx, 1);
+        } else {
+          current.push(icon);
+        }
+        att.icons = current.length > 0 ? current : undefined;
+      });
+    },
+
+    toggleNodeIcon(nodeId: string, icon: string) {
+      applyDocRecipe('Иконка узла', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        const current = node.attachments.icons ?? [];
+        const idx = current.indexOf(icon);
+        if (idx !== -1) {
+          current.splice(idx, 1);
+        } else {
+          current.push(icon);
+        }
+        node.attachments.icons = current.length > 0 ? current : undefined;
+      });
+    },
+
+    reparentNode(nodeId: string, newParentId: string): boolean {
+      const currentDoc = store.state.doc;
+      const node = currentDoc.nodes[nodeId];
+      const newParent = currentDoc.nodes[newParentId];
+      if (!node || !newParent || node.kind === 'central' || node.locked || nodeId === newParentId) {
+        return false;
+      }
+      if (node.parentId === newParentId) {
+        return false;
+      }
+      // Защита от циклов: нельзя перенести узел внутрь собственного потомка
+      const ownSubtree = new Set(getSubtreeIds(currentDoc, nodeId, true));
+      if (ownSubtree.has(newParentId)) {
+        return false;
+      }
+
+      applyDocRecipe('Перемещение пузыря в другую группу', (draft) => {
+        const targetNode = draft.nodes[nodeId];
+        const targetParent = draft.nodes[newParentId];
+        if (!targetNode || !targetParent) return;
+
+        if (targetNode.parentId && draft.nodes[targetNode.parentId]) {
+          const oldParent = draft.nodes[targetNode.parentId]!;
+          oldParent.childrenIds = oldParent.childrenIds.filter((id) => id !== nodeId);
+        }
+
+        targetParent.collapsed = false;
+        targetParent.childrenIds.push(nodeId);
+        targetNode.parentId = newParentId;
+        targetNode.geometry.capturePos = undefined;
+
+        const nextColor =
+          targetParent.kind === 'central'
+            ? (draft.settings.palette[
+                (targetParent.childrenIds.length - 1) %
+                  Math.max(1, draft.settings.palette.length)
+              ] ?? targetNode.style.branchColor)
+            : targetParent.style.branchColor;
+
+        const isDark = isDarkThemeId(draft.settings.themeId);
+        for (const sid of getSubtreeIds(draft, nodeId, true)) {
+          const sub = draft.nodes[sid];
+          if (!sub) continue;
+          sub.style.branchColor = nextColor;
+          if (sub.kind === 'box') {
+            sub.style.fillColor = tintForTheme(nextColor, isDark);
+          }
+        }
+      });
+
+      this.selectNode(nodeId);
+      return true;
+    },
+
+    setNodeCapturePosition(nodeId: string, pos: Point, inTransaction = false) {
+      applyDocRecipe(
+        'Перемещение пузыря идеи',
+        (draft) => {
+          const node = draft.nodes[nodeId];
+          if (!node || node.locked) return;
+          node.geometry.capturePos = { x: pos.x, y: pos.y };
+        },
+        { inTransaction },
+      );
+    },
+
+    resetCapturePositions() {
+      applyDocRecipe('Авто-группировка пузырей', (draft) => {
+        for (const node of Object.values(draft.nodes)) {
+          if (node.locked) continue;
+          node.geometry.capturePos = undefined;
+        }
+      });
+    },
+
+    moveNodeBy(nodeId: string, dx: number, dy: number, inTransaction = false) {
+      this.moveNodesBy([nodeId], dx, dy, inTransaction);
+    },
+
+    moveNodesBy(nodeIds: string[], dx: number, dy: number, inTransaction = false) {
+      if (Math.abs(dx) < 1e-4 && Math.abs(dy) < 1e-4) return;
+      if (nodeIds.length === 0) return;
+      applyDocRecipe(
+        nodeIds.length > 1 ? 'Перемещение выделенных веток' : 'Перемещение ветки',
+        (draft) => {
+          const topIds = getMinimalTopLevelNodeIds(draft, nodeIds);
+          for (const rootId of topIds) {
+            const target = draft.nodes[rootId];
+            if (!target || target.locked) continue;
+
+            const parent = target.parentId ? draft.nodes[target.parentId] : undefined;
+            const prevSide: 1 | -1 =
+              parent && target.geometry.x < parent.geometry.x ? -1 : 1;
+
+            const subtreeIds = getSubtreeIds(draft, rootId, true);
+            for (const id of subtreeIds) {
+              const n = draft.nodes[id];
+              if (!n || n.locked) continue;
+              n.geometry.x += dx;
+              n.geometry.y += dy;
+            }
+
+            if (parent && appSettingsStore.state.autoFlipSubtreeOnDrag) {
+              const nextSide: 1 | -1 = target.geometry.x < parent.geometry.x ? -1 : 1;
+              if (prevSide !== nextSide) {
+                mirrorNodeOwnAttachmentsAndCurve(target);
+              }
+              alignSubtreeToExitDirection(draft, rootId);
+            }
+          }
+        },
+        { inTransaction },
+      );
+    },
+
+    moveNodeTo(nodeId: string, targetX: number, targetY: number, inTransaction = false) {
+      const node = store.state.doc.nodes[nodeId];
+      if (!node || node.locked) return;
+      this.moveNodeBy(nodeId, targetX - node.geometry.x, targetY - node.geometry.y, inTransaction);
+    },
+
+    updateControlPoint(
+      nodeId: string,
+      pointIndex: 0 | 1,
+      absPos: Point,
+      inTransaction = false,
+    ) {
+      applyDocRecipe(
+        'Изменение изгиба ветки',
+        (draft) => {
+          const node = draft.nodes[nodeId];
+          if (!node || !node.parentId || node.locked) return;
+          const parent = draft.nodes[node.parentId];
+          if (!parent) return;
+
+          const currentCurve = computeBranchCurve(node, parent, draft.settings.organicness);
+          const existing = node.geometry.controlPoints ?? [
+            absControlPointToRel(currentCurve.p0, currentCurve.p3, currentCurve.c1),
+            absControlPointToRel(currentCurve.p0, currentCurve.p3, currentCurve.c2),
+          ];
+
+          const updatedRel = absControlPointToRel(currentCurve.p0, currentCurve.p3, absPos);
+          node.geometry.controlPoints =
+            pointIndex === 0 ? [updatedRel, existing[1]] : [existing[0], updatedRel];
+          if (appSettingsStore.state.autoFlipSubtreeOnDrag) {
+            alignSubtreeToExitDirection(draft, nodeId);
+          }
+        },
+        { inTransaction },
+      );
+    },
+
+    resetControlPoints(nodeId: string) {
+      this.resetNodesControlPoints([nodeId]);
+    },
+
+    resetNodesControlPoints(nodeIds: string[]) {
+      if (nodeIds.length === 0) return;
+      applyDocRecipe('Сброс изгиба веток', (draft) => {
+        for (const nodeId of nodeIds) {
+          const node = draft.nodes[nodeId];
+          if (node && !node.locked) {
+            node.geometry.controlPoints = undefined;
+            if (appSettingsStore.state.autoFlipSubtreeOnDrag) {
+              alignSubtreeToExitDirection(draft, nodeId);
+            }
+          }
+        }
+      });
+    },
+
+    resizeBoxNode(nodeId: string, width: number, height: number, inTransaction = false) {
+      applyDocRecipe(
+        'Изменение размера блока',
+        (draft) => {
+          const node = draft.nodes[nodeId];
+          if (!node || node.locked || (node.kind !== 'box' && node.kind !== 'central')) return;
+          node.geometry.width = Math.max(90, Math.round(width));
+          node.geometry.height = Math.max(38, Math.round(height));
+          node.geometry.userSized = true;
+        },
+        { inTransaction },
+      );
+    },
+
+    toggleCollapse(nodeId: string) {
+      this.toggleCollapseNodes([nodeId]);
+    },
+
+    toggleCollapseNodes(nodeIds: string[]) {
+      if (nodeIds.length === 0) return;
+      applyDocRecipe('Сворачивание/разворачивание веток', (draft) => {
+        const eligible = nodeIds
+          .map((id) => draft.nodes[id])
+          .filter((n): n is MindNode => Boolean(n && n.kind !== 'central' && n.childrenIds.length > 0));
+        if (eligible.length === 0) return;
+        const shouldCollapse = eligible.some((n) => !n.collapsed);
+        for (const node of eligible) {
+          node.collapsed = shouldCollapse;
+          if (!node.collapsed) {
+            alignSubtreeToExitDirection(draft, node.id);
+          }
+        }
+      });
+    },
+
+    togglePin(nodeId: string) {
+      this.togglePinNodes([nodeId]);
+    },
+
+    togglePinNodes(nodeIds: string[]) {
+      if (nodeIds.length === 0) return;
+      applyDocRecipe('Закрепление веток', (draft) => {
+        const eligible = nodeIds
+          .map((id) => draft.nodes[id])
+          .filter((n): n is MindNode => Boolean(n && !n.locked));
+        if (eligible.length === 0) return;
+        const shouldPin = eligible.some((n) => !n.pinned);
+        for (const node of eligible) {
+          node.pinned = shouldPin;
+        }
+      });
+    },
+
+    toggleLock(nodeId: string) {
+      this.toggleLockNodes([nodeId]);
+    },
+
+    toggleLockNodes(nodeIds: string[]) {
+      if (nodeIds.length === 0) return;
+      let lockedIdsToStopEdit: Set<string> | null = null;
+      applyDocRecipe('Блокировка веток', (draft) => {
+        const eligible = nodeIds
+          .map((id) => draft.nodes[id])
+          .filter((n): n is MindNode => Boolean(n));
+        if (eligible.length === 0) return;
+        const shouldLock = eligible.some((n) => !n.locked);
+        if (shouldLock) {
+          lockedIdsToStopEdit = new Set(eligible.map((n) => n.id));
+        }
+        for (const node of eligible) {
+          node.locked = shouldLock ? true : undefined;
+        }
+      });
+      if (lockedIdsToStopEdit && store.state.editingNodeId) {
+        const set: Set<string> = lockedIdsToStopEdit;
+        if (set.has(store.state.editingNodeId)) {
+          this.stopEditing();
+        }
+      }
+    },
+
+    setBranchColor(nodeId: string, color: string, propagateToSubtree = true) {
+      this.setBranchesColor([nodeId], color, propagateToSubtree);
+    },
+
+    setBranchesColor(nodeIds: string[], color: string, propagateToSubtree = true) {
+      if (nodeIds.length === 0) return;
+      applyDocRecipe('Изменение цвета веток', (draft) => {
+        const touched = new Set<string>();
+        for (const nodeId of nodeIds) {
+          const rootTarget = draft.nodes[nodeId];
+          if (!rootTarget || rootTarget.locked) continue;
+          const ids = propagateToSubtree ? getSubtreeIds(draft, nodeId, true) : [nodeId];
+          for (const id of ids) {
+            if (touched.has(id)) continue;
+            touched.add(id);
+            const n = draft.nodes[id];
+            if (!n || n.locked) continue;
+            n.style.branchColor = color;
+            if (n.kind === 'box') {
+              n.style.fillColor = lightenHex(color, 0.85);
+            }
+          }
+        }
+      });
+    },
+
+    setFillColor(nodeId: string, fillColor: string) {
+      this.setFillColors([nodeId], fillColor);
+    },
+
+    setFillColors(nodeIds: string[], fillColor: string) {
+      if (nodeIds.length === 0) return;
+      applyDocRecipe('Изменение цвета заливки', (draft) => {
+        for (const nodeId of nodeIds) {
+          const node = draft.nodes[nodeId];
+          if (!node || node.locked) continue;
+          node.style.fillColor = fillColor;
+        }
+      });
+    },
+
+    setNodeKind(nodeId: string, kind: Exclude<NodeKind, 'central'>) {
+      this.setNodesKind([nodeId], kind);
+    },
+
+    setNodesKind(nodeIds: string[], kind: Exclude<NodeKind, 'central'>) {
+      if (nodeIds.length === 0) return;
+      applyDocRecipe('Смена типа веток', (draft) => {
+        for (const nodeId of nodeIds) {
+          const node = draft.nodes[nodeId];
+          if (!node || node.locked || node.kind === 'central' || node.kind === kind) continue;
+
+          node.kind = kind;
+          if (kind === 'box') {
+            node.style.fillColor = node.style.fillColor ?? lightenHex(node.style.branchColor, 0.85);
+            const dims = computeBoxDimensions(node);
+            node.geometry.width = dims.width;
+            node.geometry.height = dims.height;
+            node.geometry.userSized = false;
+          } else {
+            node.geometry.width = undefined;
+            node.geometry.height = undefined;
+            node.geometry.userSized = undefined;
+            adjustOrganicBranchLengthForText(draft, nodeId);
+          }
+        }
+      });
+    },
+
+    setBoxShape(nodeId: string, boxShape: BoxShape) {
+      this.setBoxesShape([nodeId], boxShape);
+    },
+
+    setBoxesShape(nodeIds: string[], boxShape: BoxShape) {
+      if (nodeIds.length === 0) return;
+      applyDocRecipe('Смена формы блока', (draft) => {
+        const isDark =
+          isDarkThemeId(draft.settings.themeId) ||
+          isDarkBackgroundColor(draft.settings.backgroundColor);
+        for (const nodeId of nodeIds) {
+          const node = draft.nodes[nodeId];
+          if (!node || node.locked || node.kind === 'central') continue;
+
+          const wasOrganic = node.kind !== 'box';
+          if (wasOrganic) {
+            node.kind = 'box';
+            node.style.fillColor = node.style.fillColor ?? tintForTheme(node.style.branchColor, isDark);
+            node.geometry.userSized = false;
+          }
+          node.style.boxShape = boxShape;
+          if (wasOrganic || !node.geometry.userSized) {
+            node.geometry.width = undefined;
+            node.geometry.height = undefined;
+            const dims = computeBoxDimensions(node);
+            node.geometry.width = dims.width;
+            node.geometry.height = dims.height;
+          }
+        }
+      });
+    },
+
+    applyBoxRolePreset(nodeIds: string[], presetId: BoxRolePresetId) {
+      if (nodeIds.length === 0) return;
+      const preset = getBoxRolePreset(presetId);
+      if (!preset) return;
+      applyDocRecipe(`Пресет роли: ${preset.label}`, (draft) => {
+        const isDark =
+          isDarkThemeId(draft.settings.themeId) ||
+          isDarkBackgroundColor(draft.settings.backgroundColor);
+        for (const nodeId of nodeIds) {
+          const node = draft.nodes[nodeId];
+          if (!node || node.locked || node.kind === 'central') continue;
+
+          const wasOrganic = node.kind !== 'box';
+          node.kind = 'box';
+          node.style.boxShape = preset.boxShape;
+          node.style.branchColor = preset.color;
+          node.style.fillColor = tintForTheme(preset.color, isDark);
+          node.style.bold = preset.bold;
+
+          if (wasOrganic || !node.geometry.userSized) {
+            node.geometry.userSized = false;
+            node.geometry.width = undefined;
+            node.geometry.height = undefined;
+            const dims = computeBoxDimensions(node);
+            node.geometry.width = dims.width;
+            node.geometry.height = dims.height;
+          }
+        }
+      });
+    },
+
+    setCentralShape(nodeId: string, centralShape: CentralShape) {
+      this.setCentralsShape([nodeId], centralShape);
+    },
+
+    setCentralsShape(nodeIds: string[], centralShape: CentralShape) {
+      if (nodeIds.length === 0) return;
+      applyDocRecipe('Смена формы центральной идеи', (draft) => {
+        for (const nodeId of nodeIds) {
+          const node = draft.nodes[nodeId];
+          if (!node || node.locked || node.kind !== 'central') continue;
+
+          node.style.centralShape = centralShape;
+          if (!node.geometry.userSized && !node.attachments.centralImageAssetId) {
+            if (centralShape === 'diamond') {
+              node.geometry.width = 252;
+              node.geometry.height = 148;
+            } else if (centralShape === 'cloud') {
+              node.geometry.width = 246;
+              node.geometry.height = 138;
+            } else {
+              node.geometry.width = 220;
+              node.geometry.height = 124;
+            }
+          }
+        }
+      });
+    },
+
+    updateNodeStyle(
+      nodeId: string,
+      patch: Partial<Pick<MindNode['style'], 'fontFamily' | 'fontSize' | 'bold' | 'italic' | 'textColor'>>,
+    ) {
+      this.updateNodesStyle([nodeId], patch);
+    },
+
+    updateNodesStyle(
+      nodeIds: string[],
+      patch: Partial<Pick<MindNode['style'], 'fontFamily' | 'fontSize' | 'bold' | 'italic' | 'textColor'>>,
+    ) {
+      if (nodeIds.length === 0) return;
+      applyDocRecipe('Изменение стиля текста', (draft) => {
+        for (const nodeId of nodeIds) {
+          const node = draft.nodes[nodeId];
+          if (!node || node.locked) continue;
+          if (patch.fontFamily !== undefined) node.style.fontFamily = patch.fontFamily;
+          if (patch.fontSize !== undefined) {
+            node.style.fontSize = Math.max(10, Math.min(64, patch.fontSize));
+          }
+          if (patch.bold !== undefined) node.style.bold = patch.bold;
+          if (patch.italic !== undefined) node.style.italic = patch.italic;
+          if (patch.textColor !== undefined) node.style.textColor = patch.textColor;
+
+          if (node.kind === 'organic') {
+            adjustOrganicBranchLengthForText(draft, nodeId);
+          } else if (node.kind === 'box' && !node.geometry.userSized) {
+            const dims = computeBoxDimensions(node);
+            node.geometry.width = dims.width;
+            node.geometry.height = dims.height;
+          }
+        }
+      });
+    },
+
+    setNotesHtml(nodeId: string, notesHtml: string) {
+      applyDocRecipe('Обновление заметки', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        const trimmed = notesHtml.trim();
+        node.attachments.notesHtml = trimmed.length > 0 ? notesHtml : undefined;
+      });
+    },
+
+    addLink(nodeId: string, url: string, kind: NodeLink['kind'] = 'WEB') {
+      const cleaned = url.trim();
+      if (!cleaned) return;
+      applyDocRecipe('Добавление ссылки', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        node.attachments.links.push({
+          id: createId(),
+          url: cleaned,
+          kind,
+        });
+      });
+    },
+
+    removeLink(nodeId: string, linkId: string) {
+      applyDocRecipe('Удаление ссылки', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        node.attachments.links = node.attachments.links.filter((l) => l.id !== linkId);
+      });
+    },
+
+    attachFileToNode(nodeId: string, assetMeta: AssetMeta) {
+      applyDocRecipe('Прикрепление файла к ветке', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        draft.assets[assetMeta.id] = assetMeta;
+        const item: AttachedFile = {
+          id: createId(),
+          assetId: assetMeta.id,
+          name: assetMeta.originalName || 'file',
+          mimeType: assetMeta.mimeType || 'application/octet-stream',
+          byteSize: assetMeta.byteSize,
+        };
+        node.attachments.attachedFiles = [...(node.attachments.attachedFiles ?? []), item];
+      });
+    },
+
+    removeFileFromNode(nodeId: string, fileId: string) {
+      applyDocRecipe('Удаление файла из ветки', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked || !node.attachments.attachedFiles) return;
+        const next = node.attachments.attachedFiles.filter((f) => f.id !== fileId);
+        node.attachments.attachedFiles = next.length > 0 ? next : undefined;
+      });
+    },
+
+    registerAssetAndAttach(
+      nodeId: string,
+      assetMeta: AssetMeta,
+      mode: 'central' | 'branch',
+    ) {
+      applyDocRecipe('Прикрепление изображения', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        draft.assets[assetMeta.id] = assetMeta;
+
+        if (mode === 'central' || node.kind === 'central') {
+          node.attachments.centralImageAssetId = assetMeta.id;
+          if (assetMeta.width && assetMeta.height) {
+            const scale = Math.min(1, 260 / Math.max(assetMeta.width, assetMeta.height));
+            node.geometry.width = Math.max(140, Math.round(assetMeta.width * scale));
+            node.geometry.height = Math.max(100, Math.round(assetMeta.height * scale));
+          }
+        } else {
+          const maxSide = 160;
+          const rawW = assetMeta.width ?? 140;
+          const rawH = assetMeta.height ?? 100;
+          const scale = Math.min(1, maxSide / Math.max(rawW, rawH));
+          const w = Math.round(rawW * scale);
+          const h = Math.round(rawH * scale);
+          const img: BranchImage = {
+            id: createId(),
+            assetId: assetMeta.id,
+            width: w,
+            height: h,
+            offsetX: 0,
+            offsetY: -(h / 2 + 28),
+          };
+          node.attachments.branchImages.push(img);
+        }
+      });
+    },
+
+    removeImageAttachment(nodeId: string, branchImageId?: string) {
+      applyDocRecipe('Удаление изображения', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        if (!branchImageId && node.kind === 'central') {
+          node.attachments.centralImageAssetId = undefined;
+        } else if (branchImageId) {
+          node.attachments.branchImages = node.attachments.branchImages.filter(
+            (img) => img.id !== branchImageId,
+          );
+        }
+      });
+    },
+
+    updateBranchImage(
+      nodeId: string,
+      branchImageId: string,
+      patch: Partial<Pick<BranchImage, 'width' | 'height' | 'offsetX' | 'offsetY' | 'rotation'>>,
+      inTransaction = false,
+    ) {
+      applyDocRecipe(
+        'Трансформация изображения',
+        (draft) => {
+          const node = draft.nodes[nodeId];
+          if (!node || node.locked) return;
+          const img = node.attachments.branchImages.find((b) => b.id === branchImageId);
+          if (!img) return;
+          if (patch.width !== undefined) {
+            img.width = Math.max(32, Math.min(1600, Math.round(patch.width)));
+          }
+          if (patch.height !== undefined) {
+            img.height = Math.max(32, Math.min(1600, Math.round(patch.height)));
+          }
+          if (patch.offsetX !== undefined) {
+            img.offsetX = Math.round(patch.offsetX * 10) / 10;
+          }
+          if (patch.offsetY !== undefined) {
+            img.offsetY = Math.round(patch.offsetY * 10) / 10;
+          }
+          if (patch.rotation !== undefined) {
+            const norm = ((((patch.rotation + 180) % 360) + 360) % 360) - 180;
+            img.rotation = Math.abs(norm) < 0.05 ? undefined : Math.round(norm * 10) / 10;
+          }
+        },
+        { inTransaction },
+      );
+    },
+
+    updateSettings(patch: Partial<MapDocument['settings']>) {
+      applyDocRecipe('Изменение настроек карты', (draft) => {
+        Object.assign(draft.settings, patch);
+      });
+    },
+
+    cleanUpLayout() {
+      applyDocRecipe('Авто-выравнивание карты', (draft) => {
+        applySmartLayoutInPlace(draft);
+      });
+    },
+
+    setViewMode(viewMode: WorkspaceViewMode) {
+      applyDocRecipe(
+        'Переключение режима отображения',
+        (draft) => {
+          draft.settings.viewMode = viewMode;
+        },
+        { recordHistory: false },
+      );
+    },
+
+    applyThemePreset(themeId: string) {
+      const preset = MAP_THEME_PRESETS.find((t) => t.id === themeId);
+      if (!preset) return;
+
+      applyDocRecipe(`Тема: ${preset.name}`, (draft) => {
+        draft.settings.themeId = preset.id;
+        draft.settings.backgroundColor = preset.backgroundColor;
+        draft.settings.palette = [...preset.palette];
+
+        let rootIdx = 0;
+        for (const rootId of draft.rootIds) {
+          const root = draft.nodes[rootId];
+          if (!root) continue;
+          root.style.branchColor = preset.palette[rootIdx % preset.palette.length]!;
+          root.style.fillColor = preset.centralFill;
+          root.style.textColor = preset.textColor;
+          rootIdx += 1;
+
+          root.childrenIds.forEach((branchId, bIdx) => {
+            const branchColor = preset.palette[bIdx % preset.palette.length]!;
+            const subtreeIds = getSubtreeIds(draft, branchId, true);
+            for (const sid of subtreeIds) {
+              const n = draft.nodes[sid];
+              if (!n) continue;
+              n.style.branchColor = branchColor;
+              n.style.textColor = preset.textColor;
+              if (n.kind === 'box') {
+                n.style.fillColor = tintForTheme(branchColor, preset.isDark);
+              }
+            }
+          });
+        }
+
+        if (draft.boundaries) {
+          for (const b of draft.boundaries) {
+            const host = draft.nodes[b.nodeId];
+            if (host) {
+              b.color = host.style.branchColor;
+              b.fillColor = tintForTheme(host.style.branchColor, preset.isDark);
+            }
+          }
+        }
+      });
+    },
+
+    focusNodeInViewport(
+      nodeId: string,
+      canvasWidth: number,
+      canvasHeight: number,
+      targetZoom?: number,
+    ) {
+      const node = store.state.doc.nodes[nodeId];
+      if (!node) return;
+      this.selectNode(nodeId);
+
+      // Разворачиваем свёрнутых предков, чтобы узел точно стал видимым
+      const ancestorsToExpand: string[] = [];
+      let cur = node.parentId ? store.state.doc.nodes[node.parentId] : undefined;
+      while (cur) {
+        if (cur.collapsed) ancestorsToExpand.push(cur.id);
+        cur = cur.parentId ? store.state.doc.nodes[cur.parentId] : undefined;
+      }
+      if (ancestorsToExpand.length > 0) {
+        applyDocRecipe(
+          'Разворачивание ветки к фокусу',
+          (draft) => {
+            for (const aid of ancestorsToExpand) {
+              if (draft.nodes[aid]) draft.nodes[aid]!.collapsed = false;
+            }
+          },
+          { recordHistory: false },
+        );
+      }
+
+      const startVp = { ...store.state.doc.viewport };
+      const endZoom = targetZoom ?? Math.max(0.95, Math.min(1.4, startVp.zoom));
+      const endX = canvasWidth / 2 - node.geometry.x * endZoom;
+      const endY = canvasHeight / 2 - node.geometry.y * endZoom;
+
+      if (
+        typeof window === 'undefined' ||
+        typeof window.requestAnimationFrame !== 'function' ||
+        (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent))
+      ) {
+        this.setViewport({ x: endX, y: endY, zoom: endZoom });
+        return;
+      }
+
+      const durationMs = 340;
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const elapsed = Math.min(1, (now - t0) / durationMs);
+        const ease = 1 - Math.pow(1 - elapsed, 3);
+        this.setViewport({
+          x: startVp.x + (endX - startVp.x) * ease,
+          y: startVp.y + (endY - startVp.y) * ease,
+          zoom: startVp.zoom + (endZoom - startVp.zoom) * ease,
+        });
+        if (elapsed < 1) {
+          window.requestAnimationFrame(step);
+        }
+      };
+      window.requestAnimationFrame(step);
+    },
+
+    focusRelationshipInViewport(
+      relId: string,
+      canvasWidth: number,
+      canvasHeight: number,
+      targetZoom?: number,
+    ) {
+      const rel = store.state.doc.relationships?.find((r) => r.id === relId);
+      if (!rel) return;
+      const src = store.state.doc.nodes[rel.sourceNodeId];
+      const tgt = store.state.doc.nodes[rel.targetNodeId];
+      if (!src || !tgt) return;
+
+      this.selectRelationship(relId);
+
+      // Разворачиваем свёрнутых предков обоих концов связи, чтобы она была видима
+      const ancestorsToExpand = new Set<string>();
+      for (const endpoint of [src, tgt]) {
+        let cur = endpoint.parentId ? store.state.doc.nodes[endpoint.parentId] : undefined;
+        while (cur) {
+          if (cur.collapsed) ancestorsToExpand.add(cur.id);
+          cur = cur.parentId ? store.state.doc.nodes[cur.parentId] : undefined;
+        }
+      }
+      if (ancestorsToExpand.size > 0) {
+        applyDocRecipe(
+          'Разворачивание веток к связи',
+          (draft) => {
+            for (const aid of ancestorsToExpand) {
+              if (draft.nodes[aid]) draft.nodes[aid]!.collapsed = false;
+            }
+          },
+          { recordHistory: false },
+        );
+      }
+
+      const { midPoint } = computeRelationshipCurve(src, tgt, rel.curvatureOffset ?? -60);
+      const startVp = { ...store.state.doc.viewport };
+      const endZoom = targetZoom ?? Math.max(0.95, Math.min(1.4, startVp.zoom));
+      const endX = canvasWidth / 2 - midPoint.x * endZoom;
+      const endY = canvasHeight / 2 - midPoint.y * endZoom;
+
+      if (
+        typeof window === 'undefined' ||
+        typeof window.requestAnimationFrame !== 'function' ||
+        (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent))
+      ) {
+        this.setViewport({ x: endX, y: endY, zoom: endZoom });
+        return;
+      }
+
+      const durationMs = 340;
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const elapsed = Math.min(1, (now - t0) / durationMs);
+        const ease = 1 - Math.pow(1 - elapsed, 3);
+        this.setViewport({
+          x: startVp.x + (endX - startVp.x) * ease,
+          y: startVp.y + (endY - startVp.y) * ease,
+          zoom: startVp.zoom + (endZoom - startVp.zoom) * ease,
+        });
+        if (elapsed < 1) {
+          window.requestAnimationFrame(step);
+        }
+      };
+      window.requestAnimationFrame(step);
+    },
+
+    navigateByArrow(direction: 'up' | 'down' | 'left' | 'right') {
+      const { doc, selectedNodeId } = store.state;
+      if (!selectedNodeId) {
+        if (doc.rootIds[0]) this.selectNode(doc.rootIds[0]);
+        return;
+      }
+      const current = doc.nodes[selectedNodeId];
+      if (!current) return;
+
+      if (direction === 'up' || direction === 'down') {
+        if (current.parentId) {
+          const parent = doc.nodes[current.parentId];
+          if (parent && parent.childrenIds.length > 1) {
+            const sameHemisphere = parent.childrenIds
+              .map((id) => doc.nodes[id])
+              .filter(
+                (n): n is MindNode =>
+                  Boolean(n) &&
+                  (current.geometry.x >= parent.geometry.x
+                    ? n!.geometry.x >= parent.geometry.x
+                    : n!.geometry.x < parent.geometry.x),
+              )
+              .sort((a, b) => a.geometry.y - b.geometry.y);
+
+            const idx = sameHemisphere.findIndex((n) => n.id === current.id);
+            const nextIdx = direction === 'up' ? idx - 1 : idx + 1;
+            if (nextIdx >= 0 && nextIdx < sameHemisphere.length) {
+              this.selectNode(sameHemisphere[nextIdx]!.id);
+              return;
+            }
+          }
+        }
+      }
+
+      // Пространственный поиск ближайшего видимого узла в нужном направлении
+      const visibleIds = getVisibleNodeIds(doc);
+      let bestId: string | null = null;
+      let bestScore = Number.POSITIVE_INFINITY;
+
+      for (const id of visibleIds) {
+        if (id === current.id) continue;
+        const candidate = doc.nodes[id];
+        if (!candidate) continue;
+        const dx = candidate.geometry.x - current.geometry.x;
+        const dy = candidate.geometry.y - current.geometry.y;
+
+        if (direction === 'right' && dx <= 15) continue;
+        if (direction === 'left' && dx >= -15) continue;
+        if (direction === 'down' && dy <= 10) continue;
+        if (direction === 'up' && dy >= -10) continue;
+
+        const primary = direction === 'left' || direction === 'right' ? Math.abs(dx) : Math.abs(dy);
+        const secondary =
+          direction === 'left' || direction === 'right' ? Math.abs(dy) : Math.abs(dx);
+        const score = primary + secondary * 2.2;
+        if (score < bestScore) {
+          bestScore = score;
+          bestId = id;
+        }
+      }
+
+      if (bestId) {
+        this.selectNode(bestId);
+      }
+    },
+  };
+}
+
+export type EditorController = ReturnType<typeof createEditorStore>;
+
+export { relControlPointToAbs };

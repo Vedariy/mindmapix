@@ -1,16 +1,32 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { strToU8, zipSync } from 'fflate';
+import React, { act } from 'react';
+import ReactDOM from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
+import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
 import { createChildNode, createEmptyMapDocument } from '../../core/model/document';
 import {
+  findFileViewerFor,
+  findMapImporterFor,
   findRegisteredTemplate,
   getActiveCollabProvider,
   getRegisteredExporters,
+  getRegisteredFileViewers,
   getRegisteredTemplates,
+  getSupportedImportAccept,
   pluginRegistryStore,
   setPluginEnabled,
 } from '../../core/plugins/registry';
+import { createEditorStore } from '../../core/store/editorStore';
+import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
 import { BUILTIN_PLUGINS, registerBuiltinPlugins } from '../../plugins';
+import { createAqalThinkingMapBundle } from '../../plugins/aqal-methodology';
+import {
+  parseDocxBytesToSafeHtml,
+  renderMarkdownToSafeHtml,
+} from '../../plugins/file-viewers';
+import { importMmapArchive, importMytxArchive } from '../../plugins/map-importers';
 import { exportDocumentToMarkdown } from '../../plugins/markdown-export';
 
 const REPO_ROOT = resolve(__dirname, '../../..');
@@ -172,5 +188,275 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
     expect(md).toContain('📎 `plugin-spec.md`');
     expect(md).toContain('## Связи между ветками');
     expect(md).toContain('**Плагины (Apache 2.0)** → **Ядро (MIT)** — *Зависит внутрь через Ports*');
+  });
+
+  it('нумерует и снимает нумерацию с группы выделенных узлов сверху вниз с атомарным Undo', () => {
+    const doc = createEmptyMapDocument('Нумерация');
+    const rootId = doc.rootIds[0]!;
+    const root = doc.nodes[rootId]!;
+
+    const nBottom = createChildNode({
+      doc,
+      parentId: rootId,
+      kind: 'organic',
+      text: 'Третий шаг',
+      x: 240,
+      y: 120,
+    });
+    const nTop = createChildNode({
+      doc,
+      parentId: rootId,
+      kind: 'organic',
+      text: 'Первый шаг',
+      x: 240,
+      y: -120,
+    });
+    const nMid = createChildNode({
+      doc,
+      parentId: rootId,
+      kind: 'organic',
+      text: '2. Второй шаг',
+      x: 240,
+      y: 0,
+    });
+
+    doc.nodes[nBottom.id] = nBottom;
+    doc.nodes[nTop.id] = nTop;
+    doc.nodes[nMid.id] = nMid;
+    root.childrenIds.push(nBottom.id, nTop.id, nMid.id);
+
+    const editor = createEditorStore(doc);
+    // Передаём в произвольном порядке кликов — визуальный порядок должен выстроить 1, 2, 3 сверху вниз
+    editor.numberNodes([nBottom.id, nTop.id, nMid.id]);
+
+    expect(editor.store.state.doc.nodes[nTop.id]!.text).toBe('1. Первый шаг');
+    expect(editor.store.state.doc.nodes[nMid.id]!.text).toBe('2. Второй шаг');
+    expect(editor.store.state.doc.nodes[nBottom.id]!.text).toBe('3. Третий шаг');
+
+    // Повторная нумерация идемпотентна (не дублирует префикс)
+    editor.numberNodes([nBottom.id, nTop.id, nMid.id]);
+    expect(editor.store.state.doc.nodes[nTop.id]!.text).toBe('1. Первый шаг');
+
+    // Снятие нумерации
+    editor.unnumberNodes([nBottom.id, nTop.id, nMid.id]);
+    expect(editor.store.state.doc.nodes[nTop.id]!.text).toBe('Первый шаг');
+    expect(editor.store.state.doc.nodes[nMid.id]!.text).toBe('Второй шаг');
+    expect(editor.store.state.doc.nodes[nBottom.id]!.text).toBe('Третий шаг');
+
+    // Один Undo возвращает нумерацию
+    editor.undo();
+    expect(editor.store.state.doc.nodes[nTop.id]!.text).toBe('1. Первый шаг');
+    expect(editor.store.state.doc.nodes[nBottom.id]!.text).toBe('3. Третий шаг');
+  });
+
+  it('выносит иконки (📝/📎) наружу за кончик листовых ветвей влево и вправо без перекрытия текста', async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const { document: doc } = createAqalThinkingMapBundle();
+    const editor = createEditorStore(doc);
+    editor.selectNode(null);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(MindMapCanvas, {
+          editor,
+          spacePressed: false,
+          onOpenInspectorTab: () => {},
+        }),
+      );
+    });
+
+    const mainRoot = doc.nodes[doc.rootIds[0]!]!;
+    const allNodes = Object.values(doc.nodes);
+    const leftLeaf = allNodes.find(
+      (n) =>
+        n.kind === 'organic' &&
+        n.childrenIds.length === 0 &&
+        n.geometry.x < mainRoot.geometry.x &&
+        (n.attachments.attachedFiles?.length ?? 0) > 0,
+    )!;
+    const rightLeaf = allNodes.find(
+      (n) =>
+        n.kind === 'organic' &&
+        n.childrenIds.length === 0 &&
+        n.geometry.x > mainRoot.geometry.x &&
+        (n.attachments.attachedFiles?.length ?? 0) > 0,
+    )!;
+
+    const leftBadgeEl = container.querySelector(`[data-node-badges="${leftLeaf.id}"]`);
+    const rightBadgeEl = container.querySelector(`[data-node-badges="${rightLeaf.id}"]`);
+    expect(leftBadgeEl).not.toBeNull();
+    expect(rightBadgeEl).not.toBeNull();
+
+    // На левой ветви бейджи вынесены строго левее кончика и стекаются влево (-1)
+    expect(leftBadgeEl!.getAttribute('data-badge-stack-dir')).toBe('-1');
+    const leftTransform = /translate\((-?\d+(?:\.\d+)?),/.exec(
+      leftBadgeEl!.getAttribute('transform') ?? '',
+    );
+    expect(Number(leftTransform![1])).toBeLessThan(leftLeaf.geometry.x);
+
+    // На правой ветви бейджи вынесены строго правее кончика и стекаются вправо (1)
+    expect(rightBadgeEl!.getAttribute('data-badge-stack-dir')).toBe('1');
+    const rightTransform = /translate\((-?\d+(?:\.\d+)?),/.exec(
+      rightBadgeEl!.getAttribute('transform') ?? '',
+    );
+    expect(Number(rightTransform![1])).toBeGreaterThan(rightLeaf.geometry.x);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('регистрирует плагин просмотрщиков файлов (.md, .docx/.docs, .txt, .pdf) и рендерит Markdown + DOCX', () => {
+    registerBuiltinPlugins();
+    expect(getRegisteredFileViewers().length).toBeGreaterThanOrEqual(4);
+
+    const makeFile = (name: string, mimeType = 'application/octet-stream') => ({
+      id: `f-${name}`,
+      assetId: `a-${name}`,
+      name,
+      mimeType,
+      byteSize: 128,
+    });
+
+    expect(findFileViewerFor(makeFile('guide.md', 'text/markdown'))?.id).toBe('viewer-markdown');
+    expect(findFileViewerFor(makeFile('spec.docx'))?.id).toBe('viewer-docx');
+    expect(findFileViewerFor(makeFile('notes.docs'))?.id).toBe('viewer-docx');
+    expect(findFileViewerFor(makeFile('readme.txt', 'text/plain'))?.id).toBe('viewer-text');
+    expect(findFileViewerFor(makeFile('slides.pdf', 'application/pdf'))?.id).toBe('viewer-pdf');
+
+    // Проверяем Markdown + XSS-санитизацию
+    const mdHtml = renderMarkdownToSafeHtml(
+      '# Заголовок\n\n- [x] Сделано\n- [ ] В работе\n\n<script>alert(1)</script>',
+    );
+    expect(mdHtml).toContain('<h1>Заголовок</h1>');
+    expect(mdHtml).toContain('fp-task-box checked');
+    expect(mdHtml).not.toContain('<script');
+
+    // Проверяем реальный парсинг OOXML .docx архива (word/document.xml)
+    const docxXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+      <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+        <w:body>
+          <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Отчёт mindmapix</w:t></w:r></w:p>
+          <w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Важный пункт</w:t></w:r></w:p>
+        </w:body>
+      </w:document>`;
+    const fakeDocxBytes = zipSync({ 'word/document.xml': strToU8(docxXml) });
+    const parsedDocx = parseDocxBytesToSafeHtml(fakeDocxBytes);
+    expect(parsedDocx.html).toContain('<h1>Отчёт mindmapix</h1>');
+    expect(parsedDocx.html).toContain('<strong>Важный пункт</strong>');
+  });
+
+  it('импортирует синтетические архивы MindManager (.mmap) и ThinkIt (.mytx) через плагин map-importers', () => {
+    registerBuiltinPlugins();
+    expect(findMapImporterFor('Roadmap.mmap')?.id).toBe('importer-mmap');
+    expect(findMapImporterFor('Ideas.mytx')?.id).toBe('importer-mytx');
+    expect(getSupportedImportAccept()).toContain('.mmap');
+    expect(getSupportedImportAccept()).toContain('.mytx');
+
+    // 1. Синтетический MindManager .mmap (дерево + FloatingTopic + заметки + ссылка + задача + связь)
+    const mmapXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <ap:Map xmlns:ap="http://schemas.mindjet.com/MindManager/Application/2003">
+        <ap:OneTopic>
+          <ap:Topic OId="root-1">
+            <ap:Text PlainText="Стратегия продукта"/>
+            <ap:SubTopics>
+              <ap:Topic OId="t-1">
+                <ap:Text PlainText="Исследование"><ap:Font Bold="true" Color="ff0f172a"/></ap:Text>
+                <ap:NotesGroup><ap:NotesXhtmlData PreviewPlainText="Ключевые интервью&#10;Выводы команды"/></ap:NotesGroup>
+                <ap:Hyperlink Url="https://example.com/research"/>
+                <ap:Task Complete="50" Priority="1"/>
+              </ap:Topic>
+              <ap:Topic OId="t-2">
+                <ap:Text PlainText="Релиз"/>
+                <ap:Color FillColor="ffe0f2fe" LineColor="ff0284c7"/>
+              </ap:Topic>
+            </ap:SubTopics>
+          </ap:Topic>
+        </ap:OneTopic>
+        <ap:FloatingTopics>
+          <ap:Topic OId="float-1">
+            <ap:Text PlainText="Парковка идей"/>
+          </ap:Topic>
+        </ap:FloatingTopics>
+        <ap:Relationships>
+          <ap:Relationship OId="rel-1">
+            <ap:ConnectionGroup Index="0"><ap:Connection><ap:ObjectReference OIdRef="t-1"/></ap:Connection></ap:ConnectionGroup>
+            <ap:ConnectionGroup Index="1"><ap:Connection><ap:ObjectReference OIdRef="t-2"/></ap:Connection></ap:ConnectionGroup>
+            <ap:Text PlainText="Влияет на"/>
+          </ap:Relationship>
+        </ap:Relationships>
+      </ap:Map>`;
+    const mmapZip = zipSync({ 'Document.xml': strToU8(mmapXml) });
+    const mmapBundle = importMmapArchive(mmapZip, 'Strategy.mmap');
+
+    expect(mmapBundle.document.meta.title).toBe('Стратегия продукта');
+    expect(mmapBundle.document.rootIds).toHaveLength(2);
+    expect(Object.keys(mmapBundle.document.nodes)).toHaveLength(4);
+    expect(mmapBundle.document.relationships).toHaveLength(1);
+    expect(mmapBundle.document.relationships![0]!.label).toBe('Влияет на');
+    const mmapNodes = Object.values(mmapBundle.document.nodes);
+    const researchNode = mmapNodes.find((n) => n.text === 'Исследование')!;
+    expect(researchNode.attachments.notesHtml).toContain('Ключевые интервью');
+    expect(researchNode.attachments.links[0]?.url).toBe('https://example.com/research');
+    expect(researchNode.attachments.legacyTask?.completion).toBe(50);
+    expect(renderStandaloneSvg(mmapBundle.document, mmapBundle.assetBlobs)).toContain('<svg');
+
+    // 2. Синтетический ThinkIt / MyThoughts .mytx (Cocoa HTML + Curve + #RRGGBBAA + Image)
+    const mytxXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <MYTDoc>
+        <Maps>
+          <Map BackgroundColour="#FFFFFFFF">
+            <Node Type="Central" ID="c-1" Image="cover.png">
+              <Rect Type="Frame" X="49900" Y="49940" Width="200" Height="120"/>
+              <Title Text="&lt;html&gt;&lt;body&gt;&lt;p&gt;&lt;font color=&quot;#1e293b&quot;&gt;Центр ThinkIt&lt;/font&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;"/>
+              <Node Type="Branch" ID="b-1" ParentID="c-1" Colour="#F900FEFF">
+                <Title Text="&lt;html&gt;&lt;body&gt;&lt;p&gt;&lt;b&gt;Первая ветвь&lt;/b&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;"/>
+                <Curve Type="1">
+                  <Point X="50000" Y="50000"/>
+                  <Point X="50100" Y="49950"/>
+                  <Point X="50160" Y="49920"/>
+                  <Point X="50240" Y="49920"/>
+                </Curve>
+              </Node>
+              <Node Type="Branch" ID="b-2" ParentID="c-1" Colour="#0088CEFF">
+                <Title Text="&lt;html&gt;&lt;body&gt;&lt;p&gt;https://example.com/guide&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;"/>
+                <Curve Type="1">
+                  <Point X="50000" Y="50000"/>
+                  <Point X="49900" Y="50080"/>
+                  <Point X="49840" Y="50100"/>
+                  <Point X="49760" Y="50100"/>
+                </Curve>
+              </Node>
+            </Node>
+          </Map>
+        </Maps>
+      </MYTDoc>`;
+    const tinyPng = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
+    const mytxZip = zipSync({
+      'mapdata.xml': strToU8(mytxXml),
+      'Images/cover.png': tinyPng,
+    });
+    const mytxBundle = importMytxArchive(mytxZip, 'Demo.mytx');
+
+    expect(mytxBundle.document.meta.title).toBe('Центр ThinkIt');
+    expect(mytxBundle.document.rootIds).toHaveLength(1);
+    expect(Object.keys(mytxBundle.document.nodes)).toHaveLength(3);
+    expect(Object.keys(mytxBundle.assetBlobs)).toHaveLength(1);
+
+    const mytxNodes = Object.values(mytxBundle.document.nodes);
+    const branch1 = mytxNodes.find((n) => n.text === 'Первая ветвь')!;
+    expect(branch1.style.branchColor).toBe('#f900fe');
+    expect(branch1.style.bold).toBe(true);
+    expect(branch1.geometry.x).toBe(240);
+    expect(branch1.geometry.y).toBe(-80);
+
+    const branch2 = mytxNodes.find((n) => n.text === 'https://example.com/guide')!;
+    expect(branch2.attachments.links[0]?.url).toBe('https://example.com/guide');
+    expect(renderStandaloneSvg(mytxBundle.document, mytxBundle.assetBlobs)).toContain('<svg');
   });
 });

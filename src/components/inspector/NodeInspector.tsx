@@ -4,9 +4,11 @@ import {
   Bold,
   Download,
   ExternalLink,
+  Eye,
   ImagePlus,
   Italic,
   Link2,
+  ListOrdered,
   Lock,
   Paperclip,
   Pin,
@@ -53,6 +55,7 @@ interface NodeInspectorProps {
   activeTab: 'style' | 'content';
   onTabChange: (tab: 'style' | 'content') => void;
   onClose: () => void;
+  onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
 }
 
 export const NodeInspector: React.FC<NodeInspectorProps> = ({
@@ -60,6 +63,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   activeTab,
   onTabChange,
   onClose,
+  onOpenAttachedFiles,
 }) => {
   const doc = useStore(editor.store, (s) => s.doc);
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
@@ -701,26 +705,45 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         </div>
                       )}
 
-                      {relFiles.map((f) => (
+                      {relFiles.map((f, idx) => (
                         <div key={f.id} className="link-item" style={{ marginTop: 6 }}>
                           <Paperclip size={14} style={{ flexShrink: 0, color: '#9333ea' }} />
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div
-                              style={{
-                                fontSize: 12,
-                                fontWeight: 500,
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
-                              title={f.name}
-                            >
-                              {f.name}
-                            </div>
+                          <button
+                            type="button"
+                            className="attached-file-open-btn"
+                            onClick={() =>
+                              onOpenAttachedFiles
+                                ? onOpenAttachedFiles(
+                                    relFiles,
+                                    idx,
+                                    primaryRel.label || 'Соединительная линия',
+                                  )
+                                : void handleDownloadAttachedFile(f)
+                            }
+                            title={`Открыть «${f.name}» в режиме просмотра`}
+                          >
+                            <div className="attached-file-name">{f.name}</div>
                             <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
                               {formatByteSize(f.byteSize)}
                             </div>
-                          </div>
+                          </button>
+                          {onOpenAttachedFiles && (
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ height: 26, minWidth: 26, padding: 0 }}
+                              onClick={() =>
+                                onOpenAttachedFiles(
+                                  relFiles,
+                                  idx,
+                                  primaryRel.label || 'Соединительная линия',
+                                )
+                              }
+                              title="Открыть в режиме разделённого экрана"
+                            >
+                              <Eye size={13} />
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="icon-btn"
@@ -903,23 +926,51 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             )}
 
             {isMulti ? (
-              <div className="multi-select-inspector-card">
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 700 }}>
-                    Выделено веток: {selectedNodes.length}
+              <div className="multi-select-inspector-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 700 }}>
+                      Выделено веток: {selectedNodes.length}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                      Изменения цвета, шрифта, формы и нумерации применяются ко всей группе.
+                    </div>
                   </div>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                    Изменения цвета, шрифта и формы применяются ко всей группе.
-                  </div>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ height: 28, padding: '0 9px', fontSize: 11.5, flexShrink: 0 }}
+                    onClick={() => editor.selectNode(selectedNode.id)}
+                  >
+                    Оставить 1
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ height: 28, padding: '0 9px', fontSize: 11.5, flexShrink: 0 }}
-                  onClick={() => editor.selectNode(selectedNode.id)}
-                >
-                  Оставить 1
-                </button>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ flex: 1, height: 30, fontSize: 12, padding: '0 10px' }}
+                    disabled={allLocked}
+                    onClick={() => editor.numberNodes(targetIds)}
+                    title="Пронумеровать выбранные узлы сверху вниз (1. 2. 3.)"
+                  >
+                    <ListOrdered size={14} />
+                    <span>Пронумеровать</span>
+                  </button>
+                  {selectedNodes.some((n) => /^\s*\d+[.)]\s+/.test(n.text)) && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ height: 30, fontSize: 12, padding: '0 10px' }}
+                      disabled={allLocked}
+                      onClick={() => editor.unnumberNodes(targetIds)}
+                      title="Убрать нумерацию с выбранных узлов"
+                    >
+                      <span>Снять номера</span>
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="field-group">
@@ -1429,26 +1480,35 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 </div>
               )}
 
-              {(selectedNode!.attachments.attachedFiles ?? []).map((f) => (
+              {(selectedNode!.attachments.attachedFiles ?? []).map((f, idx, arr) => (
                 <div key={f.id} className="link-item" style={{ marginTop: 6 }}>
                   <Paperclip size={14} style={{ flexShrink: 0, color: '#9333ea' }} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: 12,
-                        fontWeight: 500,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                      title={f.name}
-                    >
-                      {f.name}
-                    </div>
+                  <button
+                    type="button"
+                    className="attached-file-open-btn"
+                    onClick={() =>
+                      onOpenAttachedFiles
+                        ? onOpenAttachedFiles(arr, idx, selectedNode!.text)
+                        : void handleDownloadAttachedFile(f)
+                    }
+                    title={`Открыть «${f.name}» в режиме просмотра`}
+                  >
+                    <div className="attached-file-name">{f.name}</div>
                     <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
                       {formatByteSize(f.byteSize)}
                     </div>
-                  </div>
+                  </button>
+                  {onOpenAttachedFiles && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ height: 26, minWidth: 26, padding: 0 }}
+                      onClick={() => onOpenAttachedFiles(arr, idx, selectedNode!.text)}
+                      title="Открыть в режиме разделённого экрана"
+                    >
+                      <Eye size={13} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="icon-btn"

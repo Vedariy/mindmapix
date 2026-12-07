@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import type React from 'react';
-import type { MapDocument, Point, WorkspaceViewMode } from '../model/types';
+import type { AttachedFile, MapDocument, Point, WorkspaceViewMode } from '../model/types';
 import type { EditorController } from '../store/editorStore';
 
 export type PluginLicenseId = 'MIT' | 'Apache-2.0' | (string & {});
@@ -102,6 +102,40 @@ export interface CollabProviderContribution {
   createSession(params: { mapId: string; editor: EditorController }): CollabSessionPort;
 }
 
+export interface FileViewerRenderContext {
+  file: AttachedFile;
+  bytes: Uint8Array;
+  objectUrl: string | null;
+  isDark: boolean;
+  onDownload: () => void;
+  onClose: () => void;
+}
+
+/**
+ * Порт расширения просмотрщиков прикреплённых файлов (Split-Screen Preview).
+ * Плагины регистрируют обработчики для .md, .docx/.docs, .txt, .pdf и любых кастомных форматов.
+ */
+export interface FileViewerContribution {
+  id: string;
+  label: string;
+  /** Чем выше приоритет, тем раньше выбирается вьюер при совпадении */
+  priority?: number;
+  canHandle: (file: AttachedFile) => boolean;
+  renderViewer: (ctx: FileViewerRenderContext) => React.ReactNode;
+}
+
+/**
+ * Порт расширения форматов импорта карт (.mmap, .mytx, .mm, .xmind и др.).
+ */
+export interface MapImporterContribution {
+  id: string;
+  label: string;
+  /** Расширения файлов с точкой в нижнем регистре (например, ['.mmap']) */
+  extensions: string[];
+  canImport: (fileName: string) => boolean;
+  importBuffer: (buffer: ArrayBuffer | Uint8Array, fileName: string) => GeneratedTemplateBundle;
+}
+
 /**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
@@ -115,5 +149,7 @@ export interface MindMapixPlugin {
   enabledByDefault?: boolean;
   templates?: TemplateContribution[];
   exporters?: ExporterContribution[];
+  importers?: MapImporterContribution[];
+  fileViewers?: FileViewerContribution[];
   collabProvider?: CollabProviderContribution;
 }

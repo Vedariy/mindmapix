@@ -3,9 +3,12 @@
 import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
 import { useMemo } from 'react';
+import type { AttachedFile } from '../model/types';
 import type {
   CollabProviderContribution,
   ExporterContribution,
+  FileViewerContribution,
+  MapImporterContribution,
   MindMapixPlugin,
   TemplateContribution,
 } from './types';
@@ -138,6 +141,63 @@ export function getRegisteredExporters(
   return out;
 }
 
+export function getRegisteredImporters(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): MapImporterContribution[] {
+  const out: MapImporterContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.importers) {
+      out.push(...plugin.importers);
+    }
+  }
+  return out;
+}
+
+export function findMapImporterFor(
+  fileName: string,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): MapImporterContribution | undefined {
+  return getRegisteredImporters(state).find((imp) => imp.canImport(fileName));
+}
+
+export function getSupportedImportAccept(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): string {
+  const base = ['.imx', '.omx', '.json'];
+  const extra = getRegisteredImporters(state).flatMap((imp) => imp.extensions);
+  return Array.from(new Set([...base, ...extra])).join(',');
+}
+
+export function isSupportedImportFileName(
+  fileName: string,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): boolean {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.imx') || lower.endsWith('.omx') || lower.endsWith('.json')) {
+    return true;
+  }
+  return Boolean(findMapImporterFor(fileName, state));
+}
+
+export function getRegisteredFileViewers(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): FileViewerContribution[] {
+  const out: FileViewerContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.fileViewers) {
+      out.push(...plugin.fileViewers);
+    }
+  }
+  return out.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+}
+
+export function findFileViewerFor(
+  file: AttachedFile,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): FileViewerContribution | undefined {
+  return getRegisteredFileViewers(state).find((viewer) => viewer.canHandle(file));
+}
+
 export function getActiveCollabProvider(
   state: PluginRegistryState = pluginRegistryStore.state,
 ): CollabProviderContribution | null {
@@ -181,6 +241,24 @@ export function useRegisteredExporters(): ExporterContribution[] {
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   return useMemo(
     () => getRegisteredExporters({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function useSupportedImportAccept(): string {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getSupportedImportAccept({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function useRegisteredFileViewers(): FileViewerContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredFileViewers({ plugins, disabledPluginIds: disabledIds }),
     [plugins, disabledIds],
   );
 }

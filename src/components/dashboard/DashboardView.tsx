@@ -15,7 +15,10 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useMemo, useRef, useState } from 'react';
-import { useRegisteredTemplates } from '../../core/plugins/registry';
+import {
+  useRegisteredTemplates,
+  useSupportedImportAccept,
+} from '../../core/plugins/registry';
 import {
   toggleUiDarkAppearance,
   useResolvedUiDark,
@@ -80,6 +83,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const uiIsDark = useResolvedUiDark();
   const pluginTemplates = useRegisteredTemplates();
+  const importAccept = useSupportedImportAccept();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const filteredMaps = useMemo(() => {
@@ -159,7 +163,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".imx,.omx,.json"
+              accept={importAccept}
               multiple
               style={{ display: 'none' }}
               onChange={(e) => {
@@ -196,7 +200,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               disabled={importFileMutation.isPending}
             >
               <FileUp size={16} />
-              <span>Импорт .imx / .omx</span>
+              <span>Импорт карт</span>
             </button>
 
             <button
@@ -264,7 +268,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         <div className={`dropzone-banner ${dragging ? 'dragging' : ''}`}>
           <div>
             <div style={{ fontWeight: 650, fontSize: 15, marginBottom: 4 }}>
-              Перетащите сюда архивы карт (<code>.imx</code> v7–11) или проекты <code>.omx</code>
+              Перетащите сюда архивы карт (<code>.imx</code>, <code>.mmap</code>, <code>.mytx</code>) или проекты <code>.omx</code>
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
               Все данные, заметки и изображения распаковываются локально в браузере (IndexedDB) без

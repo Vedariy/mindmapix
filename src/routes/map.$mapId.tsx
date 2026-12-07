@@ -10,10 +10,17 @@ import { AppSettingsModal } from '../components/settings/AppSettingsModal';
 import { EditorToolbars } from '../components/toolbar/EditorToolbars';
 import { FastCaptureView } from '../components/views/FastCaptureView';
 import { RadialMapView } from '../components/views/RadialMapView';
-import { isDarkBackgroundColor, isDarkThemeId } from '../core/model/palettes';
 import {
+  type FilePreviewRequest,
+  FilePreviewSplitPane,
+} from '../components/viewer/FilePreviewSplitPane';
+import { isDarkBackgroundColor, isDarkThemeId } from '../core/model/palettes';
+import type { AttachedFile } from '../core/model/types';
+import {
+  isSupportedImportFileName,
   useActiveCollabProvider,
   useRegisteredExporters,
+  useSupportedImportAccept,
 } from '../core/plugins/registry';
 import type {
   CollabSessionPort,
@@ -79,6 +86,7 @@ function MapEditorRoutePage(): React.ReactElement {
 
   const collabProvider = useActiveCollabProvider();
   const pluginExporters = useRegisteredExporters();
+  const importAccept = useSupportedImportAccept();
 
   const collabRef = useRef<{
     providerId: string | null;
@@ -105,11 +113,53 @@ function MapEditorRoutePage(): React.ReactElement {
 
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<'style' | 'content'>(search.panel ?? 'style');
+  const [filePreview, setFilePreview] = useState<FilePreviewRequest | null>(null);
+  const [splitWidthPct, setSplitWidthPct] = useState(46);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [presenting, setPresenting] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const appSettings = useAppSettings();
+
+  const handleOpenAttachedFiles = useCallback(
+    (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => {
+      if (files.length === 0) return;
+      setInspectorOpen(false);
+      setFilePreview({ files, activeIndex, sourceLabel });
+    },
+    [],
+  );
+
+  // Закрытие сплит-просмотра файла по Esc (когда не редактируется текст)
+  useEffect(() => {
+    if (!filePreview) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !editor.store.state.editingNodeId) {
+        setFilePreview(null);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [filePreview, editor]);
+
+  const startSplitResize = useCallback((e: React.PointerEvent) => {
+    e.preventDefault();
+    const container = splitContainerRef.current;
+    if (!container) return;
+    const onMove = (ev: PointerEvent) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rightPct = ((rect.right - ev.clientX) / rect.width) * 100;
+      setSplitWidthPct(Math.max(24, Math.min(74, Math.round(rightPct * 10) / 10)));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }, []);
 
   const revision = useStore(editor.store, (s) => s.revision);
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
@@ -616,8 +666,7 @@ function MapEditorRoutePage(): React.ReactElement {
         e.preventDefault();
         const file = e.dataTransfer.files?.[0];
         if (!file) return;
-        const lower = file.name.toLowerCase();
-        if (lower.endsWith('.imx') || lower.endsWith('.omx') || lower.endsWith('.json')) {
+        if (isSupportedImportFileName(file.name)) {
           const imported = await importMapMutation.mutateAsync(file);
           void navigate({
             to: '/map/$mapId',
@@ -630,7 +679,7 @@ function MapEditorRoutePage(): React.ReactElement {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".imx,.omx,.json"
+        accept={importAccept}
         style={{ display: 'none' }}
         onChange={async (e) => {
           const file = e.target.files?.[0];
@@ -645,64 +694,104 @@ function MapEditorRoutePage(): React.ReactElement {
         }}
       />
 
-      {!presenting && (
-        <EditorToolbars
-          editor={editor}
-          collabToolbarSlot={collabSession?.renderToolbarControl()}
-          pluginExporters={pluginExporters}
-          onRunPluginExporter={(exporter) => void handleRunPluginExporter(exporter)}
-          inspectorOpen={inspectorOpen}
-          outlineOpen={outlineOpen}
-          onToggleInspector={() => setInspectorOpen((v) => !v)}
-          onToggleOutline={() => setOutlineOpen((v) => !v)}
-          onStartPresentation={() => setPresenting(true)}
-          onNavigateDashboard={() => void navigate({ to: '/' })}
-          onCreateNewMap={async () => {
-            const doc = await createMapMutation.mutateAsync({ withStarterBranches: false });
-            void navigate({
-              to: '/map/$mapId',
-              params: { mapId: doc.id },
-              search: {},
-            });
-          }}
-          onOpenFileDialog={() => fileInputRef.current?.click()}
-          onSaveOmx={handleSaveOmx}
-          onExportSvg={handleExportSvg}
-          onExportPng={() => void handleExportPng()}
-          onExportOpml={handleExportOpml}
-          onFitScreen={() => editor.fitToViewport(window.innerWidth, window.innerHeight)}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
-      )}
+      <div ref={splitContainerRef} className="editor-split-layout">
+        <div className="editor-map-pane">
+          {!presenting && (
+            <EditorToolbars
+              editor={editor}
+              collabToolbarSlot={collabSession?.renderToolbarControl()}
+              pluginExporters={pluginExporters}
+              onRunPluginExporter={(exporter) => void handleRunPluginExporter(exporter)}
+              inspectorOpen={inspectorOpen}
+              outlineOpen={outlineOpen}
+              onToggleInspector={() =>
+                setInspectorOpen((v) => {
+                  const next = !v;
+                  if (next) setFilePreview(null);
+                  return next;
+                })
+              }
+              onToggleOutline={() => setOutlineOpen((v) => !v)}
+              onStartPresentation={() => setPresenting(true)}
+              onNavigateDashboard={() => void navigate({ to: '/' })}
+              onCreateNewMap={async () => {
+                const doc = await createMapMutation.mutateAsync({ withStarterBranches: false });
+                void navigate({
+                  to: '/map/$mapId',
+                  params: { mapId: doc.id },
+                  search: {},
+                });
+              }}
+              onOpenFileDialog={() => fileInputRef.current?.click()}
+              onSaveOmx={handleSaveOmx}
+              onExportSvg={handleExportSvg}
+              onExportPng={() => void handleExportPng()}
+              onExportOpml={handleExportOpml}
+              onFitScreen={() => {
+                const pane = splitContainerRef.current?.querySelector('.editor-map-pane');
+                const w = pane ? pane.clientWidth : window.innerWidth;
+                const h = pane ? pane.clientHeight : window.innerHeight;
+                editor.fitToViewport(w, h);
+              }}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+          )}
 
-      {outlineOpen && !presenting && (
-        <OutlineDrawer editor={editor} onClose={() => setOutlineOpen(false)} />
-      )}
+          {outlineOpen && !presenting && (
+            <OutlineDrawer editor={editor} onClose={() => setOutlineOpen(false)} />
+          )}
 
-      {viewMode === 'radial' && !presenting ? (
-        <RadialMapView editor={editor} />
-      ) : viewMode === 'capture' && !presenting ? (
-        <FastCaptureView editor={editor} />
-      ) : (
-        <MindMapCanvas
-          editor={editor}
-          collabSession={collabSession}
-          spacePressed={spacePressed}
-          onOpenInspectorTab={(tab) => {
-            setInspectorOpen(true);
-            setInspectorTab(tab);
-          }}
-        />
-      )}
+          {viewMode === 'radial' && !presenting ? (
+            <RadialMapView editor={editor} />
+          ) : viewMode === 'capture' && !presenting ? (
+            <FastCaptureView editor={editor} />
+          ) : (
+            <MindMapCanvas
+              editor={editor}
+              collabSession={collabSession}
+              spacePressed={spacePressed}
+              onOpenInspectorTab={(tab) => {
+                setFilePreview(null);
+                setInspectorOpen(true);
+                setInspectorTab(tab);
+              }}
+              onOpenAttachedFiles={handleOpenAttachedFiles}
+            />
+          )}
 
-      {inspectorOpen && !presenting && (
-        <NodeInspector
-          editor={editor}
-          activeTab={inspectorTab}
-          onTabChange={setInspectorTab}
-          onClose={() => setInspectorOpen(false)}
-        />
-      )}
+          {inspectorOpen && !presenting && (
+            <NodeInspector
+              editor={editor}
+              activeTab={inspectorTab}
+              onTabChange={setInspectorTab}
+              onClose={() => setInspectorOpen(false)}
+              onOpenAttachedFiles={handleOpenAttachedFiles}
+            />
+          )}
+        </div>
+
+        {filePreview && !presenting && (
+          <>
+            <div
+              className="editor-split-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Изменить ширину панели просмотра файла"
+              onPointerDown={startSplitResize}
+            />
+            <FilePreviewSplitPane
+              docId={editor.store.state.doc.id}
+              request={filePreview}
+              isDark={shellIsDark}
+              widthPercent={splitWidthPct}
+              onSelectIndex={(idx) =>
+                setFilePreview((prev) => (prev ? { ...prev, activeIndex: idx } : null))
+              }
+              onClose={() => setFilePreview(null)}
+            />
+          </>
+        )}
+      </div>
 
       {presenting && (
         <PresentationOverlay editor={editor} onExit={() => setPresenting(false)} />

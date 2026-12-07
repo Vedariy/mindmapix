@@ -2,7 +2,7 @@ import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query
 import { createChildNode, createEmptyMapDocument } from '../../core/model/document';
 import { MAP_THEME_PRESETS, tintForTheme } from '../../core/model/palettes';
 import type { MapDocument, WorkspaceViewMode } from '../../core/model/types';
-import { findRegisteredTemplate } from '../../core/plugins/registry';
+import { findMapImporterFor, findRegisteredTemplate } from '../../core/plugins/registry';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
 import { type ImportedMapBundle, importImxArchive } from '../imx/imxImporter';
 import { decodeOmxArchive } from '../omx/omxCodec';
@@ -109,6 +109,10 @@ export function createStarterShowcaseMap(): MapDocument {
 
 export async function parseAnyMapFile(file: File): Promise<ImportedMapBundle> {
   const buffer = await file.arrayBuffer();
+  const pluginImporter = findMapImporterFor(file.name);
+  if (pluginImporter) {
+    return pluginImporter.importBuffer(buffer, file.name);
+  }
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.imx')) {
     return importImxArchive(buffer, file.name);

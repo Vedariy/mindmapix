@@ -44,7 +44,7 @@ import {
   resolveCanvasBackground,
   tintForTheme,
 } from '../../core/model/palettes';
-import type { MindNode, Point } from '../../core/model/types';
+import type { AttachedFile, MindNode, Point } from '../../core/model/types';
 import type { CollabSessionPort } from '../../core/plugins/types';
 import {
   appSettingsStore,
@@ -147,6 +147,7 @@ interface MindMapCanvasProps {
   collabSession?: CollabSessionPort | null;
   spacePressed: boolean;
   onOpenInspectorTab: (tab: 'style' | 'content') => void;
+  onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
 }
 
 export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
@@ -154,6 +155,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   collabSession,
   spacePressed,
   onOpenInspectorTab,
+  onOpenAttachedFiles,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -1494,6 +1496,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   (() => {
                     let badgeX = node.geometry.x;
                     let badgeY = node.geometry.y - 16;
+                    let stackDir = 1;
 
                     if (node.kind === 'central') {
                       const { width: cw, height: ch } = computeCentralDimensions(node);
@@ -1505,13 +1508,34 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       badgeY = node.geometry.y - dims.height / 2 - 11 * controlScale;
                     } else {
                       const dir = curve && isLeftHemisphere(curve) ? -1 : 1;
-                      const inwardShift = activeGizmoNodeId === id ? 28 * controlScale : 14;
-                      badgeX = node.geometry.x - dir * inwardShift;
-                      badgeY = node.geometry.y - 16 * controlScale;
+                      const isLeaf = node.childrenIds.length === 0;
+                      const gizmoHere = activeGizmoNodeId === id;
+
+                      if (isLeaf && !gizmoHere) {
+                        // Выносим бейджи наружу за кончик листовой ветки — никогда не перекрывают текст
+                        badgeX = node.geometry.x + dir * (16 * controlScale);
+                        badgeY = node.geometry.y - 5 * controlScale;
+                        stackDir = dir;
+                      } else {
+                        // Для родительских веток или активного 4-кнопочного пульта поднимаем бейджи строго над верхней границей текста
+                        const textClearance = Math.max(15, node.style.fontSize) + 18;
+                        const inwardShift = gizmoHere ? 32 * controlScale : 16 * controlScale;
+                        badgeX = node.geometry.x - dir * inwardShift;
+                        badgeY = node.geometry.y - textClearance * controlScale;
+                        stackDir = -dir;
+                      }
                     }
+
+                    const badgeOffset = (indexStep: number) => stackDir * indexStep;
+                    const filesShift = hasNotes ? 23 : 0;
+                    const linksShift = filesShift + (hasFiles ? 23 : 0);
+                    const pinnedShift = linksShift + (hasLinks ? 23 : 0);
+                    const lockedShift = pinnedShift + (node.pinned ? 18 : 0);
 
                     return (
                       <g
+                        data-node-badges={id}
+                        data-badge-stack-dir={stackDir}
                         transform={`translate(${badgeX.toFixed(1)}, ${badgeY.toFixed(1)}) scale(${controlScale.toFixed(2)})`}
                       >
                         {hasNotes && (
@@ -1542,12 +1566,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
                         {hasFiles && (
                           <g
-                            transform={`translate(${hasNotes ? 23 : 0}, 0)`}
+                            transform={`translate(${badgeOffset(filesShift)}, 0)`}
                             style={{ cursor: 'pointer' }}
                             onClick={(e) => {
                               e.stopPropagation();
                               editor.selectNode(id);
-                              onOpenInspectorTab('content');
+                              const files = node.attachments.attachedFiles ?? [];
+                              if (onOpenAttachedFiles && files.length > 0) {
+                                onOpenAttachedFiles(files, 0, node.text);
+                              } else {
+                                onOpenInspectorTab('content');
+                              }
                             }}
                           >
                             <rect
@@ -1564,16 +1593,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                               📎
                             </text>
                             <title>
-                              Прикреплённые файлы ({node.attachments.attachedFiles?.length ?? 0})
+                              Открыть прикреплённый файл ({node.attachments.attachedFiles?.length ?? 0})
                             </title>
                           </g>
                         )}
 
                         {hasLinks && (
                           <g
-                            transform={`translate(${
-                              (hasNotes ? 23 : 0) + (hasFiles ? 23 : 0)
-                            }, 0)`}
+                            transform={`translate(${badgeOffset(linksShift)}, 0)`}
                             style={{ cursor: 'pointer' }}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -1604,11 +1631,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         )}
 
                         {node.pinned && (
-                          <g
-                            transform={`translate(${
-                              (hasNotes ? 23 : 0) + (hasFiles ? 23 : 0) + (hasLinks ? 23 : 0)
-                            }, 0)`}
-                          >
+                          <g transform={`translate(${badgeOffset(pinnedShift)}, 0)`}>
                             <text x={0} y={3} textAnchor="middle" fontSize={11}>
                               📌
                             </text>
@@ -1617,14 +1640,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         )}
 
                         {node.locked && (
-                          <g
-                            transform={`translate(${
-                              (hasNotes ? 23 : 0) +
-                              (hasFiles ? 23 : 0) +
-                              (hasLinks ? 23 : 0) +
-                              (node.pinned ? 18 : 0)
-                            }, 0)`}
-                          >
+                          <g transform={`translate(${badgeOffset(lockedShift)}, 0)`}>
                             <text x={0} y={3} textAnchor="middle" fontSize={11}>
                               🔒
                             </text>
@@ -1887,7 +1903,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         onClick={(e) => {
                           e.stopPropagation();
                           editor.selectRelationship(rel.id);
-                          onOpenInspectorTab('content');
+                          const files = rel.attachments?.attachedFiles ?? [];
+                          if (onOpenAttachedFiles && files.length > 0) {
+                            onOpenAttachedFiles(files, 0, rel.label || 'Соединительная линия');
+                          } else {
+                            onOpenInspectorTab('content');
+                          }
                         }}
                       >
                         <rect
@@ -2437,6 +2458,36 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           >
             Отмена (Esc)
           </button>
+        </div>
+      )}
+
+      {/* Быстрая плашка действий для группового выделения узлов */}
+      {isMultiNodeSelection && !connectingSourceId && (
+        <div className="floating-panel multi-select-floating-bar">
+          <span style={{ fontSize: 12.5, fontWeight: 650 }}>
+            Выбрано узлов: {selectedNodeIds.length}
+          </span>
+          <div className="toolbar-divider" />
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+            onClick={() => editor.numberNodes(selectedNodeIds)}
+            title="Пронумеровать выбранные узлы сверху вниз (1. 2. 3.)"
+          >
+            <span>1. 2. 3. Пронумеровать</span>
+          </button>
+          {selectedNodeIds.some((nid) => /^\s*\d+[.)]\s+/.test(doc.nodes[nid]?.text ?? '')) && (
+            <button
+              type="button"
+              className="btn"
+              style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+              onClick={() => editor.unnumberNodes(selectedNodeIds)}
+              title="Убрать нумерацию с выбранных узлов"
+            >
+              <span>Снять нумерацию</span>
+            </button>
+          )}
         </div>
       )}
 

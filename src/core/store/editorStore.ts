@@ -867,6 +867,67 @@ export function createEditorStore(initialDoc?: MapDocument) {
       });
     },
 
+    numberNodes(
+      nodeIds: string[],
+      options?: { startAt?: number; format?: 'dot' | 'paren'; orderBy?: 'visual' | 'selection' },
+    ) {
+      const uniqueIds = Array.from(new Set(nodeIds));
+      if (uniqueIds.length === 0) return;
+
+      const startAt = options?.startAt ?? 1;
+      const sep = options?.format === 'paren' ? ') ' : '. ';
+      const orderBy = options?.orderBy ?? 'visual';
+
+      applyDocRecipe('Нумерация выбранных узлов', (draft) => {
+        const editable = uniqueIds
+          .map((id) => draft.nodes[id])
+          .filter((n): n is MindNode => Boolean(n && !n.locked));
+        if (editable.length === 0) return;
+
+        if (orderBy === 'visual') {
+          editable.sort((a, b) => {
+            const dy = a.geometry.y - b.geometry.y;
+            if (Math.abs(dy) > 4) return dy;
+            return a.geometry.x - b.geometry.x;
+          });
+        }
+
+        editable.forEach((node, idx) => {
+          const base = node.text.replace(/^\s*\d+[.)]\s+/, '');
+          node.text = `${startAt + idx}${sep}${base}`;
+          if (node.kind === 'organic') {
+            adjustOrganicBranchLengthForText(draft, node.id);
+          } else if (node.kind === 'box' && !node.geometry.userSized) {
+            const dims = computeBoxDimensions(node);
+            node.geometry.width = dims.width;
+            node.geometry.height = dims.height;
+          }
+        });
+      });
+    },
+
+    unnumberNodes(nodeIds: string[]) {
+      const uniqueIds = Array.from(new Set(nodeIds));
+      if (uniqueIds.length === 0) return;
+
+      applyDocRecipe('Снятие нумерации с узлов', (draft) => {
+        for (const id of uniqueIds) {
+          const node = draft.nodes[id];
+          if (!node || node.locked) continue;
+          const stripped = node.text.replace(/^\s*\d+[.)]\s+/, '');
+          if (stripped === node.text) continue;
+          node.text = stripped;
+          if (node.kind === 'organic') {
+            adjustOrganicBranchLengthForText(draft, node.id);
+          } else if (node.kind === 'box' && !node.geometry.userSized) {
+            const dims = computeBoxDimensions(node);
+            node.geometry.width = dims.width;
+            node.geometry.height = dims.height;
+          }
+        }
+      });
+    },
+
     deleteNode(nodeId: string) {
       const state = store.state;
       const target = state.doc.nodes[nodeId];

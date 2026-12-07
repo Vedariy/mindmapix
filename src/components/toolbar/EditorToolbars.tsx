@@ -216,7 +216,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   }}
                 >
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <FolderOpen size={15} /> Открыть .imx / .omx…
+                    <FolderOpen size={15} /> Открыть .imx / .mmap / .mytx / .omx…
                   </span>
                   <span className="dropdown-shortcut">⌘O</span>
                 </button>

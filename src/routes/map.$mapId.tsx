@@ -1,11 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createRoute, useNavigate } from '@tanstack/react-router';
 import { useStore } from '@tanstack/react-store';
-import { Radio, RefreshCw } from 'lucide-react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CollabSessionManager } from '../collab/collabSession';
-import { buildCollabHash, parseCollabHash } from '../collab/crypto';
-import type { CustomNetworkSettings } from '../collab/iceConfig';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MindMapCanvas } from '../components/canvas/MindMapCanvas';
 import { NodeInspector } from '../components/inspector/NodeInspector';
 import { OutlineDrawer } from '../components/outline/OutlineDrawer';
@@ -15,6 +11,15 @@ import { EditorToolbars } from '../components/toolbar/EditorToolbars';
 import { FastCaptureView } from '../components/views/FastCaptureView';
 import { RadialMapView } from '../components/views/RadialMapView';
 import { isDarkBackgroundColor, isDarkThemeId } from '../core/model/palettes';
+import {
+  useActiveCollabProvider,
+  useRegisteredExporters,
+} from '../core/plugins/registry';
+import type {
+  CollabSessionPort,
+  CollabSessionSnapshot,
+  ExporterContribution,
+} from '../core/plugins/types';
 import { useAppSettings, useResolvedUiDark } from '../core/store/appSettingsStore';
 import { createEditorStore } from '../core/store/editorStore';
 import { exportDocumentToOpml } from '../io/exporters/opmlExporter';
@@ -54,6 +59,11 @@ function sanitizeFileSlug(title: string): string {
   );
 }
 
+const IDLE_COLLAB_SNAPSHOT: CollabSessionSnapshot = {
+  status: 'idle',
+  syncedInitialDoc: false,
+};
+
 function MapEditorRoutePage(): React.ReactElement {
   const { mapId } = mapEditorRoute.useParams();
   const search = mapEditorRoute.useSearch();
@@ -67,14 +77,30 @@ function MapEditorRoutePage(): React.ReactElement {
   const editorRef = useRef(createEditorStore());
   const editor = editorRef.current;
 
-  const collabRef = useRef<CollabSessionManager | null>(null);
-  if (!collabRef.current) {
-    collabRef.current = new CollabSessionManager({ mapId, editor });
+  const collabProvider = useActiveCollabProvider();
+  const pluginExporters = useRegisteredExporters();
+
+  const collabRef = useRef<{
+    providerId: string | null;
+    mapId: string;
+    session: CollabSessionPort | null;
+  } | null>(null);
+
+  if (
+    !collabRef.current ||
+    collabRef.current.providerId !== (collabProvider?.id ?? null) ||
+    collabRef.current.mapId !== mapId
+  ) {
+    collabRef.current?.session?.stopSession();
+    collabRef.current = {
+      providerId: collabProvider?.id ?? null,
+      mapId,
+      session: collabProvider ? collabProvider.createSession({ mapId, editor }) : null,
+    };
   }
-  const collab = collabRef.current;
+  const collabSession = collabRef.current.session;
 
   const initializedMapIdRef = useRef<string | null>(null);
-  const autoJoinedRoomRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -96,15 +122,26 @@ function MapEditorRoutePage(): React.ReactElement {
   const shellIsDark =
     uiIsDark || isDarkThemeId(docThemeId) || isDarkBackgroundColor(docBgColor);
 
-  const collabStatus = useStore(collab.store, (s) => s.status);
-  const syncedInitialDoc = useStore(collab.store, (s) => s.syncedInitialDoc);
+  const subscribeCollab = useCallback(
+    (listener: () => void) => (collabSession ? collabSession.subscribe(listener) : () => {}),
+    [collabSession],
+  );
+  const getCollabSnapshot = useCallback(
+    () => (collabSession ? collabSession.getSnapshot() : IDLE_COLLAB_SNAPSHOT),
+    [collabSession],
+  );
+  const { status: collabStatus, syncedInitialDoc } = useSyncExternalStore(
+    subscribeCollab,
+    getCollabSnapshot,
+    () => IDLE_COLLAB_SNAPSHOT,
+  );
 
-  // Очистка P2P-соединения при размонтировании экрана
+  // Очистка сессии коллаборации при размонтировании экрана
   useEffect(() => {
     return () => {
-      collab.stopSession();
+      collabRef.current?.session?.stopSession();
     };
-  }, [collab]);
+  }, []);
 
   // Загрузка локального документа в редактор
   useEffect(() => {
@@ -123,28 +160,16 @@ function MapEditorRoutePage(): React.ReactElement {
     }
   }, [bundle, editor, search.focus]);
 
-  // Автоподключение к зашифрованной P2P-комнате при наличии #room=...&key=... в URL
+  // Автоподключение к комнате совместной работы через порт плагина при наличии приглашения в URL
   useEffect(() => {
-    if (isLoading) return;
-    const creds =
-      typeof window !== 'undefined' ? parseCollabHash(window.location.hash) : null;
-    if (!creds) return;
-
-    const currentCollabState = collab.store.state;
-    if (
-      currentCollabState.status !== 'idle' &&
-      currentCollabState.creds?.roomId === creds.roomId
-    ) {
-      return;
-    }
-
-    autoJoinedRoomRef.current = `${mapId}:${creds.roomId}`;
-    void collab.startSession({
-      creds,
+    if (isLoading || !collabSession || typeof window === 'undefined') return;
+    const hash = window.location.hash;
+    if (!collabSession.hasInviteInLocationHash(hash)) return;
+    void collabSession.joinFromLocationHash({
+      hash,
       hasLocalMap: Boolean(bundle),
-      role: 'editor',
     });
-  }, [isLoading, bundle, mapId, collab, collabStatus]);
+  }, [isLoading, bundle, collabSession, collabStatus]);
 
   // Когда гость впервые получил карту по P2P — вписываем её во вьюпорт и обновляем кэш каталога
   useEffect(() => {
@@ -159,9 +184,9 @@ function MapEditorRoutePage(): React.ReactElement {
 
   // Трансляция локального выделения, редактирования, вида и камеры в Awareness
   useEffect(() => {
-    if (collabStatus === 'idle') return;
-    collab.publishLocalAwareness({});
-  }, [collab, collabStatus, selectedNodeId, editingNodeId, viewMode, viewport]);
+    if (collabStatus === 'idle' || !collabSession) return;
+    collabSession.publishAwareness({});
+  }, [collabSession, collabStatus, selectedNodeId, editingNodeId, viewMode, viewport]);
 
   // Debounced автосохранение (400 мс) в IndexedDB (как для локальных, так и для входящих P2P правок)
   useEffect(() => {
@@ -185,43 +210,6 @@ function MapEditorRoutePage(): React.ReactElement {
 
     return () => window.clearTimeout(timer);
   }, [revision, bundle, syncedInitialDoc, editor, queryClient, appSettings.autoSaveDelayMs]);
-
-  const handleStartCollabHosting = useCallback(
-    async (net: CustomNetworkSettings) => {
-      const creds = await collab.startSession({
-        hasLocalMap: true,
-        role: 'owner',
-        networkSettings: net,
-      });
-      autoJoinedRoomRef.current = `${mapId}:${creds.roomId}`;
-      if (typeof window !== 'undefined') {
-        const nextUrl = `${window.location.pathname}${window.location.search}${buildCollabHash(creds)}`;
-        window.history.replaceState(null, '', nextUrl);
-      }
-    },
-    [collab, mapId],
-  );
-
-  const handleRegenerateCollabLink = useCallback(async () => {
-    const creds = await collab.regenerateRoomCredentials();
-    autoJoinedRoomRef.current = `${mapId}:${creds.roomId}`;
-    if (typeof window !== 'undefined') {
-      const nextUrl = `${window.location.pathname}${window.location.search}${buildCollabHash(creds)}`;
-      window.history.replaceState(null, '', nextUrl);
-    }
-  }, [collab, mapId]);
-
-  const handleStopCollabSession = useCallback(() => {
-    autoJoinedRoomRef.current = null;
-    if (typeof window !== 'undefined' && window.location.hash) {
-      window.history.replaceState(
-        null,
-        '',
-        `${window.location.pathname}${window.location.search}`,
-      );
-    }
-    collab.stopSession();
-  }, [collab]);
 
   const collectAllAssetBlobs = useCallback((): Record<string, Uint8Array> => {
     const currentDoc = editor.store.state.doc;
@@ -262,6 +250,29 @@ function MapEditorRoutePage(): React.ReactElement {
     triggerFileDownload(blob, `${sanitizeFileSlug(currentDoc.meta.title)}.opml`);
   }, [editor]);
 
+  const handleRunPluginExporter = useCallback(
+    async (exporter: ExporterContribution) => {
+      const currentDoc = editor.store.state.doc;
+      const result = await exporter.exportMap({
+        doc: currentDoc,
+        assetBlobs: collectAllAssetBlobs(),
+      });
+      let blob: Blob;
+      if (result instanceof Blob) {
+        blob = result;
+      } else if (result instanceof Uint8Array) {
+        const copy = new Uint8Array(result.byteLength);
+        copy.set(result);
+        blob = new Blob([copy], { type: exporter.mimeType });
+      } else {
+        blob = new Blob([result], { type: exporter.mimeType });
+      }
+      const ext = exporter.fileExtension.replace(/^\./, '');
+      triggerFileDownload(blob, `${sanitizeFileSlug(currentDoc.meta.title)}.${ext}`);
+    },
+    [collectAllAssetBlobs, editor],
+  );
+
   useEffect(() => {
     const isFormInputFocused = (el: EventTarget | null): boolean => {
       if (!(el instanceof HTMLElement)) return false;
@@ -274,8 +285,7 @@ function MapEditorRoutePage(): React.ReactElement {
     };
 
     const isNodeBusyByRemotePeer = (nodeId: string): boolean => {
-      if (collab.store.state.status === 'idle') return false;
-      return collab.store.state.peers.some((p) => p.editingNodeId === nodeId);
+      return collabSession?.isNodeBusyByRemotePeer(nodeId) ?? false;
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -529,10 +539,12 @@ function MapEditorRoutePage(): React.ReactElement {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [collab, editor, handleSaveOmx, presenting]);
+  }, [collabSession, editor, handleSaveOmx, presenting]);
 
-  const hashCreds =
-    typeof window !== 'undefined' ? parseCollabHash(window.location.hash) : null;
+  const hasInviteHash =
+    typeof window !== 'undefined' && collabSession
+      ? collabSession.hasInviteInLocationHash(window.location.hash)
+      : false;
 
   if (isLoading) {
     return (
@@ -551,68 +563,22 @@ function MapEditorRoutePage(): React.ReactElement {
     );
   }
 
-  // Гостевой экран рукопожатия P2P, пока первичная копия карты ещё скачивается от пира
-  if (!bundle && !syncedInitialDoc && hashCreds) {
+  // Гостевой экран рукопожатия из плагина коллаборации, пока первичная копия карты ещё скачивается
+  if (!bundle && !syncedInitialDoc && hasInviteHash && collabSession) {
     return (
-      <div
-        style={{
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 14,
-          padding: 24,
-          textAlign: 'center',
-        }}
-      >
-        <div className="brand-mark" style={{ width: 52, height: 52 }}>
-          <Radio size={26} />
-        </div>
-        <div style={{ fontSize: 18, fontWeight: 700 }}>
-          {collabStatus === 'timeout'
-            ? 'Сейчас в P2P-комнате никого нет онлайн'
-            : 'Подключение к зашифрованной P2P-комнате…'}
-        </div>
-        <div
-          style={{
-            maxWidth: 440,
-            fontSize: 13.5,
-            color: 'var(--text-secondary)',
-            lineHeight: 1.5,
-          }}
-        >
-          {collabStatus === 'timeout'
-            ? 'В Local-First режиме без облака хотя бы у одного участника карта должна быть открыта в браузере для первичной передачи. Попросите автора открыть ссылку и нажмите «Повторить».'
-            : 'Устанавливаем прямой зашифрованный канал WebRTC и синхронизируем граф Yjs…'}
-        </div>
-        <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
-          {collabStatus === 'timeout' && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                void collab.startSession({
-                  creds: hashCreds,
-                  hasLocalMap: false,
-                  role: 'editor',
-                });
-              }}
-            >
-              <RefreshCw size={15} />
-              <span>Повторить подключение</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn"
-            onClick={() => void navigate({ to: '/' })}
-          >
-            Мои карты
-          </button>
-        </div>
-      </div>
+      <>
+        {collabSession.renderGuestHandshakeScreen({
+          onNavigateDashboard: () => void navigate({ to: '/' }),
+          onRetryJoin: () => {
+            if (typeof window !== 'undefined') {
+              void collabSession.joinFromLocationHash({
+                hash: window.location.hash,
+                hasLocalMap: false,
+              });
+            }
+          },
+        })}
+      </>
     );
   }
 
@@ -682,10 +648,9 @@ function MapEditorRoutePage(): React.ReactElement {
       {!presenting && (
         <EditorToolbars
           editor={editor}
-          collab={collab}
-          onStartCollabHosting={(net) => void handleStartCollabHosting(net)}
-          onRegenerateCollabLink={() => void handleRegenerateCollabLink()}
-          onStopCollabSession={handleStopCollabSession}
+          collabToolbarSlot={collabSession?.renderToolbarControl()}
+          pluginExporters={pluginExporters}
+          onRunPluginExporter={(exporter) => void handleRunPluginExporter(exporter)}
           inspectorOpen={inspectorOpen}
           outlineOpen={outlineOpen}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
@@ -721,7 +686,7 @@ function MapEditorRoutePage(): React.ReactElement {
       ) : (
         <MindMapCanvas
           editor={editor}
-          collab={collab}
+          collabSession={collabSession}
           spacePressed={spacePressed}
           onOpenInspectorTab={(tab) => {
             setInspectorOpen(true);

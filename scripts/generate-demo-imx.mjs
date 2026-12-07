@@ -158,7 +158,7 @@ function buildPropertiesXml({
 function buildMapMetaXml({
   title,
   version,
-  author = 'mirMindMap Open Demo',
+  author = 'mindmapix Open Demo',
   background = '#ffffff',
   controlPointsVisible = false,
   palette = ['#0088ce', '#92d400', '#ff6e00', '#c50084', '#2526a9', '#00af3f', '#d0103a', '#6e2585'],

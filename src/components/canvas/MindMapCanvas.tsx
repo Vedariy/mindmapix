@@ -1,6 +1,5 @@
 import { useStore } from '@tanstack/react-store';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { CollabSessionManager } from '../../collab/collabSession';
 import {
   computeRelationshipCurve,
   computeSubtreeCloudPath,
@@ -46,6 +45,7 @@ import {
   tintForTheme,
 } from '../../core/model/palettes';
 import type { MindNode, Point } from '../../core/model/types';
+import type { CollabSessionPort } from '../../core/plugins/types';
 import {
   appSettingsStore,
   useAppSettings,
@@ -57,7 +57,6 @@ import { BranchTargetGizmo } from './BranchTargetGizmo';
 import { ControlPointsOverlay } from './ControlPointsOverlay';
 import { InlineEditor } from './InlineEditor';
 import { NodeContextPopup } from './NodeContextPopup';
-import { PeerCursorsOverlay } from '../collab/PeerCursorsOverlay';
 
 type DragState =
   | {
@@ -145,14 +144,14 @@ type DragState =
 
 interface MindMapCanvasProps {
   editor: EditorController;
-  collab?: CollabSessionManager;
+  collabSession?: CollabSessionPort | null;
   spacePressed: boolean;
   onOpenInspectorTab: (tab: 'style' | 'content') => void;
 }
 
 export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   editor,
-  collab,
+  collabSession,
   spacePressed,
   onOpenInspectorTab,
 }) => {
@@ -244,9 +243,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       const localY = e.clientY - rect.top;
 
       // Ручной скролл/зум отключает режим следования за чужой камерой
-      if (collab?.store.state.followingUserId) {
-        collab.setFollowingUser(null);
-      }
+      collabSession?.onManualViewportInteraction();
 
       if (e.ctrlKey || e.metaKey) {
         const sens = appSettingsStore.state.zoomSensitivity;
@@ -259,7 +256,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, [editor]);
+  }, [editor, collabSession]);
 
   useEffect(() => {
     if (!dragState) return;
@@ -692,11 +689,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   }, [dragState, doc]);
 
   const tryStartInlineEdit = (nodeId: string) => {
-    if (collab && collab.store.state.status !== 'idle') {
-      const busyPeer = collab.store.state.peers.find((p) => p.editingNodeId === nodeId);
-      if (busyPeer) {
-        return;
-      }
+    if (collabSession?.isNodeBusyByRemotePeer(nodeId)) {
+      return;
     }
     editor.startEditing(nodeId);
   };
@@ -714,14 +708,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           if (connectingSourceId) {
             setCursorWorld(w);
           }
-          if (collab && collab.store.state.status !== 'idle') {
-            collab.publishLocalAwareness({ cursorWorld: w });
-          }
+          collabSession?.publishAwareness({ cursorWorld: w });
         }}
         onPointerLeave={() => {
-          if (collab && collab.store.state.status !== 'idle') {
-            collab.publishLocalAwareness({ cursorWorld: null });
-          }
+          collabSession?.publishAwareness({ cursorWorld: null });
         }}
         onPointerDown={(e) => {
           if (e.button === 0 || e.button === 1) {
@@ -2450,7 +2440,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         </div>
       )}
 
-      {collab && <PeerCursorsOverlay collab={collab} doc={doc} />}
+      {collabSession?.renderCanvasOverlay(doc)}
 
       {editingNode && (
         <InlineEditor

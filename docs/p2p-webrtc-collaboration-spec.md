@@ -1,7 +1,7 @@
 # Спецификация P2P-коллаборации (Local-First CRDT Yjs + WebRTC)
 
 Связанные документы:
-- [mvp-specification.md](./mvp-specification.md) — базовая архитектура `mirMindMap` (`TanStack Store + Query + Router + IndexedDB`).
+- [mvp-specification.md](./mvp-specification.md) — базовая архитектура `mindmapix` (`TanStack Store + Query + Router + IndexedDB`).
 - [imindmap-reference-dossier.md](./imindmap-reference-dossier.md) — продуктовое досье режимов карты.
 
 ---
@@ -32,7 +32,7 @@ flowchart LR
 - URL приглашения: `/map/<mapId>#room=<128-bit-id>&key=<128-bit-aes-key>`
 - Из `key` через `crypto.subtle.importKey('raw', ..., 'AES-GCM')` создаётся ключ шифрования:
   1. Все signaling-сообщения (`offer`, `answer`, `ice-candidate`) шифруются `AES-GCM` со случайным `12-байтным IV`, так что даже публичное реле сигналинга не видит ни содержимого карты, ни IP-кандидатов в открытом виде.
-  2. На сигналинг-канале подписка идёт на `topic = hex(SHA-256("mirmindmap:" + roomId))`.
+  2. На сигналинг-канале подписка идёт на `topic = hex(SHA-256("mindmapix:" + roomId))`.
 
 ---
 

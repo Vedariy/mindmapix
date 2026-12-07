@@ -2,8 +2,8 @@ import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query
 import { createChildNode, createEmptyMapDocument } from '../../core/model/document';
 import { MAP_THEME_PRESETS, tintForTheme } from '../../core/model/palettes';
 import type { MapDocument, WorkspaceViewMode } from '../../core/model/types';
+import { findRegisteredTemplate } from '../../core/plugins/registry';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
-import { createAqalThinkingMapBundle } from '../../core/templates/aqalThinkingMap';
 import { type ImportedMapBundle, importImxArchive } from '../imx/imxImporter';
 import { decodeOmxArchive } from '../omx/omxCodec';
 import { mapRepository } from '../storage/mapRepository';
@@ -116,7 +116,7 @@ export async function parseAnyMapFile(file: File): Promise<ImportedMapBundle> {
   return decodeOmxArchive(buffer, true);
 }
 
-export type MapTemplateKind = 'empty' | 'starter' | 'aqal';
+export type MapTemplateKind = 'empty' | 'starter' | (string & {});
 
 export function useCreateMapMutation() {
   const queryClient = useQueryClient();
@@ -129,19 +129,26 @@ export function useCreateMapMutation() {
     }) => {
       const template: MapTemplateKind =
         params?.template ?? (params?.withStarterBranches ? 'starter' : 'empty');
-      const aqalBundle = template === 'aqal' ? createAqalThinkingMapBundle() : null;
-      const doc = aqalBundle
-        ? aqalBundle.document
+      const pluginTemplate =
+        template !== 'empty' && template !== 'starter'
+          ? findRegisteredTemplate(template)
+          : undefined;
+      const pluginBundle = pluginTemplate ? pluginTemplate.createBundle() : null;
+      const doc = pluginBundle
+        ? pluginBundle.document
         : template === 'starter'
           ? createStarterShowcaseMap()
           : createEmptyMapDocument(params?.title ?? 'Новая интеллект-карта');
-      const assetBlobs = aqalBundle ? aqalBundle.assetBlobs : {};
+      const assetBlobs = pluginBundle ? pluginBundle.assetBlobs : {};
 
       const appSettings = appSettingsStore.state;
       doc.settings.gridVisible = appSettings.gridStyle !== 'none';
-      doc.settings.viewMode = params?.initialViewMode ?? appSettings.defaultViewMode;
+      doc.settings.viewMode =
+        params?.initialViewMode ??
+        pluginTemplate?.initialViewMode ??
+        appSettings.defaultViewMode;
 
-      if (template !== 'aqal') {
+      if (!pluginTemplate?.preserveTemplateTheme) {
         const preset = MAP_THEME_PRESETS.find((t) => t.id === appSettings.defaultThemeId);
         if (preset) {
           doc.settings.themeId = preset.id;

@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import type { MapDocument, MindNode } from '../../core/model/types';
+import type { MindMapixPlugin } from '../../core/plugins/types';
+
+function htmlNotesToPlainMarkdown(html: string): string {
+  return html
+    .replace(/<li[^>]*>/gi, '- ')
+    .replace(/<\/li>/gi, '\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<strong[^>]*>(.*?)<\/strong>/gis, '**$1**')
+    .replace(/<b[^>]*>(.*?)<\/b>/gis, '**$1**')
+    .replace(/<em[^>]*>(.*?)<\/em>/gis, '*$1*')
+    .replace(/<i[^>]*>(.*?)<\/i>/gis, '*$1*')
+    .replace(/<code[^>]*>(.*?)<\/code>/gis, '`$1`')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function renderNodeLines(
+  doc: MapDocument,
+  node: MindNode,
+  depth: number,
+  out: string[],
+): void {
+  const cleanTitle = node.text.replace(/\s*\n\s*/g, ' ').trim() || 'Без названия';
+  const task = node.attachments.legacyTask;
+  const checkbox =
+    task && typeof task.completion === 'number'
+      ? task.completion >= 100
+        ? '[x] '
+        : `[ ] (${task.completion}%) `
+      : '';
+
+  if (depth === 0) {
+    out.push(`## ${cleanTitle}`, '');
+  } else if (depth === 1) {
+    out.push(`### ${checkbox}${cleanTitle}`, '');
+  } else {
+    const indent = '  '.repeat(Math.max(0, depth - 2));
+    out.push(`${indent}- ${checkbox}**${cleanTitle}**`);
+  }
+
+  const subIndent = depth <= 1 ? '' : '  '.repeat(Math.max(0, depth - 1));
+
+  if (node.attachments.notesHtml) {
+    const noteText = htmlNotesToPlainMarkdown(node.attachments.notesHtml);
+    if (noteText) {
+      for (const line of noteText.split('\n')) {
+        out.push(`${subIndent}> ${line}`);
+      }
+      if (depth <= 1) out.push('');
+    }
+  }
+
+  for (const link of node.attachments.links) {
+    out.push(`${subIndent}- 🔗 [${link.url}](${link.url})`);
+  }
+
+  for (const file of node.attachments.attachedFiles ?? []) {
+    out.push(`${subIndent}- 📎 \`${file.name}\` (${Math.max(1, Math.round(file.byteSize / 1024))} KB)`);
+  }
+
+  for (const childId of node.childrenIds) {
+    const child = doc.nodes[childId];
+    if (child) {
+      renderNodeLines(doc, child, depth + 1, out);
+    }
+  }
+
+  if (depth === 1 && node.childrenIds.length > 0) {
+    out.push('');
+  }
+}
+
+export function exportDocumentToMarkdown(doc: MapDocument): string {
+  const lines: string[] = [`# ${doc.meta.title || 'Интеллект-карта'}`, ''];
+
+  for (const rootId of doc.rootIds) {
+    const root = doc.nodes[rootId];
+    if (root) {
+      renderNodeLines(doc, root, 0, lines);
+    }
+  }
+
+  const rels = doc.relationships ?? [];
+  if (rels.length > 0) {
+    lines.push('---', '', '## Связи между ветками', '');
+    for (const rel of rels) {
+      const src = doc.nodes[rel.sourceNodeId]?.text.replace(/\s+/g, ' ').trim() ?? rel.sourceNodeId;
+      const dst = doc.nodes[rel.targetNodeId]?.text.replace(/\s+/g, ' ').trim() ?? rel.targetNodeId;
+      const label = rel.label ? ` — *${rel.label.replace(/\s+/g, ' ').trim()}*` : '';
+      lines.push(`- **${src}** → **${dst}**${label}`);
+    }
+    lines.push('');
+  }
+
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
+}
+
+export const markdownExportPlugin: MindMapixPlugin = {
+  id: 'markdown-export',
+  name: 'Markdown Document Exporter (.md)',
+  version: '1.0.0',
+  license: 'Apache-2.0',
+  description:
+    'Экспорт иерархии карты, задач, заметок, прикреплённых файлов и перекрёстных связей в чистый GitHub-Flavored Markdown.',
+  enabledByDefault: true,
+  exporters: [
+    {
+      id: 'markdown-gfm',
+      menuLabel: 'Экспорт в Markdown (.md)',
+      fileExtension: 'md',
+      mimeType: 'text/markdown;charset=utf-8',
+      exportMap: ({ doc }) => exportDocumentToMarkdown(doc),
+    },
+  ],
+};

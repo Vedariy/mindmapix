@@ -18,8 +18,8 @@ export interface CustomNetworkSettings {
   customSignalingUrl: string;
 }
 
-const PROFILE_STORAGE_KEY = 'mir-collab-user-profile-v1';
-const NETWORK_STORAGE_KEY = 'mir-collab-network-settings-v1';
+const PROFILE_STORAGE_KEY = 'mindmapix-collab-user-profile-v1';
+const NETWORK_STORAGE_KEY = 'mindmapix-collab-network-settings-v1';
 
 export const COLLAB_USER_COLORS = [
   '#0284c7',

@@ -7,7 +7,7 @@ import { createEditorStore } from '../../core/store/editorStore';
 import {
   createAqalThinkingMapBundle,
   createAqalThinkingMapDocument,
-} from '../../core/templates/aqalThinkingMap';
+} from '../../plugins/aqal-methodology';
 import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
 import { decodeOmxArchive, encodeOmxArchive } from '../../io/omx/omxCodec';
 

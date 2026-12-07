@@ -1,7 +1,8 @@
-import { Monitor, Moon, RotateCcw, Settings, Sun, X } from 'lucide-react';
+import { Blocks, Monitor, Moon, RotateCcw, Settings, Sun, X } from 'lucide-react';
 import React, { useEffect } from 'react';
 import { AVAILABLE_FONT_FAMILIES, MAP_THEME_PRESETS } from '../../core/model/palettes';
 import type { WorkspaceViewMode } from '../../core/model/types';
+import { setPluginEnabled, usePluginCatalog } from '../../core/plugins/registry';
 import {
   type GridPatternStyle,
   type UiAppearanceMode,
@@ -17,6 +18,7 @@ interface AppSettingsModalProps {
 
 export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClose }) => {
   const settings = useAppSettings();
+  const pluginCatalog = usePluginCatalog();
 
   useEffect(() => {
     if (!open) return;
@@ -382,6 +384,75 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
               />
             </div>
           </section>
+
+          {/* Секция 4: Плагины и модульные лицензии (MIT Core + Apache-2.0 Plugins) */}
+          {pluginCatalog.length > 0 && (
+            <section className="app-settings-section">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <h3
+                  className="app-settings-section-title"
+                  style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}
+                >
+                  <Blocks size={14} style={{ color: 'var(--accent)' }} />
+                  <span>Модульные плагины</span>
+                </h3>
+                <span className="badge">Ядро: MIT</span>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {pluginCatalog.map(({ plugin, enabled }) => (
+                  <label
+                    key={plugin.id}
+                    className="app-settings-toggle-row"
+                    style={{ alignItems: 'flex-start', gap: 12 }}
+                  >
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: 6,
+                          fontSize: 13,
+                          fontWeight: 600,
+                        }}
+                      >
+                        <span>{plugin.name}</span>
+                        <span className="badge">{plugin.license}</span>
+                        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>
+                          v{plugin.version}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 11.5,
+                          color: 'var(--text-secondary)',
+                          marginTop: 3,
+                          lineHeight: 1.4,
+                        }}
+                      >
+                        {plugin.description}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      aria-label={`Плагин ${plugin.name}`}
+                      style={{ marginTop: 3 }}
+                      onChange={(e) => setPluginEnabled(plugin.id, e.target.checked)}
+                    />
+                  </label>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
 
         <div className="app-settings-footer">

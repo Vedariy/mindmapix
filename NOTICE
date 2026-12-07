@@ -1,5 +1,5 @@
-mirMindMap — Local-First Organic Mind Mapping Suite
-Copyright 2026 mirMindMap Contributors
+mindmapix — Local-First Organic Mind Mapping Suite
+Copyright 2026 mindmapix Contributors
 
 Licensing Summary (Clean Architecture Boundary):
 - Core Engine, Geometry, Codecs (.omx / .imx), Storage, UI Shell, and Plugin SDK

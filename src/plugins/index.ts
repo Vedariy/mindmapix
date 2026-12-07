@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { registerPlugins } from '../core/plugins/registry';
+import type { MindMapixPlugin } from '../core/plugins/types';
+import { aqalMethodologyPlugin } from './aqal-methodology';
+import { markdownExportPlugin } from './markdown-export';
+import { p2pCollabPlugin } from './p2p-collab';
+
+export const BUILTIN_PLUGINS: MindMapixPlugin[] = [
+  p2pCollabPlugin,
+  aqalMethodologyPlugin,
+  markdownExportPlugin,
+];
+
+let bootstrapped = false;
+
+export function registerBuiltinPlugins(): void {
+  if (bootstrapped) return;
+  bootstrapped = true;
+  registerPlugins(BUILTIN_PLUGINS);
+}

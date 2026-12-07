@@ -1,9 +1,10 @@
-# mirMindMap — Local-First редактор органических интеллект-карт
+# mindmapix — Local-First редактор органических интеллект-карт
 
 > Веб-приложение для создания и редактирования живых органических интеллект-карт с поддержкой импорта архивов `.imx` (версии 7–11), режимами **Fast Capture (Пузыри)**, **Radial 360°** и **Speed**, приятной тёмной темой и совместной работой **P2P WebRTC + Yjs CRDT с E2EE-шифрованием** без бэкенда и облачных БД.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-0284c7.svg)](./LICENSE)
-**[English Documentation (README.md) →](./README.md)**
+[![License: MIT + Apache-2.0](https://img.shields.io/badge/License-MIT%20%2B%20Apache--2.0-0284c7.svg)](./LICENSE)
+
+**[Демо на GitHub Pages](https://vedariy.github.io/mindmapix/)** · **[Репозиторий на GitHub](https://github.com/Vedariy/mindmapix)** · **[English Documentation (README.md) →](./README.md)**
 
 ---
 
@@ -33,6 +34,8 @@
 ## Быстрый старт
 
 ```bash
+git clone https://github.com/Vedariy/mindmapix.git
+cd mindmapix
 pnpm install
 pnpm dev
 ```
@@ -52,8 +55,8 @@ pnpm signaling       # Опциональный автономный WebSocket-�
 ### Запуск в Docker
 
 ```bash
-docker build -t mirmindmap .
-docker run --rm -p 8080:8080 mirmindmap
+docker build -t mindmapix .
+docker run --rm -p 8080:8080 mindmapix
 ```
 
 ---
@@ -68,6 +71,14 @@ docker run --rm -p 8080:8080 mirmindmap
 
 ---
 
-## Лицензия
+## Чистая архитектура и модульное лицензирование (`MIT` Ядро + `Apache-2.0` Плагины)
 
-Проект распространяется под открытой лицензией **[MIT](./LICENSE)**.
+Проект построен по принципам **Clean Architecture** (строгое правило направленности зависимостей проверяется автотестом [`cleanArchitecture.test.ts`](./src/__tests__/architecture/cleanArchitecture.test.ts)):
+
+- **Ядро, кодеки и SDK плагинов ([MIT License](./LICENSE))** — `src/core/`, `src/io/`, `src/components/`, `src/routes/`
+  - Не содержит ни одного импорта из `src/plugins/`. Определяет чистые порты расширения (`TemplateContribution`, `ExporterContribution`, `CollabSessionPort`) и реактивный реестр `PluginRegistry` (`src/core/plugins/`).
+- **Официальные плагины ([Apache License 2.0](./src/plugins/LICENSE))** — `src/plugins/*` и [`NOTICE`](./NOTICE)
+  - `p2p-collab` — бессерверная совместная работа через WebRTC + Yjs CRDT со сквозным шифрованием AES-256-GCM, живыми курсорами и потоковой передачей вложений.
+  - `aqal-methodology` — методологический пакет AQAL 2.0 с 64 встроенными Markdown-практикумами.
+  - `markdown-export` — экспорт дерева карты, задач, заметок, вложений и перекрёстных связей в GitHub-Flavored Markdown (`.md`).
+  - Любой плагин можно включать и отключать на лету в **Настройках приложения → Модульные плагины** (`Cmd/Ctrl + ,`).

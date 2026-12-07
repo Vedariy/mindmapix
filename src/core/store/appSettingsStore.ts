@@ -42,7 +42,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   autoSaveDelayMs: 400,
 };
 
-const STORAGE_KEY = 'mirMindMap:appSettings:v1';
+const STORAGE_KEY = 'mindmapix:appSettings:v1';
 
 function clamp(val: number, min: number, max: number, fallback: number): number {
   if (!Number.isFinite(val)) return fallback;

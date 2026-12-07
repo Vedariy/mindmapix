@@ -9,7 +9,7 @@ const topics = new Map();
 
 const server = http.createServer((_req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ ok: true, service: 'mirMindMap-p2p-signaling', topics: topics.size }));
+  res.end(JSON.stringify({ ok: true, service: 'mindmapix-p2p-signaling', topics: topics.size }));
 });
 
 const wss = new WebSocketServer({ noServer: true });
@@ -116,5 +116,5 @@ server.on('upgrade', (request, socket, head) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`[mirMindMap] Zero-knowledge WebRTC signaling relay listening on ws://0.0.0.0:${PORT}/ws-signaling`);
+  console.log(`[mindmapix] Zero-knowledge WebRTC signaling relay listening on ws://0.0.0.0:${PORT}/ws-signaling`);
 });

@@ -25,24 +25,21 @@ import {
   WandSparkles,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { CollabSessionManager } from '../../collab/collabSession';
-import type { CustomNetworkSettings } from '../../collab/iceConfig';
 import { estimateTextWidth } from '../../core/geometry/textLayout';
 import { MAP_THEME_PRESETS } from '../../core/model/palettes';
 import type { WorkspaceViewMode } from '../../core/model/types';
+import type { ExporterContribution } from '../../core/plugins/types';
 import {
   toggleUiDarkAppearance,
   useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
-import { CollabPopover } from '../collab/CollabPopover';
 
 interface EditorToolbarsProps {
   editor: EditorController;
-  collab?: CollabSessionManager;
-  onStartCollabHosting?: (net: CustomNetworkSettings) => void;
-  onRegenerateCollabLink?: () => void;
-  onStopCollabSession?: () => void;
+  collabToolbarSlot?: React.ReactNode;
+  pluginExporters?: ExporterContribution[];
+  onRunPluginExporter?: (exporter: ExporterContribution) => void;
   inspectorOpen: boolean;
   outlineOpen: boolean;
   onToggleInspector: () => void;
@@ -61,10 +58,9 @@ interface EditorToolbarsProps {
 
 export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   editor,
-  collab,
-  onStartCollabHosting,
-  onRegenerateCollabLink,
-  onStopCollabSession,
+  collabToolbarSlot,
+  pluginExporters,
+  onRunPluginExporter,
   inspectorOpen,
   outlineOpen,
   onToggleInspector,
@@ -276,6 +272,20 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 >
                   <span>Экспорт структуры в OPML</span>
                 </button>
+                {onRunPluginExporter &&
+                  (pluginExporters ?? []).map((exporter) => (
+                    <button
+                      key={exporter.id}
+                      type="button"
+                      className="dropdown-item"
+                      onClick={() => {
+                        setFileMenuOpen(false);
+                        onRunPluginExporter(exporter);
+                      }}
+                    >
+                      <span>{exporter.menuLabel}</span>
+                    </button>
+                  ))}
               </div>
             )}
           </div>
@@ -472,16 +482,11 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           </button>
         </div>
 
-        {/* Правый остров: Live P2P + Тёмная тема + Настройки + Инспектор */}
+        {/* Правый остров: Слот плагина коллаборации + Тёмная тема + Настройки + Инспектор */}
         <div className="floating-panel topbar-right">
-          {collab && onStartCollabHosting && onRegenerateCollabLink && onStopCollabSession && (
+          {collabToolbarSlot && (
             <>
-              <CollabPopover
-                collab={collab}
-                onStartHosting={onStartCollabHosting}
-                onRegenerateLink={onRegenerateCollabLink}
-                onStopSession={onStopCollabSession}
-              />
+              {collabToolbarSlot}
               <div className="toolbar-divider" />
             </>
           )}

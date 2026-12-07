@@ -67,7 +67,7 @@ export function buildCollabShareUrl(mapId: string, creds: RoomCredentials): stri
 }
 
 export async function deriveRoomTopic(roomId: string): Promise<string> {
-  const raw = new TextEncoder().encode(`mirmindmap-v1:${roomId}`);
+  const raw = new TextEncoder().encode(`mindmapix-v1:${roomId}`);
   const digest = await crypto.subtle.digest('SHA-256', raw);
   const arr = new Uint8Array(digest);
   return Array.from(arr)

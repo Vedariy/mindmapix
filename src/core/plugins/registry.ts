@@ -6,14 +6,14 @@ import { useMemo } from 'react';
 import type {
   CollabProviderContribution,
   ExporterContribution,
-  MirMindMapPlugin,
+  MindMapixPlugin,
   TemplateContribution,
 } from './types';
 
-const DISABLED_PLUGINS_STORAGE_KEY = 'mir-disabled-plugins-v1';
+const DISABLED_PLUGINS_STORAGE_KEY = 'mindmapix-disabled-plugins-v1';
 
 export interface PluginRegistryState {
-  plugins: MirMindMapPlugin[];
+  plugins: MindMapixPlugin[];
   disabledPluginIds: string[];
 }
 
@@ -46,7 +46,7 @@ export const pluginRegistryStore = new Store<PluginRegistryState>({
 
 export function isPluginEnabledInState(
   state: PluginRegistryState,
-  plugin: MirMindMapPlugin,
+  plugin: MindMapixPlugin,
 ): boolean {
   if (state.disabledPluginIds.includes(plugin.id)) {
     return false;
@@ -54,7 +54,7 @@ export function isPluginEnabledInState(
   return plugin.enabledByDefault !== false;
 }
 
-export function registerPlugin(plugin: MirMindMapPlugin): void {
+export function registerPlugin(plugin: MindMapixPlugin): void {
   pluginRegistryStore.setState((prev) => {
     const existingIdx = prev.plugins.findIndex((p) => p.id === plugin.id);
     if (existingIdx >= 0) {
@@ -69,7 +69,7 @@ export function registerPlugin(plugin: MirMindMapPlugin): void {
   });
 }
 
-export function registerPlugins(plugins: MirMindMapPlugin[]): void {
+export function registerPlugins(plugins: MindMapixPlugin[]): void {
   for (const plugin of plugins) {
     registerPlugin(plugin);
   }
@@ -101,7 +101,7 @@ export function setPluginEnabled(pluginId: string, enabled: boolean): void {
 
 export function getEnabledPlugins(
   state: PluginRegistryState = pluginRegistryStore.state,
-): MirMindMapPlugin[] {
+): MindMapixPlugin[] {
   return state.plugins.filter((plugin) => isPluginEnabledInState(state, plugin));
 }
 
@@ -150,7 +150,7 @@ export function getActiveCollabProvider(
 }
 
 export interface PluginCatalogEntry {
-  plugin: MirMindMapPlugin;
+  plugin: MindMapixPlugin;
   enabled: boolean;
 }
 

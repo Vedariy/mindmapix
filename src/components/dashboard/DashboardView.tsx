@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useMemo, useRef, useState } from 'react';
+import { useRegisteredTemplates } from '../../core/plugins/registry';
 import {
   toggleUiDarkAppearance,
   useResolvedUiDark,
@@ -78,6 +79,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const [loadingSample, setLoadingSample] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const uiIsDark = useResolvedUiDark();
+  const pluginTemplates = useRegisteredTemplates();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const filteredMaps = useMemo(() => {
@@ -146,7 +148,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               <Network size={24} />
             </div>
             <div>
-              <h1 className="brand-title">mirMindMap</h1>
+              <h1 className="brand-title">mindmapix</h1>
               <p className="brand-subtitle">
                 Local-first редактор органических интеллект-карт с поддержкой архивов .imx (v7–11) и P2P E2EE
               </p>
@@ -279,58 +281,49 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           </button>
         </div>
 
-        {/* Методологические карты-шаблоны */}
-        <section style={{ marginBottom: 22 }}>
-          <div
-            style={{
-              fontSize: 12,
-              fontWeight: 700,
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              color: 'var(--text-secondary)',
-              marginBottom: 10,
-            }}
-          >
-            Методологические карты (создание в 1 клик)
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <button
-              type="button"
-              className="btn"
-              style={{ height: 36, fontSize: 13 }}
-              disabled={createMapMutation.isPending}
-              onClick={async () => {
-                const doc = await createMapMutation.mutateAsync({
-                  template: 'aqal',
-                  initialViewMode: 'organic',
-                });
-                onOpenMap(doc.id);
+        {/* Методологические карты-шаблоны из подключённых плагинов */}
+        {pluginTemplates.length > 0 && (
+          <section style={{ marginBottom: 22 }}>
+            <div
+              style={{
+                fontSize: 12,
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.05em',
+                color: 'var(--text-secondary)',
+                marginBottom: 10,
               }}
             >
-              <Compass size={15} color="#6e2585" />
-              <span>AQAL 2.0: Карта мышления</span>
-              <span className="badge">4 квадранта · Event Storming · Кентавр</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn"
-              style={{ height: 36, fontSize: 13 }}
-              disabled={createMapMutation.isPending}
-              onClick={async () => {
-                const doc = await createMapMutation.mutateAsync({
-                  template: 'aqal',
-                  initialViewMode: 'radial',
-                });
-                onOpenMap(doc.id);
-              }}
-            >
-              <Disc3 size={15} color="#0088ce" />
-              <span>AQAL 2.0 (Radial 360°)</span>
-              <span className="badge">Кольца уровней</span>
-            </button>
-          </div>
-        </section>
+              Методологические карты · Плагины (создание в 1 клик)
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              {pluginTemplates.map((tpl) => {
+                const IconComponent =
+                  tpl.icon === 'disc' ? Disc3 : tpl.icon === 'sparkles' ? Sparkles : Compass;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="btn"
+                    style={{ height: 36, fontSize: 13 }}
+                    disabled={createMapMutation.isPending}
+                    onClick={async () => {
+                      const doc = await createMapMutation.mutateAsync({
+                        template: tpl.id,
+                        initialViewMode: tpl.initialViewMode,
+                      });
+                      onOpenMap(doc.id);
+                    }}
+                  >
+                    <IconComponent size={15} color={tpl.accentColor ?? 'var(--accent)'} />
+                    <span>{tpl.label}</span>
+                    <span className="badge">{tpl.badge}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {/* Быстрый запуск эталонного корпуса .imx */}
         <section style={{ marginBottom: 30 }}>

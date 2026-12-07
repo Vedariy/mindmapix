@@ -341,7 +341,7 @@ export class WebSocketWebRTCTransport implements P2PBinaryTransport {
     // Строго один детерминированный инициатор DataChannel (исключает дублирование SCTP-каналов и SDP glare)
     const isInitiator = this.localPeerId > remoteId;
     if (isInitiator) {
-      bindChannel(pc.createDataChannel('mirmindmap-p2p', { ordered: true }));
+      bindChannel(pc.createDataChannel('mindmapix-p2p', { ordered: true }));
     }
 
     pc.ondatachannel = (ev) => {
@@ -472,7 +472,7 @@ export class TrysteroNostrTransport implements P2PBinaryTransport {
     const topic = await deriveRoomTopic(params.creds.roomId);
     const room = joinRoom(
       {
-        appId: 'mir-mind-map-v1',
+        appId: 'mindmapix-v1',
         password: params.creds.secretKey,
         rtcConfig: buildRtcConfiguration(params.networkSettings),
       },

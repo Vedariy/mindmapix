@@ -6,7 +6,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 
 function p2pSignalingVitePlugin(): Plugin {
   return {
-    name: 'mirmindmap-p2p-signaling',
+    name: 'mindmapix-p2p-signaling',
     configureServer(server) {
       if (!server.httpServer) return;
 

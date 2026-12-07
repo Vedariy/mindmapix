@@ -2,7 +2,7 @@ import { type IDBPDatabase, openDB } from 'idb';
 import type { MapDocument, MapSummary } from '../../core/model/types';
 import { renderPreviewSvg } from '../exporters/svgExporter';
 
-const DB_NAME = 'mir-mind-map-db';
+const DB_NAME = 'mindmapix-db';
 const DB_VERSION = 2;
 
 interface StoredAssetRecord {
@@ -19,7 +19,7 @@ interface StoredYjsRecord {
   updatedAt: string;
 }
 
-interface MirMindMapDBSchema {
+interface MindMapixDBSchema {
   maps: {
     key: string;
     value: MapDocument;
@@ -39,15 +39,46 @@ interface MirMindMapDBSchema {
   };
 }
 
-let dbPromise: Promise<IDBPDatabase<MirMindMapDBSchema>> | null = null;
+let dbPromise: Promise<IDBPDatabase<MindMapixDBSchema>> | null = null;
 
 function hasIndexedDB(): boolean {
   return typeof indexedDB !== 'undefined';
 }
 
-function getDb(): Promise<IDBPDatabase<MirMindMapDBSchema>> {
+async function migrateLegacyDbIfEmpty(db: IDBPDatabase<MindMapixDBSchema>): Promise<void> {
+  try {
+    if (typeof indexedDB.databases !== 'function') return;
+    const existingCount = await db.count('summaries');
+    if (existingCount > 0) return;
+
+    const allDbs = await indexedDB.databases();
+    const legacyName = 'mir-mind-map-db';
+    if (!allDbs.some((d) => d.name === legacyName)) return;
+
+    const legacyDb = await openDB<MindMapixDBSchema>(legacyName);
+    const [maps, summaries, assets, yjsStates] = await Promise.all([
+      legacyDb.objectStoreNames.contains('maps') ? legacyDb.getAll('maps') : [],
+      legacyDb.objectStoreNames.contains('summaries') ? legacyDb.getAll('summaries') : [],
+      legacyDb.objectStoreNames.contains('assets') ? legacyDb.getAll('assets') : [],
+      legacyDb.objectStoreNames.contains('yjsStates') ? legacyDb.getAll('yjsStates') : [],
+    ]);
+    legacyDb.close();
+
+    if (maps.length === 0 && summaries.length === 0) return;
+    const tx = db.transaction(['maps', 'summaries', 'assets', 'yjsStates'], 'readwrite');
+    for (const m of maps) await tx.objectStore('maps').put(m);
+    for (const s of summaries) await tx.objectStore('summaries').put(s);
+    for (const a of assets) await tx.objectStore('assets').put(a);
+    for (const y of yjsStates) await tx.objectStore('yjsStates').put(y);
+    await tx.done;
+  } catch {
+    // Безопасно игнорируем ошибки миграции в приватных/ограниченных окружениях
+  }
+}
+
+function getDb(): Promise<IDBPDatabase<MindMapixDBSchema>> {
   if (!dbPromise) {
-    dbPromise = openDB<MirMindMapDBSchema>(DB_NAME, DB_VERSION, {
+    dbPromise = openDB<MindMapixDBSchema>(DB_NAME, DB_VERSION, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('maps')) {
           db.createObjectStore('maps', { keyPath: 'id' });
@@ -63,6 +94,9 @@ function getDb(): Promise<IDBPDatabase<MirMindMapDBSchema>> {
           db.createObjectStore('yjsStates', { keyPath: 'mapId' });
         }
       },
+    }).then(async (db) => {
+      await migrateLegacyDbIfEmpty(db);
+      return db;
     });
   }
   return dbPromise;

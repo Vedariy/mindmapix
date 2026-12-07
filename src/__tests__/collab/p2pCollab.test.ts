@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { WebSocketServer, type WebSocket as NodeWs } from 'ws';
-import { CollabSessionManager, type CustomTransportFactory } from '../../collab/collabSession';
+import {
+  CollabSessionManager,
+  type CustomTransportFactory,
+} from '../../plugins/p2p-collab/collabSession';
 import {
   buildCollabHash,
   decryptJsonEnvelope,
@@ -12,8 +15,8 @@ import {
   generateRoomCredentials,
   importRoomAesKey,
   parseCollabHash,
-} from '../../collab/crypto';
-import { InMemoryLoopbackHub } from '../../collab/p2pTransport';
+} from '../../plugins/p2p-collab/crypto';
+import { InMemoryLoopbackHub } from '../../plugins/p2p-collab/p2pTransport';
 import { createEmptyMapDocument } from '../../core/model/document';
 import { createEditorStore } from '../../core/store/editorStore';
 import { importImxArchive } from '../../io/imx/imxImporter';

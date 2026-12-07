@@ -50,7 +50,14 @@ export interface ExporterContribution {
   }) => Promise<Blob | Uint8Array | string> | Blob | Uint8Array | string;
 }
 
-export type CollabConnectionStatus = 'idle' | 'connecting' | 'synced' | 'timeout' | 'error';
+export type CollabConnectionStatus =
+  | 'idle'
+  | 'connecting'
+  | 'waiting-for-peers'
+  | 'connected'
+  | 'synced'
+  | 'timeout'
+  | 'error';
 
 export interface CollabSessionSnapshot {
   status: CollabConnectionStatus;
@@ -96,10 +103,10 @@ export interface CollabProviderContribution {
 }
 
 /**
- * Декларативный манифест плагина mirMindMap.
+ * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
  */
-export interface MirMindMapPlugin {
+export interface MindMapixPlugin {
   id: string;
   name: string;
   version: string;

@@ -7,10 +7,12 @@ import { fileViewersPlugin } from './file-viewers';
 import { mapImportersPlugin } from './map-importers';
 import { markdownExportPlugin } from './markdown-export';
 import { p2pCollabPlugin } from './p2p-collab';
+import { stickyClustersPlugin } from './sticky-clusters';
 
 export const BUILTIN_PLUGINS: MindMapixPlugin[] = [
   p2pCollabPlugin,
   aqalMethodologyPlugin,
+  stickyClustersPlugin,
   markdownExportPlugin,
   fileViewersPlugin,
   mapImportersPlugin,

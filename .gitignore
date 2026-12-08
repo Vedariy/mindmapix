@@ -9,3 +9,4 @@ tsconfig.tsbuildinfo
 .env.*
 !.env.example
 fixtures/private-imx/
+.private-docs/

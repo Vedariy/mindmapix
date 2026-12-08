@@ -21,6 +21,7 @@ import {
 import { getDescendantCount, getVisibleNodeIds } from '../../core/model/document';
 import { lightenHex, tintForTheme } from '../../core/model/palettes';
 import type { MapDocument, MindNode } from '../../core/model/types';
+import { getRegisteredCanvasOverlays } from '../../core/plugins/registry';
 
 function escapeXml(raw: string): string {
   return raw
@@ -300,16 +301,26 @@ export function renderStandaloneSvg(
     }
   }
 
+  const pluginUnderlaysSvg: string[] = [];
+  const pluginOverlaysSvg: string[] = [];
+  for (const ov of getRegisteredCanvasOverlays()) {
+    const layer = ov.renderStandaloneSvgLayer?.({ doc, isDarkTheme });
+    if (layer?.underlaySvg) pluginUnderlaysSvg.push(layer.underlaySvg);
+    if (layer?.overlaySvg) pluginOverlaysSvg.push(layer.overlaySvg);
+  }
+
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bbox.minX.toFixed(2)} ${bbox.minY.toFixed(2)} ${bbox.width.toFixed(2)} ${bbox.height.toFixed(2)}" width="${Math.round(bbox.width)}" height="${Math.round(bbox.height)}">`,
     `<defs>${defs.join('')}</defs>`,
     `<rect x="${bbox.minX.toFixed(2)}" y="${bbox.minY.toFixed(2)}" width="${bbox.width.toFixed(2)}" height="${bbox.height.toFixed(2)}" fill="${escapeXml(doc.settings.backgroundColor)}" />`,
+    ...pluginUnderlaysSvg,
     ...boundariesSvg,
     ...branchesSvg,
     ...relationshipsSvg,
     ...boxesAndCentralsSvg,
     ...labelsAndAttachmentsSvg,
+    ...pluginOverlaysSvg,
     `</svg>`,
   ].join('\n');
 }

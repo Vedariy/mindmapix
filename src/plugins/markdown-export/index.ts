@@ -68,6 +68,19 @@ function renderNodeLines(
     out.push(`${subIndent}- 📎 \`${file.name}\` (${Math.max(1, Math.round(file.byteSize / 1024))} KB)`);
   }
 
+  const stickyRaw = doc.pluginData?.['sticky-clusters'] as
+    | { notes?: Record<string, { text?: string; anchorNodeId?: string }> }
+    | undefined;
+  if (stickyRaw?.notes) {
+    const anchoredStickies = Object.values(stickyRaw.notes)
+      .filter((sn) => sn.anchorNodeId === node.id && Boolean(sn.text?.trim()))
+      .map((sn) => sn.text!.replace(/\s+/g, ' ').trim());
+    if (anchoredStickies.length > 0) {
+      out.push(`${subIndent}> 🗒 **Наброски рядом (${anchoredStickies.length}):** ${anchoredStickies.join(' · ')}`);
+      if (depth <= 1) out.push('');
+    }
+  }
+
   for (const childId of node.childrenIds) {
     const child = doc.nodes[childId];
     if (child) {

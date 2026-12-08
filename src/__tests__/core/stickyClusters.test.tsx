@@ -1,0 +1,416 @@
+import React, { act } from 'react';
+import ReactDOM from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
+import { createChildNode, createEmptyMapDocument } from '../../core/model/document';
+import { setPluginEnabled } from '../../core/plugins/registry';
+import { createEditorStore } from '../../core/store/editorStore';
+import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
+import { registerBuiltinPlugins } from '../../plugins';
+import { exportDocumentToMarkdown } from '../../plugins/markdown-export';
+import {
+  materializeMapDocumentFromYDoc,
+  writeMapDocumentIntoYDoc,
+} from '../../plugins/p2p-collab/yjsBridge';
+import {
+  computeOrganicClusterContour,
+  createStickyLeaflet,
+  crystallizeStickyLeafletsToBranch,
+  deleteStickyLeaflets,
+  findDropTargetMapNodeId,
+  getStickyDocData,
+  moveOrCloneStickyLeaflets,
+  resolveLeafletRawWorldPoint,
+  resolveStickyScene,
+  setStickyClusterTitle,
+  spawnAdjacentClusterLeaflet,
+  toggleStickyQuickDropMode,
+} from '../../plugins/sticky-clusters';
+import { resetStickyUiState } from '../../plugins/sticky-clusters/stickyUiStore';
+
+describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
+  beforeEach(() => {
+    registerBuiltinPlugins();
+    setPluginEnabled('sticky-clusters', true);
+    resetStickyUiState();
+  });
+
+  afterEach(() => {
+    setPluginEnabled('sticky-clusters', true);
+    resetStickyUiState();
+  });
+
+  function createTwoBranchMap() {
+    const doc = createEmptyMapDocument('Брейншторм продукта');
+    const rootId = doc.rootIds[0]!;
+    const root = doc.nodes[rootId]!;
+
+    const branchEast = createChildNode({
+      doc,
+      parentId: rootId,
+      kind: 'organic',
+      text: 'Маркетинг',
+      x: 340,
+      y: -120,
+    });
+    const branchSouth = createChildNode({
+      doc,
+      parentId: rootId,
+      kind: 'box',
+      text: 'Архитектура',
+      x: 340,
+      y: 220,
+    });
+
+    doc.nodes[branchEast.id] = branchEast;
+    doc.nodes[branchSouth.id] = branchSouth;
+    root.childrenIds.push(branchEast.id, branchSouth.id);
+
+    return { doc, rootId, branchEastId: branchEast.id, branchSouthId: branchSouth.id };
+  }
+
+  it('объединяет близкие листки в кластер с гладким органическим контуром и пересчитывает распад/разделение', () => {
+    const { doc } = createTwoBranchMap();
+    const editor = createEditorStore(doc);
+
+    // 1 одиночный листок — кластера ещё нет
+    const n1 = createStickyLeaflet(editor, {
+      worldPos: { x: 420, y: -150 },
+      text: 'Гипотеза TikTok',
+      startEdit: false,
+    });
+    let scene = resolveStickyScene(editor.store.state.doc);
+    expect(scene.leaflets).toHaveLength(1);
+    expect(scene.clusters).toHaveLength(0);
+
+    // 2-й и 3-й листки рядом (Г-образно) — образуют единый органический кластер
+    const n2 = createStickyLeaflet(editor, {
+      worldPos: { x: 565, y: -150 },
+      text: 'Короткие рилсы',
+      startEdit: false,
+    });
+    const n3 = createStickyLeaflet(editor, {
+      worldPos: { x: 565, y: -75 },
+      text: 'Реферальный бонус',
+      startEdit: false,
+    });
+
+    scene = resolveStickyScene(editor.store.state.doc);
+    expect(scene.leaflets).toHaveLength(3);
+    expect(scene.clusters).toHaveLength(1);
+    expect(scene.clusters[0]!.memberIds).toHaveLength(3);
+
+    const contour = computeOrganicClusterContour(scene.clusters[0]!);
+    expect(contour).not.toBeNull();
+    expect(contour!.pathD.startsWith('M ')).toBe(true);
+    expect(contour!.pathD).toContain(' C ');
+    expect(contour!.pathD.endsWith('Z')).toBe(true);
+
+    // Утаскиваем n1 далеко вниз — остаётся кластер из 2 листков (n2, n3) + 1 свободный листок n1
+    moveOrCloneStickyLeaflets(editor, {
+      noteIds: [n1],
+      deltaX: 0,
+      deltaY: 420,
+      clone: false,
+    });
+
+    scene = resolveStickyScene(editor.store.state.doc);
+    expect(scene.clusters).toHaveLength(1);
+    expect(scene.clusters[0]!.memberIds.sort()).toEqual([n2, n3].sort());
+
+    // Удаляем n2 — остаётся по одному разрозненному листку, контур кластера исчезает
+    deleteStickyLeaflets(editor, [n2]);
+    scene = resolveStickyScene(editor.store.state.doc);
+    expect(scene.leaflets).toHaveLength(2);
+    expect(scene.clusters).toHaveLength(0);
+  });
+
+  it('привязывает весь кластер к ближайшей ветке и синхронно перемещает его вместе с веткой без разрыва', () => {
+    const { doc, branchEastId, branchSouthId } = createTwoBranchMap();
+    const editor = createEditorStore(doc);
+
+    const n1 = createStickyLeaflet(editor, {
+      worldPos: { x: 380, y: -140 },
+      text: 'Посев у блогеров',
+      startEdit: false,
+    });
+    const n2 = createStickyLeaflet(editor, {
+      worldPos: { x: 380, y: -65 },
+      text: 'Лендинг предзаказа',
+      startEdit: false,
+    });
+    // n3 чуть ниже к середине, но соединён в один кластер с n1 и n2 — не должен привязаться к другой ветке!
+    const n3 = createStickyLeaflet(editor, {
+      worldPos: { x: 380, y: 10 },
+      text: 'UTM-аналитика',
+      startEdit: false,
+    });
+
+    const stickyBefore = getStickyDocData(editor.store.state.doc);
+    expect(stickyBefore.notes[n1]!.anchorNodeId).toBe(branchEastId);
+    expect(stickyBefore.notes[n2]!.anchorNodeId).toBe(branchEastId);
+    expect(stickyBefore.notes[n3]!.anchorNodeId).toBe(branchEastId);
+
+    const p1Before = resolveLeafletRawWorldPoint(editor.store.state.doc, stickyBefore.notes[n1]!);
+    const p3Before = resolveLeafletRawWorldPoint(editor.store.state.doc, stickyBefore.notes[n3]!);
+
+    // Перемещаем ветку «Маркетинг» на (+150, +260) — прямо мимо южной ветки «Архитектура»
+    editor.moveNodeBy(branchEastId, 150, 260);
+
+    const afterDoc = editor.store.state.doc;
+    const stickyAfter = getStickyDocData(afterDoc);
+    const p1After = resolveLeafletRawWorldPoint(afterDoc, stickyAfter.notes[n1]!);
+    const p3After = resolveLeafletRawWorldPoint(afterDoc, stickyAfter.notes[n3]!);
+
+    expect(p1After.x).toBeCloseTo(p1Before.x + 150, 1);
+    expect(p1After.y).toBeCloseTo(p1Before.y + 260, 1);
+    expect(p3After.x).toBeCloseTo(p3Before.x + 150, 1);
+    expect(p3After.y).toBeCloseTo(p3Before.y + 260, 1);
+
+    // Якорь не был «украден» соседней веткой во время движения самой ветки
+    expect(stickyAfter.notes[n1]!.anchorNodeId).not.toBe(branchSouthId);
+    expect(resolveStickyScene(afterDoc).clusters).toHaveLength(1);
+  });
+
+  it('превращает перетащенный листок в дочернюю ветку, удаляет его из кластера и откатывает всё одним Undo', () => {
+    const { doc, branchEastId, branchSouthId } = createTwoBranchMap();
+    const editor = createEditorStore(doc);
+
+    const n1 = createStickyLeaflet(editor, {
+      worldPos: { x: 400, y: -140 },
+      text: 'Кэш Redis',
+      startEdit: false,
+    });
+    const n2 = createStickyLeaflet(editor, {
+      worldPos: { x: 540, y: -140 },
+      text: 'Очередь задач',
+      startEdit: false,
+    });
+    const n3 = createStickyLeaflet(editor, {
+      worldPos: { x: 540, y: -70 },
+      text: 'Метрики Prometheus',
+      startEdit: false,
+    });
+
+    expect(resolveStickyScene(editor.store.state.doc).clusters[0]!.memberIds).toHaveLength(3);
+
+    // Проверяем хит-тест наведения на узел «Архитектура» (340, 220)
+    expect(findDropTargetMapNodeId(editor.store.state.doc, { x: 340, y: 220 })).toBe(branchSouthId);
+
+    // Бросаем листок n1 на узел «Архитектура» без Shift
+    const createdBranchIds = crystallizeStickyLeafletsToBranch(editor, {
+      noteIds: [n1],
+      targetNodeId: branchSouthId,
+      clone: false,
+    });
+
+    expect(createdBranchIds).toHaveLength(1);
+    const createdNode = editor.store.state.doc.nodes[createdBranchIds[0]!]!;
+    expect(createdNode.parentId).toBe(branchSouthId);
+    expect(createdNode.text).toBe('Кэш Redis');
+
+    // Листок n1 исчез из заметок, а кластер рядом с branchEast пересчитался до 2 листков (n2, n3)
+    const sceneAfterDrop = resolveStickyScene(editor.store.state.doc);
+    expect(sceneAfterDrop.leaflets).toHaveLength(2);
+    expect(sceneAfterDrop.clusters).toHaveLength(1);
+    expect(sceneAfterDrop.clusters[0]!.memberIds.sort()).toEqual([n2, n3].sort());
+    expect(sceneAfterDrop.clusters[0]!.anchorNodeId).toBe(branchEastId);
+
+    // Один Undo возвращает листок обратно в кластер и убирает созданную ветку!
+    editor.undo();
+    const restoredDoc = editor.store.state.doc;
+    expect(restoredDoc.nodes[createdBranchIds[0]!]).toBeUndefined();
+    const restoredScene = resolveStickyScene(restoredDoc);
+    expect(restoredScene.leaflets).toHaveLength(3);
+    expect(restoredScene.clusters[0]!.memberIds).toHaveLength(3);
+  });
+
+  it('при перетаскивании с Shift клонирует листок: как при превращении в ветку, так и при переносе на холст', () => {
+    const { doc, branchEastId, branchSouthId } = createTwoBranchMap();
+    const editor = createEditorStore(doc);
+
+    const n1 = createStickyLeaflet(editor, {
+      worldPos: { x: 410, y: -135 },
+      text: 'Единый SSO',
+      startEdit: false,
+    });
+    const n2 = createStickyLeaflet(editor, {
+      worldPos: { x: 548, y: -135 },
+      text: 'OAuth2 провайдер',
+      startEdit: false,
+    });
+
+    // 1. Shift-драг n1 на узел «Архитектура» -> создаётся ветка, но n1 остаётся в кластере!
+    const createdIds = crystallizeStickyLeafletsToBranch(editor, {
+      noteIds: [n1],
+      targetNodeId: branchSouthId,
+      clone: true,
+    });
+    expect(createdIds).toHaveLength(1);
+    expect(editor.store.state.doc.nodes[createdIds[0]!]!.text).toBe('Единый SSO');
+
+    let scene = resolveStickyScene(editor.store.state.doc);
+    expect(scene.leaflets).toHaveLength(2);
+    expect(scene.clusters).toHaveLength(1);
+    expect(scene.clusters[0]!.memberIds.sort()).toEqual([n1, n2].sort());
+
+    // 2. Shift-драг n2 на свободное место возле южной ветки -> создаётся 3-й листок-клон, привязанный к branchSouth
+    const cloneIds = moveOrCloneStickyLeaflets(editor, {
+      noteIds: [n2],
+      deltaX: -180,
+      deltaY: 365,
+      clone: true,
+    });
+    expect(cloneIds).toHaveLength(1);
+    const cloneId = cloneIds[0]!;
+    expect(cloneId).not.toBe(n2);
+
+    const dataAfter = getStickyDocData(editor.store.state.doc);
+    expect(dataAfter.notes[n2]!.anchorNodeId).toBe(branchEastId);
+    expect(dataAfter.notes[cloneId]!.text).toBe('OAuth2 провайдер');
+    expect(dataAfter.notes[cloneId]!.anchorNodeId).toBe(branchSouthId);
+  });
+
+  it('поддерживает кристаллизацию именованного кластера целиком, серийный ввод, сворачивание ветки, удаление якоря, SVG/MD экспорт и Yjs', async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const { doc, rootId, branchEastId, branchSouthId } = createTwoBranchMap();
+    const editor = createEditorStore(doc);
+
+    // Добавляем дочернюю подветку у branchEast, чтобы проверить сворачивание (collapse)
+    const subEastId = editor.addChildNode(branchEastId, 'organic', {
+      text: 'Каналы',
+      position: { x: 520, y: -120 },
+      startEdit: false,
+    })!;
+
+    const lTop = createStickyLeaflet(editor, {
+      worldPos: { x: 560, y: -155 },
+      text: 'YouTube интеграции',
+      startEdit: false,
+    });
+    const lMid = spawnAdjacentClusterLeaflet(editor, lTop)!;
+    // Задаём текст второму листку
+    editor.applyDocMutation('Текст второго листка', (draft) => {
+      const st = draft.pluginData?.['sticky-clusters'] as { notes: Record<string, { text: string }> };
+      st.notes[lMid]!.text = 'Telegram посевы';
+    });
+
+    let scene = resolveStickyScene(editor.store.state.doc);
+    expect(scene.clusters).toHaveLength(1);
+    const clusterId = scene.clusters[0]!.id;
+    expect(scene.clusters[0]!.anchorNodeId).toBe(subEastId);
+
+    // Даём имя кластеру
+    setStickyClusterTitle(editor, clusterId, 'План трафика');
+    scene = resolveStickyScene(editor.store.state.doc);
+    expect(scene.clusters[0]!.title).toBe('План трафика');
+
+    // Проверяем экспорт в SVG и Markdown
+    const svg = renderStandaloneSvg(editor.store.state.doc);
+    expect(svg).toContain('План трафика');
+    expect(svg).toContain('YouTube интеграции');
+
+    const md = exportDocumentToMarkdown(editor.store.state.doc);
+    expect(md).toContain('🗒 **Наброски рядом (2):**');
+    expect(md).toContain('YouTube интеграции');
+
+    // Проверяем синхронизацию через Yjs
+    const ydoc = new Y.Doc();
+    writeMapDocumentIntoYDoc(ydoc, editor.store.state.doc);
+    const hydrated = materializeMapDocumentFromYDoc(ydoc, 'copy')!;
+    expect(resolveStickyScene(hydrated).clusters[0]!.title).toBe('План трафика');
+
+    // Сворачиваем родительскую ветку branchEast -> кластер у subEast скрывается и даёт бейдж collapsedBadges
+    editor.toggleCollapse(branchEastId);
+    const collapsedScene = resolveStickyScene(editor.store.state.doc);
+    expect(collapsedScene.leaflets).toHaveLength(0);
+    expect(collapsedScene.collapsedBadges).toEqual([
+      { hostNodeId: branchEastId, hiddenCount: 2 },
+    ]);
+
+    // Разворачиваем обратно
+    editor.toggleCollapse(branchEastId);
+    expect(resolveStickyScene(editor.store.state.doc).leaflets).toHaveLength(2);
+
+    // Проверяем DOM-рендер на живом MindMapCanvas + двойной клик по фону в режиме листков
+    toggleStickyQuickDropMode(editor, true);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(MindMapCanvas, {
+          editor,
+          spacePressed: false,
+          onOpenInspectorTab: () => {},
+        }),
+      );
+    });
+
+    expect(container.querySelector(`[data-sticky-id="${lTop}"]`)).not.toBeNull();
+    expect(container.querySelector(`[data-sticky-cluster="${clusterId}"]`)).not.toBeNull();
+
+    // Симулируем двойной клик по пустому фону SVG-холста в режиме листков -> должен родиться 3-й листок!
+    const svgStage = container.querySelector('svg.canvas-stage')!;
+    await act(async () => {
+      svgStage.dispatchEvent(
+        new MouseEvent('dblclick', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 120,
+          clientY: 160,
+        }),
+      );
+    });
+    expect(resolveStickyScene(editor.store.state.doc).leaflets).toHaveLength(3);
+
+    // Откатываем 3-й листок, чтобы проверить кристаллизацию исходного 2-листкового кластера
+    await act(async () => {
+      editor.undo();
+    });
+    expect(resolveStickyScene(editor.store.state.doc).leaflets).toHaveLength(2);
+
+    // Кристаллизуем весь именованный кластер в ветку «Архитектура» (с Shift=true, чтобы кластер остался, а затем проверим выживание при удалении subEastId)
+    let groupCreated: string[] = [];
+    await act(async () => {
+      groupCreated = crystallizeStickyLeafletsToBranch(editor, {
+        noteIds: [lTop, lMid],
+        targetNodeId: branchSouthId,
+        clone: true,
+        clusterTitle: 'План трафика',
+      });
+    });
+    expect(groupCreated).toHaveLength(3); // 1 родительская «План трафика» + 2 дочерние ветки
+    const groupParent = editor.store.state.doc.nodes[groupCreated[0]!]!;
+    expect(groupParent.parentId).toBe(branchSouthId);
+    expect(groupParent.text).toBe('План трафика');
+    expect(groupParent.childrenIds).toHaveLength(2);
+
+    // Удаляем якорную подветку subEastId — кластер не исчезает, остаётся на тех же мировых координатах!
+    const posBeforeAnchorDelete = resolveLeafletRawWorldPoint(
+      editor.store.state.doc,
+      getStickyDocData(editor.store.state.doc).notes[lTop]!,
+    );
+    await act(async () => {
+      editor.deleteNode(subEastId);
+    });
+    const afterDeleteScene = resolveStickyScene(editor.store.state.doc);
+    expect(afterDeleteScene.leaflets).toHaveLength(2);
+    expect(afterDeleteScene.clusters).toHaveLength(1);
+    expect(afterDeleteScene.clusters[0]!.anchorNodeId).not.toBe(subEastId);
+    expect([rootId, branchEastId, branchSouthId]).toContain(
+      afterDeleteScene.clusters[0]!.anchorNodeId,
+    );
+    expect(afterDeleteScene.leaflets.find((l) => l.note.id === lTop)!.x).toBeCloseTo(
+      posBeforeAnchorDelete.x,
+      1,
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+});

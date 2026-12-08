@@ -1,5 +1,6 @@
 import { getSubtreeIds, getVisibleNodeIds } from '../model/document';
 import type { MapDocument, MindNode, Point } from '../model/types';
+import { getRegisteredCanvasOverlays } from '../plugins/registry';
 import {
   type CubicBezier,
   computeBranchCurve,
@@ -535,6 +536,17 @@ export function computeMapBoundingBox(doc: MapDocument, padding = 80): BoundingB
 
     for (const img of rel.attachments?.branchImages ?? []) {
       includeRect(midX + img.offsetX, midY + img.offsetY, img.width, img.height);
+    }
+  }
+
+  const isDark = doc.settings.themeId === 'midnight-dark';
+  for (const ov of getRegisteredCanvasOverlays()) {
+    const layer = ov.renderStandaloneSvgLayer?.({ doc, isDarkTheme: isDark });
+    if (layer?.bounds) {
+      minX = Math.min(minX, layer.bounds.minX);
+      minY = Math.min(minY, layer.bounds.minY);
+      maxX = Math.max(maxX, layer.bounds.maxX);
+      maxY = Math.max(maxY, layer.bounds.maxY);
     }
   }
 

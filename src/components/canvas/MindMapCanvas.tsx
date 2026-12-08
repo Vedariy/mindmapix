@@ -719,6 +719,26 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         onPointerLeave={() => {
           collabSession?.publishAwareness({ cursorWorld: null });
         }}
+        onDoubleClick={(e) => {
+          if (e.target === svgRef.current || (e.target as Element).id === 'canvas-bg-rect') {
+            const worldPoint = clientToWorld(e.clientX, e.clientY);
+            for (const ov of canvasOverlays) {
+              const handled = ov.onCanvasBackgroundDoubleClick?.({
+                doc,
+                editor,
+                isDark: isDarkTheme,
+                worldPoint,
+                event: e,
+                onOpenAttachedFiles,
+                onOpenInspectorTab,
+              });
+              if (handled) {
+                e.stopPropagation();
+                break;
+              }
+            }
+          }
+        }}
         onPointerDown={(e) => {
           if (e.button === 0 || e.button === 1) {
             if (e.target === svgRef.current || (e.target as Element).id === 'canvas-bg-rect') {
@@ -828,7 +848,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         )}
 
         <g transform={`translate(${doc.viewport.x}, ${doc.viewport.y}) scale(${zoom})`}>
-          {/* Подложки плагинов в мировых координатах (например, AQAL-компас) */}
+          {/* Подложки плагинов в мировых координатах (например, AQAL-компас и контуры кластеров) */}
           {canvasOverlays.map((ov) =>
             ov.renderWorldUnderlay ? (
               <React.Fragment key={`world-underlay-${ov.id}`}>
@@ -837,6 +857,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   editor,
                   isDark: isDarkTheme,
                   zoom,
+                  spacePressed,
                   onOpenAttachedFiles,
                   onOpenInspectorTab,
                 })}
@@ -2433,6 +2454,23 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               </g>
             );
           })()}
+
+          {/* Слой 5.5: Интерактивные мировые оверлеи плагинов поверх веток и блоков (например, заметки-листки) */}
+          {canvasOverlays.map((ov) =>
+            ov.renderWorldOverlay ? (
+              <React.Fragment key={`world-overlay-${ov.id}`}>
+                {ov.renderWorldOverlay({
+                  doc,
+                  editor,
+                  isDark: isDarkTheme,
+                  zoom,
+                  spacePressed,
+                  onOpenAttachedFiles,
+                  onOpenInspectorTab,
+                })}
+              </React.Fragment>
+            ) : null,
+          )}
 
           {/* Слой 6: Контекстный 4-кнопочный пульт узла (iMindMap Branch Action Target) */}
           {activeGizmoNode && gizmoAnchor && !editingNodeId && !dragState && !connectingSourceId && (

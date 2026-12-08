@@ -4,5 +4,6 @@ coverage
 .git
 .github
 fixtures/private-imx
+.private-docs
 *.log
 tsconfig.tsbuildinfo

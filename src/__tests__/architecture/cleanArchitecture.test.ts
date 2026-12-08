@@ -5,7 +5,9 @@ import React, { act } from 'react';
 import ReactDOM from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
-import { createChildNode, createEmptyMapDocument } from '../../core/model/document';
+import { createChildNode, createEmptyMapDocument, createId } from '../../core/model/document';
+import { buildMapBreadcrumbs, createSubmapFromNode } from '../../core/model/submap';
+import { DEFAULT_WORKSPACE_ID } from '../../core/model/types';
 import {
   findFileViewerFor,
   findMapImporterFor,
@@ -20,6 +22,7 @@ import {
 } from '../../core/plugins/registry';
 import { createEditorStore } from '../../core/store/editorStore';
 import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
+import { mapRepository } from '../../io/storage/mapRepository';
 import { BUILTIN_PLUGINS, registerBuiltinPlugins } from '../../plugins';
 import { createAqalThinkingMapBundle } from '../../plugins/aqal-methodology';
 import {
@@ -108,7 +111,8 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
     expect(pluginRegistryStore.state.plugins.length).toBeGreaterThanOrEqual(3);
 
     expect(findRegisteredTemplate('aqal')).toBeDefined();
-    expect(getRegisteredTemplates().length).toBe(2);
+    expect(findRegisteredTemplate('aqal-canvas')).toBeDefined();
+    expect(getRegisteredTemplates().length).toBe(3);
     expect(getActiveCollabProvider()?.id).toBe('webrtc-yjs-e2ee');
     expect(getRegisteredExporters().some((e) => e.id === 'markdown-gfm')).toBe(true);
 
@@ -458,5 +462,102 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
     const branch2 = mytxNodes.find((n) => n.text === 'https://example.com/guide')!;
     expect(branch2.attachments.links[0]?.url).toBe('https://example.com/guide');
     expect(renderStandaloneSvg(mytxBundle.document, mytxBundle.assetBlobs)).toContain('<svg');
+  });
+
+  it('поддерживает Workspaces (создание, перенос, безопасное удаление) и вложенные Sub-maps с хлебными крошками', async () => {
+    const ws = await mapRepository.saveWorkspace({
+      id: createId(),
+      name: 'Рабочие проекты',
+      color: '#7c3aed',
+      icon: '🚀',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    const parentDoc = createEmptyMapDocument('Главная стратегия');
+    parentDoc.meta.workspaceId = ws.id;
+    const rootId = parentDoc.rootIds[0]!;
+    const root = parentDoc.nodes[rootId]!;
+
+    const moduleBranch = createChildNode({
+      doc: parentDoc,
+      parentId: rootId,
+      kind: 'organic',
+      text: 'Модуль P2P',
+      x: 240,
+      y: 0,
+    });
+    const subA = createChildNode({
+      doc: parentDoc,
+      parentId: moduleBranch.id,
+      kind: 'organic',
+      text: 'WebRTC транспорт',
+      x: 440,
+      y: -50,
+    });
+    const subB = createChildNode({
+      doc: parentDoc,
+      parentId: moduleBranch.id,
+      kind: 'organic',
+      text: 'Шифрование AES-GCM',
+      x: 440,
+      y: 50,
+    });
+    parentDoc.nodes[moduleBranch.id] = moduleBranch;
+    parentDoc.nodes[subA.id] = subA;
+    parentDoc.nodes[subB.id] = subB;
+    root.childrenIds.push(moduleBranch.id);
+    moduleBranch.childrenIds.push(subA.id, subB.id);
+    parentDoc.relationships = [
+      {
+        id: 'rel-internal',
+        sourceNodeId: subA.id,
+        targetNodeId: subB.id,
+        label: 'Шифрует пакеты',
+        color: '#0284c7',
+      },
+    ];
+
+    // Выносим ветку «Модуль P2P» в отдельную вложенную карту (Sub-map)
+    const { document: subDoc } = createSubmapFromNode({
+      sourceDoc: parentDoc,
+      nodeId: moduleBranch.id,
+    });
+
+    expect(subDoc.meta.title).toBe('Модуль P2P');
+    expect(subDoc.meta.workspaceId).toBe(ws.id);
+    expect(subDoc.meta.parentMapId).toBe(parentDoc.id);
+    expect(subDoc.meta.parentNodeId).toBe(moduleBranch.id);
+    expect(Object.keys(subDoc.nodes)).toHaveLength(3);
+    expect(subDoc.relationships).toHaveLength(1);
+    expect(subDoc.relationships![0]!.label).toBe('Шифрует пакеты');
+
+    // Привязываем узел в родительской карте с очисткой вынесенных детей + проверяем Undo
+    const editor = createEditorStore(parentDoc);
+    editor.linkNodeToSubmap(moduleBranch.id, subDoc.id, subDoc.meta.title, {
+      clearChildren: true,
+    });
+    expect(editor.store.state.doc.nodes[moduleBranch.id]!.attachments.linkedMapId).toBe(subDoc.id);
+    expect(editor.store.state.doc.nodes[moduleBranch.id]!.childrenIds).toHaveLength(0);
+
+    await mapRepository.saveMap(editor.store.state.doc);
+    await mapRepository.saveMap(subDoc);
+
+    // Проверяем хлебные крошки: [Главная стратегия -> Модуль P2P]
+    const summaries = await mapRepository.listSummaries();
+    const crumbs = buildMapBreadcrumbs(subDoc.id, summaries);
+    expect(crumbs.map((c) => c.title)).toEqual(['Главная стратегия', 'Модуль P2P']);
+
+    // Удаление Workspace переводит карты в основное пространство без потери данных
+    await mapRepository.deleteWorkspace(ws.id);
+    const afterDelete = await mapRepository.listSummaries();
+    const movedParent = afterDelete.find((s) => s.id === parentDoc.id)!;
+    const movedSub = afterDelete.find((s) => s.id === subDoc.id)!;
+    expect(movedParent.workspaceId).toBe(DEFAULT_WORKSPACE_ID);
+    expect(movedSub.workspaceId).toBe(DEFAULT_WORKSPACE_ID);
+
+    // Очистка тестовых карт
+    await mapRepository.deleteMap(parentDoc.id);
+    await mapRepository.deleteMap(subDoc.id);
   });
 });

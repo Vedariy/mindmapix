@@ -15,7 +15,8 @@ import {
   FilePreviewSplitPane,
 } from '../components/viewer/FilePreviewSplitPane';
 import { isDarkBackgroundColor, isDarkThemeId } from '../core/model/palettes';
-import type { AttachedFile } from '../core/model/types';
+import { buildMapBreadcrumbs } from '../core/model/submap';
+import { type AttachedFile, DEFAULT_WORKSPACE_ID } from '../core/model/types';
 import {
   isSupportedImportFileName,
   useActiveCollabProvider,
@@ -36,8 +37,11 @@ import { encodeOmxArchive } from '../io/omx/omxCodec';
 import {
   mapDetailQueryOptions,
   mapQueryKeys,
+  mapsListQueryOptions,
   useCreateMapMutation,
+  useExtractSubtreeToSubmapMutation,
   useImportMapFileMutation,
+  workspacesListQueryOptions,
 } from '../io/queries/mapQueries';
 import { getCachedAssetBytes, mapRepository } from '../io/storage/mapRepository';
 import { rootRoute } from './__root';
@@ -78,8 +82,11 @@ function MapEditorRoutePage(): React.ReactElement {
   const queryClient = useQueryClient();
 
   const { data: bundle, isLoading } = useQuery(mapDetailQueryOptions(mapId));
+  const { data: allMaps = [] } = useQuery(mapsListQueryOptions());
+  const { data: allWorkspaces = [] } = useQuery(workspacesListQueryOptions());
   const createMapMutation = useCreateMapMutation();
   const importMapMutation = useImportMapFileMutation();
+  const extractSubmapMutation = useExtractSubtreeToSubmapMutation();
 
   const editorRef = useRef(createEditorStore());
   const editor = editorRef.current;
@@ -168,9 +175,20 @@ function MapEditorRoutePage(): React.ReactElement {
   const viewMode = useStore(editor.store, (s) => s.doc.settings.viewMode ?? 'organic');
   const docBgColor = useStore(editor.store, (s) => s.doc.settings.backgroundColor);
   const docThemeId = useStore(editor.store, (s) => s.doc.settings.themeId);
+  const docTitle = useStore(editor.store, (s) => s.doc.meta.title);
+  const docWorkspaceId = useStore(
+    editor.store,
+    (s) => s.doc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID,
+  );
   const uiIsDark = useResolvedUiDark();
   const shellIsDark =
     uiIsDark || isDarkThemeId(docThemeId) || isDarkBackgroundColor(docBgColor);
+
+  const breadcrumbs = buildMapBreadcrumbs(mapId, allMaps, docTitle);
+  const currentWorkspace = allWorkspaces.find((w) => w.id === docWorkspaceId);
+  const workspaceSiblingMaps = allMaps.filter(
+    (m) => (m.workspaceId ?? DEFAULT_WORKSPACE_ID) === docWorkspaceId,
+  );
 
   const subscribeCollab = useCallback(
     (listener: () => void) => (collabSession ? collabSession.subscribe(listener) : () => {}),
@@ -270,6 +288,43 @@ function MapEditorRoutePage(): React.ReactElement {
     }
     return out;
   }, [bundle, editor]);
+
+  const handleOpenLinkedMap = useCallback(
+    async (targetMapId: string) => {
+      const currentDoc = editor.store.state.doc;
+      if (currentDoc.id === targetMapId) return;
+      // Сохраняем текущую карту перед переходом во вложенную/соседнюю
+      await mapRepository.saveMap(currentDoc);
+      setFilePreview(null);
+      void navigate({
+        to: '/map/$mapId',
+        params: { mapId: targetMapId },
+        search: {},
+      });
+    },
+    [editor, navigate],
+  );
+
+  const handleExtractSubmap = useCallback(
+    async (nodeId: string, clearChildren: boolean) => {
+      const sourceDoc = editor.store.state.doc;
+      const sourceBlobs = collectAllAssetBlobs();
+      const subDoc = await extractSubmapMutation.mutateAsync({
+        sourceDoc,
+        nodeId,
+        sourceAssetBlobs: sourceBlobs,
+      });
+      editor.linkNodeToSubmap(nodeId, subDoc.id, subDoc.meta.title, { clearChildren });
+      await mapRepository.saveMap(editor.store.state.doc);
+      setFilePreview(null);
+      void navigate({
+        to: '/map/$mapId',
+        params: { mapId: subDoc.id },
+        search: {},
+      });
+    },
+    [collectAllAssetBlobs, editor, extractSubmapMutation, navigate],
+  );
 
   const handleSaveOmx = useCallback(() => {
     const currentDoc = editor.store.state.doc;
@@ -715,7 +770,10 @@ function MapEditorRoutePage(): React.ReactElement {
               onStartPresentation={() => setPresenting(true)}
               onNavigateDashboard={() => void navigate({ to: '/' })}
               onCreateNewMap={async () => {
-                const doc = await createMapMutation.mutateAsync({ withStarterBranches: false });
+                const doc = await createMapMutation.mutateAsync({
+                  withStarterBranches: false,
+                  workspaceId: docWorkspaceId,
+                });
                 void navigate({
                   to: '/map/$mapId',
                   params: { mapId: doc.id },
@@ -737,6 +795,65 @@ function MapEditorRoutePage(): React.ReactElement {
             />
           )}
 
+          {/* Хлебные крошки вложенных карт и быстрый переключатель карт пространства */}
+          {!presenting && (breadcrumbs.length > 1 || workspaceSiblingMaps.length > 1) && (
+            <div className="floating-panel editor-context-strip" aria-label="Навигация пространства и подкарт">
+              {currentWorkspace && (
+                <div className="editor-ws-chip" title={`Пространство: ${currentWorkspace.name}`}>
+                  <span
+                    className="workspace-color-dot"
+                    style={{ background: currentWorkspace.color }}
+                  />
+                  <span>{currentWorkspace.icon}</span>
+                  <span>{currentWorkspace.name}</span>
+                </div>
+              )}
+
+              {breadcrumbs.length > 1 && (
+                <nav className="editor-breadcrumbs" aria-label="Хлебные крошки подкарт">
+                  {breadcrumbs.map((crumb, idx) => {
+                    const isLast = idx === breadcrumbs.length - 1;
+                    return (
+                      <React.Fragment key={crumb.id}>
+                        {idx > 0 && <span className="breadcrumb-sep">/</span>}
+                        {isLast ? (
+                          <span className="breadcrumb-current">{crumb.title}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="breadcrumb-btn"
+                            onClick={() => void handleOpenLinkedMap(crumb.id)}
+                          >
+                            {crumb.title}
+                          </button>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </nav>
+              )}
+
+              {workspaceSiblingMaps.length > 1 && (
+                <select
+                  aria-label="Переключить карту в пространстве"
+                  className="editor-ws-map-select"
+                  value={mapId}
+                  onChange={(e) => {
+                    if (e.target.value && e.target.value !== mapId) {
+                      void handleOpenLinkedMap(e.target.value);
+                    }
+                  }}
+                >
+                  {workspaceSiblingMaps.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.parentMapId ? `↳ ${m.title}` : m.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+
           {outlineOpen && !presenting && (
             <OutlineDrawer editor={editor} onClose={() => setOutlineOpen(false)} />
           )}
@@ -756,6 +873,7 @@ function MapEditorRoutePage(): React.ReactElement {
                 setInspectorTab(tab);
               }}
               onOpenAttachedFiles={handleOpenAttachedFiles}
+              onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
             />
           )}
 
@@ -766,6 +884,9 @@ function MapEditorRoutePage(): React.ReactElement {
               onTabChange={setInspectorTab}
               onClose={() => setInspectorOpen(false)}
               onOpenAttachedFiles={handleOpenAttachedFiles}
+              availableMaps={allMaps}
+              onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
+              onExtractSubmap={(nid, clear) => void handleExtractSubmap(nid, clear)}
             />
           )}
         </div>

@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Compass,
+  CornerDownRight,
   Disc3,
   FileUp,
   FolderKanban,
+  FolderPlus,
   Moon,
   Network,
   Plus,
@@ -12,9 +14,11 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import React, { useMemo, useRef, useState } from 'react';
+import { DEFAULT_WORKSPACE_ID } from '../../core/model/types';
 import {
   useRegisteredTemplates,
   useSupportedImportAccept,
@@ -32,10 +36,18 @@ import {
   mapQueryKeys,
   mapsListQueryOptions,
   useCreateMapMutation,
+  useCreateWorkspaceMutation,
   useDeleteMapMutation,
+  useDeleteWorkspaceMutation,
   useImportMapFileMutation,
+  useMoveMapToWorkspaceMutation,
+  workspacesListQueryOptions,
 } from '../../io/queries/mapQueries';
 import { mapRepository } from '../../io/storage/mapRepository';
+
+const ACTIVE_WORKSPACE_STORAGE_KEY = 'mindmapix-active-workspace-v1';
+const WORKSPACE_ICONS = ['📁', '🚀', '🧠', '💼', '🎓', '🏡', '🎨', '⚡'];
+const WORKSPACE_COLORS = ['#0284c7', '#7c3aed', '#059669', '#ea580c', '#db2777', '#0f766e'];
 
 interface BundledSample {
   label: string;
@@ -72,9 +84,22 @@ interface DashboardViewProps {
 export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const queryClient = useQueryClient();
   const { data: maps = [], isLoading } = useQuery(mapsListQueryOptions());
+  const { data: workspaces = [] } = useQuery(workspacesListQueryOptions());
   const createMapMutation = useCreateMapMutation();
   const importFileMutation = useImportMapFileMutation();
   const deleteMapMutation = useDeleteMapMutation();
+  const createWorkspaceMutation = useCreateWorkspaceMutation();
+  const deleteWorkspaceMutation = useDeleteWorkspaceMutation();
+  const moveMapWorkspaceMutation = useMoveMapToWorkspaceMutation();
+
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => {
+    if (typeof window === 'undefined' || !window.localStorage) return 'all';
+    return window.localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY) || 'all';
+  });
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [newWsName, setNewWsName] = useState('');
+  const [newWsIcon, setNewWsIcon] = useState('🚀');
+  const [newWsColor, setNewWsColor] = useState('#7c3aed');
 
   const [search, setSearch] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -86,11 +111,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const importAccept = useSupportedImportAccept();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const selectWorkspace = (wsId: string) => {
+    setActiveWorkspaceId(wsId);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(ACTIVE_WORKSPACE_STORAGE_KEY, wsId);
+      } catch {
+        // ignore storage quota
+      }
+    }
+  };
+
+  const targetWorkspaceId =
+    activeWorkspaceId !== 'all' && workspaces.some((w) => w.id === activeWorkspaceId)
+      ? activeWorkspaceId
+      : DEFAULT_WORKSPACE_ID;
+
+  const mapCountByWorkspace = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of maps) {
+      const wsId = m.workspaceId ?? DEFAULT_WORKSPACE_ID;
+      counts.set(wsId, (counts.get(wsId) ?? 0) + 1);
+    }
+    return counts;
+  }, [maps]);
+
   const filteredMaps = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return maps;
-    return maps.filter((m) => m.title.toLowerCase().includes(q));
-  }, [maps, search]);
+    return maps.filter((m) => {
+      const wsId = m.workspaceId ?? DEFAULT_WORKSPACE_ID;
+      if (activeWorkspaceId !== 'all' && wsId !== activeWorkspaceId) return false;
+      if (q && !m.title.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [maps, search, activeWorkspaceId]);
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -98,7 +152,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     try {
       let lastId: string | null = null;
       for (const file of Array.from(files)) {
-        const bundle = await importFileMutation.mutateAsync(file);
+        const bundle = await importFileMutation.mutateAsync({
+          file,
+          workspaceId: targetWorkspaceId,
+        });
         lastId = bundle.document.id;
       }
       if (lastId) onOpenMap(lastId);
@@ -115,6 +172,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       if (!resp.ok) throw new Error(`Не удалось загрузить ${sample.fileName}`);
       const buffer = await resp.arrayBuffer();
       const bundle = importImxArchive(buffer, sample.fileName);
+      bundle.document.meta.workspaceId = targetWorkspaceId;
       await mapRepository.saveMap(bundle.document, bundle.assetBlobs);
       queryClient.setQueryData(mapQueryKeys.detail(bundle.document.id), {
         document: bundle.document,
@@ -127,6 +185,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     } finally {
       setLoadingSample(null);
     }
+  };
+
+  const handleCreateWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newWsName.trim()) return;
+    const created = await createWorkspaceMutation.mutateAsync({
+      name: newWsName.trim(),
+      icon: newWsIcon,
+      color: newWsColor,
+    });
+    setNewWsName('');
+    setCreatingWorkspace(false);
+    selectWorkspace(created.id);
   };
 
   return (
@@ -212,6 +283,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                   title: 'Мозговой штурм',
                   withStarterBranches: false,
                   initialViewMode: 'capture',
+                  workspaceId: targetWorkspaceId,
                 });
                 onOpenMap(doc.id);
               }}
@@ -225,7 +297,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               className="btn"
               disabled={createMapMutation.isPending}
               onClick={async () => {
-                const doc = await createMapMutation.mutateAsync({ withStarterBranches: true });
+                const doc = await createMapMutation.mutateAsync({
+                  withStarterBranches: true,
+                  workspaceId: targetWorkspaceId,
+                });
                 onOpenMap(doc.id);
               }}
             >
@@ -238,7 +313,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               className="btn btn-primary"
               disabled={createMapMutation.isPending}
               onClick={async () => {
-                const doc = await createMapMutation.mutateAsync({ withStarterBranches: false });
+                const doc = await createMapMutation.mutateAsync({
+                  withStarterBranches: false,
+                  workspaceId: targetWorkspaceId,
+                });
                 onOpenMap(doc.id);
               }}
             >
@@ -315,6 +393,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                       const doc = await createMapMutation.mutateAsync({
                         template: tpl.id,
                         initialViewMode: tpl.initialViewMode,
+                        workspaceId: targetWorkspaceId,
                       });
                       onOpenMap(doc.id);
                     }}
@@ -360,11 +439,135 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           </div>
         </section>
 
+        {/* Пространства (Workspaces) */}
+        <section className="workspaces-bar" aria-label="Пространства (Workspaces)">
+          <div className="workspaces-pills">
+            <button
+              type="button"
+              className={`workspace-pill ${activeWorkspaceId === 'all' ? 'active' : ''}`}
+              onClick={() => selectWorkspace('all')}
+            >
+              <span>🌐</span>
+              <span>Все карты</span>
+              <span className="workspace-pill-count">{maps.length}</span>
+            </button>
+
+            {workspaces.map((ws) => (
+              <div
+                key={ws.id}
+                className={`workspace-pill ${activeWorkspaceId === ws.id ? 'active' : ''}`}
+                style={{
+                  borderColor: activeWorkspaceId === ws.id ? ws.color : undefined,
+                }}
+              >
+                <button
+                  type="button"
+                  className="workspace-pill-main"
+                  onClick={() => selectWorkspace(ws.id)}
+                >
+                  <span
+                    className="workspace-color-dot"
+                    style={{ background: ws.color }}
+                  />
+                  <span>{ws.icon}</span>
+                  <span>{ws.name}</span>
+                  <span className="workspace-pill-count">
+                    {mapCountByWorkspace.get(ws.id) ?? 0}
+                  </span>
+                </button>
+                {ws.id !== DEFAULT_WORKSPACE_ID && (
+                  <button
+                    type="button"
+                    className="workspace-pill-del"
+                    title="Удалить пространство (карты перейдут в основное)"
+                    onClick={() => {
+                      if (activeWorkspaceId === ws.id) selectWorkspace('all');
+                      void deleteWorkspaceMutation.mutateAsync(ws.id);
+                    }}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            ))}
+
+            <button
+              type="button"
+              className="btn"
+              style={{ height: 32, padding: '0 11px', fontSize: 12.5, borderRadius: 999 }}
+              onClick={() => setCreatingWorkspace((v) => !v)}
+            >
+              <FolderPlus size={14} />
+              <span>Новое пространство</span>
+            </button>
+          </div>
+
+          {creatingWorkspace && (
+            <form className="workspace-create-form" onSubmit={(e) => void handleCreateWorkspace(e)}>
+              <input
+                type="text"
+                className="input-control"
+                style={{ flex: 1, minWidth: 180, height: 32 }}
+                placeholder="Название пространства (например: Работа, Учёба)…"
+                value={newWsName}
+                onChange={(e) => setNewWsName(e.target.value)}
+                autoFocus
+              />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                {WORKSPACE_ICONS.map((ic) => (
+                  <button
+                    key={ic}
+                    type="button"
+                    className={`icon-btn ${newWsIcon === ic ? 'active' : ''}`}
+                    style={{ height: 28, minWidth: 28, padding: 0, fontSize: 14 }}
+                    onClick={() => setNewWsIcon(ic)}
+                  >
+                    {ic}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                {WORKSPACE_COLORS.map((col) => (
+                  <button
+                    key={col}
+                    type="button"
+                    aria-label={`Цвет ${col}`}
+                    style={{
+                      width: 18,
+                      height: 18,
+                      borderRadius: '50%',
+                      border:
+                        newWsColor === col
+                          ? '2px solid var(--text-primary)'
+                          : '1px solid transparent',
+                      background: col,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => setNewWsColor(col)}
+                  />
+                ))}
+              </div>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                style={{ height: 32, padding: '0 12px', fontSize: 12.5 }}
+                disabled={!newWsName.trim() || createWorkspaceMutation.isPending}
+              >
+                Создать
+              </button>
+            </form>
+          )}
+        </section>
+
         {/* Поиск и сетка сохранённых карт */}
         <div className="search-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 650 }}>
             <FolderKanban size={18} color="var(--accent)" />
-            <span>Мои карты ({maps.length})</span>
+            <span>
+              {activeWorkspaceId === 'all'
+                ? `Мои карты (${filteredMaps.length})`
+                : `${workspaces.find((w) => w.id === activeWorkspaceId)?.name ?? 'Пространство'} (${filteredMaps.length})`}
+            </span>
           </div>
 
           <div className="search-input-wrap">
@@ -386,17 +589,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         ) : filteredMaps.length === 0 ? (
           <div className="dashboard-empty-card">
             <div style={{ fontSize: 16, fontWeight: 650, marginBottom: 6 }}>
-              {maps.length === 0 ? 'Библиотека пока пуста' : 'Ничего не найдено'}
+              {maps.length === 0 ? 'Библиотека пока пуста' : 'В этом пространстве пока нет карт'}
             </div>
             <div style={{ fontSize: 13.5, color: 'var(--text-secondary)', marginBottom: 18 }}>
               Создайте новую интеллект-карту с нуля, откройте демонстрационный шаблон или
-              импортируйте файл <code>.imx</code>.
+              импортируйте файл <code>.imx</code> / <code>.mmap</code> / <code>.mytx</code>.
             </div>
             <button
               type="button"
               className="btn btn-primary"
               onClick={async () => {
-                const doc = await createMapMutation.mutateAsync({ withStarterBranches: true });
+                const doc = await createMapMutation.mutateAsync({
+                  withStarterBranches: true,
+                  workspaceId: targetWorkspaceId,
+                });
                 onOpenMap(doc.id);
               }}
             >
@@ -424,23 +630,56 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     <div className="map-card-meta">
                       <span>{m.nodeCount} узлов</span>
                       {m.rootCount > 1 && <span>· {m.rootCount} центра</span>}
+                      {m.parentMapId && (
+                        <span
+                          className="badge"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                        >
+                          <CornerDownRight size={10} /> Подкарта
+                        </span>
+                      )}
                       {m.sourceImxVersion && (
-                        <span className="badge">.imx v{m.sourceImxVersion}</span>
+                        <span className="badge">.{m.sourceImxVersion}</span>
                       )}
                     </div>
                     <div
                       style={{
-                        fontSize: 11.5,
-                        color: 'var(--text-muted)',
-                        marginTop: 4,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        marginTop: 6,
                       }}
                     >
-                      {new Date(m.updatedAt).toLocaleString('ru-RU', {
-                        day: '2-digit',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
+                      <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        {new Date(m.updatedAt).toLocaleString('ru-RU', {
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                      {workspaces.length > 1 && (
+                        <select
+                          aria-label={`Пространство для карты ${m.title}`}
+                          className="map-card-ws-select"
+                          value={m.workspaceId ?? DEFAULT_WORKSPACE_ID}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => {
+                            e.stopPropagation();
+                            void moveMapWorkspaceMutation.mutateAsync({
+                              mapId: m.id,
+                              workspaceId: e.target.value,
+                            });
+                          }}
+                        >
+                          {workspaces.map((ws) => (
+                            <option key={ws.id} value={ws.id}>
+                              {ws.icon} {ws.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
                   </div>
 

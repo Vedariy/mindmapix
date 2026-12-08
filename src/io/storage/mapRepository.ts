@@ -1,9 +1,26 @@
 import { type IDBPDatabase, openDB } from 'idb';
-import type { MapDocument, MapSummary } from '../../core/model/types';
+import {
+  DEFAULT_WORKSPACE_ID,
+  type MapDocument,
+  type MapSummary,
+  type Workspace,
+} from '../../core/model/types';
 import { renderPreviewSvg } from '../exporters/svgExporter';
 
 const DB_NAME = 'mindmapix-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
+
+export function createDefaultWorkspace(): Workspace {
+  const now = new Date().toISOString();
+  return {
+    id: DEFAULT_WORKSPACE_ID,
+    name: 'Основное пространство',
+    color: '#0284c7',
+    icon: '🗂️',
+    createdAt: now,
+    updatedAt: now,
+  };
+}
 
 interface StoredAssetRecord {
   key: string; // `${mapId}:${assetId}`
@@ -36,6 +53,10 @@ interface MindMapixDBSchema {
   yjsStates: {
     key: string;
     value: StoredYjsRecord;
+  };
+  workspaces: {
+    key: string;
+    value: Workspace;
   };
 }
 
@@ -93,6 +114,9 @@ function getDb(): Promise<IDBPDatabase<MindMapixDBSchema>> {
         if (!db.objectStoreNames.contains('yjsStates')) {
           db.createObjectStore('yjsStates', { keyPath: 'mapId' });
         }
+        if (!db.objectStoreNames.contains('workspaces')) {
+          db.createObjectStore('workspaces', { keyPath: 'id' });
+        }
       },
     }).then(async (db) => {
       await migrateLegacyDbIfEmpty(db);
@@ -107,6 +131,9 @@ const memoryMaps = new Map<string, MapDocument>();
 const memorySummaries = new Map<string, MapSummary>();
 const memoryAssets = new Map<string, StoredAssetRecord>();
 const memoryYjsStates = new Map<string, StoredYjsRecord>();
+const memoryWorkspaces = new Map<string, Workspace>([
+  [DEFAULT_WORKSPACE_ID, createDefaultWorkspace()],
+]);
 
 // Кэш Object URL для мгновенного отображения ассетов на SVG-холсте
 const objectUrlCache = new Map<string, string>();
@@ -158,6 +185,9 @@ export function buildMapSummary(doc: MapDocument): MapSummary {
     nodeCount: Object.keys(doc.nodes).length,
     rootCount: doc.rootIds.length,
     sourceImxVersion: doc.meta.sourceImxVersion,
+    workspaceId: doc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID,
+    parentMapId: doc.meta.parentMapId,
+    parentNodeId: doc.meta.parentNodeId,
     previewSvg: renderPreviewSvg(doc),
   };
 }
@@ -332,5 +362,97 @@ export const mapRepository = {
     const db = await getDb();
     const rec = await db.get('yjsStates', mapId);
     return rec?.updateBytes ?? null;
+  },
+
+  async listWorkspaces(): Promise<Workspace[]> {
+    if (!hasIndexedDB()) {
+      if (!memoryWorkspaces.has(DEFAULT_WORKSPACE_ID)) {
+        memoryWorkspaces.set(DEFAULT_WORKSPACE_ID, createDefaultWorkspace());
+      }
+      return Array.from(memoryWorkspaces.values()).sort((a, b) => {
+        if (a.id === DEFAULT_WORKSPACE_ID) return -1;
+        if (b.id === DEFAULT_WORKSPACE_ID) return 1;
+        return a.createdAt.localeCompare(b.createdAt);
+      });
+    }
+
+    const db = await getDb();
+    const all = await db.getAll('workspaces');
+    if (!all.some((w) => w.id === DEFAULT_WORKSPACE_ID)) {
+      const def = createDefaultWorkspace();
+      await db.put('workspaces', def);
+      all.unshift(def);
+    }
+    return all.sort((a, b) => {
+      if (a.id === DEFAULT_WORKSPACE_ID) return -1;
+      if (b.id === DEFAULT_WORKSPACE_ID) return 1;
+      return a.createdAt.localeCompare(b.createdAt);
+    });
+  },
+
+  async saveWorkspace(workspace: Workspace): Promise<Workspace> {
+    const next: Workspace = {
+      ...workspace,
+      updatedAt: new Date().toISOString(),
+    };
+    if (!hasIndexedDB()) {
+      memoryWorkspaces.set(next.id, structuredClone(next));
+      return next;
+    }
+    const db = await getDb();
+    await db.put('workspaces', next);
+    return next;
+  },
+
+  async deleteWorkspace(workspaceId: string): Promise<void> {
+    if (workspaceId === DEFAULT_WORKSPACE_ID) return;
+
+    // Переводим все карты удаляемого пространства в основное, чтобы данные не терялись
+    if (!hasIndexedDB()) {
+      memoryWorkspaces.delete(workspaceId);
+      for (const [id, doc] of memoryMaps.entries()) {
+        if (doc.meta.workspaceId === workspaceId) {
+          doc.meta.workspaceId = DEFAULT_WORKSPACE_ID;
+          memorySummaries.set(id, buildMapSummary(doc));
+        }
+      }
+      return;
+    }
+
+    const db = await getDb();
+    const tx = db.transaction(['workspaces', 'maps', 'summaries'], 'readwrite');
+    await tx.objectStore('workspaces').delete(workspaceId);
+    const allMaps = await tx.objectStore('maps').getAll();
+    for (const doc of allMaps) {
+      if (doc.meta.workspaceId === workspaceId) {
+        doc.meta.workspaceId = DEFAULT_WORKSPACE_ID;
+        await tx.objectStore('maps').put(doc);
+        await tx.objectStore('summaries').put(buildMapSummary(doc));
+      }
+    }
+    await tx.done;
+  },
+
+  async moveMapToWorkspace(mapId: string, workspaceId: string): Promise<void> {
+    const targetWsId = workspaceId || DEFAULT_WORKSPACE_ID;
+    if (!hasIndexedDB()) {
+      const doc = memoryMaps.get(mapId);
+      if (!doc) return;
+      doc.meta.workspaceId = targetWsId;
+      doc.meta.updatedAt = new Date().toISOString();
+      memorySummaries.set(mapId, buildMapSummary(doc));
+      return;
+    }
+
+    const db = await getDb();
+    const tx = db.transaction(['maps', 'summaries'], 'readwrite');
+    const doc = await tx.objectStore('maps').get(mapId);
+    if (doc) {
+      doc.meta.workspaceId = targetWsId;
+      doc.meta.updatedAt = new Date().toISOString();
+      await tx.objectStore('maps').put(doc);
+      await tx.objectStore('summaries').put(buildMapSummary(doc));
+    }
+    await tx.done;
   },
 };

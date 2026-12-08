@@ -26,8 +26,9 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { estimateTextWidth } from '../../core/geometry/textLayout';
-import { MAP_THEME_PRESETS } from '../../core/model/palettes';
+import { MAP_THEME_PRESETS, isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
 import type { WorkspaceViewMode } from '../../core/model/types';
+import { useRegisteredToolbarControls } from '../../core/plugins/registry';
 import type { ExporterContribution } from '../../core/plugins/types';
 import {
   toggleUiDarkAppearance,
@@ -104,8 +105,12 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
     editor.store,
     (s) => s.doc.settings.themeId ?? 'clean-v4',
   );
+  const doc = useStore(editor.store, (s) => s.doc);
   const zoom = useStore(editor.store, (s) => s.doc.viewport.zoom);
   const uiIsDark = useResolvedUiDark();
+  const toolbarControls = useRegisteredToolbarControls();
+  const effectiveDark =
+    uiIsDark || isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(doc.settings.backgroundColor);
 
   useEffect(() => {
     if (!fileMenuOpen && !themeMenuOpen) return;
@@ -482,8 +487,23 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           </button>
         </div>
 
-        {/* Правый остров: Слот плагина коллаборации + Тёмная тема + Настройки + Инспектор */}
+        {/* Правый остров: Слоты плагинов + Тёмная тема + Настройки + Инспектор */}
         <div className="floating-panel topbar-right">
+          {toolbarControls.map((ctrl) => {
+            const rendered = ctrl.render({
+              doc,
+              editor,
+              isDark: effectiveDark,
+            });
+            if (!rendered) return null;
+            return (
+              <React.Fragment key={ctrl.id}>
+                {rendered}
+                <div className="toolbar-divider" />
+              </React.Fragment>
+            );
+          })}
+
           {collabToolbarSlot && (
             <>
               {collabToolbarSlot}

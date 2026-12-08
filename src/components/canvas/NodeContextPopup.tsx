@@ -7,8 +7,10 @@ import {
   resolveBoxShape,
   resolveCentralShape,
 } from '../../core/geometry/boxShapes';
-import { CLEAN_V4_PALETTE } from '../../core/model/palettes';
-import type { MapDocument, MindNode } from '../../core/model/types';
+import { CLEAN_V4_PALETTE, isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
+import type { AttachedFile, MapDocument, MindNode } from '../../core/model/types';
+import { useRegisteredInspectorSections } from '../../core/plugins/registry';
+import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 
 const QUICK_ICONS = ['⭐', '💡', '🔥', '✅', '⚠️', '❗', '❓', '🎯', '📌', '❤️', '🚀', '📎'];
@@ -21,6 +23,7 @@ interface NodeContextPopupProps {
   onClose: () => void;
   onStartConnectRelationship: (sourceNodeId: string) => void;
   onOpenInspectorTab: (tab: 'style' | 'content') => void;
+  onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
 }
 
 export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
@@ -31,9 +34,14 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
   onClose,
   onStartConnectRelationship,
   onOpenInspectorTab,
+  onOpenAttachedFiles,
 }) => {
   const [subPanel, setSubPanel] = useState<'none' | 'brush' | 'attachments'>('none');
   const [hoverHint, setHoverHint] = useState<string>('Выберите действие с узлом');
+  const pluginSections = useRegisteredInspectorSections();
+  const uiDark = useResolvedUiDark();
+  const isDark =
+    uiDark || isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(doc.settings.backgroundColor);
 
   const isCentral = node.kind === 'central';
   const isLocked = Boolean(node.locked);
@@ -477,6 +485,25 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
           </div>
         </div>
       )}
+
+      {pluginSections.map((sec) => {
+        if (!sec.renderNodePopupStrip) return null;
+        const el = sec.renderNodePopupStrip({
+          doc,
+          editor,
+          isDark,
+          node,
+          onClosePopup: onClose,
+          onOpenAttachedFiles,
+          onOpenInspectorTab,
+        });
+        if (!el) return null;
+        return (
+          <div key={sec.id} className="popup-subpanel popup-plugin-strip">
+            {el}
+          </div>
+        );
+      })}
 
       <div className="popup-hint-bar">{hoverHint}</div>
     </div>

@@ -25,6 +25,7 @@ const NODE_FIELDS: Array<keyof MindNode> = [
   'geometry',
   'style',
   'attachments',
+  'pluginData',
 ];
 
 function jsonEqual(a: unknown, b: unknown): boolean {
@@ -135,6 +136,18 @@ export function writeMapDocumentIntoYDoc(
         yAssets.set(aid, structuredClone(meta));
       }
     }
+
+    // 8. Document-level Plugin Data
+    const yPluginData = ydoc.getMap<unknown>('pluginData');
+    const docPlugins = doc.pluginData ?? {};
+    for (const key of Array.from(yPluginData.keys())) {
+      if (!(key in docPlugins)) yPluginData.delete(key);
+    }
+    for (const [key, val] of Object.entries(docPlugins)) {
+      if (!jsonEqual(yPluginData.get(key), val)) {
+        yPluginData.set(key, structuredClone(val));
+      }
+    }
   }, origin);
 }
 
@@ -155,6 +168,7 @@ export function materializeMapDocumentFromYDoc(
   const yRels = ydoc.getMap<Relationship>('relationships');
   const yBounds = ydoc.getMap<Boundary>('boundaries');
   const yAssets = ydoc.getMap<AssetMeta>('assets');
+  const yPluginData = ydoc.getMap<unknown>('pluginData');
 
   const nodes: Record<string, MindNode> = {};
   yNodes.forEach((yNode, nodeId) => {
@@ -186,6 +200,9 @@ export function materializeMapDocumentFromYDoc(
           branchImages: [],
         },
       ),
+      pluginData: yNode.get('pluginData')
+        ? structuredClone(yNode.get('pluginData') as Record<string, unknown>)
+        : undefined,
     };
   });
 
@@ -202,6 +219,11 @@ export function materializeMapDocumentFromYDoc(
   const assets: Record<string, AssetMeta> = {};
   yAssets.forEach((meta, aid) => {
     assets[aid] = structuredClone(meta);
+  });
+
+  const pluginData: Record<string, unknown> = {};
+  yPluginData.forEach((val, key) => {
+    pluginData[key] = structuredClone(val);
   });
 
   const now = new Date().toISOString();
@@ -235,6 +257,7 @@ export function materializeMapDocumentFromYDoc(
     relationships,
     boundaries,
     assets,
+    pluginData: Object.keys(pluginData).length > 0 ? pluginData : undefined,
   };
 }
 
@@ -271,6 +294,7 @@ export function bindYDocToEditorStore(params: {
     ydoc.getMap('relationships'),
     ydoc.getMap('boundaries'),
     ydoc.getMap('assets'),
+    ydoc.getMap('pluginData'),
   ];
 
   const undoManager = new Y.UndoManager(trackedScopes, {

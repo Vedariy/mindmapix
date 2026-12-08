@@ -21,6 +21,8 @@ export type CentralShape =
 
 export type WorkspaceViewMode = 'organic' | 'speed' | 'radial' | 'capture';
 
+export type QuadrantSlot = 'ne' | 'se' | 'sw' | 'nw';
+
 export interface Point {
   x: number;
   y: number;
@@ -94,6 +96,7 @@ export interface Relationship {
   curvatureOffset?: number;
   style?: RelationshipStyle;
   attachments?: RelationshipAttachments;
+  pluginData?: Record<string, unknown>;
 }
 
 export interface Boundary {
@@ -123,6 +126,7 @@ export interface MindNode {
     userSized?: boolean;
     controlPoints?: [ControlPointRel, ControlPointRel];
     capturePos?: Point;
+    quadrantSlot?: QuadrantSlot;
   };
 
   style: {
@@ -145,7 +149,24 @@ export interface MindNode {
     centralImageAssetId?: string;
     branchImages: BranchImage[];
     legacyTask?: LegacyTaskMeta;
+    /** Ссылка-портал на вложенную интеллект-карту (Sub-map) */
+    linkedMapId?: string;
+    /** Кэшированное название связанной подкарты для подсказки */
+    linkedMapTitle?: string;
   };
+
+  pluginData?: Record<string, unknown>;
+}
+
+export const DEFAULT_WORKSPACE_ID = 'default';
+
+export interface Workspace {
+  id: string;
+  name: string;
+  color: string;
+  icon: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AssetMeta {
@@ -166,6 +187,9 @@ export interface MapDocument {
     createdAt: string;
     updatedAt: string;
     sourceImxVersion?: string;
+    workspaceId?: string;
+    parentMapId?: string;
+    parentNodeId?: string;
   };
   settings: {
     backgroundColor: string;
@@ -188,6 +212,7 @@ export interface MapDocument {
   relationships?: Relationship[];
   boundaries?: Boundary[];
   assets: Record<string, AssetMeta>;
+  pluginData?: Record<string, unknown>;
 }
 
 export interface MapSummary {
@@ -198,5 +223,8 @@ export interface MapSummary {
   nodeCount: number;
   rootCount: number;
   sourceImxVersion?: string;
+  workspaceId?: string;
+  parentMapId?: string;
+  parentNodeId?: string;
   previewSvg?: string;
 }

@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 import type React from 'react';
-import type { AttachedFile, MapDocument, Point, WorkspaceViewMode } from '../model/types';
+import type {
+  AttachedFile,
+  MapDocument,
+  MindNode,
+  Point,
+  Relationship,
+  WorkspaceViewMode,
+} from '../model/types';
 import type { EditorController } from '../store/editorStore';
 
 export type PluginLicenseId = 'MIT' | 'Apache-2.0' | (string & {});
@@ -137,6 +144,85 @@ export interface MapImporterContribution {
 }
 
 /**
+ * Контекст редактора, передаваемый UI-расширениям плагинов (Toolbar, Canvas, Inspector).
+ */
+export interface PluginEditorContext {
+  doc: MapDocument;
+  editor: EditorController;
+  isDark: boolean;
+  onOpenAttachedFiles?: (
+    files: AttachedFile[],
+    activeIndex: number,
+    sourceLabel?: string,
+  ) => void;
+  onOpenInspectorTab?: (tab: 'style' | 'content') => void;
+}
+
+/**
+ * Порт расширения кнопок/переключателей верхней панели редактора.
+ */
+export interface ToolbarControlContribution {
+  id: string;
+  render: (ctx: PluginEditorContext) => React.ReactNode;
+}
+
+/**
+ * Порт расширения слоёв холста (подложка в мировых координатах SVG и плавающие HUD-виджеты).
+ */
+export interface CanvasOverlayContribution {
+  id: string;
+  renderWorldUnderlay?: (ctx: PluginEditorContext & { zoom: number }) => React.ReactNode;
+  renderHudOverlay?: (ctx: PluginEditorContext) => React.ReactNode;
+}
+
+/**
+ * Порт расширения секций инспектора свойств и контекстного меню узла.
+ */
+export interface InspectorSectionContribution {
+  id: string;
+  renderNodeSection?: (
+    ctx: PluginEditorContext & { node: MindNode; selectedNodeIds: string[] },
+  ) => React.ReactNode;
+  renderRelationshipSection?: (
+    ctx: PluginEditorContext & { relationship: Relationship; selectedRelIds: string[] },
+  ) => React.ReactNode;
+  renderNodePopupStrip?: (
+    ctx: PluginEditorContext & { node: MindNode; onClosePopup: () => void },
+  ) => React.ReactNode;
+}
+
+/**
+ * Динамический чип фильтрации в панели «Структура и поиск» (OutlineDrawer).
+ */
+export interface OutlineFilterChip {
+  id: string;
+  label: string;
+  activeColor?: string;
+  matchesNode: (doc: MapDocument, node: MindNode) => boolean;
+  matchesRelationship?: (doc: MapDocument, rel: Relationship) => boolean;
+}
+
+export interface OutlineFilterContribution {
+  id: string;
+  getFilterChips: (doc: MapDocument) => OutlineFilterChip[];
+}
+
+/**
+ * Порт расширения нижней панели режима скоростного сбора мыслей (Fast Capture).
+ */
+export interface FastCaptureAddonContribution {
+  id: string;
+  renderDockControl: (ctx: {
+    doc: MapDocument;
+    editor: EditorController;
+    isDark: boolean;
+    captureTargetId: string;
+    setCaptureTargetId: (nodeId: string) => void;
+    focusInput: () => void;
+  }) => React.ReactNode;
+}
+
+/**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
  */
@@ -152,4 +238,9 @@ export interface MindMapixPlugin {
   importers?: MapImporterContribution[];
   fileViewers?: FileViewerContribution[];
   collabProvider?: CollabProviderContribution;
+  toolbarControls?: ToolbarControlContribution[];
+  canvasOverlays?: CanvasOverlayContribution[];
+  inspectorSections?: InspectorSectionContribution[];
+  outlineFilters?: OutlineFilterContribution[];
+  fastCaptureAddons?: FastCaptureAddonContribution[];
 }

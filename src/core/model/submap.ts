@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: MIT
+
+import { applySmartLayoutInPlace } from '../layout/smartLayout';
+import { createCentralNode, createEmptyMapDocument, createId } from './document';
+import {
+  DEFAULT_WORKSPACE_ID,
+  type MapDocument,
+  type MapSummary,
+  type MindNode,
+  type Relationship,
+} from './types';
+
+/**
+ * Создаёт самодостаточную вложенную карту (Sub-map) из выбранного узла и его поддерева.
+ * Все дочерние ветки, заметки, ссылки, картинки, файлы и внутренние связи переносятся в новую карту.
+ */
+export function createSubmapFromNode(params: {
+  sourceDoc: MapDocument;
+  nodeId: string;
+  sourceAssetBlobs?: Record<string, Uint8Array>;
+}): { document: MapDocument; assetBlobs: Record<string, Uint8Array> } {
+  const { sourceDoc, nodeId, sourceAssetBlobs = {} } = params;
+  const sourceNode = sourceDoc.nodes[nodeId];
+  if (!sourceNode) {
+    throw new Error(`Узел ${nodeId} не найден в исходной карте`);
+  }
+
+  const cleanTitle = sourceNode.text.replace(/\s*\n\s*/g, ' ').trim() || 'Вложенная карта';
+  const subDoc = createEmptyMapDocument(cleanTitle);
+  subDoc.rootIds = [];
+  subDoc.nodes = {};
+  subDoc.relationships = [];
+  subDoc.boundaries = [];
+  subDoc.settings = structuredClone(sourceDoc.settings);
+  subDoc.meta.workspaceId = sourceDoc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID;
+  subDoc.meta.parentMapId = sourceDoc.id;
+  subDoc.meta.parentNodeId = nodeId;
+
+  const assetBlobs: Record<string, Uint8Array> = {};
+  const copyAssetIfPresent = (assetId: string | undefined) => {
+    if (!assetId) return;
+    if (sourceDoc.assets[assetId] && !subDoc.assets[assetId]) {
+      subDoc.assets[assetId] = structuredClone(sourceDoc.assets[assetId]!);
+    }
+    if (sourceAssetBlobs[assetId] && !assetBlobs[assetId]) {
+      assetBlobs[assetId] = sourceAssetBlobs[assetId]!;
+    }
+  };
+
+  // Центральная идея новой подкарты — это сам выбранный узел
+  const central = createCentralNode({
+    text: sourceNode.text,
+    x: 0,
+    y: 0,
+    branchColor: sourceNode.style.branchColor,
+  });
+  central.style.fontFamily = sourceNode.style.fontFamily;
+  central.style.textColor = sourceNode.style.textColor;
+  central.attachments = {
+    notesHtml: sourceNode.attachments.notesHtml,
+    links: structuredClone(sourceNode.attachments.links),
+    attachedFiles: sourceNode.attachments.attachedFiles
+      ? structuredClone(sourceNode.attachments.attachedFiles)
+      : undefined,
+    icons: sourceNode.attachments.icons ? [...sourceNode.attachments.icons] : undefined,
+    centralImageAssetId: sourceNode.attachments.centralImageAssetId,
+    branchImages: structuredClone(sourceNode.attachments.branchImages),
+    legacyTask: sourceNode.attachments.legacyTask
+      ? structuredClone(sourceNode.attachments.legacyTask)
+      : undefined,
+  };
+
+  copyAssetIfPresent(central.attachments.centralImageAssetId);
+  for (const img of central.attachments.branchImages) copyAssetIfPresent(img.assetId);
+  for (const f of central.attachments.attachedFiles ?? []) copyAssetIfPresent(f.assetId);
+
+  subDoc.rootIds.push(central.id);
+  subDoc.nodes[central.id] = central;
+
+  // Клонируем всё поддерево с новыми ID и нормализацией координат относительно sourceNode
+  const oldToNewId = new Map<string, string>();
+  oldToNewId.set(sourceNode.id, central.id);
+
+  const originX = sourceNode.geometry.x;
+  const originY = sourceNode.geometry.y;
+
+  const cloneChildren = (oldParentId: string, newParentId: string) => {
+    const oldParent = sourceDoc.nodes[oldParentId];
+    if (!oldParent) return;
+
+    for (const oldChildId of oldParent.childrenIds) {
+      const oldChild = sourceDoc.nodes[oldChildId];
+      if (!oldChild) continue;
+      const newChildId = createId();
+      oldToNewId.set(oldChildId, newChildId);
+
+      const cloned: MindNode = structuredClone(oldChild);
+      cloned.id = newChildId;
+      cloned.parentId = newParentId;
+      cloned.childrenIds = [];
+      cloned.geometry.x = Math.round((oldChild.geometry.x - originX) * 10) / 10;
+      cloned.geometry.y = Math.round((oldChild.geometry.y - originY) * 10) / 10;
+
+      copyAssetIfPresent(cloned.attachments.centralImageAssetId);
+      for (const img of cloned.attachments.branchImages) copyAssetIfPresent(img.assetId);
+      for (const f of cloned.attachments.attachedFiles ?? []) copyAssetIfPresent(f.assetId);
+
+      subDoc.nodes[newChildId] = cloned;
+      subDoc.nodes[newParentId]!.childrenIds.push(newChildId);
+
+      cloneChildren(oldChildId, newChildId);
+    }
+  };
+
+  cloneChildren(sourceNode.id, central.id);
+
+  // Переносим внутренние перекрёстные связи, оба конца которых попали в подкарту
+  for (const rel of sourceDoc.relationships ?? []) {
+    const newSrc = oldToNewId.get(rel.sourceNodeId);
+    const newDst = oldToNewId.get(rel.targetNodeId);
+    if (newSrc && newDst && newSrc !== newDst) {
+      const clonedRel: Relationship = structuredClone(rel);
+      clonedRel.id = createId();
+      clonedRel.sourceNodeId = newSrc;
+      clonedRel.targetNodeId = newDst;
+      for (const img of clonedRel.attachments?.branchImages ?? []) copyAssetIfPresent(img.assetId);
+      for (const f of clonedRel.attachments?.attachedFiles ?? []) copyAssetIfPresent(f.assetId);
+      subDoc.relationships.push(clonedRel);
+    }
+  }
+
+  // Раскладываем подкарту симметрично вокруг нового центра, если есть дочерние ветки
+  if (central.childrenIds.length > 0) {
+    applySmartLayoutInPlace(subDoc);
+  }
+
+  return { document: subDoc, assetBlobs };
+}
+
+/**
+ * Строит цепочку хлебных крошек от корневой карты до текущей (защищена от циклов).
+ */
+export function buildMapBreadcrumbs(
+  currentMapId: string,
+  summaries: MapSummary[],
+  fallbackTitle?: string,
+): Array<{ id: string; title: string }> {
+  const byId = new Map<string, MapSummary>();
+  for (const s of summaries) byId.set(s.id, s);
+
+  const chain: Array<{ id: string; title: string }> = [];
+  const visited = new Set<string>();
+  let cursorId: string | undefined = currentMapId;
+
+  while (cursorId && !visited.has(cursorId)) {
+    visited.add(cursorId);
+    const summary = byId.get(cursorId);
+    if (!summary) {
+      if (cursorId === currentMapId && fallbackTitle) {
+        chain.push({ id: cursorId, title: fallbackTitle });
+      }
+      break;
+    }
+    chain.push({ id: summary.id, title: summary.title });
+    cursorId = summary.parentMapId;
+  }
+
+  chain.reverse();
+  return chain;
+}

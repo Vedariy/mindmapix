@@ -1,6 +1,7 @@
 import { useStore } from '@tanstack/react-store';
 import { ChevronDown, ChevronRight, Plus, Search, X } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { useRegisteredOutlineFilters } from '../../core/plugins/registry';
 import type { EditorController } from '../../core/store/editorStore';
 
 interface OutlineDrawerProps {
@@ -15,15 +16,29 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
   const selectedSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
   const selectedRelSet = useMemo(() => new Set(selectedRelIds), [selectedRelIds]);
   const [query, setQuery] = useState('');
+  const [activeFilterId, setActiveFilterId] = useState<string | null>(null);
+  const filterContribs = useRegisteredOutlineFilters();
+
+  const filterChips = useMemo(
+    () => filterContribs.flatMap((c) => c.getFilterChips(doc)),
+    [filterContribs, doc],
+  );
+  const activeChip = useMemo(
+    () => filterChips.find((ch) => ch.id === activeFilterId) ?? null,
+    [filterChips, activeFilterId],
+  );
 
   const matchingIds = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return null;
+    if (!q && !activeChip) return null;
     const matched = new Set<string>();
     for (const node of Object.values(doc.nodes)) {
+      if (activeChip && !activeChip.matchesNode(doc, node)) {
+        continue;
+      }
       const filesHay = (node.attachments.attachedFiles ?? []).map((f) => f.name).join(' ');
       const hay = `${node.text} ${node.attachments.notesHtml ?? ''} ${filesHay}`.toLowerCase();
-      if (hay.includes(q)) {
+      if (!q || hay.includes(q)) {
         matched.add(node.id);
         // Подсвечиваем цепочку предков, чтобы сохранить контекст дерева
         let cur = node.parentId ? doc.nodes[node.parentId] : undefined;
@@ -34,13 +49,20 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
       }
     }
     return matched;
-  }, [doc.nodes, query]);
+  }, [doc, query, activeChip]);
 
   const filteredRelationships = useMemo(() => {
     const rels = doc.relationships ?? [];
     const q = query.trim().toLowerCase();
-    if (!q) return rels;
+    if (!q && !activeChip) return rels;
     return rels.filter((rel) => {
+      if (activeChip) {
+        const relMatch = activeChip.matchesRelationship
+          ? activeChip.matchesRelationship(doc, rel)
+          : false;
+        if (!relMatch) return false;
+      }
+      if (!q) return true;
       const srcText = doc.nodes[rel.sourceNodeId]?.text ?? '';
       const tgtText = doc.nodes[rel.targetNodeId]?.text ?? '';
       const filesHay = (rel.attachments?.attachedFiles ?? []).map((f) => f.name).join(' ');
@@ -48,7 +70,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
         `${rel.label ?? ''} ${rel.attachments?.notesHtml ?? ''} ${filesHay} ${srcText} ${tgtText}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [doc.relationships, doc.nodes, query]);
+  }, [doc, query, activeChip]);
 
   const renderTreeItem = (nodeId: string, depth: number): React.ReactNode => {
     if (matchingIds && !matchingIds.has(nodeId)) return null;
@@ -154,6 +176,40 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
+
+        {filterChips.length > 0 && (
+          <div
+            className="outline-filter-chips"
+            style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 8 }}
+          >
+            <button
+              type="button"
+              className={`popup-chip ${activeChip === null ? 'active' : ''}`}
+              style={{ fontSize: 11, padding: '2px 8px' }}
+              onClick={() => setActiveFilterId(null)}
+            >
+              Все
+            </button>
+            {filterChips.map((chip) => {
+              const isAct = activeChip?.id === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className={`popup-chip ${isAct ? 'active' : ''}`}
+                  style={{
+                    fontSize: 11,
+                    padding: '2px 8px',
+                    borderColor: isAct && chip.activeColor ? chip.activeColor : undefined,
+                  }}
+                  onClick={() => setActiveFilterId(isAct ? null : chip.id)}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <div className="outline-tree-scroll">

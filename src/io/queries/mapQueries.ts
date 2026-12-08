@@ -1,7 +1,13 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
-import { createChildNode, createEmptyMapDocument } from '../../core/model/document';
+import { createChildNode, createEmptyMapDocument, createId } from '../../core/model/document';
 import { MAP_THEME_PRESETS, tintForTheme } from '../../core/model/palettes';
-import type { MapDocument, WorkspaceViewMode } from '../../core/model/types';
+import { createSubmapFromNode } from '../../core/model/submap';
+import {
+  DEFAULT_WORKSPACE_ID,
+  type MapDocument,
+  type Workspace,
+  type WorkspaceViewMode,
+} from '../../core/model/types';
 import { findMapImporterFor, findRegisteredTemplate } from '../../core/plugins/registry';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
 import { type ImportedMapBundle, importImxArchive } from '../imx/imxImporter';
@@ -13,6 +19,17 @@ export const mapQueryKeys = {
   list: () => [...mapQueryKeys.all, 'list'] as const,
   detail: (mapId: string) => [...mapQueryKeys.all, 'detail', mapId] as const,
 };
+
+export const workspaceQueryKeys = {
+  all: ['workspaces'] as const,
+  list: () => [...workspaceQueryKeys.all, 'list'] as const,
+};
+
+export const workspacesListQueryOptions = () =>
+  queryOptions({
+    queryKey: workspaceQueryKeys.list(),
+    queryFn: () => mapRepository.listWorkspaces(),
+  });
 
 export const mapsListQueryOptions = () =>
   queryOptions({
@@ -130,6 +147,9 @@ export function useCreateMapMutation() {
       withStarterBranches?: boolean;
       template?: MapTemplateKind;
       initialViewMode?: WorkspaceViewMode;
+      workspaceId?: string;
+      parentMapId?: string;
+      parentNodeId?: string;
     }) => {
       const template: MapTemplateKind =
         params?.template ?? (params?.withStarterBranches ? 'starter' : 'empty');
@@ -144,6 +164,10 @@ export function useCreateMapMutation() {
           ? createStarterShowcaseMap()
           : createEmptyMapDocument(params?.title ?? 'Новая интеллект-карта');
       const assetBlobs = pluginBundle ? pluginBundle.assetBlobs : {};
+
+      doc.meta.workspaceId = params?.workspaceId ?? DEFAULT_WORKSPACE_ID;
+      if (params?.parentMapId) doc.meta.parentMapId = params.parentMapId;
+      if (params?.parentNodeId) doc.meta.parentNodeId = params.parentNodeId;
 
       const appSettings = appSettingsStore.state;
       doc.settings.gridVisible = appSettings.gridStyle !== 'none';
@@ -191,8 +215,11 @@ export function useCreateMapMutation() {
 export function useImportMapFileMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (file: File) => {
+    mutationFn: async (input: File | { file: File; workspaceId?: string }) => {
+      const file = input instanceof File ? input : input.file;
+      const workspaceId = input instanceof File ? undefined : input.workspaceId;
       const bundle = await parseAnyMapFile(file);
+      bundle.document.meta.workspaceId = workspaceId ?? DEFAULT_WORKSPACE_ID;
       await mapRepository.saveMap(bundle.document, bundle.assetBlobs);
       return bundle;
     },
@@ -215,6 +242,77 @@ export function useDeleteMapMutation() {
     },
     onSuccess: (mapId) => {
       queryClient.removeQueries({ queryKey: mapQueryKeys.detail(mapId) });
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+    },
+  });
+}
+
+export function useCreateWorkspaceMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { name: string; color?: string; icon?: string }) => {
+      const now = new Date().toISOString();
+      const ws: Workspace = {
+        id: createId(),
+        name: params.name.trim() || 'Новое пространство',
+        color: params.color ?? '#0284c7',
+        icon: params.icon ?? '📁',
+        createdAt: now,
+        updatedAt: now,
+      };
+      return mapRepository.saveWorkspace(ws);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.list() });
+    },
+  });
+}
+
+export function useDeleteWorkspaceMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (workspaceId: string) => {
+      await mapRepository.deleteWorkspace(workspaceId);
+      return workspaceId;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.list() });
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+    },
+  });
+}
+
+export function useMoveMapToWorkspaceMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { mapId: string; workspaceId: string }) => {
+      await mapRepository.moveMapToWorkspace(params.mapId, params.workspaceId);
+      return params;
+    },
+    onSuccess: ({ mapId }) => {
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.detail(mapId) });
+    },
+  });
+}
+
+export function useExtractSubtreeToSubmapMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      sourceDoc: MapDocument;
+      nodeId: string;
+      sourceAssetBlobs?: Record<string, Uint8Array>;
+    }) => {
+      const bundle = createSubmapFromNode(params);
+      await mapRepository.saveMap(bundle.document, bundle.assetBlobs);
+      queryClient.setQueryData(mapQueryKeys.detail(bundle.document.id), {
+        document: bundle.document,
+        assetBlobs: bundle.assetBlobs,
+      });
+      return bundle.document;
+    },
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
     },
   });

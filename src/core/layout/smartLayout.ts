@@ -1,7 +1,14 @@
 import { getNodeExitDirection, mirrorNodeOwnAttachmentsAndCurve } from '../geometry/bezier';
 import { computeBoxDimensions, estimateTextWidth } from '../geometry/textLayout';
 import { getSubtreeIds } from '../model/document';
-import type { MapDocument, MindNode, NodeKind, Point } from '../model/types';
+import type { MapDocument, MindNode, NodeKind, Point, QuadrantSlot } from '../model/types';
+
+export function resolveCartesianQuadrant(nodePos: Point, rootPos: Point): QuadrantSlot {
+  const isRight = nodePos.x >= rootPos.x;
+  const isTop = nodePos.y < rootPos.y;
+  if (isRight) return isTop ? 'ne' : 'se';
+  return isTop ? 'nw' : 'sw';
+}
 
 export function mirrorSubtreeAcrossX(
   doc: MapDocument,
@@ -162,6 +169,81 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
     const root = doc.nodes[rootId];
     if (!root) continue;
 
+    const hasQuadrantSlots = root.childrenIds.some(
+      (cid) => doc.nodes[cid]?.geometry.quadrantSlot !== undefined,
+    );
+
+    if (hasQuadrantSlots) {
+      const buckets: Record<QuadrantSlot, string[]> = {
+        ne: [],
+        se: [],
+        sw: [],
+        nw: [],
+      };
+
+      for (const childId of root.childrenIds) {
+        const child = doc.nodes[childId];
+        if (!child) continue;
+        const slot =
+          child.geometry.quadrantSlot ??
+          resolveCartesianQuadrant(child.geometry, root.geometry);
+        child.geometry.quadrantSlot = slot;
+        buckets[slot].push(childId);
+      }
+
+      const quadrantAxisGap = 76;
+      const siblingGap = verticalGap + 12;
+
+      const placeQuadrantColumn = (
+        topIds: string[],
+        bottomIds: string[],
+        direction: 1 | -1,
+      ) => {
+        if (topIds.length > 0) {
+          const topHeights = topIds.map((id) => computeSubtreeHeight(doc, id, verticalGap));
+          const totalTopH =
+            topHeights.reduce((acc, h) => acc + h, 0) +
+            Math.max(0, topIds.length - 1) * siblingGap;
+          let cursorY = root.geometry.y - quadrantAxisGap / 2 - totalTopH;
+          for (let i = 0; i < topIds.length; i++) {
+            const h = topHeights[i]!;
+            layoutSubtreeSide(
+              doc,
+              topIds[i]!,
+              root.geometry.x,
+              cursorY + h / 2,
+              direction,
+              1,
+              verticalGap,
+            );
+            cursorY += h + siblingGap;
+          }
+        }
+
+        if (bottomIds.length > 0) {
+          const botHeights = bottomIds.map((id) => computeSubtreeHeight(doc, id, verticalGap));
+          let cursorY = root.geometry.y + quadrantAxisGap / 2;
+          for (let i = 0; i < bottomIds.length; i++) {
+            const h = botHeights[i]!;
+            layoutSubtreeSide(
+              doc,
+              bottomIds[i]!,
+              root.geometry.x,
+              cursorY + h / 2,
+              direction,
+              1,
+              verticalGap,
+            );
+            cursorY += h + siblingGap;
+          }
+        }
+      };
+
+      placeQuadrantColumn(buckets.ne, buckets.se, 1);
+      placeQuadrantColumn(buckets.nw, buckets.sw, -1);
+      continue;
+    }
+
     const rightIds: string[] = [];
     const leftIds: string[] = [];
     let rightHeight = 0;
@@ -220,11 +302,45 @@ export function computeNewChildPlacement(
   doc: MapDocument,
   parentId: string,
   kind: Exclude<NodeKind, 'central'>,
+  quadrantSlot?: QuadrantSlot,
 ): Point {
   const parent = doc.nodes[parentId];
   if (!parent) return { x: 200, y: 0 };
 
   if (parent.kind === 'central') {
+    if (quadrantSlot) {
+      const direction: 1 | -1 = quadrantSlot === 'ne' || quadrantSlot === 'se' ? 1 : -1;
+      const isTop = quadrantSlot === 'ne' || quadrantSlot === 'nw';
+      const dist = kind === 'box' ? 245 : 215;
+      const sameQuadrantSiblings = parent.childrenIds
+        .map((cid) => doc.nodes[cid])
+        .filter((c): c is MindNode => {
+          if (!c) return false;
+          const slot =
+            c.geometry.quadrantSlot ?? resolveCartesianQuadrant(c.geometry, parent.geometry);
+          return slot === quadrantSlot;
+        });
+
+      if (sameQuadrantSiblings.length === 0) {
+        return {
+          x: parent.geometry.x + direction * dist,
+          y: parent.geometry.y + (isTop ? -125 : 125),
+        };
+      }
+      if (isTop) {
+        const minY = Math.min(...sameQuadrantSiblings.map((s) => s.geometry.y));
+        return {
+          x: parent.geometry.x + direction * dist,
+          y: Math.min(parent.geometry.y - 60, minY - 76),
+        };
+      }
+      const maxY = Math.max(...sameQuadrantSiblings.map((s) => s.geometry.y));
+      return {
+        x: parent.geometry.x + direction * dist,
+        y: Math.max(parent.geometry.y + 60, maxY + 76),
+      };
+    }
+
     let rightCount = 0;
     let leftCount = 0;
     for (const cid of parent.childrenIds) {

@@ -1042,8 +1042,20 @@ export function createAqalThinkingMapBundle(): {
       q.color,
       keyMap,
     );
+    qNode.geometry.quadrantSlot =
+      q.key === 'ur' ? 'ne' : q.key === 'lr' ? 'se' : q.key === 'll' ? 'sw' : 'nw';
+    qNode.pluginData = { aqal: { quadrant: q.key } };
     quadrantNodeIds[q.key] = qNode.id;
   }
+
+  doc.pluginData = {
+    aqal: {
+      enabled: true,
+      showCompass: true,
+      showRadar: true,
+      cynefinDomain: 'complex',
+    },
+  };
 
   // 2. Выкладываем 4 квадранта строго в их канонических координатах Уилбера
   const levelGap = 28;

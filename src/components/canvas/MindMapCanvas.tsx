@@ -45,6 +45,7 @@ import {
   tintForTheme,
 } from '../../core/model/palettes';
 import type { AttachedFile, MindNode, Point } from '../../core/model/types';
+import { useRegisteredCanvasOverlays } from '../../core/plugins/registry';
 import type { CollabSessionPort } from '../../core/plugins/types';
 import {
   appSettingsStore,
@@ -148,6 +149,7 @@ interface MindMapCanvasProps {
   spacePressed: boolean;
   onOpenInspectorTab: (tab: 'style' | 'content') => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
+  onOpenLinkedMap?: (linkedMapId: string) => void;
 }
 
 export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
@@ -156,9 +158,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   spacePressed,
   onOpenInspectorTab,
   onOpenAttachedFiles,
+  onOpenLinkedMap,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const canvasOverlays = useRegisteredCanvasOverlays();
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [popupNodeId, setPopupNodeId] = useState<string | null>(null);
   const [connectingSourceId, setConnectingSourceId] = useState<string | null>(null);
@@ -824,6 +828,22 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         )}
 
         <g transform={`translate(${doc.viewport.x}, ${doc.viewport.y}) scale(${zoom})`}>
+          {/* Подложки плагинов в мировых координатах (например, AQAL-компас) */}
+          {canvasOverlays.map((ov) =>
+            ov.renderWorldUnderlay ? (
+              <React.Fragment key={`world-underlay-${ov.id}`}>
+                {ov.renderWorldUnderlay({
+                  doc,
+                  editor,
+                  isDark: isDarkTheme,
+                  zoom,
+                  onOpenAttachedFiles,
+                  onOpenInspectorTab,
+                })}
+              </React.Fragment>
+            ) : null,
+          )}
+
           {/* Слой 0: Облачные границы (Cloud Boundaries) вокруг поддеревьев */}
           {(doc.boundaries ?? []).map((b) => {
             const cloud = computeSubtreeCloudPath(doc, b.nodeId);
@@ -1385,6 +1405,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             const hasNotes = Boolean(node.attachments.notesHtml);
             const hasFiles = (node.attachments.attachedFiles?.length ?? 0) > 0;
             const hasLinks = node.attachments.links.length > 0;
+            const hasSubmap = Boolean(node.attachments.linkedMapId);
             const hiddenCount =
               node.collapsed && node.childrenIds.length > 0
                 ? getDescendantCount(doc, node.id)
@@ -1492,7 +1513,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     );
                   })()}
 
-                {(hasNotes || hasFiles || hasLinks || node.pinned || node.locked) &&
+                {(hasSubmap || hasNotes || hasFiles || hasLinks || node.pinned || node.locked) &&
                   (() => {
                     let badgeX = node.geometry.x;
                     let badgeY = node.geometry.y - 16;
@@ -1527,7 +1548,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     }
 
                     const badgeOffset = (indexStep: number) => stackDir * indexStep;
-                    const filesShift = hasNotes ? 23 : 0;
+                    const notesShift = hasSubmap ? 23 : 0;
+                    const filesShift = notesShift + (hasNotes ? 23 : 0);
                     const linksShift = filesShift + (hasFiles ? 23 : 0);
                     const pinnedShift = linksShift + (hasLinks ? 23 : 0);
                     const lockedShift = pinnedShift + (node.pinned ? 18 : 0);
@@ -1538,8 +1560,43 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         data-badge-stack-dir={stackDir}
                         transform={`translate(${badgeX.toFixed(1)}, ${badgeY.toFixed(1)}) scale(${controlScale.toFixed(2)})`}
                       >
+                        {hasSubmap && (
+                          <g
+                            data-submap-portal={node.attachments.linkedMapId}
+                            style={{ cursor: 'pointer' }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (node.attachments.linkedMapId && onOpenLinkedMap) {
+                                onOpenLinkedMap(node.attachments.linkedMapId);
+                              } else {
+                                editor.selectNode(id);
+                                onOpenInspectorTab('content');
+                              }
+                            }}
+                          >
+                            <rect
+                              x={-10}
+                              y={-10}
+                              width={20}
+                              height={18}
+                              rx={5}
+                              fill={isDarkTheme ? '#0e2c26' : '#d1fae5'}
+                              stroke="#10b981"
+                              strokeWidth={1.3}
+                            />
+                            <text x={0} y={3} textAnchor="middle" fontSize={11}>
+                              🗺️
+                            </text>
+                            <title>
+                              Открыть вложенную карту:{' '}
+                              {node.attachments.linkedMapTitle || 'Подкарта'}
+                            </title>
+                          </g>
+                        )}
+
                         {hasNotes && (
                           <g
+                            transform={`translate(${badgeOffset(notesShift)}, 0)`}
                             style={{ cursor: 'pointer' }}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -2422,6 +2479,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           onClose={() => setPopupNodeId(null)}
           onStartConnectRelationship={(sourceId) => setConnectingSourceId(sourceId)}
           onOpenInspectorTab={onOpenInspectorTab}
+          onOpenAttachedFiles={onOpenAttachedFiles}
         />
       )}
 
@@ -2609,6 +2667,21 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             </div>
           );
         })()}
+
+      {/* Плавающие HUD-виджеты плагинов поверх холста (например, Радар баланса AQAL) */}
+      {canvasOverlays.map((ov) =>
+        ov.renderHudOverlay ? (
+          <React.Fragment key={`hud-overlay-${ov.id}`}>
+            {ov.renderHudOverlay({
+              doc,
+              editor,
+              isDark: isDarkTheme,
+              onOpenAttachedFiles,
+              onOpenInspectorTab,
+            })}
+          </React.Fragment>
+        ) : null,
+      )}
     </div>
   );
 };

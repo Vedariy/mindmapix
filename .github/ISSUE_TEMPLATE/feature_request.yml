@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new feature, file format importer, viewer, or plugin
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow or problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you'd like this to work (and whether it fits Core MIT or a Plugin under Apache-2.0).
+    validations:
+      required: true

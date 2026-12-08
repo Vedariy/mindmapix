@@ -18,6 +18,7 @@ import {
   alignSubtreeToExitDirection,
   applySmartLayoutInPlace,
   computeNewChildPlacement,
+  resolveCartesianQuadrant,
 } from '../layout/smartLayout';
 import { appSettingsStore } from './appSettingsStore';
 import {
@@ -43,6 +44,7 @@ import type {
   CentralShape,
   MapDocument,
   MindNode,
+  QuadrantSlot,
   NodeKind,
   NodeLink,
   Point,
@@ -754,7 +756,17 @@ export function createEditorStore(initialDoc?: MapDocument) {
     addChildNode(
       parentId: string,
       kind: Exclude<NodeKind, 'central'> = 'organic',
-      options?: { position?: Point; text?: string; startEdit?: boolean; boxShape?: BoxShape },
+      options?: {
+        position?: Point;
+        text?: string;
+        startEdit?: boolean;
+        boxShape?: BoxShape;
+        quadrantSlot?: QuadrantSlot;
+        branchColor?: string;
+        notesHtml?: string;
+        icons?: string[];
+        pluginData?: Record<string, unknown>;
+      },
     ): string | null {
       if (!store.state.doc.nodes[parentId]) return null;
       let createdId = '';
@@ -763,7 +775,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
         const parent = draft.nodes[parentId];
         if (!parent) return;
         parent.collapsed = false;
-        const pos = options?.position ?? computeNewChildPlacement(draft, parentId, kind);
+        const pos =
+          options?.position ??
+          computeNewChildPlacement(draft, parentId, kind, options?.quadrantSlot);
         const child = createChildNode({
           doc: draft,
           parentId,
@@ -771,8 +785,21 @@ export function createEditorStore(initialDoc?: MapDocument) {
           text: options?.text,
           x: pos.x,
           y: pos.y,
+          branchColor: options?.branchColor,
           boxShape: options?.boxShape,
         });
+        if (options?.quadrantSlot && parent.kind === 'central') {
+          child.geometry.quadrantSlot = options.quadrantSlot;
+        }
+        if (options?.notesHtml) {
+          child.attachments.notesHtml = options.notesHtml;
+        }
+        if (options?.icons && options.icons.length > 0) {
+          child.attachments.icons = [...options.icons];
+        }
+        if (options?.pluginData) {
+          child.pluginData = structuredClone(options.pluginData);
+        }
         createdId = child.id;
         draft.nodes[child.id] = child;
         parent.childrenIds.push(child.id);
@@ -925,6 +952,55 @@ export function createEditorStore(initialDoc?: MapDocument) {
             node.geometry.height = dims.height;
           }
         }
+      });
+    },
+
+    linkNodeToSubmap(
+      nodeId: string,
+      linkedMapId: string,
+      linkedMapTitle?: string,
+      options?: { clearChildren?: boolean },
+    ) {
+      applyDocRecipe('Привязка вложенной карты', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        node.attachments.linkedMapId = linkedMapId;
+        node.attachments.linkedMapTitle = linkedMapTitle;
+
+        if (options?.clearChildren && node.childrenIds.length > 0) {
+          const toDelete = new Set<string>();
+          const collect = (parentId: string) => {
+            const p = draft.nodes[parentId];
+            if (!p) return;
+            for (const cid of p.childrenIds) {
+              toDelete.add(cid);
+              collect(cid);
+            }
+          };
+          collect(nodeId);
+          node.childrenIds = [];
+          node.collapsed = false;
+          for (const id of toDelete) {
+            delete draft.nodes[id];
+          }
+          if (draft.relationships) {
+            draft.relationships = draft.relationships.filter(
+              (r) => !toDelete.has(r.sourceNodeId) && !toDelete.has(r.targetNodeId),
+            );
+          }
+          if (draft.boundaries) {
+            draft.boundaries = draft.boundaries.filter((b) => !toDelete.has(b.nodeId));
+          }
+        }
+      });
+    },
+
+    unlinkNodeSubmap(nodeId: string) {
+      applyDocRecipe('Отвязка вложенной карты', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        delete node.attachments.linkedMapId;
+        delete node.attachments.linkedMapTitle;
       });
     },
 
@@ -1498,6 +1574,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
                 mirrorNodeOwnAttachmentsAndCurve(target);
               }
               alignSubtreeToExitDirection(draft, rootId);
+            }
+            if (parent?.kind === 'central' && target.geometry.quadrantSlot !== undefined) {
+              target.geometry.quadrantSlot = resolveCartesianQuadrant(
+                target.geometry,
+                parent.geometry,
+              );
             }
           }
         },
@@ -2236,6 +2318,104 @@ export function createEditorStore(initialDoc?: MapDocument) {
       if (bestId) {
         this.selectNode(bestId);
       }
+    },
+
+    setDocPluginData(namespace: string, value: Record<string, unknown> | null) {
+      applyDocRecipe(`Настройки плагина (${namespace})`, (draft) => {
+        if (value === null) {
+          if (draft.pluginData) {
+            delete draft.pluginData[namespace];
+            if (Object.keys(draft.pluginData).length === 0) {
+              draft.pluginData = undefined;
+            }
+          }
+          return;
+        }
+        const prev =
+          (draft.pluginData?.[namespace] as Record<string, unknown> | undefined) ?? {};
+        draft.pluginData = {
+          ...(draft.pluginData ?? {}),
+          [namespace]: { ...prev, ...structuredClone(value) },
+        };
+      });
+    },
+
+    setNodesPluginData(
+      nodeIds: string[],
+      namespace: string,
+      patch: Record<string, unknown> | null,
+    ) {
+      if (nodeIds.length === 0) return;
+      applyDocRecipe(`Метаданные узлов (${namespace})`, (draft) => {
+        for (const id of nodeIds) {
+          const node = draft.nodes[id];
+          if (!node || node.locked) continue;
+          if (patch === null) {
+            if (node.pluginData) {
+              delete node.pluginData[namespace];
+              if (Object.keys(node.pluginData).length === 0) {
+                node.pluginData = undefined;
+              }
+            }
+            continue;
+          }
+          const prev =
+            (node.pluginData?.[namespace] as Record<string, unknown> | undefined) ?? {};
+          node.pluginData = {
+            ...(node.pluginData ?? {}),
+            [namespace]: { ...prev, ...structuredClone(patch) },
+          };
+        }
+      });
+    },
+
+    setRelationshipsPluginData(
+      relIds: string[],
+      namespace: string,
+      patch: Record<string, unknown> | null,
+    ) {
+      if (relIds.length === 0) return;
+      const targetSet = new Set(relIds);
+      applyDocRecipe(`Метаданные связей (${namespace})`, (draft) => {
+        if (!draft.relationships) return;
+        for (const rel of draft.relationships) {
+          if (!targetSet.has(rel.id)) continue;
+          if (patch === null) {
+            if (rel.pluginData) {
+              delete rel.pluginData[namespace];
+              if (Object.keys(rel.pluginData).length === 0) {
+                rel.pluginData = undefined;
+              }
+            }
+            continue;
+          }
+          const prev =
+            (rel.pluginData?.[namespace] as Record<string, unknown> | undefined) ?? {};
+          rel.pluginData = {
+            ...(rel.pluginData ?? {}),
+            [namespace]: { ...prev, ...structuredClone(patch) },
+          };
+        }
+      });
+    },
+
+    setNodeQuadrantSlot(
+      nodeId: string,
+      slot: QuadrantSlot | undefined,
+      options?: { relayout?: boolean },
+    ) {
+      applyDocRecipe('Сектор квадранта ветки', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        node.geometry.quadrantSlot = slot;
+        if (options?.relayout) {
+          applySmartLayoutInPlace(draft);
+        }
+      });
+    },
+
+    applyDocMutation(label: string, mutator: (draft: MapDocument) => void) {
+      applyDocRecipe(label, mutator);
     },
   };
 }

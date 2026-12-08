@@ -1,50 +1,125 @@
-# mindmapix
+<div align="center">
 
-> **Local-First Organic Mind Map Editor** with native `.imx` (v7–v11) archive import, Bubble **Fast Capture**, **360° Radial** & **Speed** views, pleasant Dark Theme, and **End-to-End Encrypted P2P Collaboration** over WebRTC + Yjs — zero backend or database required.
+<a href="https://vedariy.github.io/mindmapix/">
+  <img src="./docs/assets/hero-banner.svg" alt="mindmapix — Local-First Organic Mind Map Editor" width="100%" />
+</a>
 
+<br />
+<br />
+
+[![CI & GitHub Pages](https://github.com/Vedariy/mindmapix/actions/workflows/ci-and-pages.yml/badge.svg)](https://github.com/Vedariy/mindmapix/actions/workflows/ci-and-pages.yml)
 [![License: MIT + Apache-2.0](https://img.shields.io/badge/License-MIT%20%2B%20Apache--2.0-0284c7.svg)](./LICENSE)
 [![TypeScript 5](https://img.shields.io/badge/TypeScript-5.7-3178c6.svg)](https://www.typescriptlang.org/)
 [![React 19](https://img.shields.io/badge/React-19-149eca.svg)](https://react.dev/)
-[![Local-First](https://img.shields.io/badge/Architecture-Local--First%20%2B%20P2P%20E2EE-10b981.svg)](./docs/p2p-webrtc-collaboration-spec.md)
+[![Local-First](https://img.shields.io/badge/Architecture-Local--First%20%2B%20E2EE%20P2P-10b981.svg)](./docs/p2p-webrtc-collaboration-spec.md)
 
-**[Live Demo (GitHub Pages)](https://vedariy.github.io/mindmapix/)** · **[GitHub Repository](https://github.com/Vedariy/mindmapix)** · **[Русская документация (Russian README) →](./README.ru.md)**
+<h3>
+  <a href="https://vedariy.github.io/mindmapix/">🚀 Launch Live App</a>
+  &nbsp;·&nbsp;
+  <a href="#why-mindmapix">✨ Features</a>
+  &nbsp;·&nbsp;
+  <a href="#quick-start">⚡ Quick Start</a>
+  &nbsp;·&nbsp;
+  <a href="#clean-architecture--modular-plugins">🧩 Plugins</a>
+  &nbsp;·&nbsp;
+  <a href="./README.ru.md">🇷🇺 Русский</a>
+</h3>
 
----
+<p>
+  <strong>Local-First Organic Mind Mapping Suite</strong> with native <code>.imx</code> (v7–v11), <strong>MindManager (<code>.mmap</code>)</strong> &amp; <strong>ThinkIt (<code>.mytx</code>)</strong> import, <strong>Workspaces + Nested Sub-maps</strong>, <strong>Split-Screen Document Preview</strong>, and <strong>End-to-End Encrypted P2P Collaboration</strong> — zero backend, zero accounts, 100% private.
+</p>
 
-## Why mindmapix?
-
-1. **True Organic Radiant Graphics**: Smooth tapered cubic Bezier branches with text flowing cleanly above the branch contour, 4-orb interactive branch target gizmo (`Move`, `•••` 9-tool context menu, `+ Organic`, `+ Box`), semantic box & central shapes, and cloud subtree boundaries.
-2. **Rescue Legacy `.imx` Archives (v7 / v10 / v11)**: Client-side ZIP + `mmGraphModel` XML parser opens classic `.imx` mind maps directly in the browser — preserving MultiMaps (multiple roots on one canvas), custom Bezier control points, rich HTML notes, hyperlinks, task metadata, collapsed subtrees, and embedded binary images.
-3. **Four Synchronized Thinking Modes on One Graph**:
-   - **Organic View** — classic free-flowing radiant mind map.
-   - **Speed Map** — clean modern capsule layout for structured planning.
-   - **360° Radial Sunburst** — proportional ring sectors with subtree focus-in.
-   - **Fast Capture (Idea Bubbles)** — rapid `Enter` / `Tab` / `Shift+Tab` keyboard brainstorming into non-overlapping color-grouped bubble clusters, drag-to-reparent, and 1-click conversion into an organic map.
-4. **First-Class Relationships**: Cross-branch connecting arrows are full citizens on par with branches — supporting inline multiline labels, line patterns (`dashed` / `dotted` / `solid`), dual arrowheads, draggable arc curvature, WYSIWYG notes, hyperlinks, draggable images, and binary file attachments (`📎`).
-5. **100% Local-First + Zero-Backend E2EE P2P Collaboration**:
-   - All maps and binary assets live locally in your browser's **IndexedDB** (`idb`). No account, no cloud telemetry.
-   - Click **Live P2P** to collaborate in real time via **Yjs CRDT + WebRTC DataChannels** (with automatic serverless Nostr signaling fallback via `trystero` or an optional 50-line WebSocket signaling relay).
-   - Share URLs look like `/map/<id>#room=<id>&key=<secret>`: the **AES-GCM-256** key lives exclusively in the `#hash` fragment (never sent over HTTP), with per-user isolated `Undo/Redo`, live peer cursors, camera follow mode, and 32 KB chunked binary asset streaming.
-6. **Pleasant Dark & Light Themes**: Thoughtful slate-charcoal dark mode (`Midnight Slate`, `Obsidian Velvet`, plus non-destructive dark canvas adaptation for light/imported maps).
+</div>
 
 ---
 
-## Architecture Overview
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/preview-organic-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/preview-organic-light.svg" />
+    <img src="./docs/assets/preview-organic-light.svg" alt="mindmapix Organic Mind Map Preview (rendered natively by mindmapix SVG engine)" width="96%" />
+  </picture>
+  <br />
+  <sub><em>Rendered directly by <code>mindmapix</code>'s tapered cubic-Bezier SVG engine — automatically adapts to your GitHub Light / Dark theme.</em></sub>
+</div>
+
+---
+
+## Why `mindmapix`?
+
+| Capability | What you get out of the box |
+| :--- | :--- |
+| **🌿 True Organic Radiant Graphics** | Tapered cubic Bezier branches with text flowing above the contour, 4-orb interactive branch target gizmo, 9 semantic box shapes, 6 central shapes, cloud boundaries, and non-overlapping branch badges. |
+| **📦 Universal Archive Rescue** | Open legacy **`.imx`** (v7 / v10 / v11), **MindManager (`.mmap`)**, **ThinkIt / MyThoughts (`.mytx`)**, and open **`.omx`** archives 100% client-side — preserving MultiMaps, notes, links, tasks, relationships, and embedded images. |
+| **🧠 4 Synchronized Thinking Modes** | Switch the same graph instantaneously between **Organic**, **Speed Map**, **360° Radial Sunburst**, and **Fast Capture (Idea Bubbles)** with hierarchical cluster packing. |
+| **🗂️ Workspaces & Nested Sub-maps** | Organize independent contexts into color-coded **Workspaces**, and drill down infinitely with **Nested Sub-maps** (extract any subtree into a child map in 1 click, jump via `🗺️` portal badges, navigate back via **Breadcrumbs**). |
+| **📄 Split-Screen Document Preview** | Click any `📎` attachment (`.md`, `.docx`/`.docs`, `.txt`, `.pdf`) to auto-hide the formatting panel and split the screen — **mind map on the left, live document reader on the right** (resizable divider, plugin-extensible). |
+| **🔐 Zero-Backend E2EE P2P Collab** | Real-time multiplayer over **Yjs CRDT + WebRTC** (`#room=...&key=...`): AES-256-GCM key never leaves your browser URL fragment, per-user isolated `Undo/Redo`, live cursors, camera follow, and 32 KB chunked binary asset streaming. |
+| **🔢 Power-User Editing** | Multi-select group styling & **1-click list numbering (`1. 2. 3.`)**, first-class **Relationships** (multiline labels, notes, links, images, file attachments), `Alt+L` node locking, presentation fly-over (`F5`), and **Obsidian Velvet** Dark Theme. |
+
+<details>
+<summary><strong>🗺️ View MultiMaps Showcase (Multiple Central Ideas on One Canvas)</strong></summary>
+<br />
+<div align="center">
+  <img src="./docs/assets/preview-multimap.svg" alt="mindmapix MultiMaps Preview" width="94%" />
+</div>
+</details>
+
+---
+
+## How `mindmapix` Compares
+
+| Feature | **mindmapix** | iMindMap / Ayoa | MindManager | XMind | Excalidraw / Miro |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Tapered Organic Bezier Branches** | ✅ | ✅ | ⚠️ | ⚠️ | ❌ |
+| **Import `.imx` + `.mmap` + `.mytx`** | ✅ | `.imx` only | `.mmap` only | ⚠️ | ❌ |
+| **100% Local-First (No Account / Cloud)** | ✅ | ❌ | ⚠️ | ⚠️ | ⚠️ |
+| **Zero-Backend E2EE P2P Collaboration** | ✅ | ❌ | ❌ | ❌ | ❌ |
+| **Workspaces + Nested Sub-maps (Drill-down)** | ✅ | ⚠️ | ⚠️ | ⚠️ | ⚠️ |
+| **Split-Screen `.md` / `.docx` / `.pdf` Reader** | ✅ | ❌ | ❌ | ❌ | ❌ |
+| **Extensible Clean Architecture Plugins** | ✅ | ❌ | ⚠️ | ❌ | ⚠️ |
+| **Price & License** | **Free · MIT + Apache-2.0** | Paid SaaS | Paid Desktop | Freemium | Freemium SaaS |
+
+---
+
+## Clean Architecture & Modular Plugins
+
+`mindmapix` enforces a strict inward **Dependency Rule** (verified automatically on every commit by [`cleanArchitecture.test.ts`](./src/__tests__/architecture/cleanArchitecture.test.ts)): **Core (`MIT`) never imports Plugins (`Apache-2.0`)**.
 
 ```mermaid
 flowchart LR
-    UI["React 19 Views\nOrganic · Speed · Radial · Fast Capture"] <--> Store["TanStack Store\n+ Immer Patches (150-step Undo)"]
-    Store <--> IDB["IndexedDB Repository\nMaps + Binary Assets + Yjs State"]
-    Store <--> Codec["Client-Side Codecs\n.imx (v7-11) · .omx · SVG · HiDPI PNG · OPML"]
-    Store <--> YBridge["Yjs CRDT Bridge\nPer-Node Map + Isolated Y.UndoManager"]
-    YBridge <--> P2P["E2EE P2P Transport (AES-GCM-256)\nWebRTC DataChannel + Serverless Nostr / WS Relay"]
+    subgraph CORE["MIT Core (src/core · src/io · src/components · src/routes)"]
+        UI["React 19 Views\nOrganic · Speed · Radial · Fast Capture"] <--> Store["TanStack Store\n+ Immer Patches (150-step Undo)"]
+        Store <--> IDB["IndexedDB v3\nWorkspaces · Maps · Sub-maps · Assets"]
+        Ports["Plugin Ports & Registry\nTemplates · Importers · Exporters · FileViewers · Collab"]
+    end
+
+    subgraph PLUGINS["Apache-2.0 Official Plugins (src/plugins/*)"]
+        P1["p2p-collab\nWebRTC + Yjs + AES-256-GCM"]
+        P2["map-importers\nMindManager .mmap · ThinkIt .mytx"]
+        P3["file-viewers\n.md · .docx/.docs · .txt · .pdf"]
+        P4["aqal-methodology\nAQAL 2.0 + 64 Playbooks"]
+        P5["markdown-export\nGFM .md Exporter"]
+    end
+
+    P1 & P2 & P3 & P4 & P5 --> Ports
 ```
+
+| Plugin (`src/plugins/*`) | License | Capabilities |
+| :--- | :---: | :--- |
+| `p2p-collab` | `Apache-2.0` | Serverless WebRTC + Yjs CRDT real-time collaboration, AES-256-GCM E2EE, peer cursors, per-user Undo, 32 KB asset streaming |
+| `map-importers` | `Apache-2.0` | Client-side MindManager (`.mmap`: FloatingTopics, notes, links, tasks, relationships) & ThinkIt (`.mytx`: curves, colors, images) importers |
+| `file-viewers` | `Apache-2.0` | Split-screen document preview for Markdown (`.md`), Word (`.docx`/`.docs`), PDF (`.pdf`), and code/text (`.txt`, `.json`, `.csv`, etc.) |
+| `aqal-methodology` | `Apache-2.0` | AQAL 2.0 Integral Thinking Map template pack (Organic & 360° Radial) with 64 bundled Markdown playbooks |
+| `markdown-export` | `Apache-2.0` | Export hierarchy, task checkboxes, notes, attachments, and cross-relationships to clean GitHub-Flavored Markdown (`.md`) |
+
+Every plugin can be toggled on/off at runtime via **App Settings → Modular Plugins** (`Cmd/Ctrl + ,`).
 
 ---
 
 ## Quick Start
 
-### 1. Local Development (`Node.js >= 20`, `pnpm`)
+### 1. Local Development (`Node.js >= 20`, `pnpm >= 9`)
 
 ```bash
 git clone https://github.com/Vedariy/mindmapix.git
@@ -53,13 +128,13 @@ pnpm install
 pnpm dev
 ```
 
-Open `http://127.0.0.1:5173`. The Vite dev server automatically attaches the lightweight `/ws-signaling` relay for instant local cross-browser WebRTC testing.
+Open `http://127.0.0.1:5173`. The Vite dev server automatically attaches the zero-knowledge `/ws-signaling` relay for instant local cross-browser WebRTC testing.
 
 ```bash
-# Typecheck, run the Vitest suite, and build static production bundle
-pnpm typecheck
-pnpm test
-pnpm build
+pnpm typecheck       # TypeScript strict check
+pnpm test            # Vitest suite (40 tests: geometry, .imx/.mmap/.mytx, UI, P2P CRDT, Clean Architecture)
+pnpm build           # Production static SPA bundle -> dist/
+pnpm generate:demos  # Regenerate public synthetic fixtures/imx/*.imx
 ```
 
 ### 2. Self-Hosting with Docker (Static SPA on Port `8080`)
@@ -73,20 +148,11 @@ Open `http://localhost:8080`. Even as a purely static container, P2P collaborati
 
 ### 3. Optional Standalone WebRTC Signaling Relay (~50 LoC)
 
-For air-gapped intranets or ultra-fast room discovery without public relays:
-
 ```bash
 PORT=8787 node scripts/signaling-server.mjs
 ```
 
-The signaling relay is zero-knowledge: room topics are `SHA-256` hashed and all payloads are `AES-GCM` encrypted end-to-end by clients before transmission.
-
-### 4. Free Hosting on GitHub Pages
-
-This repository includes [`.github/workflows/ci-and-pages.yml`](./.github/workflows/ci-and-pages.yml):
-1. Push to `main` on GitHub.
-2. In **Settings → Pages**, set **Source** to **GitHub Actions**.
-3. Every push runs `tsc`, `vitest`, builds the static SPA with the repository `VITE_BASE_PATH`, and deploys it with SPA `404.html` routing so even P2P invite links (`/map/<id>#room=...&key=...`) work seamlessly.
+Room topics are `SHA-256` hashed and all SDP/ICE/Yjs payloads are `AES-256-GCM` encrypted end-to-end by clients before transmission.
 
 ---
 
@@ -98,6 +164,7 @@ This repository includes [`.github/workflows/ci-and-pages.yml`](./.github/workfl
 | `Cmd/Ctrl + Shift + Enter` | Add child box branch |
 | `Enter` / `Shift + Enter` | Add sibling branch (after / before) |
 | `F2` or start typing | Inline edit selected branch or relationship label |
+| `Shift + Click` / `Cmd/Ctrl + Click` | Multi-select nodes (batch style & `1. 2. 3.` numbering) |
 | `Space + Drag` / Wheel | Pan canvas (`Cmd/Ctrl + Wheel` to zoom) |
 | `F` or `Cmd/Ctrl + 0` | Fit entire mind map to viewport |
 | `Cmd/Ctrl + K` | Toggle Outline & live search drawer |
@@ -105,31 +172,23 @@ This repository includes [`.github/workflows/ci-and-pages.yml`](./.github/workfl
 | `Cmd/Ctrl + /` | Collapse / expand selected subtree |
 | `Alt + P` / `Alt + L` | Pin (lock from auto-layout) / Lock node |
 | `Cmd/Ctrl + Z` / `Shift + Z` | Undo / Redo (isolated per peer in Live P2P!) |
-| `Cmd/Ctrl + S` / `Cmd/Ctrl + O` | Save `.omx` archive / Open `.imx` or `.omx` |
+| `Cmd/Ctrl + S` / `Cmd/Ctrl + O` | Save `.omx` archive / Open `.imx`, `.mmap`, `.mytx`, `.omx` |
 
 ---
 
-## Technical Specifications & Docs
+## Technical Documentation
 
 - [`.imx` Archive Format Specification (v7–v11 Reverse Engineering)](./docs/imx-format-specification.md)
 - [P2P WebRTC + Yjs E2EE Collaboration Specification](./docs/p2p-webrtc-collaboration-spec.md)
-- [MVP Architecture & Geometry Specification](./docs/mvp-specification.md)
+- [Architecture & Geometry Specification](./docs/mvp-specification.md)
 - [AQAL 2.0 Integral Thinking Map & 63 Methodology Playbooks](./docs/aqal-thinking-map.md)
-- [Contributing Guide](./CONTRIBUTING.md)
+- [Contributing & Plugin Authoring Guide](./CONTRIBUTING.md)
 
 ---
 
-## Clean Architecture & Modular Licensing (`MIT` Core + `Apache-2.0` Plugins)
+## License & Notice
 
-`mindmapix` follows strict **Clean Architecture** (the inward Dependency Rule — verified automatically in CI by [`cleanArchitecture.test.ts`](./src/__tests__/architecture/cleanArchitecture.test.ts)):
+- **Core Engine, Codecs & Plugin SDK** (`src/core/`, `src/io/`, `src/components/`, `src/routes/`): **[MIT License](./LICENSE)**
+- **Official First-Party Plugins** (`src/plugins/*`): **[Apache License 2.0](./src/plugins/LICENSE)** (see [`NOTICE`](./NOTICE))
 
-- **Core Engine & Plugin SDK ([MIT License](./LICENSE))** — `src/core/`, `src/io/`, `src/components/`, `src/routes/`
-  - Zero imports from `src/plugins/`. Defines pure extension ports (`TemplateContribution`, `ExporterContribution`, `CollabSessionPort`) and a reactive runtime `PluginRegistry` (`src/core/plugins/`).
-  - Anyone can embed the organic Bezier math, `.omx` / `.imx` codecs, or write third-party plugins with zero friction.
-- **Official Feature Plugins ([Apache License 2.0](./src/plugins/LICENSE))** — `src/plugins/*` & [`NOTICE`](./NOTICE)
-  - `p2p-collab` — Serverless WebRTC + Yjs CRDT real-time collaboration with AES-256-GCM E2EE, peer cursors, per-user Undo, and 32 KB binary chunk streaming.
-  - `aqal-methodology` — AQAL 2.0 Integral Thinking Map template pack with 64 bundled Markdown playbooks.
-  - `markdown-export` — GitHub-Flavored Markdown (`.md`) hierarchy, task, note, attachment, and cross-relationship exporter.
-  - Every plugin can be toggled on/off at runtime via **App Settings → Modular Plugins** (`Cmd/Ctrl + ,`).
-
-*`mindmapix` is an independent open-source project and is not affiliated with, endorsed by, or sponsored by OpenGenius, Ayoa, or ThinkBuzan. References to `.imx` file structures describe interoperability with user-created mind map archives.*
+*`mindmapix` is an independent open-source project and is not affiliated with, endorsed by, or sponsored by OpenGenius, Ayoa, ThinkBuzan, MindManager, or MyThoughts. References to `.imx`, `.mmap`, and `.mytx` file structures describe interoperability with user-created mind map archives.*

@@ -5,12 +5,17 @@ import { Store } from '@tanstack/store';
 import { useMemo } from 'react';
 import type { AttachedFile } from '../model/types';
 import type {
+  CanvasOverlayContribution,
   CollabProviderContribution,
   ExporterContribution,
+  FastCaptureAddonContribution,
   FileViewerContribution,
+  InspectorSectionContribution,
   MapImporterContribution,
   MindMapixPlugin,
+  OutlineFilterContribution,
   TemplateContribution,
+  ToolbarControlContribution,
 } from './types';
 
 const DISABLED_PLUGINS_STORAGE_KEY = 'mindmapix-disabled-plugins-v1';
@@ -268,6 +273,101 @@ export function useActiveCollabProvider(): CollabProviderContribution | null {
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   return useMemo(
     () => getActiveCollabProvider({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function getRegisteredToolbarControls(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): ToolbarControlContribution[] {
+  const out: ToolbarControlContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.toolbarControls) out.push(...plugin.toolbarControls);
+  }
+  return out;
+}
+
+export function getRegisteredCanvasOverlays(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): CanvasOverlayContribution[] {
+  const out: CanvasOverlayContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.canvasOverlays) out.push(...plugin.canvasOverlays);
+  }
+  return out;
+}
+
+export function getRegisteredInspectorSections(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): InspectorSectionContribution[] {
+  const out: InspectorSectionContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.inspectorSections) out.push(...plugin.inspectorSections);
+  }
+  return out;
+}
+
+export function getRegisteredOutlineFilters(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): OutlineFilterContribution[] {
+  const out: OutlineFilterContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.outlineFilters) out.push(...plugin.outlineFilters);
+  }
+  return out;
+}
+
+export function getRegisteredFastCaptureAddons(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): FastCaptureAddonContribution[] {
+  const out: FastCaptureAddonContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.fastCaptureAddons) out.push(...plugin.fastCaptureAddons);
+  }
+  return out;
+}
+
+export function useRegisteredToolbarControls(): ToolbarControlContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredToolbarControls({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function useRegisteredCanvasOverlays(): CanvasOverlayContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredCanvasOverlays({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function useRegisteredInspectorSections(): InspectorSectionContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredInspectorSections({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function useRegisteredOutlineFilters(): OutlineFilterContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredOutlineFilters({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function useRegisteredFastCaptureAddons(): FastCaptureAddonContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredFastCaptureAddons({ plugins, disabledPluginIds: disabledIds }),
     [plugins, disabledIds],
   );
 }

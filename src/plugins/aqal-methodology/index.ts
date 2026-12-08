@@ -1,22 +1,75 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { MindMapixPlugin } from '../../core/plugins/types';
+import React from 'react';
+import type { MindMapixPlugin, OutlineFilterChip } from '../../core/plugins/types';
+import {
+  AQAL_QUADRANTS_ORDER,
+  AQAL_QUADRANT_META,
+  computeAqalBalanceMetrics,
+  getAqalDocMeta,
+  isNodeHotSpot,
+  isRelHotSpot,
+  resolveNodeEffectiveQuadrant,
+  toggleAqalWorkspaceMode,
+} from './aqalModel';
 import {
   createAqalThinkingMapBundle,
   createAqalThinkingMapDocument,
 } from './aqalThinkingMap';
+import { createAqalWorkspaceTemplateBundle } from './aqalWorkspaceTemplate';
+import { buildContextualCentaurPrompt } from './centaurPromptBuilder';
+import {
+  AQAL_PRACTICE_CATALOG,
+  applyPracticeToNode,
+  ensurePracticeFileAttached,
+  getPracticeById,
+  spawnPolaritySynthesisNode,
+} from './practiceRegistry';
+import { AqalBalanceRadarHud } from './ui/AqalBalanceRadarHud';
+import { AqalCompassUnderlay } from './ui/AqalCompassUnderlay';
+import {
+  AqalFastCaptureDockAddon,
+  AqalNodeInspectorSection,
+  AqalPopupStrip,
+  AqalRelationshipInspectorSection,
+  AqalToolbarControl,
+} from './ui/AqalControls';
 
-export { createAqalThinkingMapBundle, createAqalThinkingMapDocument };
+export {
+  AQAL_PRACTICE_CATALOG,
+  AQAL_QUADRANT_META,
+  applyPracticeToNode,
+  buildContextualCentaurPrompt,
+  computeAqalBalanceMetrics,
+  createAqalThinkingMapBundle,
+  createAqalThinkingMapDocument,
+  createAqalWorkspaceTemplateBundle,
+  ensurePracticeFileAttached,
+  getPracticeById,
+  resolveNodeEffectiveQuadrant,
+  spawnPolaritySynthesisNode,
+  toggleAqalWorkspaceMode,
+};
 
 export const aqalMethodologyPlugin: MindMapixPlugin = {
   id: 'aqal-methodology',
-  name: 'AQAL 2.0 Integral Methodology Pack',
-  version: '1.0.0',
+  name: 'AQAL 2.0 Integral Methodology & Workspace',
+  version: '2.0.0',
   license: 'Apache-2.0',
   description:
-    'Интегральная карта способов мышления (4 квадранта Уилбера, Cynefin, Кентавр-прогон и 64 встроенных Markdown-практикума).',
+    'Интегральный рабочий режим майндмаппинга: 4-квадрантный компас Уилбера, радар слепых пятен, маршрутизатор Cynefin, 63 активных практикума с Кентавр-промптами и диалектический синтез полярностей.',
   enabledByDefault: true,
   templates: [
+    {
+      id: 'aqal-canvas',
+      label: 'Разбор задачи (AQAL Canvas)',
+      badge: 'Рабочий компас · Радар · Кентавр',
+      accentColor: '#7c3aed',
+      icon: 'sparkles',
+      initialViewMode: 'organic',
+      preserveTemplateTheme: true,
+      createBundle: createAqalWorkspaceTemplateBundle,
+    },
     {
       id: 'aqal-organic',
       aliases: ['aqal'],
@@ -37,6 +90,126 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
       initialViewMode: 'radial',
       preserveTemplateTheme: true,
       createBundle: createAqalThinkingMapBundle,
+    },
+  ],
+  toolbarControls: [
+    {
+      id: 'aqal-toolbar-toggle',
+      render: ({ doc, editor }) => React.createElement(AqalToolbarControl, { doc, editor }),
+    },
+  ],
+  canvasOverlays: [
+    {
+      id: 'aqal-compass-and-radar',
+      renderWorldUnderlay: ({ doc, isDark, zoom }) =>
+        React.createElement(AqalCompassUnderlay, { doc, isDark, zoom }),
+      renderHudOverlay: ({ doc, editor, isDark, onOpenAttachedFiles }) =>
+        React.createElement(AqalBalanceRadarHud, {
+          doc,
+          editor,
+          isDark,
+          onOpenAttachedFiles,
+        }),
+    },
+  ],
+  inspectorSections: [
+    {
+      id: 'aqal-inspector-controls',
+      renderNodeSection: ({
+        doc,
+        editor,
+        isDark,
+        node,
+        selectedNodeIds,
+        onOpenAttachedFiles,
+      }) =>
+        React.createElement(AqalNodeInspectorSection, {
+          doc,
+          editor,
+          isDark,
+          node,
+          selectedNodeIds,
+          onOpenAttachedFiles,
+        }),
+      renderRelationshipSection: ({ doc, editor, isDark, relationship, selectedRelIds }) =>
+        React.createElement(AqalRelationshipInspectorSection, {
+          doc,
+          editor,
+          isDark,
+          relationship,
+          selectedRelIds,
+        }),
+      renderNodePopupStrip: ({
+        doc,
+        editor,
+        isDark,
+        node,
+        onClosePopup,
+        onOpenAttachedFiles,
+      }) =>
+        React.createElement(AqalPopupStrip, {
+          doc,
+          editor,
+          isDark,
+          node,
+          onClosePopup,
+          onOpenAttachedFiles,
+        }),
+    },
+  ],
+  outlineFilters: [
+    {
+      id: 'aqal-outline-filters',
+      getFilterChips: (doc) => {
+        const meta = getAqalDocMeta(doc);
+        const report = computeAqalBalanceMetrics(doc);
+        if (!meta.enabled && report.totalHotSpots === 0) return [];
+
+        const chips: OutlineFilterChip[] = [];
+        if (meta.enabled || report.totalHotSpots > 0) {
+          chips.push({
+            id: 'aqal-hotspots',
+            label: `🔥 Hot Spots (${report.totalHotSpots})`,
+            activeColor: '#dc2626',
+            matchesNode: (_d, n) => isNodeHotSpot(n),
+            matchesRelationship: (_d, r) => isRelHotSpot(r),
+          });
+        }
+        if (meta.enabled) {
+          for (const q of AQAL_QUADRANTS_ORDER) {
+            const qm = AQAL_QUADRANT_META[q];
+            chips.push({
+              id: `aqal-q-${q}`,
+              label: `${q.toUpperCase()} (${report.byQuadrant[q].nodeCount})`,
+              activeColor: qm.color,
+              matchesNode: (d, n) => resolveNodeEffectiveQuadrant(d, n.id) === q,
+              matchesRelationship: (d, r) =>
+                resolveNodeEffectiveQuadrant(d, r.sourceNodeId) === q ||
+                resolveNodeEffectiveQuadrant(d, r.targetNodeId) === q,
+            });
+          }
+        }
+        return chips;
+      },
+    },
+  ],
+  fastCaptureAddons: [
+    {
+      id: 'aqal-fast-capture-quadrants',
+      renderDockControl: ({
+        doc,
+        editor,
+        captureTargetId,
+        setCaptureTargetId,
+        focusInput,
+      }) =>
+        React.createElement(AqalFastCaptureDockAddon, {
+          doc,
+          editor,
+          captureTargetId,
+          setCaptureTargetId,
+          focusInput,
+        }),
     },
   ],
 };

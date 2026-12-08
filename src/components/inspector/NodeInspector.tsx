@@ -30,8 +30,16 @@ import {
   resolveCentralShape,
 } from '../../core/geometry/boxShapes';
 import { createId } from '../../core/model/document';
-import { AVAILABLE_FONT_FAMILIES, CLEAN_V4_PALETTE, lightenHex } from '../../core/model/palettes';
-import type { AttachedFile } from '../../core/model/types';
+import {
+  AVAILABLE_FONT_FAMILIES,
+  CLEAN_V4_PALETTE,
+  isDarkBackgroundColor,
+  isDarkThemeId,
+  lightenHex,
+} from '../../core/model/palettes';
+import type { AttachedFile, MapSummary } from '../../core/model/types';
+import { useRegisteredInspectorSections } from '../../core/plugins/registry';
+import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
 import {
@@ -56,6 +64,9 @@ interface NodeInspectorProps {
   onTabChange: (tab: 'style' | 'content') => void;
   onClose: () => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
+  availableMaps?: MapSummary[];
+  onOpenLinkedMap?: (mapId: string) => void;
+  onExtractSubmap?: (nodeId: string, clearChildren: boolean) => void;
 }
 
 export const NodeInspector: React.FC<NodeInspectorProps> = ({
@@ -64,8 +75,15 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onTabChange,
   onClose,
   onOpenAttachedFiles,
+  availableMaps = [],
+  onOpenLinkedMap,
+  onExtractSubmap,
 }) => {
   const doc = useStore(editor.store, (s) => s.doc);
+  const uiDark = useResolvedUiDark();
+  const isDark =
+    uiDark || isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(doc.settings.backgroundColor);
+  const pluginInspectorSections = useRegisteredInspectorSections();
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
   const selectedRelIds = useStore(editor.store, (s) => s.selectedRelIds);
@@ -339,6 +357,22 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     </button>
                   )}
                 </div>
+
+                {pluginInspectorSections.map((sec) =>
+                  sec.renderRelationshipSection ? (
+                    <React.Fragment key={`rel-plugin-${sec.id}`}>
+                      {sec.renderRelationshipSection({
+                        doc,
+                        editor,
+                        isDark,
+                        relationship: primaryRel,
+                        selectedRelIds: relTargetIds,
+                        onOpenAttachedFiles,
+                        onOpenInspectorTab: onTabChange,
+                      })}
+                    </React.Fragment>
+                  ) : null,
+                )}
 
                 {activeTab === 'style' ? (
                   <>
@@ -906,9 +940,28 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             );
           })()
           )
-        ) : activeTab === 'style' ? (
+        ) : (
           <>
-            {allLocked && (
+            {selectedNode &&
+              pluginInspectorSections.map((sec) =>
+                sec.renderNodeSection ? (
+                  <React.Fragment key={`node-plugin-${sec.id}`}>
+                    {sec.renderNodeSection({
+                      doc,
+                      editor,
+                      isDark,
+                      node: selectedNode,
+                      selectedNodeIds: targetIds,
+                      onOpenAttachedFiles,
+                      onOpenInspectorTab: onTabChange,
+                    })}
+                  </React.Fragment>
+                ) : null,
+              )}
+
+            {activeTab === 'style' ? (
+              <>
+                {allLocked && (
               <div className="locked-inspector-banner">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 650 }}>
                   <Lock size={14} />
@@ -1454,6 +1507,96 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               onChange={(html) => editor.setNotesHtml(selectedNode!.id, html)}
             />
 
+            {/* Вложенная карта (Sub-map / Drill-down) */}
+            {onOpenLinkedMap && (
+              <div className="field-group">
+                <span className="field-label">Вложенная карта (Sub-map)</span>
+                {selectedNode.attachments.linkedMapId ? (
+                  <div className="submap-link-card">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: 650,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                        title={selectedNode.attachments.linkedMapTitle || 'Вложенная карта'}
+                      >
+                        🗺️{' '}
+                        {availableMaps.find((m) => m.id === selectedNode.attachments.linkedMapId)
+                          ?.title ??
+                          selectedNode.attachments.linkedMapTitle ??
+                          'Вложенная карта'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+                      onClick={() => onOpenLinkedMap(selectedNode.attachments.linkedMapId!)}
+                    >
+                      Открыть →
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ height: 28, minWidth: 28, padding: 0 }}
+                      disabled={isSingleLocked}
+                      onClick={() => editor.unlinkNodeSubmap(selectedNode.id)}
+                      title="Отвязать подкарту"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {onExtractSubmap && (
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={isSingleLocked}
+                        onClick={() =>
+                          onExtractSubmap(selectedNode.id, selectedNode.childrenIds.length > 0)
+                        }
+                      >
+                        <span>
+                          🗺️{' '}
+                          {selectedNode.childrenIds.length > 0
+                            ? `Вынести поддерево (${selectedNode.childrenIds.length}) в подкарту`
+                            : 'Создать вложенную подкарту'}
+                        </span>
+                      </button>
+                    )}
+
+                    {availableMaps.filter((m) => m.id !== doc.id).length > 0 && (
+                      <select
+                        className="input-control"
+                        disabled={isSingleLocked}
+                        value=""
+                        onChange={(e) => {
+                          const targetId = e.target.value;
+                          if (!targetId) return;
+                          const target = availableMaps.find((m) => m.id === targetId);
+                          editor.linkNodeToSubmap(selectedNode.id, targetId, target?.title);
+                        }}
+                      >
+                        <option value="">Привязать существующую карту…</option>
+                        {availableMaps
+                          .filter((m) => m.id !== doc.id)
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.title}
+                            </option>
+                          ))}
+                      </select>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="field-group">
               <span className="field-label">
                 Прикреплённые файлы ({selectedNode!.attachments.attachedFiles?.length ?? 0})
@@ -1711,6 +1854,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   )}
                 </div>
               </div>
+            )}
+              </>
             )}
           </>
         )}

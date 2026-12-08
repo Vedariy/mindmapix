@@ -22,6 +22,7 @@ import {
   tintForTheme,
 } from '../../core/model/palettes';
 import type { MapDocument, MindNode, Point } from '../../core/model/types';
+import { useRegisteredFastCaptureAddons } from '../../core/plugins/registry';
 import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 
@@ -608,6 +609,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
   const selectedSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
+  const fastCaptureAddons = useRegisteredFastCaptureAddons();
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const captureInputRef = useRef<HTMLInputElement | null>(null);
@@ -1264,7 +1266,20 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {fastCaptureAddons.map((addon) => (
+              <React.Fragment key={addon.id}>
+                {addon.renderDockControl({
+                  doc,
+                  editor,
+                  isDark,
+                  captureTargetId,
+                  setCaptureTargetId,
+                  focusInput: () => captureInputRef.current?.focus(),
+                })}
+              </React.Fragment>
+            ))}
+
             <button
               type="button"
               className={`popup-chip ${focusFlowMode ? 'active' : ''}`}

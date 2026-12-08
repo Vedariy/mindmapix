@@ -83,6 +83,34 @@ function renderNodeLines(
 export function exportDocumentToMarkdown(doc: MapDocument): string {
   const lines: string[] = [`# ${doc.meta.title || 'Интеллект-карта'}`, ''];
 
+  const aqalMeta = doc.pluginData?.aqal as
+    | { enabled?: boolean; cynefinDomain?: string }
+    | undefined;
+  if (aqalMeta?.enabled) {
+    const cynefinLabels: Record<string, string> = {
+      clear: 'Явная (Clear)',
+      complicated: 'Запутанная (Complicated)',
+      complex: 'Сложная (Complex)',
+      chaotic: 'Хаотичная (Chaotic)',
+      aporetic: 'Тупик / Парадокс',
+    };
+    const domainTitle = aqalMeta.cynefinDomain
+      ? (cynefinLabels[aqalMeta.cynefinDomain] ?? aqalMeta.cynefinDomain)
+      : 'Сложная (Complex)';
+    const hotNodeTitles = Object.values(doc.nodes)
+      .filter((n) => {
+        const nm = n.pluginData?.aqal as { hotSpot?: boolean } | undefined;
+        return Boolean(nm?.hotSpot || n.attachments.icons?.includes('🔥'));
+      })
+      .map((n) => n.text.replace(/\s+/g, ' ').trim());
+
+    lines.push(`> **Интегральный режим AQAL 2.0** · Домен Cynefin: **${domainTitle}**`);
+    if (hotNodeTitles.length > 0) {
+      lines.push(`> 🔥 **Горячие точки (${hotNodeTitles.length}):** ${hotNodeTitles.join(' · ')}`);
+    }
+    lines.push('');
+  }
+
   for (const rootId of doc.rootIds) {
     const root = doc.nodes[rootId];
     if (root) {

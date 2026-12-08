@@ -108,6 +108,11 @@ Frictionless, non-judgmental idea capture before hierarchy gets in the way:
 - Drag any bubble *onto another bubble* to reparent an entire idea cluster.
 - Toggle **`Focus Flow`** to dim unrelated clusters, and click **`To Map →`** when finished to lay out all captured bubbles into a clean Organic Mind Map.
 
+### 4.5. Customizable Fast Toolbar & Zen Main-Toolbar Auto-Hide
+Maximize canvas space while keeping your favorite commands one click away:
+- **Fast Toolbar:** A floating quick-action dock (bottom-center by default). Click the sliders button on the dock to pin or unpin actions (branches, boxes, `Clean Up`, `1.2.3.` numbering, view modes, Outline, `AQAL` compass, etc.), reorder buttons with `←` / `→`, toggle text labels, or move the dock to **Bottom / Left / Top**.
+- **Zen Auto-Hide via Right Brand Logo:** Click the `mindmapix` logo button at the far right of the top toolbar to unpin and hide the main toolbar into a compact corner badge. Hovering over the top-right logo smoothly reveals the full toolbar whenever needed, and clicking the logo again pins it back permanently.
+
 ---
 
 ## 5. Working with Nodes, the 4-Orb Target Gizmo & the `•••` Menu

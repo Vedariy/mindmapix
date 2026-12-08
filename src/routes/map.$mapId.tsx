@@ -868,6 +868,68 @@ function MapEditorRoutePage(): React.ReactElement {
             <EditorToolbars
               editor={editor}
               collabToolbarSlot={collabSession?.renderToolbarControl()}
+              contextStrip={
+                breadcrumbs.length > 1 || workspaceSiblingMaps.length > 1 ? (
+                  <div
+                    className="floating-panel editor-context-strip"
+                    aria-label="Навигация пространства и подкарт"
+                  >
+                    {currentWorkspace && (
+                      <div className="editor-ws-chip" title={`Пространство: ${currentWorkspace.name}`}>
+                        <span
+                          className="workspace-color-dot"
+                          style={{ background: currentWorkspace.color }}
+                        />
+                        <span>{currentWorkspace.icon}</span>
+                        <span>{currentWorkspace.name}</span>
+                      </div>
+                    )}
+
+                    {breadcrumbs.length > 1 && (
+                      <nav className="editor-breadcrumbs" aria-label="Хлебные крошки подкарт">
+                        {breadcrumbs.map((crumb, idx) => {
+                          const isLast = idx === breadcrumbs.length - 1;
+                          return (
+                            <React.Fragment key={crumb.id}>
+                              {idx > 0 && <span className="breadcrumb-sep">/</span>}
+                              {isLast ? (
+                                <span className="breadcrumb-current">{crumb.title}</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="breadcrumb-btn"
+                                  onClick={() => void handleOpenLinkedMap(crumb.id)}
+                                >
+                                  {crumb.title}
+                                </button>
+                              )}
+                            </React.Fragment>
+                          );
+                        })}
+                      </nav>
+                    )}
+
+                    {workspaceSiblingMaps.length > 1 && (
+                      <select
+                        aria-label="Переключить карту в пространстве"
+                        className="editor-ws-map-select"
+                        value={mapId}
+                        onChange={(e) => {
+                          if (e.target.value && e.target.value !== mapId) {
+                            void handleOpenLinkedMap(e.target.value);
+                          }
+                        }}
+                      >
+                        {workspaceSiblingMaps.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.parentMapId ? `↳ ${m.title}` : m.title}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                ) : undefined
+              }
               pluginExporters={pluginExporters}
               onRunPluginExporter={(exporter) => void handleRunPluginExporter(exporter)}
               inspectorOpen={inspectorOpen}
@@ -912,65 +974,6 @@ function MapEditorRoutePage(): React.ReactElement {
               }}
               onOpenSettings={() => setSettingsOpen(true)}
             />
-          )}
-
-          {/* Хлебные крошки вложенных карт и быстрый переключатель карт пространства */}
-          {!presenting && (breadcrumbs.length > 1 || workspaceSiblingMaps.length > 1) && (
-            <div className="floating-panel editor-context-strip" aria-label="Навигация пространства и подкарт">
-              {currentWorkspace && (
-                <div className="editor-ws-chip" title={`Пространство: ${currentWorkspace.name}`}>
-                  <span
-                    className="workspace-color-dot"
-                    style={{ background: currentWorkspace.color }}
-                  />
-                  <span>{currentWorkspace.icon}</span>
-                  <span>{currentWorkspace.name}</span>
-                </div>
-              )}
-
-              {breadcrumbs.length > 1 && (
-                <nav className="editor-breadcrumbs" aria-label="Хлебные крошки подкарт">
-                  {breadcrumbs.map((crumb, idx) => {
-                    const isLast = idx === breadcrumbs.length - 1;
-                    return (
-                      <React.Fragment key={crumb.id}>
-                        {idx > 0 && <span className="breadcrumb-sep">/</span>}
-                        {isLast ? (
-                          <span className="breadcrumb-current">{crumb.title}</span>
-                        ) : (
-                          <button
-                            type="button"
-                            className="breadcrumb-btn"
-                            onClick={() => void handleOpenLinkedMap(crumb.id)}
-                          >
-                            {crumb.title}
-                          </button>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </nav>
-              )}
-
-              {workspaceSiblingMaps.length > 1 && (
-                <select
-                  aria-label="Переключить карту в пространстве"
-                  className="editor-ws-map-select"
-                  value={mapId}
-                  onChange={(e) => {
-                    if (e.target.value && e.target.value !== mapId) {
-                      void handleOpenLinkedMap(e.target.value);
-                    }
-                  }}
-                >
-                  {workspaceSiblingMaps.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.parentMapId ? `↳ ${m.title}` : m.title}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
           )}
 
           {outlineOpen && !presenting && (

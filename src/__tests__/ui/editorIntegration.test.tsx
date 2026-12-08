@@ -772,4 +772,132 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
 
     window.localStorage.removeItem('mindmapix-library-layout-v1');
   });
+
+  it('поддерживает кастомизируемую Fast-панель инструментов и автоскрытие основного тулбара при наведении на правый логотип', async () => {
+    resetAppSettings();
+    const editor = createEditorStore(createEmptyMapDocument('Тест Fast-панели'));
+
+    const Wrapper: React.FC = () => {
+      const [inspectorOpen, setInspectorOpen] = React.useState(false);
+      const [outlineOpen, setOutlineOpen] = React.useState(false);
+      return (
+        <div className="editor-map-pane">
+          <EditorToolbars
+            editor={editor}
+            contextStrip={<div className="floating-panel editor-context-strip">Workspace</div>}
+            inspectorOpen={inspectorOpen}
+            outlineOpen={outlineOpen}
+            onToggleInspector={() => setInspectorOpen((v) => !v)}
+            onToggleOutline={() => setOutlineOpen((v) => !v)}
+            onStartPresentation={() => {}}
+            onNavigateDashboard={() => {}}
+            onCreateNewMap={() => {}}
+            onOpenFileDialog={() => {}}
+            onSaveOmx={() => {}}
+            onExportSvg={() => {}}
+            onExportPng={() => {}}
+            onExportOpml={() => {}}
+            onFitScreen={() => {}}
+          />
+        </div>
+      );
+    };
+
+    await act(async () => {
+      root.render(<Wrapper />);
+    });
+
+    // 1. Fast-панель рендерится снизу со стандартным набором кнопок и создаёт ветку кликом
+    const fastAnchor = container.querySelector('.fast-toolbar-anchor') as HTMLDivElement;
+    expect(fastAnchor).not.toBeNull();
+    expect(fastAnchor.classList.contains('dock-bottom')).toBe(true);
+
+    const nodesBefore = Object.keys(editor.store.state.doc.nodes).length;
+    const addBranchFastBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.fast-toolbar-btn'),
+    ).find((b) => b.title.includes('Ветка'))!;
+    expect(addBranchFastBtn).toBeDefined();
+    await act(async () => {
+      addBranchFastBtn.click();
+    });
+    expect(Object.keys(editor.store.state.doc.nodes).length).toBe(nodesBefore + 1);
+
+    // 2. Кастомайзер Fast-панели открывается, переключает док (Слева / Сверху), включает подписи и добавляет действие
+    const customizeBtn = container.querySelector(
+      '.fast-toolbar-customize-trigger',
+    ) as HTMLButtonElement;
+    expect(customizeBtn).not.toBeNull();
+    await act(async () => {
+      customizeBtn.click();
+    });
+
+    const popover = container.querySelector('.fast-toolbar-customizer-popover') as HTMLDivElement;
+    expect(popover).not.toBeNull();
+
+    const leftDockChip = Array.from(popover.querySelectorAll<HTMLButtonElement>('.popup-chip')).find(
+      (b) => b.textContent?.includes('Слева'),
+    )!;
+    const labelsChip = Array.from(popover.querySelectorAll<HTMLButtonElement>('.popup-chip')).find(
+      (b) => b.textContent?.includes('Подписи'),
+    )!;
+    await act(async () => {
+      leftDockChip.click();
+      labelsChip.click();
+    });
+    expect(fastAnchor.classList.contains('dock-left')).toBe(true);
+    expect(container.querySelectorAll('.fast-toolbar-btn-label').length).toBeGreaterThan(3);
+
+    // Добавляем кнопку режима «Speed» из каталога в Fast-панель
+    const speedCatalogItem = Array.from(
+      popover.querySelectorAll<HTMLButtonElement>('.fast-catalog-item'),
+    ).find((b) => b.textContent?.includes('Speed'))!;
+    expect(speedCatalogItem.classList.contains('pinned')).toBe(false);
+    await act(async () => {
+      speedCatalogItem.click();
+    });
+    expect(speedCatalogItem.classList.contains('pinned')).toBe(true);
+
+    // Кликаем по новой кнопке Speed на самой Fast-панели
+    const speedFastBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.fast-toolbar-btn'),
+    ).find((b) => b.title === 'Speed')!;
+    await act(async () => {
+      speedFastBtn.click();
+    });
+    expect(editor.store.state.doc.settings.viewMode).toBe('speed');
+
+    // 3. Автоскрытие основного тулбара кликом по правому логотипу + показ при наведении на правый логотип
+    const topRail = container.querySelector('.editor-top-rail') as HTMLDivElement;
+    expect(topRail.classList.contains('is-visible')).toBe(true);
+    expect(container.querySelector('.brand-autohide-trigger')).toBeNull();
+
+    const rightLogoBtn = topRail.querySelector('.brand-logo-btn') as HTMLButtonElement;
+    expect(rightLogoBtn).not.toBeNull();
+    await act(async () => {
+      rightLogoBtn.click();
+    });
+
+    // Основной тулбар скрыт, а угловой триггер логотипа справа виден
+    expect(topRail.classList.contains('is-autohidden')).toBe(true);
+    const hoverTrigger = container.querySelector('.brand-autohide-trigger') as HTMLDivElement;
+    expect(hoverTrigger).not.toBeNull();
+
+    // Наведение курсора (pointerover/pointerenter или focus) на правый логотип мгновенно раскрывает основной тулбар
+    await act(async () => {
+      const triggerBtn = hoverTrigger.querySelector('.brand-logo-btn') as HTMLButtonElement;
+      triggerBtn.focus();
+    });
+    expect(topRail.classList.contains('is-visible')).toBe(true);
+
+    // Повторный клик по логотипу закрепляет основной тулбар обратно
+    await act(async () => {
+      rightLogoBtn.click();
+    });
+    expect(topRail.classList.contains('is-visible')).toBe(true);
+    expect(container.querySelector('.brand-autohide-trigger')).toBeNull();
+
+    await act(async () => {
+      resetAppSettings();
+    });
+  });
 });

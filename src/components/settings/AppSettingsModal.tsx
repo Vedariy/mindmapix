@@ -368,6 +368,39 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
               />
             </label>
 
+            <label className="app-settings-toggle-row">
+              <div>
+                <div className="app-settings-toggle-title">
+                  Автоскрытие основного тулбара (показ при наведении на логотип справа)
+                </div>
+                <div className="app-settings-toggle-desc">
+                  Освобождает максимум места на холсте — верхняя панель плавно выезжает при наведении
+                  на логотип MindMapix в правом верхнем углу
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.mainToolbarAutoHide}
+                onChange={(e) => updateAppSettings({ mainToolbarAutoHide: e.target.checked })}
+              />
+            </label>
+
+            <label className="app-settings-toggle-row">
+              <div>
+                <div className="app-settings-toggle-title">
+                  Быстрая кастомизируемая Fast-панель инструментов
+                </div>
+                <div className="app-settings-toggle-desc">
+                  Плавающая панель с вашими любимыми действиями (внизу, слева или сверху холста)
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.fastToolbarVisible}
+                onChange={(e) => updateAppSettings({ fastToolbarVisible: e.target.checked })}
+              />
+            </label>
+
             <div className="field-group" style={{ marginTop: 4 }}>
               <span className="field-label">
                 Чувствительность масштабирования: {settings.zoomSensitivity.toFixed(1)}×

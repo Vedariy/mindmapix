@@ -14,6 +14,7 @@ import type {
   MapImporterContribution,
   MindMapixPlugin,
   OutlineFilterContribution,
+  QuickActionContribution,
   TemplateContribution,
   ToolbarControlContribution,
 } from './types';
@@ -373,6 +374,25 @@ export function useRegisteredFastCaptureAddons(): FastCaptureAddonContribution[]
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   return useMemo(
     () => getRegisteredFastCaptureAddons({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function getRegisteredQuickActions(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): QuickActionContribution[] {
+  const out: QuickActionContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.quickActions) out.push(...plugin.quickActions);
+  }
+  return out;
+}
+
+export function useRegisteredQuickActions(): QuickActionContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredQuickActions({ plugins, disabledPluginIds: disabledIds }),
     [plugins, disabledIds],
   );
 }

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { Compass, Flame } from 'lucide-react';
 import React from 'react';
 import type { MindMapixPlugin, OutlineFilterChip } from '../../core/plugins/types';
 import {
+  AQAL_NAMESPACE,
   AQAL_QUADRANTS_ORDER,
   AQAL_QUADRANT_META,
+  type AqalNodeMeta,
   computeAqalBalanceMetrics,
   getAqalDocMeta,
+  getAqalNodeMeta,
   isNodeHotSpot,
   isRelHotSpot,
   resolveNodeEffectiveQuadrant,
@@ -210,6 +214,46 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
           setCaptureTargetId,
           focusInput,
         }),
+    },
+  ],
+  quickActions: [
+    {
+      id: 'aqal-toggle',
+      label: 'Компас AQAL',
+      category: 'Плагины и методологии',
+      renderIcon: () => React.createElement(Compass, { size: 16, color: '#7c3aed' }),
+      isActive: (doc) => Boolean(getAqalDocMeta(doc).enabled),
+      run: ({ editor }) => toggleAqalWorkspaceMode(editor),
+    },
+    {
+      id: 'aqal-hotspot',
+      label: 'Hot Spot 🔥',
+      category: 'Плагины и методологии',
+      renderIcon: () => React.createElement(Flame, { size: 16, color: '#dc2626' }),
+      isActive: (doc) => {
+        const first = Object.values(doc.nodes).find((n) => isNodeHotSpot(n));
+        return Boolean(first);
+      },
+      isDisabled: (_doc, selectedNodeIds) => selectedNodeIds.length === 0,
+      run: ({ doc, editor, selectedNodeIds }) => {
+        if (selectedNodeIds.length === 0) return;
+        const anyNotHot = selectedNodeIds.some((id) => !isNodeHotSpot(doc.nodes[id]));
+        editor.applyDocMutation('Маркер Hot Spot (🔥)', (draft) => {
+          for (const id of selectedNodeIds) {
+            const n = draft.nodes[id];
+            if (!n || n.locked) continue;
+            const prev = getAqalNodeMeta(n);
+            n.pluginData = {
+              ...(n.pluginData ?? {}),
+              [AQAL_NAMESPACE]: { ...prev, hotSpot: anyNotHot } satisfies AqalNodeMeta,
+            };
+            const icons = new Set(n.attachments.icons ?? []);
+            if (anyNotHot) icons.add('🔥');
+            else icons.delete('🔥');
+            n.attachments.icons = icons.size > 0 ? Array.from(icons) : undefined;
+          }
+        });
+      },
     },
   ],
 };

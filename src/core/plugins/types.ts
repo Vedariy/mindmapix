@@ -166,13 +166,34 @@ export interface ToolbarControlContribution {
   render: (ctx: PluginEditorContext) => React.ReactNode;
 }
 
+export interface StandaloneSvgOverlayLayer {
+  underlaySvg?: string;
+  overlaySvg?: string;
+  bounds?: { minX: number; minY: number; maxX: number; maxY: number } | null;
+}
+
 /**
- * Порт расширения слоёв холста (подложка в мировых координатах SVG и плавающие HUD-виджеты).
+ * Порт расширения слоёв холста (подложка/верхний слой в мировых координатах SVG и плавающие HUD-виджеты).
  */
 export interface CanvasOverlayContribution {
   id: string;
-  renderWorldUnderlay?: (ctx: PluginEditorContext & { zoom: number }) => React.ReactNode;
+  renderWorldUnderlay?: (
+    ctx: PluginEditorContext & { zoom: number; spacePressed?: boolean },
+  ) => React.ReactNode;
+  renderWorldOverlay?: (
+    ctx: PluginEditorContext & { zoom: number; spacePressed?: boolean },
+  ) => React.ReactNode;
   renderHudOverlay?: (ctx: PluginEditorContext) => React.ReactNode;
+  onCanvasBackgroundDoubleClick?: (
+    ctx: PluginEditorContext & {
+      worldPoint: Point;
+      event: React.MouseEvent<SVGSVGElement>;
+    },
+  ) => boolean | void;
+  renderStandaloneSvgLayer?: (ctx: {
+    doc: MapDocument;
+    isDarkTheme: boolean;
+  }) => StandaloneSvgOverlayLayer | null;
 }
 
 /**
@@ -223,6 +244,20 @@ export interface FastCaptureAddonContribution {
 }
 
 /**
+ * Порт расширения закрепляемых действий для пользовательской Fast-панели инструментов.
+ */
+export interface QuickActionContribution {
+  id: string;
+  label: string;
+  category: string;
+  shortcut?: string;
+  renderIcon: () => React.ReactNode;
+  isActive?: (doc: MapDocument) => boolean;
+  isDisabled?: (doc: MapDocument, selectedNodeIds: string[]) => boolean;
+  run: (ctx: PluginEditorContext & { selectedNodeIds: string[] }) => void;
+}
+
+/**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
  */
@@ -243,4 +278,5 @@ export interface MindMapixPlugin {
   inspectorSections?: InspectorSectionContribution[];
   outlineFilters?: OutlineFilterContribution[];
   fastCaptureAddons?: FastCaptureAddonContribution[];
+  quickActions?: QuickActionContribution[];
 }

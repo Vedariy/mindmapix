@@ -14,17 +14,20 @@ import {
   Moon,
   Palette,
   PanelRight,
+  Pin,
+  PinOff,
   Play,
   Plus,
   Redo2,
   Settings,
+  SlidersHorizontal,
   Spline,
   SquarePlus,
   Sun,
   Undo2,
   WandSparkles,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { estimateTextWidth } from '../../core/geometry/textLayout';
 import { MAP_THEME_PRESETS, isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
 import type { WorkspaceViewMode } from '../../core/model/types';
@@ -32,13 +35,40 @@ import { useRegisteredToolbarControls } from '../../core/plugins/registry';
 import type { ExporterContribution } from '../../core/plugins/types';
 import {
   toggleUiDarkAppearance,
+  updateAppSettings,
+  useAppSettings,
   useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
+import { FastToolbar } from './FastToolbar';
+
+const MindMapixLogoGlyph: React.FC<{ size?: number }> = ({ size = 20 }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 64 64"
+    fill="none"
+    aria-hidden="true"
+    style={{ flexShrink: 0 }}
+  >
+    <rect width="64" height="64" rx="15" fill="#0f172a" />
+    <path d="M 32 32 C 40 32, 43 18, 52 16" stroke="#38bdf8" strokeWidth="4.5" strokeLinecap="round" />
+    <path d="M 32 32 C 40 32, 43 46, 52 48" stroke="#34d399" strokeWidth="4.5" strokeLinecap="round" />
+    <path d="M 32 32 C 24 32, 21 18, 12 16" stroke="#c084fc" strokeWidth="4.5" strokeLinecap="round" />
+    <path d="M 32 32 C 24 32, 21 46, 12 48" stroke="#fb923c" strokeWidth="4.5" strokeLinecap="round" />
+    <circle cx="52" cy="16" r="4.6" fill="#38bdf8" />
+    <circle cx="52" cy="48" r="4.6" fill="#34d399" />
+    <circle cx="12" cy="16" r="4.6" fill="#c084fc" />
+    <circle cx="12" cy="48" r="4.6" fill="#fb923c" />
+    <circle cx="32" cy="32" r="9.5" fill="#0f172a" stroke="#818cf8" strokeWidth="3.4" />
+    <circle cx="32" cy="32" r="3.5" fill="#e0f2fe" />
+  </svg>
+);
 
 interface EditorToolbarsProps {
   editor: EditorController;
   collabToolbarSlot?: React.ReactNode;
+  contextStrip?: React.ReactNode;
   pluginExporters?: ExporterContribution[];
   onRunPluginExporter?: (exporter: ExporterContribution) => void;
   inspectorOpen: boolean;
@@ -66,6 +96,7 @@ interface EditorToolbarsProps {
 export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   editor,
   collabToolbarSlot,
+  contextStrip,
   pluginExporters,
   onRunPluginExporter,
   inspectorOpen,
@@ -91,8 +122,38 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 }) => {
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [titleFocused, setTitleFocused] = useState(false);
+  const [hoverRevealed, setHoverRevealed] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const themeRef = useRef<HTMLDivElement | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const appSettings = useAppSettings();
+
+  const clearHideTimer = useCallback(() => {
+    if (hideTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const revealMainToolbar = useCallback(() => {
+    clearHideTimer();
+    setHoverRevealed(true);
+  }, [clearHideTimer]);
+
+  const scheduleHideMainToolbar = useCallback(() => {
+    clearHideTimer();
+    if (typeof window === 'undefined') {
+      setHoverRevealed(false);
+      return;
+    }
+    hideTimerRef.current = window.setTimeout(() => {
+      setHoverRevealed(false);
+      hideTimerRef.current = null;
+    }, 280);
+  }, [clearHideTimer]);
+
+  useEffect(() => clearHideTimer, [clearHideTimer]);
 
   const title = useStore(editor.store, (s) => s.doc.meta.title);
   const saveStatus = useStore(editor.store, (s) => s.saveStatus);
@@ -143,7 +204,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   // Автоматическая ширина поля заголовка карты по реальной длине текста (сжатие через CSS flex при нехватке места)
   const titleWidthPx = useMemo(() => {
     const measured = estimateTextWidth(title || 'Без названия', 14.5, 'Inter', true);
-    return Math.max(140, Math.min(480, Math.ceil(measured + 26)));
+    return Math.max(120, Math.min(340, Math.ceil(measured + 24)));
   }, [title]);
 
   const saveTooltip =
@@ -153,11 +214,57 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
         ? 'Есть несохранённые изменения…'
         : 'Все изменения сохранены локально в браузере';
 
+  const autoHideEnabled = appSettings.mainToolbarAutoHide;
+  const keepOpenForInteraction = fileMenuOpen || themeMenuOpen || titleFocused;
+  const mainToolbarVisible = !autoHideEnabled || hoverRevealed || keepOpenForInteraction;
+
   return (
     <>
-      <div className="editor-top-rail">
-        {/* Левый остров: Мои карты + Структура + авто-раскрывающийся заголовок + Файл */}
-        <div className="floating-panel topbar-left" ref={menuRef}>
+      {/* Компактный угловой триггер логотипа справа, когда основной тулбар скрыт в авто-режиме */}
+      {autoHideEnabled && !mainToolbarVisible && (
+        <div
+          className="floating-panel brand-autohide-trigger"
+          onPointerEnter={revealMainToolbar}
+          onFocus={revealMainToolbar}
+        >
+          {!appSettings.fastToolbarVisible && (
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ height: 30, minWidth: 30, padding: '0 6px' }}
+              onClick={() => updateAppSettings({ fastToolbarVisible: true })}
+              title="Показать быструю Fast-панель инструментов"
+            >
+              <SlidersHorizontal size={14} />
+            </button>
+          )}
+          <span
+            className={`save-status-badge ${saveStatus}`}
+            title={diskSaveFeedback ?? saveTooltip}
+          >
+            {saveStatus === 'saved' ? <Check size={12} strokeWidth={2.6} /> : '●'}
+          </span>
+          <button
+            type="button"
+            className="brand-logo-btn"
+            onClick={() => updateAppSettings({ mainToolbarAutoHide: false })}
+            title="Наведите, чтобы показать основной тулбар · Кликните, чтобы закрепить его постоянно"
+            aria-label="Показать или закрепить основной тулбар"
+          >
+            <MindMapixLogoGlyph size={22} />
+            <Pin size={12} style={{ opacity: 0.72 }} />
+          </button>
+        </div>
+      )}
+
+      <div className="editor-top-hud-stack">
+        <div
+          className={`editor-top-rail ${mainToolbarVisible ? 'is-visible' : 'is-autohidden'}`}
+          onPointerEnter={autoHideEnabled ? revealMainToolbar : undefined}
+          onPointerLeave={autoHideEnabled ? scheduleHideMainToolbar : undefined}
+        >
+          {/* Левый остров: Мои карты + Структура + авто-раскрывающийся заголовок + Файл */}
+          <div className="floating-panel topbar-left" ref={menuRef}>
           <button
             type="button"
             className="icon-btn"
@@ -188,8 +295,12 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               title={title}
               placeholder="Название карты…"
               aria-label="Название карты"
+              onFocus={() => setTitleFocused(true)}
               onChange={(e) => editor.setMapTitle(e.target.value)}
-              onBlur={(e) => editor.setMapTitle(e.target.value.trim())}
+              onBlur={(e) => {
+                setTitleFocused(false);
+                editor.setMapTitle(e.target.value.trim());
+              }}
             />
           </div>
 
@@ -628,8 +739,53 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           >
             <PanelRight size={18} />
           </button>
+
+          <div className="toolbar-divider" />
+
+          <button
+            type="button"
+            className={`brand-logo-btn ${autoHideEnabled ? 'autohide-active' : ''}`}
+            onClick={() => {
+              const next = !autoHideEnabled;
+              updateAppSettings({ mainToolbarAutoHide: next });
+              if (next) {
+                setHoverRevealed(false);
+              }
+            }}
+            title={
+              autoHideEnabled
+                ? 'Режим автоскрытия активен — кликните по логотипу, чтобы снова закрепить основной тулбар'
+                : 'Скрыть основной тулбар в режим Дзен (будет появляться при наведении на этот логотип справа)'
+            }
+            aria-label="Переключить автоскрытие основного тулбара"
+            aria-pressed={autoHideEnabled}
+          >
+            <MindMapixLogoGlyph size={21} />
+            {autoHideEnabled ? (
+              <Pin size={13} color="var(--accent)" />
+            ) : (
+              <PinOff size={13} style={{ opacity: 0.65 }} />
+            )}
+          </button>
         </div>
       </div>
+
+      {contextStrip}
+      </div>
+
+      {/* Кастомизируемая быстрая панель инструментов (Fast Toolbar) */}
+      <FastToolbar
+        editor={editor}
+        inspectorOpen={inspectorOpen}
+        outlineOpen={outlineOpen}
+        mainToolbarVisible={mainToolbarVisible}
+        hasContextStrip={Boolean(contextStrip)}
+        onToggleInspector={onToggleInspector}
+        onToggleOutline={onToggleOutline}
+        onStartPresentation={onStartPresentation}
+        onSaveOmx={onSaveOmx}
+        onFitScreen={onFitScreen}
+      />
 
       {/* Нижняя правая панель масштаба */}
       {viewMode !== 'radial' && viewMode !== 'capture' && (

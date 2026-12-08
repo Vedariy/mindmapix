@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#0c4a6e"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+
+  <!-- 4 organic Bezier branches radiating from the center -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M 32 32 C 40 32, 43 18, 52 16" stroke="#38bdf8" stroke-width="4.2"/>
+    <path d="M 32 32 C 40 32, 43 46, 52 48" stroke="#34d399" stroke-width="4.2"/>
+    <path d="M 32 32 C 24 32, 21 18, 12 16" stroke="#c084fc" stroke-width="4.2"/>
+    <path d="M 32 32 C 24 32, 21 46, 12 48" stroke="#fb923c" stroke-width="4.2"/>
+  </g>
+
+  <!-- Terminal branch nodes -->
+  <circle cx="52" cy="16" r="4.4" fill="#38bdf8"/>
+  <circle cx="52" cy="48" r="4.4" fill="#34d399"/>
+  <circle cx="12" cy="16" r="4.4" fill="#c084fc"/>
+  <circle cx="12" cy="48" r="4.4" fill="#fb923c"/>
+
+  <!-- Central idea node -->
+  <circle cx="32" cy="32" r="9.5" fill="#0f172a" stroke="url(#ring)" stroke-width="3.2"/>
+  <circle cx="32" cy="32" r="3.4" fill="#e0f2fe"/>
+</svg>

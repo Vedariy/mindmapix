@@ -5,6 +5,19 @@ import type { WorkspaceViewMode } from '../model/types';
 
 export type GridPatternStyle = 'dots' | 'lines' | 'none';
 export type UiAppearanceMode = 'light' | 'dark' | 'system';
+export type FastToolbarDock = 'bottom' | 'left' | 'top';
+
+export const DEFAULT_FAST_TOOLBAR_ACTIONS: string[] = [
+  'undo',
+  'redo',
+  'add-organic',
+  'add-box',
+  'clean-up',
+  'number-nodes',
+  'fit-screen',
+  'toggle-outline',
+  'aqal-toggle',
+];
 
 export interface AppSettings {
   uiAppearance: UiAppearanceMode;
@@ -22,6 +35,11 @@ export interface AppSettings {
   zoomSensitivity: number;
   showSelectionHints: boolean;
   autoSaveDelayMs: number;
+  mainToolbarAutoHide: boolean;
+  fastToolbarVisible: boolean;
+  fastToolbarDock: FastToolbarDock;
+  fastToolbarShowLabels: boolean;
+  fastToolbarActions: string[];
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -40,6 +58,11 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   zoomSensitivity: 1,
   showSelectionHints: true,
   autoSaveDelayMs: 400,
+  mainToolbarAutoHide: false,
+  fastToolbarVisible: true,
+  fastToolbarDock: 'bottom',
+  fastToolbarShowLabels: false,
+  fastToolbarActions: [...DEFAULT_FAST_TOOLBAR_ACTIONS],
 };
 
 const STORAGE_KEY = 'mindmapix:appSettings:v1';
@@ -114,6 +137,33 @@ function sanitizeSettings(raw: Partial<AppSettings> | null | undefined): AppSett
     autoSaveDelayMs: Math.round(
       clamp(Number(s.autoSaveDelayMs), 200, 3000, DEFAULT_APP_SETTINGS.autoSaveDelayMs),
     ),
+    mainToolbarAutoHide:
+      typeof s.mainToolbarAutoHide === 'boolean'
+        ? s.mainToolbarAutoHide
+        : DEFAULT_APP_SETTINGS.mainToolbarAutoHide,
+    fastToolbarVisible:
+      typeof s.fastToolbarVisible === 'boolean'
+        ? s.fastToolbarVisible
+        : DEFAULT_APP_SETTINGS.fastToolbarVisible,
+    fastToolbarDock:
+      s.fastToolbarDock === 'bottom' ||
+      s.fastToolbarDock === 'left' ||
+      s.fastToolbarDock === 'top'
+        ? s.fastToolbarDock
+        : DEFAULT_APP_SETTINGS.fastToolbarDock,
+    fastToolbarShowLabels:
+      typeof s.fastToolbarShowLabels === 'boolean'
+        ? s.fastToolbarShowLabels
+        : DEFAULT_APP_SETTINGS.fastToolbarShowLabels,
+    fastToolbarActions: Array.isArray(s.fastToolbarActions)
+      ? Array.from(
+          new Set(
+            s.fastToolbarActions.filter(
+              (item): item is string => typeof item === 'string' && item.trim().length > 0,
+            ),
+          ),
+        )
+      : [...DEFAULT_FAST_TOOLBAR_ACTIONS],
   };
 }
 

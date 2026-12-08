@@ -26,8 +26,10 @@ import {
   createChildNode,
   createEmptyMapDocument,
   createId,
+  getFirstCentralNodeTitle,
   getSubtreeIds,
   getVisibleNodeIds,
+  normalizeSingleLineTitle,
 } from '../model/document';
 import {
   MAP_THEME_PRESETS,
@@ -723,7 +725,16 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     setMapTitle(title: string) {
       applyDocRecipe('Переименование карты', (draft) => {
-        draft.meta.title = title.trim() || 'Без названия';
+        const cleaned = title.replace(/^\s+/, '');
+        const normalized = normalizeSingleLineTitle(title);
+        if (!normalized) {
+          draft.meta.titleCustomized = undefined;
+          draft.meta.title = getFirstCentralNodeTitle(draft) ?? 'Без названия';
+          return;
+        }
+        draft.meta.title = cleaned;
+        const firstRootTitle = getFirstCentralNodeTitle(draft);
+        draft.meta.titleCustomized = normalized !== firstRootTitle ? true : undefined;
       });
     },
 
@@ -884,6 +895,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
         const node = draft.nodes[nodeId];
         if (!node || node.locked) return;
         node.text = text;
+        if (!draft.meta.titleCustomized && !draft.meta.sourceImxVersion && draft.rootIds[0] === nodeId) {
+          const derivedTitle = getFirstCentralNodeTitle(draft);
+          if (derivedTitle) {
+            draft.meta.title = derivedTitle;
+          }
+        }
         if (node.kind === 'organic') {
           adjustOrganicBranchLengthForText(draft, nodeId);
         } else if (node.kind === 'box' && !node.geometry.userSized) {

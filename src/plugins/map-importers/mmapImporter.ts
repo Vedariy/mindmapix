@@ -290,6 +290,7 @@ export function importMmapArchive(
     doc.nodes[central.id] = central;
     if (rootIndex === 0 && meta.text) {
       doc.meta.title = meta.text;
+      doc.meta.titleCustomized = true;
     }
 
     ingestSubTopics(topicEl, central.id, 1);

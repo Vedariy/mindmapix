@@ -6,6 +6,7 @@ import React, { act } from 'react';
 import ReactDOM from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
+import { DashboardView } from '../../components/dashboard/DashboardView';
 import { NodeInspector } from '../../components/inspector/NodeInspector';
 import { OutlineDrawer } from '../../components/outline/OutlineDrawer';
 import { PresentationOverlay } from '../../components/presentation/PresentationOverlay';
@@ -681,5 +682,94 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     await act(async () => {
       resetAppSettings();
     });
+  });
+
+  it('показывает «Мои карты» первым экраном при повторном визите, раскрывает шаблоны по запросу, открывает меню «⋯» и поддерживает поиск по «/»', async () => {
+    const doc = createEmptyMapDocument('Архитектура продукта');
+    await mapRepository.saveMap(doc, {});
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={qc}>
+          <DashboardView onOpenMap={() => {}} />
+        </QueryClientProvider>,
+      );
+    });
+
+    // Ждём загрузки карт из локального репозитория
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    expect(container.querySelector('.dashboard-sidebar')).not.toBeNull();
+    expect(container.querySelector('.dashboard-main')).not.toBeNull();
+    expect(container.textContent).toContain('Карты хранятся в этом браузере');
+    expect(container.textContent).toContain('Скачать резервную копию');
+
+    // При повторном визите (когда карты уже есть) витрина шаблонов свёрнута — сразу видны карточки карт
+    expect(container.querySelector('.dash-starter-shelf')).toBeNull();
+    expect(container.querySelector('.maps-grid')).not.toBeNull();
+
+    // Открываем галерею кнопкой «Шаблоны» -> видим «Набросать идеи» и вкладки «Создать по шаблону» / «Открыть пример»
+    const templatesBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Шаблоны'),
+    )!;
+    await act(async () => {
+      templatesBtn.click();
+    });
+    expect(container.querySelector('.dash-starter-shelf')).not.toBeNull();
+    expect(container.textContent).toContain('Набросать идеи');
+
+    const tabs = Array.from(
+      container.querySelectorAll('.dash-starter-tab'),
+    ) as HTMLButtonElement[];
+    expect(tabs.length).toBe(2);
+    expect(tabs[0]!.textContent).toContain('Создать по шаблону');
+    expect(tabs[1]!.textContent).toContain('Открыть пример');
+
+    await act(async () => {
+      tabs[1]!.click();
+    });
+    expect(container.textContent).toContain('Open-Source Product Launch');
+
+    // Сворачиваем галерею обратно
+    const collapseBtn = container.querySelector(
+      '.dash-shelf-collapse-btn',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      collapseBtn.click();
+    });
+    expect(container.querySelector('.dash-starter-shelf')).toBeNull();
+
+    // Меню «⋯» на карточке раскрывает сведения об узлах и команду удаления
+    const moreBtn = container.querySelector('.map-card-menu-btn') as HTMLButtonElement;
+    expect(moreBtn).not.toBeNull();
+    await act(async () => {
+      moreBtn.click();
+    });
+    const popoverText = container.querySelector('.map-card-popover')?.textContent ?? '';
+    expect(popoverText).toContain('узлов');
+    expect(popoverText).toContain('Удалить карту');
+
+    // Горячая клавиша «/» фокусирует строку поиска
+    const searchInput = container.querySelector('.dash-search-input') as HTMLInputElement;
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(searchInput);
+
+    // Переключение библиотеки из карточек (grid) в компактный табличный список (list)
+    const viewButtons = Array.from(
+      container.querySelectorAll('.dash-view-btn'),
+    ) as HTMLButtonElement[];
+    expect(viewButtons.length).toBe(2);
+    await act(async () => {
+      viewButtons[1]!.click();
+    });
+    expect(container.querySelector('.maps-list-table')).not.toBeNull();
+    expect(container.textContent).toContain('Архитектура продукта');
+
+    window.localStorage.removeItem('mindmapix-library-layout-v1');
   });
 });

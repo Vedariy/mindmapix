@@ -1005,6 +1005,7 @@ export function createAqalThinkingMapBundle(): {
   const assetIdByRelPath = new Map<string, string>();
 
   doc.meta.author = 'AQAL 2.0 · Кентавр';
+  doc.meta.titleCustomized = true;
   doc.settings.palette = [...CLEAN_V4_PALETTE];
   doc.settings.organicness = 0.25;
   doc.settings.levelFontSizes = [26, 20, 16, 14, 13, 12];

@@ -137,6 +137,34 @@ export function createChildNode(params: {
   };
 }
 
+export function normalizeSingleLineTitle(raw: string): string {
+  return raw.replace(/\s+/g, ' ').trim();
+}
+
+export function getFirstCentralNodeTitle(
+  doc: Pick<MapDocument, 'rootIds' | 'nodes'>,
+): string | null {
+  const firstRootId = doc.rootIds[0];
+  if (!firstRootId) return null;
+  const firstRoot = doc.nodes[firstRootId];
+  if (!firstRoot) return null;
+  const cleaned = normalizeSingleLineTitle(firstRoot.text);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+export function resolveEffectiveMapTitle(
+  doc: Pick<MapDocument, 'meta' | 'rootIds' | 'nodes'>,
+): string {
+  const firstCentralTitle = getFirstCentralNodeTitle(doc);
+  const currentMetaTitle = normalizeSingleLineTitle(doc.meta.title);
+
+  if (doc.meta.titleCustomized || doc.meta.sourceImxVersion) {
+    return currentMetaTitle || firstCentralTitle || 'Без названия';
+  }
+
+  return firstCentralTitle || currentMetaTitle || 'Без названия';
+}
+
 export function createEmptyMapDocument(title = 'Новая интеллект-карта'): MapDocument {
   const now = new Date().toISOString();
   const root = createCentralNode({

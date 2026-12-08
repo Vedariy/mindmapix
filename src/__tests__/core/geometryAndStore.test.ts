@@ -31,6 +31,7 @@ import {
 import { createEditorStore } from '../../core/store/editorStore';
 import { renderPreviewSvg, renderStandaloneSvg } from '../../io/exporters/svgExporter';
 import { importImxArchive } from '../../io/imx/imxImporter';
+import { mapRepository } from '../../io/storage/mapRepository';
 
 describe('Geometry Kernel & Editor Store (Undo/Redo + Transactions + SmartLayout)', () => {
   it('обратимо переводит относительные и абсолютные контрольные точки Безье', () => {
@@ -489,6 +490,16 @@ describe('Geometry Kernel & Editor Store (Undo/Redo + Transactions + SmartLayout
     const relLabelPos = svg.indexOf('Мост через центр');
     expect(centralTextPos).toBeGreaterThan(-1);
     expect(relLabelPos).toBeGreaterThan(centralTextPos);
+
+    // Миниатюра превью фокусируется на главном центре (не мельчит из-за далёкого второго центра) и рендерит заголовок центра
+    editor.addCentralIdea({ x: 3200, y: 2400 }, 'Далёкий навигатор');
+    const preview = renderPreviewSvg(editor.store.state.doc);
+    expect(preview).toContain('preview-central-label');
+    expect(preview).toContain('AQAL 2.0');
+    const vbMatch = /viewBox="([^"]+)"/.exec(preview);
+    const vbWidth = Number(vbMatch?.[1]?.split(' ')[2] ?? 0);
+    expect(vbWidth).toBeGreaterThan(400);
+    expect(vbWidth).toBeLessThan(1600);
   });
 
   it('поддерживает 9 форм блоков (boxShape): геометрия, авторазмер, групповое переключение, lock, Undo и SVG-экспорт', () => {
@@ -634,5 +645,40 @@ describe('Geometry Kernel & Editor Store (Undo/Redo + Transactions + SmartLayout
     const preview = renderPreviewSvg(editor.store.state.doc);
     expect(svg).toContain(hexGeom.pathD);
     expect(preview).toContain(hexGeom.pathD);
+  });
+
+  it('по умолчанию берёт название новой карты при редактировании и сохранении из текста первой центральной ноды', async () => {
+    const editor = createEditorStore(createEmptyMapDocument());
+    const firstRootId = editor.store.state.doc.rootIds[0]!;
+
+    // 1. Изменение текста первой центральной ноды (в т.ч. многострочного) обновляет название карты
+    editor.updateNodeText(firstRootId, 'Запуск продукта\nQ4 2026');
+    expect(editor.store.state.doc.meta.title).toBe('Запуск продукта Q4 2026');
+    expect(editor.store.state.doc.meta.titleCustomized).toBeUndefined();
+
+    // 2. Вторая центральная нода (MultiMaps) НЕ перетирает название карты
+    const secondRootId = editor.addCentralIdea({ x: 500, y: 0 }, 'Второй центр');
+    editor.updateNodeText(secondRootId, 'Соседняя подтема');
+    expect(editor.store.state.doc.meta.title).toBe('Запуск продукта Q4 2026');
+
+    // 3. Сохранение в репозиторий использует текст первой центральной ноды по умолчанию
+    const rawNewDoc = createEmptyMapDocument('Новая интеллект-карта');
+    rawNewDoc.nodes[rawNewDoc.rootIds[0]!]!.text = 'Архитектура микросервисов';
+    const savedSummary = await mapRepository.saveMap(rawNewDoc);
+    expect(savedSummary.title).toBe('Архитектура микросервисов');
+    const reloaded = await mapRepository.loadMapWithAssets(rawNewDoc.id);
+    expect(reloaded?.document.meta.title).toBe('Архитектура микросервисов');
+
+    // 4. Ручное переименование карты в тулбаре фиксирует кастомное имя, а очистка — снова привязывает к первой центральной ноде
+    editor.setMapTitle('Собственное имя файла');
+    expect(editor.store.state.doc.meta.title).toBe('Собственное имя файла');
+    expect(editor.store.state.doc.meta.titleCustomized).toBe(true);
+
+    editor.updateNodeText(firstRootId, 'Обновлённый центр');
+    expect(editor.store.state.doc.meta.title).toBe('Собственное имя файла');
+
+    editor.setMapTitle('   ');
+    expect(editor.store.state.doc.meta.titleCustomized).toBeUndefined();
+    expect(editor.store.state.doc.meta.title).toBe('Обновлённый центр');
   });
 });

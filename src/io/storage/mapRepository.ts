@@ -1,4 +1,5 @@
 import { type IDBPDatabase, openDB } from 'idb';
+import { resolveEffectiveMapTitle } from '../../core/model/document';
 import {
   DEFAULT_WORKSPACE_ID,
   type MapDocument,
@@ -194,7 +195,7 @@ export function getCachedAssetBytes(
 export function buildMapSummary(doc: MapDocument): MapSummary {
   return {
     id: doc.id,
-    title: doc.meta.title,
+    title: resolveEffectiveMapTitle(doc),
     createdAt: doc.meta.createdAt,
     updatedAt: doc.meta.updatedAt,
     nodeCount: Object.keys(doc.nodes).length,
@@ -223,26 +224,31 @@ export const mapRepository = {
     doc: MapDocument,
     newAssets?: Record<string, Uint8Array>,
   ): Promise<MapSummary> {
-    const summary = buildMapSummary(doc);
+    const effectiveTitle = resolveEffectiveMapTitle(doc);
+    const docToSave: MapDocument =
+      !doc.meta.titleCustomized && !doc.meta.sourceImxVersion && doc.meta.title !== effectiveTitle
+        ? { ...doc, meta: { ...doc.meta, title: effectiveTitle } }
+        : doc;
+    const summary = buildMapSummary(docToSave);
 
     if (newAssets) {
       for (const [assetId, bytes] of Object.entries(newAssets)) {
-        const mimeType = doc.assets[assetId]?.mimeType ?? 'image/png';
-        registerAssetInMemoryCache(doc.id, assetId, bytes, mimeType);
+        const mimeType = docToSave.assets[assetId]?.mimeType ?? 'image/png';
+        registerAssetInMemoryCache(docToSave.id, assetId, bytes, mimeType);
       }
     }
 
     if (!hasIndexedDB()) {
-      memoryMaps.set(doc.id, structuredClone(doc));
-      memorySummaries.set(doc.id, summary);
+      memoryMaps.set(docToSave.id, structuredClone(docToSave));
+      memorySummaries.set(docToSave.id, summary);
       if (newAssets) {
         for (const [assetId, bytes] of Object.entries(newAssets)) {
-          const key = makeAssetKey(doc.id, assetId);
+          const key = makeAssetKey(docToSave.id, assetId);
           memoryAssets.set(key, {
             key,
-            mapId: doc.id,
+            mapId: docToSave.id,
             assetId,
-            mimeType: doc.assets[assetId]?.mimeType ?? 'image/png',
+            mimeType: docToSave.assets[assetId]?.mimeType ?? 'image/png',
             bytes,
           });
         }
@@ -252,7 +258,7 @@ export const mapRepository = {
 
     const db = await getDb();
     const tx = db.transaction(['maps', 'summaries', 'assets'], 'readwrite');
-    await tx.objectStore('maps').put(doc);
+    await tx.objectStore('maps').put(docToSave);
     await tx.objectStore('summaries').put(summary);
     if (newAssets) {
       const assetStore = tx.objectStore('assets');

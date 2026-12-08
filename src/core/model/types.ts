@@ -183,6 +183,8 @@ export interface MapDocument {
   id: string;
   meta: {
     title: string;
+    /** Признак того, что название карты задано вручную отдельно от текста первой центральной ноды */
+    titleCustomized?: boolean;
     author?: string;
     createdAt: string;
     updatedAt: string;

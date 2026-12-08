@@ -189,6 +189,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               placeholder="Название карты…"
               aria-label="Название карты"
               onChange={(e) => editor.setMapTitle(e.target.value)}
+              onBlur={(e) => editor.setMapTitle(e.target.value.trim())}
             />
           </div>
 

@@ -118,6 +118,10 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => onCommit(node.id, draft)}
         onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.code === 'KeyS') {
+            onCommit(node.id, draft);
+            return;
+          }
           e.stopPropagation();
           if (e.key === 'Escape') {
             e.preventDefault();

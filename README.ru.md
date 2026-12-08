@@ -15,6 +15,8 @@
 <h3>
   <a href="https://vedariy.github.io/mindmapix/">🚀 Открыть живое демо</a>
   &nbsp;·&nbsp;
+  <a href="./docs/user-guide.md">📖 Руководство (Get Started)</a>
+  &nbsp;·&nbsp;
   <a href="#ключевые-возможности">✨ Возможности</a>
   &nbsp;·&nbsp;
   <a href="#быстрый-старт">⚡ Быстрый старт</a>
@@ -110,7 +112,16 @@ docker run --rm -p 8080:8080 mindmapix
   - `p2p-collab` — WebRTC + Yjs CRDT + AES-256-GCM E2EE
   - `map-importers` — импортёры MindManager (`.mmap`) и ThinkIt (`.mytx`)
   - `file-viewers` — Split-Screen просмотрщики `.md`, `.docx`/`.docs`, `.txt`, `.pdf`
-  - `aqal-methodology` — карта мышления AQAL 2.0 + 64 встроенных практикума
+  - `aqal-methodology` — рабочий режим AQAL Workspace 2.0 (4-квадрантный компас, радар слепых пятен, Cynefin, 63 практикума с Кентавр-промптами и диалектический синтез)
   - `markdown-export` — экспорт карты в GitHub-Flavored Markdown (`.md`)
 
 Любой плагин можно включать и отключать на лету в **Настройках приложения → Модульные плагины** (`Cmd/Ctrl + ,`).
+
+---
+
+## Документация
+
+- **[Полное руководство пользователя и Get Started (`docs/user-guide.md`)](./docs/user-guide.md)**
+- [Интегральная карта способов мышления AQAL 2.0](./docs/aqal-thinking-map.md) и [Библиотека из 63 практикумов](./docs/methodologies/README.md)
+- [Спецификация P2P WebRTC + Yjs E2EE коллаборации](./docs/p2p-webrtc-collaboration-spec.md)
+- [Спецификация формата `.imx` (v7–v11)](./docs/imx-format-specification.md)

@@ -14,6 +14,7 @@ import {
   type FilePreviewRequest,
   FilePreviewSplitPane,
 } from '../components/viewer/FilePreviewSplitPane';
+import { resolveEffectiveMapTitle } from '../core/model/document';
 import { isDarkBackgroundColor, isDarkThemeId } from '../core/model/palettes';
 import { buildMapBreadcrumbs } from '../core/model/submap';
 import { type AttachedFile, DEFAULT_WORKSPACE_ID } from '../core/model/types';
@@ -360,9 +361,30 @@ function MapEditorRoutePage(): React.ReactElement {
     [collectAllAssetBlobs, editor, extractSubmapMutation, navigate],
   );
 
+  const flushActiveEditAndGetDoc = useCallback(() => {
+    if (
+      (editor.store.state.editingNodeId || editor.store.state.editingRelId) &&
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      document.activeElement.blur();
+    }
+    const rawDoc = editor.store.state.doc;
+    const effectiveTitle = resolveEffectiveMapTitle(rawDoc);
+    if (
+      !rawDoc.meta.titleCustomized &&
+      !rawDoc.meta.sourceImxVersion &&
+      rawDoc.meta.title !== effectiveTitle
+    ) {
+      return { ...rawDoc, meta: { ...rawDoc.meta, title: effectiveTitle } };
+    }
+    return rawDoc;
+  }, [editor]);
+
   const handleSaveOmx = useCallback(
     async (forcePicker = false) => {
-      const currentDoc = editor.store.state.doc;
+      const currentDoc = flushActiveEditAndGetDoc();
+      await mapRepository.saveMap(currentDoc);
       const omxBytes = encodeOmxArchive(currentDoc, collectAllAssetBlobs());
       const suggestedFileName = `${sanitizeFileSlug(currentDoc.meta.title)}.omx`;
       const outcome = await saveOmxToLocalFile({
@@ -378,20 +400,20 @@ function MapEditorRoutePage(): React.ReactElement {
         flashDiskFeedback(`Скачано: ${outcome.fileName}`);
       }
     },
-    [collectAllAssetBlobs, editor, flashDiskFeedback],
+    [collectAllAssetBlobs, flashDiskFeedback, flushActiveEditAndGetDoc],
   );
 
   const handleExportPdf = useCallback(async () => {
-    const currentDoc = editor.store.state.doc;
+    const currentDoc = flushActiveEditAndGetDoc();
     const pdfBlob = await renderMapPdfBlob(currentDoc, collectAllAssetBlobs(), 3);
     triggerFileDownload(pdfBlob, `${sanitizeFileSlug(currentDoc.meta.title)}.pdf`);
     flashDiskFeedback('PDF готов');
-  }, [collectAllAssetBlobs, editor, flashDiskFeedback]);
+  }, [collectAllAssetBlobs, flashDiskFeedback, flushActiveEditAndGetDoc]);
 
   const handlePrintVectorPdf = useCallback(() => {
-    const currentDoc = editor.store.state.doc;
+    const currentDoc = flushActiveEditAndGetDoc();
     printVectorMapToPdf(currentDoc, collectAllAssetBlobs());
-  }, [collectAllAssetBlobs, editor]);
+  }, [collectAllAssetBlobs, flushActiveEditAndGetDoc]);
 
   const handleExportWorkspaceBackup = useCallback(async () => {
     await mapRepository.saveMap(editor.store.state.doc);
@@ -437,28 +459,28 @@ function MapEditorRoutePage(): React.ReactElement {
   );
 
   const handleExportSvg = useCallback(() => {
-    const currentDoc = editor.store.state.doc;
+    const currentDoc = flushActiveEditAndGetDoc();
     const svg = renderStandaloneSvg(currentDoc, collectAllAssetBlobs());
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     triggerFileDownload(blob, `${sanitizeFileSlug(currentDoc.meta.title)}.svg`);
-  }, [collectAllAssetBlobs, editor]);
+  }, [collectAllAssetBlobs, flushActiveEditAndGetDoc]);
 
   const handleExportPng = useCallback(async () => {
-    const currentDoc = editor.store.state.doc;
+    const currentDoc = flushActiveEditAndGetDoc();
     const pngBlob = await renderHiDpiPngBlob(currentDoc, collectAllAssetBlobs(), 2);
     triggerFileDownload(pngBlob, `${sanitizeFileSlug(currentDoc.meta.title)}.png`);
-  }, [collectAllAssetBlobs, editor]);
+  }, [collectAllAssetBlobs, flushActiveEditAndGetDoc]);
 
   const handleExportOpml = useCallback(() => {
-    const currentDoc = editor.store.state.doc;
+    const currentDoc = flushActiveEditAndGetDoc();
     const opml = exportDocumentToOpml(currentDoc);
     const blob = new Blob([opml], { type: 'text/x-opml;charset=utf-8' });
     triggerFileDownload(blob, `${sanitizeFileSlug(currentDoc.meta.title)}.opml`);
-  }, [editor]);
+  }, [flushActiveEditAndGetDoc]);
 
   const handleRunPluginExporter = useCallback(
     async (exporter: ExporterContribution) => {
-      const currentDoc = editor.store.state.doc;
+      const currentDoc = flushActiveEditAndGetDoc();
       const result = await exporter.exportMap({
         doc: currentDoc,
         assetBlobs: collectAllAssetBlobs(),
@@ -476,7 +498,7 @@ function MapEditorRoutePage(): React.ReactElement {
       const ext = exporter.fileExtension.replace(/^\./, '');
       triggerFileDownload(blob, `${sanitizeFileSlug(currentDoc.meta.title)}.${ext}`);
     },
-    [collectAllAssetBlobs, editor],
+    [collectAllAssetBlobs, flushActiveEditAndGetDoc],
   );
 
   useEffect(() => {

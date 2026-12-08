@@ -355,11 +355,100 @@ function renderWrappedNodeText(
   );
 }
 
-export function renderPreviewSvg(doc: MapDocument): string {
-  const bbox = computeMapBoundingBox(doc, 50);
-  const visibleIds = getVisibleNodeIds(doc);
+function computePreviewFocalBox(
+  doc: MapDocument,
+  visibleIds: string[],
+): { minX: number; minY: number; width: number; height: number } {
+  const primaryRootId = doc.rootIds[0];
+  const primaryRoot = primaryRootId ? doc.nodes[primaryRootId] : undefined;
+  if (!primaryRoot) {
+    const full = computeMapBoundingBox(doc, 32);
+    return { minX: full.minX, minY: full.minY, width: full.width, height: full.height };
+  }
+
   const visibleSet = new Set(visibleIds);
-  const shapes: string[] = [];
+  const focalIds = new Set<string>([primaryRoot.id]);
+  const maxRadius = 860;
+
+  for (const lvl1Id of primaryRoot.childrenIds) {
+    if (!visibleSet.has(lvl1Id)) continue;
+    const n1 = doc.nodes[lvl1Id];
+    if (!n1) continue;
+    focalIds.add(lvl1Id);
+    for (const lvl2Id of n1.childrenIds) {
+      if (!visibleSet.has(lvl2Id)) continue;
+      const n2 = doc.nodes[lvl2Id];
+      if (!n2) continue;
+      const dist = Math.hypot(
+        n2.geometry.x - primaryRoot.geometry.x,
+        n2.geometry.y - primaryRoot.geometry.y,
+      );
+      if (dist <= maxRadius) {
+        focalIds.add(lvl2Id);
+      }
+    }
+  }
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  const include = (cx: number, cy: number, w: number, h: number) => {
+    minX = Math.min(minX, cx - w / 2);
+    maxX = Math.max(maxX, cx + w / 2);
+    minY = Math.min(minY, cy - h / 2);
+    maxY = Math.max(maxY, cy + h / 2);
+  };
+
+  for (const id of focalIds) {
+    const node = doc.nodes[id];
+    if (!node) continue;
+    if (node.kind === 'central') {
+      const cDims = computeCentralDimensions(node);
+      include(node.geometry.x, node.geometry.y, cDims.width, cDims.height);
+    } else if (node.kind === 'box') {
+      const dims = computeBoxDimensions(node);
+      include(node.geometry.x, node.geometry.y, dims.width, dims.height);
+    } else {
+      const approxTextW = Math.min(180, Math.max(48, node.text.length * node.style.fontSize * 0.45));
+      include(node.geometry.x, node.geometry.y, approxTextW, Math.max(36, node.style.fontSize * 2));
+    }
+  }
+
+  const pad = 28;
+  minX -= pad;
+  minY -= pad;
+  maxX += pad;
+  maxY += pad;
+
+  let width = Math.max(420, maxX - minX);
+  let height = Math.max(250, maxY - minY);
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  // Подгоняем пропорции кадра ближе к карточке превью (~1.68:1), чтобы не оставалось огромных пустых полей
+  const targetRatio = 1.68;
+  if (width / height > targetRatio * 1.35) {
+    height = width / (targetRatio * 1.15);
+  } else if (width / height < targetRatio * 0.78) {
+    width = height * (targetRatio * 0.92);
+  }
+
+  return {
+    minX: cx - width / 2,
+    minY: cy - height / 2,
+    width,
+    height,
+  };
+}
+
+export function renderPreviewSvg(doc: MapDocument): string {
+  const visibleIds = getVisibleNodeIds(doc);
+  const bbox = computePreviewFocalBox(doc, visibleIds);
+  const visibleSet = new Set(visibleIds);
+  const branchShapes: string[] = [];
+  const nodeShapes: string[] = [];
 
   for (const id of visibleIds) {
     const node = doc.nodes[id];
@@ -369,8 +458,13 @@ export function renderPreviewSvg(doc: MapDocument): string {
       if (parent) {
         const curve = computeBranchCurve(node, parent, doc.settings.organicness);
         const { startWidth, endWidth } = getBranchWidths(parent, doc.settings.branchThickness);
-        const d = computeTaperedBranchPath(curve, startWidth, endWidth, 12);
-        shapes.push(`<path d="${d}" fill="${escapeXml(node.style.branchColor)}" />`);
+        const d = computeTaperedBranchPath(
+          curve,
+          Math.max(startWidth, 7),
+          Math.max(endWidth, 3),
+          12,
+        );
+        branchShapes.push(`<path d="${d}" fill="${escapeXml(node.style.branchColor)}" />`);
       }
     }
     if (node.kind === 'central') {
@@ -383,9 +477,35 @@ export function renderPreviewSvg(doc: MapDocument): string {
         h,
         0,
       );
-      shapes.push(
-        `<path d="${centralGeom.pathD}" fill="${escapeXml(node.style.fillColor ?? '#ffffff')}" stroke="${escapeXml(node.style.branchColor)}" stroke-width="6" stroke-linejoin="${centralGeom.strokeLinejoin}" />`,
+      const rawFill = node.style.fillColor ?? '#ffffff';
+      const isDefaultWhite = rawFill.toLowerCase() === '#ffffff';
+      const fillClass = isDefaultWhite ? ' class="preview-central-shape"' : '';
+      nodeShapes.push(
+        `<path${fillClass} d="${centralGeom.pathD}" fill="${escapeXml(rawFill)}" stroke="${escapeXml(node.style.branchColor)}" stroke-width="7" stroke-linejoin="${centralGeom.strokeLinejoin}" />`,
       );
+
+      if (node.text.trim()) {
+        const innerW = getCentralTextInnerWidth(node.style.centralShape, w);
+        const previewFontSize = Math.max(18, Math.min(26, node.style.fontSize));
+        const lines = wrapTextToLines(
+          node.text.trim(),
+          innerW,
+          previewFontSize,
+          node.style.fontFamily,
+          true,
+        ).slice(0, 2);
+        const lineH = previewFontSize * 1.22;
+        const startY = node.geometry.y - (lines.length * lineH) / 2 + previewFontSize * 0.86;
+        const tspans = lines
+          .map((line, idx) => {
+            const clipped = line.length > 20 ? `${line.slice(0, 19)}…` : line;
+            return `<tspan x="${node.geometry.x.toFixed(1)}" y="${(startY + idx * lineH).toFixed(1)}">${escapeXml(clipped)}</tspan>`;
+          })
+          .join('');
+        nodeShapes.push(
+          `<text class="preview-central-label" text-anchor="middle" font-family="Inter, sans-serif" font-size="${previewFontSize}" font-weight="700" fill="${escapeXml(node.style.textColor || '#0f172a')}">${tspans}</text>`,
+        );
+      }
     } else if (node.kind === 'box') {
       const dims = computeBoxDimensions(node);
       const shapeGeom = buildBoxShapeGeometry(
@@ -396,11 +516,11 @@ export function renderPreviewSvg(doc: MapDocument): string {
         dims.height,
         0,
       );
-      shapes.push(
-        `<path d="${shapeGeom.pathD}" fill="${escapeXml(node.style.fillColor ?? '#eef8ff')}" stroke="${escapeXml(node.style.branchColor)}" stroke-width="3" stroke-linejoin="${shapeGeom.strokeLinejoin}" />`,
+      nodeShapes.push(
+        `<path class="preview-box-shape" d="${shapeGeom.pathD}" fill="${escapeXml(node.style.fillColor ?? '#eef8ff')}" stroke="${escapeXml(node.style.branchColor)}" stroke-width="3.5" stroke-linejoin="${shapeGeom.strokeLinejoin}" />`,
       );
     }
   }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bbox.minX.toFixed(1)} ${bbox.minY.toFixed(1)} ${bbox.width.toFixed(1)} ${bbox.height.toFixed(1)}">${shapes.join('')}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bbox.minX.toFixed(1)} ${bbox.minY.toFixed(1)} ${bbox.width.toFixed(1)} ${bbox.height.toFixed(1)}" preserveAspectRatio="xMidYMid meet">${branchShapes.join('')}${nodeShapes.join('')}</svg>`;
 }

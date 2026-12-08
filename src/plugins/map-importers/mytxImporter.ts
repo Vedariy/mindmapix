@@ -208,6 +208,7 @@ export function importMytxArchive(
 
       if (doc.rootIds.length === 0 && titleInfo.text) {
         doc.meta.title = titleInfo.text;
+        doc.meta.titleCustomized = true;
       }
 
       doc.rootIds.push(central.id);

@@ -43,6 +43,9 @@ export function writeMapDocumentIntoYDoc(
     const yMeta = ydoc.getMap<unknown>('meta');
     if (yMeta.get('docId') !== doc.id) yMeta.set('docId', doc.id);
     if (yMeta.get('title') !== doc.meta.title) yMeta.set('title', doc.meta.title);
+    if (yMeta.get('titleCustomized') !== doc.meta.titleCustomized) {
+      yMeta.set('titleCustomized', doc.meta.titleCustomized);
+    }
     if (yMeta.get('author') !== doc.meta.author) yMeta.set('author', doc.meta.author);
     if (yMeta.get('createdAt') !== doc.meta.createdAt) yMeta.set('createdAt', doc.meta.createdAt);
     if (yMeta.get('updatedAt') !== doc.meta.updatedAt) yMeta.set('updatedAt', doc.meta.updatedAt);
@@ -232,6 +235,7 @@ export function materializeMapDocumentFromYDoc(
     id: (yMeta.get('docId') as string) || fallbackId,
     meta: {
       title: (yMeta.get('title') as string) || 'Совместная карта',
+      titleCustomized: yMeta.get('titleCustomized') as boolean | undefined,
       author: yMeta.get('author') as string | undefined,
       createdAt: (yMeta.get('createdAt') as string) || now,
       updatedAt: (yMeta.get('updatedAt') as string) || now,

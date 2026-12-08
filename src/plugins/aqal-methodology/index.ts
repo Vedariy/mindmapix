@@ -62,8 +62,8 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
   templates: [
     {
       id: 'aqal-canvas',
-      label: 'Разбор задачи (AQAL Canvas)',
-      badge: 'Рабочий компас · Радар · Кентавр',
+      label: 'Разобрать задачу',
+      badge: 'AQAL Canvas · 4 квадранта и радар',
       accentColor: '#7c3aed',
       icon: 'sparkles',
       initialViewMode: 'organic',
@@ -73,8 +73,8 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
     {
       id: 'aqal-organic',
       aliases: ['aqal'],
-      label: 'AQAL 2.0: Карта мышления',
-      badge: '4 квадранта · Event Storming · Кентавр',
+      label: 'Атлас методик мышления',
+      badge: 'AQAL 2.0 · 63 практики и Event Storming',
       accentColor: '#6e2585',
       icon: 'compass',
       initialViewMode: 'organic',
@@ -83,8 +83,8 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
     },
     {
       id: 'aqal-radial',
-      label: 'AQAL 2.0 (Radial 360°)',
-      badge: 'Кольца уровней',
+      label: 'Колесо уровней 360°',
+      badge: 'AQAL 2.0 Radial · сектора и кольца',
       accentColor: '#0088ce',
       icon: 'disc',
       initialViewMode: 'radial',

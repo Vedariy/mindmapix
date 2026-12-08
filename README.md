@@ -16,7 +16,7 @@
 <h3>
   <a href="https://vedariy.github.io/mindmapix/">🚀 Launch Live App</a>
   &nbsp;·&nbsp;
-  <a href="./docs/user-guide.md">📖 User Guide</a>
+  <a href="./docs/user-guide.en.md">📖 User Guide</a>
   &nbsp;·&nbsp;
   <a href="#why-mindmapix">✨ Features</a>
   &nbsp;·&nbsp;
@@ -188,7 +188,7 @@ Room topics are `SHA-256` hashed and all SDP/ICE/Yjs payloads are `AES-256-GCM` 
 
 ## Technical Documentation
 
-- **[Full-Featured User Guide & Get Started (RU)](./docs/user-guide.md)**
+- **[Full-Featured User Guide & Get Started (EN)](./docs/user-guide.en.md)** · **[Русская версия](./docs/user-guide.md)**
 - [`.imx` Archive Format Specification (v7–v11 Reverse Engineering)](./docs/imx-format-specification.md)
 - [P2P WebRTC + Yjs E2EE Collaboration Specification](./docs/p2p-webrtc-collaboration-spec.md)
 - [Architecture & Geometry Specification](./docs/mvp-specification.md)

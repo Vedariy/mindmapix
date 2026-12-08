@@ -1,5 +1,7 @@
 # Руководство пользователя `mindmapix` (User Guide & Get Started)
 
+> 🇷🇺 **Русский** · 🇬🇧 **[Read in English (`docs/user-guide.en.md`)](./user-guide.en.md)**
+
 Добро пожаловать в **`mindmapix`** — приватный **Local-First** редактор органических интеллект-карт с поддержкой архивов iMindMap (`.imx` v7–11), MindManager (`.mmap`) и ThinkIt (`.mytx`), четырьмя синхронизированными режимами мышления, вложенными подкартами, Split-Screen чтением документов, интегральным режимом **AQAL Workspace 2.0** и зашифрованной совместной работой **Live P2P (WebRTC + Yjs + AES-256-GCM)** без аккаунтов и облачных баз данных.
 
 ---

@@ -121,7 +121,7 @@ docker run --rm -p 8080:8080 mindmapix
 
 ## Документация
 
-- **[Полное руководство пользователя и Get Started (`docs/user-guide.md`)](./docs/user-guide.md)**
+- **[Полное руководство пользователя и Get Started (`docs/user-guide.md`)](./docs/user-guide.md)** · **[English Version](./docs/user-guide.en.md)**
 - [Интегральная карта способов мышления AQAL 2.0](./docs/aqal-thinking-map.md) и [Библиотека из 63 практикумов](./docs/methodologies/README.md)
 - [Спецификация P2P WebRTC + Yjs E2EE коллаборации](./docs/p2p-webrtc-collaboration-spec.md)
 - [Спецификация формата `.imx` (v7–v11)](./docs/imx-format-specification.md)

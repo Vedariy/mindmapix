@@ -1,9 +1,12 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
 import React, { act } from 'react';
 import ReactDOM from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket as NodeWebSocket } from 'ws';
 import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
 import { createChildNode, createEmptyMapDocument, createId } from '../../core/model/document';
 import { buildMapBreadcrumbs, createSubmapFromNode } from '../../core/model/submap';
@@ -21,7 +24,20 @@ import {
   setPluginEnabled,
 } from '../../core/plugins/registry';
 import { createEditorStore } from '../../core/store/editorStore';
+import { buildPdfFromJpegBytes } from '../../io/exporters/pdfExporter';
 import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
+import {
+  buildWorkspaceBackupArchive,
+  decodeWorkspaceBackup,
+  isWorkspaceBackupArchive,
+  restoreWorkspaceBackupToRepository,
+} from '../../io/omx/workspaceBackupCodec';
+import {
+  getLinkedLocalFileName,
+  saveOmxToLocalFile,
+  unlinkLocalFile,
+  type WritableFileHandleLike,
+} from '../../io/storage/localFileSync';
 import { mapRepository } from '../../io/storage/mapRepository';
 import { BUILTIN_PLUGINS, registerBuiltinPlugins } from '../../plugins';
 import { createAqalThinkingMapBundle } from '../../plugins/aqal-methodology';
@@ -559,5 +575,287 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
     // Очистка тестовых карт
     await mapRepository.deleteMap(parentDoc.id);
     await mapRepository.deleteMap(subDoc.id);
+  });
+
+  it('сохраняет .omx напрямую на диск через File System Access API с переиспользованием handle при повторном Cmd+S', async () => {
+    const mapId = createId();
+    let pickerCalls = 0;
+    let writtenChunks = 0;
+
+    const fakeHandle: WritableFileHandleLike = {
+      name: 'Strategy_Synced.omx',
+      queryPermission: async () => 'granted',
+      createWritable: async () => ({
+        write: async () => {
+          writtenChunks += 1;
+        },
+        close: async () => {},
+      }),
+    };
+
+    const win = window as unknown as {
+      showSaveFilePicker?: () => Promise<WritableFileHandleLike>;
+    };
+    const prevPicker = win.showSaveFilePicker;
+    win.showSaveFilePicker = async () => {
+      pickerCalls += 1;
+      return fakeHandle;
+    };
+
+    try {
+      const sampleBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
+      // Первое сохранение открывает диалог выбора файла и запоминает handle
+      const first = await saveOmxToLocalFile({
+        mapId,
+        omxBytes: sampleBytes,
+        suggestedFileName: 'Strategy.omx',
+      });
+      expect(first.mode).toBe('disk-handle');
+      expect(first.fileName).toBe('Strategy_Synced.omx');
+      expect(pickerCalls).toBe(1);
+      expect(writtenChunks).toBe(1);
+      expect(await getLinkedLocalFileName(mapId)).toBe('Strategy_Synced.omx');
+
+      // Повторный Cmd+S перезаписывает тот же файл без повторного открытия пикера!
+      const second = await saveOmxToLocalFile({
+        mapId,
+        omxBytes: sampleBytes,
+        suggestedFileName: 'Strategy.omx',
+      });
+      expect(second.mode).toBe('disk-handle');
+      expect(pickerCalls).toBe(1);
+      expect(writtenChunks).toBe(2);
+
+      // Cmd+Shift+S (forcePicker: true) снова открывает выбор файла
+      await saveOmxToLocalFile({
+        mapId,
+        omxBytes: sampleBytes,
+        suggestedFileName: 'Strategy_Copy.omx',
+        forcePicker: true,
+      });
+      expect(pickerCalls).toBe(2);
+      expect(writtenChunks).toBe(3);
+    } finally {
+      win.showSaveFilePicker = prevPicker;
+      await unlinkLocalFile(mapId);
+    }
+  });
+
+  it('формирует валидный бинарный PDF 1.4 с точными смещениями xref и UTF-16BE заголовком', () => {
+    const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+    const pdfBytes = buildPdfFromJpegBytes({
+      jpegBytes: fakeJpeg,
+      imgWidthPx: 1600,
+      imgHeightPx: 900,
+      title: 'Интегральная карта 2026',
+    });
+
+    const text = new TextDecoder('latin1').decode(pdfBytes);
+    expect(text.startsWith('%PDF-1.4\n')).toBe(true);
+    expect(text).toContain('/Type /XObject /Subtype /Image /Width 1600 /Height 900');
+    expect(text).toContain('/Filter /DCTDecode /Length 12');
+    expect(text).toContain('/Title <FEFF');
+    expect(text).toContain('xref\n0 7\n0000000000 65535 f \n');
+    expect(text.endsWith('%%EOF\n')).toBe(true);
+
+    // Проверяем, что startxref точно указывает на слово "xref" в бинарном буфере
+    const startXrefMatch = /startxref\n(\d+)\n%%EOF/.exec(text);
+    expect(startXrefMatch).not.toBeNull();
+    const xrefPos = Number(startXrefMatch![1]);
+    expect(text.slice(xrefPos, xrefPos + 4)).toBe('xref');
+  });
+
+  it('экспортирует и восстанавливает бэкап Workspace + вложенных Sub-maps с перелинковкой ID и ассетов', async () => {
+    const ws = await mapRepository.saveWorkspace({
+      id: createId(),
+      name: 'Бэкап-Пространство',
+      color: '#059669',
+      icon: '🧠',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    const parentDoc = createEmptyMapDocument('Корневой проект');
+    parentDoc.meta.workspaceId = ws.id;
+    const rootId = parentDoc.rootIds[0]!;
+    const portalBranch = createChildNode({
+      doc: parentDoc,
+      parentId: rootId,
+      kind: 'organic',
+      text: 'Подсистема хранения',
+      x: 220,
+      y: 0,
+    });
+    parentDoc.nodes[portalBranch.id] = portalBranch;
+    parentDoc.nodes[rootId]!.childrenIds.push(portalBranch.id);
+
+    const subDoc = createEmptyMapDocument('Подсистема хранения');
+    subDoc.meta.workspaceId = ws.id;
+    subDoc.meta.parentMapId = parentDoc.id;
+    subDoc.meta.parentNodeId = portalBranch.id;
+    const assetBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    subDoc.assets['att-bin-1'] = {
+      id: 'att-bin-1',
+      mimeType: 'text/markdown',
+      byteSize: assetBytes.byteLength,
+      originalName: 'notes.md',
+    };
+
+    portalBranch.attachments.linkedMapId = subDoc.id;
+    portalBranch.attachments.linkedMapTitle = subDoc.meta.title;
+
+    await mapRepository.saveMap(parentDoc);
+    await mapRepository.saveMap(subDoc, { 'att-bin-1': assetBytes });
+
+    // Экспортируем пространство целиком
+    const archive = await buildWorkspaceBackupArchive({ workspaceId: ws.id });
+    expect(archive.mapCount).toBe(2);
+    expect(archive.fileName.endsWith('.mindmapix.zip')).toBe(true);
+    expect(isWorkspaceBackupArchive(archive.bytes)).toBe(true);
+
+    const decoded = decodeWorkspaceBackup(archive.bytes);
+    expect(decoded.maps).toHaveLength(2);
+    const decodedSub = decoded.maps.find((m) => m.document.id === subDoc.id)!;
+    expect(Array.from(decodedSub.assetBlobs['att-bin-1']!)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+
+    // Восстанавливаем поверх существующих карт — проверяем коллизионно-безопасное переназначение ID и перелинковку!
+    const restored = await restoreWorkspaceBackupToRepository(archive.bytes);
+    expect(restored.restoredMaps).toBe(2);
+    expect(restored.firstMapId).not.toBe(parentDoc.id);
+
+    const allSummaries = await mapRepository.listSummaries();
+    const restoredParentSummary = allSummaries.find(
+      (s) => s.title === 'Корневой проект' && s.id !== parentDoc.id,
+    )!;
+    const restoredSubSummary = allSummaries.find(
+      (s) => s.title === 'Подсистема хранения' && s.id !== subDoc.id,
+    )!;
+    expect(restoredParentSummary).toBeDefined();
+    expect(restoredSubSummary).toBeDefined();
+    expect(restoredSubSummary.parentMapId).toBe(restoredParentSummary.id);
+
+    const restoredParentLoaded = await mapRepository.loadMapWithAssets(restoredParentSummary.id);
+    const restoredPortalNode = Object.values(restoredParentLoaded!.document.nodes).find(
+      (n) => n.text === 'Подсистема хранения',
+    )!;
+    expect(restoredPortalNode.attachments.linkedMapId).toBe(restoredSubSummary.id);
+
+    const restoredSubLoaded = await mapRepository.loadMapWithAssets(restoredSubSummary.id);
+    expect(Array.from(restoredSubLoaded!.assetBlobs['att-bin-1']!)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+
+    // Убираем тестовые данные
+    await mapRepository.deleteMap(parentDoc.id);
+    await mapRepository.deleteMap(subDoc.id);
+    await mapRepository.deleteMap(restoredParentSummary.id);
+    await mapRepository.deleteMap(restoredSubSummary.id);
+    await mapRepository.deleteWorkspace(ws.id);
+  });
+
+  it('CLI-лаунчер bin/mindmapix.mjs раздаёт SPA, защищён от path traversal и ретранслирует WebRTC /ws-signaling без внешних зависимостей', async () => {
+    const cliModulePath = resolve(REPO_ROOT, 'bin/mindmapix.mjs');
+    const cliMod = (await import(cliModulePath)) as {
+      startMindMapixServer: (opts: {
+        port?: number;
+        openBrowser?: boolean;
+        distDir?: string;
+      }) => Promise<{ port: number; url: string; close: () => Promise<void> }>;
+    };
+
+    const tempDist = mkdtempSync(join(os.tmpdir(), 'mindmapix-cli-test-'));
+    writeFileSync(
+      join(tempDist, 'index.html'),
+      '<!doctype html><html><body><div id="root"></div></body></html>',
+      'utf8',
+    );
+
+    const instance = await cliMod.startMindMapixServer({
+      port: 0,
+      openBrowser: false,
+      distDir: tempDist,
+    });
+
+    const httpGet = (reqPath: string) =>
+      new Promise<{ status: number; body: string }>((resolveReq, rejectReq) => {
+        http
+          .get(`${instance.url}${reqPath}`, (res) => {
+            let body = '';
+            res.on('data', (chunk) => {
+              body += chunk.toString('utf8');
+            });
+            res.on('end', () => resolveReq({ status: res.statusCode ?? 0, body }));
+          })
+          .on('error', rejectReq);
+      });
+
+    try {
+      // 1. Health endpoint
+      const health = await httpGet('/health');
+      expect(health.status).toBe(200);
+      expect(JSON.parse(health.body)).toMatchObject({ ok: true, service: 'mindmapix' });
+
+      // 2. SPA deep-link fallback & path traversal protection
+      const deepLink = await httpGet('/map/demo-submap-42');
+      expect(deepLink.status).toBe(200);
+      expect(deepLink.body).toContain('<div id="root">');
+
+      const traversal = await httpGet('/../../package.json');
+      expect(traversal.status).toBe(200);
+      expect(traversal.body).toContain('<div id="root">');
+      expect(traversal.body).not.toContain('"prepublishOnly"');
+
+      // 3. Zero-dependency RFC 6455 WebSocket /ws-signaling relay
+      const wsUrl = `ws://127.0.0.1:${instance.port}/ws-signaling`;
+      const wsA = new NodeWebSocket(wsUrl);
+      const wsB = new NodeWebSocket(wsUrl);
+
+      const waitOpen = (ws: NodeWebSocket) =>
+        new Promise<void>((res, rej) => {
+          ws.once('open', () => res());
+          ws.once('error', rej);
+        });
+      const nextJson = (ws: NodeWebSocket) =>
+        new Promise<Record<string, unknown>>((res) => {
+          ws.once('message', (data) => res(JSON.parse(data.toString('utf8'))));
+        });
+
+      await Promise.all([waitOpen(wsA), waitOpen(wsB)]);
+
+      const pA1 = nextJson(wsA);
+      wsA.send(JSON.stringify({ type: 'subscribe', topic: 'topic-test', peerId: 'peer-a' }));
+      expect(await pA1).toEqual({ type: 'peers', topic: 'topic-test', peers: [] });
+
+      const pAJoin = nextJson(wsA);
+      const pBPeers = nextJson(wsB);
+      wsB.send(JSON.stringify({ type: 'subscribe', topic: 'topic-test', peerId: 'peer-b' }));
+      expect(await pBPeers).toEqual({ type: 'peers', topic: 'topic-test', peers: ['peer-a'] });
+      expect(await pAJoin).toEqual({
+        type: 'peer-joined',
+        topic: 'topic-test',
+        peerId: 'peer-b',
+      });
+
+      const pBSignal = nextJson(wsB);
+      wsA.send(
+        JSON.stringify({
+          type: 'signal',
+          topic: 'topic-test',
+          to: 'peer-b',
+          payload: 'encrypted-sdp-envelope',
+        }),
+      );
+      expect(await pBSignal).toEqual({
+        type: 'signal',
+        topic: 'topic-test',
+        from: 'peer-a',
+        to: 'peer-b',
+        payload: 'encrypted-sdp-envelope',
+      });
+
+      wsA.close();
+      wsB.close();
+    } finally {
+      await instance.close();
+      rmSync(tempDist, { recursive: true, force: true });
+    }
   });
 });

@@ -168,7 +168,7 @@ export function findMapImporterFor(
 export function getSupportedImportAccept(
   state: PluginRegistryState = pluginRegistryStore.state,
 ): string {
-  const base = ['.imx', '.omx', '.json'];
+  const base = ['.imx', '.omx', '.json', '.zip'];
   const extra = getRegisteredImporters(state).flatMap((imp) => imp.extensions);
   return Array.from(new Set([...base, ...extra])).join(',');
 }
@@ -178,7 +178,12 @@ export function isSupportedImportFileName(
   state: PluginRegistryState = pluginRegistryStore.state,
 ): boolean {
   const lower = fileName.toLowerCase();
-  if (lower.endsWith('.imx') || lower.endsWith('.omx') || lower.endsWith('.json')) {
+  if (
+    lower.endsWith('.imx') ||
+    lower.endsWith('.omx') ||
+    lower.endsWith('.json') ||
+    lower.endsWith('.zip')
+  ) {
     return true;
   }
   return Boolean(findMapImporterFor(fileName, state));

@@ -50,6 +50,12 @@ interface EditorToolbarsProps {
   onCreateNewMap: () => void;
   onOpenFileDialog: () => void;
   onSaveOmx: () => void;
+  onSaveOmxAs?: () => void;
+  linkedDiskFileName?: string | null;
+  diskSaveFeedback?: string | null;
+  onExportWorkspaceBackup?: () => void;
+  onExportPdf?: () => void;
+  onPrintVectorPdf?: () => void;
   onExportSvg: () => void;
   onExportPng: () => void;
   onExportOpml: () => void;
@@ -70,6 +76,12 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   onNavigateDashboard,
   onCreateNewMap,
   onSaveOmx,
+  onSaveOmxAs,
+  linkedDiskFileName,
+  diskSaveFeedback,
+  onExportWorkspaceBackup,
+  onExportPdf,
+  onPrintVectorPdf,
   onOpenFileDialog,
   onExportSvg,
   onExportPng,
@@ -182,11 +194,28 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
           <span
             className={`save-status-badge ${saveStatus}`}
-            title={saveTooltip}
-            aria-label={saveTooltip}
+            title={diskSaveFeedback ?? saveTooltip}
+            aria-label={diskSaveFeedback ?? saveTooltip}
           >
             {saveStatus === 'saved' ? <Check size={13} strokeWidth={2.6} /> : '●'}
           </span>
+
+          {diskSaveFeedback && (
+            <span
+              className="badge"
+              style={{
+                background: 'rgba(16, 185, 129, 0.14)',
+                color: '#059669',
+                maxWidth: 200,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={diskSaveFeedback}
+            >
+              {diskSaveFeedback}
+            </span>
+          )}
 
           <div className="toolbar-divider" />
 
@@ -234,10 +263,38 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   }}
                 >
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Download size={15} /> Сохранить проект (.omx)
+                    <Download size={15} />{' '}
+                    {linkedDiskFileName
+                      ? `Сохранить в ${linkedDiskFileName}`
+                      : 'Сохранить на диск (.omx)'}
                   </span>
                   <span className="dropdown-shortcut">⌘S</span>
                 </button>
+                {onSaveOmxAs && (
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      onSaveOmxAs();
+                    }}
+                  >
+                    <span>Сохранить как (.omx)…</span>
+                    <span className="dropdown-shortcut">⇧⌘S</span>
+                  </button>
+                )}
+                {onExportWorkspaceBackup && (
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      onExportWorkspaceBackup();
+                    }}
+                  >
+                    <span>Бэкап пространства + подкарты (.zip)</span>
+                  </button>
+                )}
 
                 <div
                   style={{
@@ -247,6 +304,30 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   }}
                 />
 
+                {onExportPdf && (
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      onExportPdf();
+                    }}
+                  >
+                    <span>Экспорт в PDF (.pdf)</span>
+                  </button>
+                )}
+                {onPrintVectorPdf && (
+                  <button
+                    type="button"
+                    className="dropdown-item"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      onPrintVectorPdf();
+                    }}
+                  >
+                    <span>Печать / Векторный PDF…</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="dropdown-item"

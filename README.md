@@ -119,7 +119,15 @@ Every plugin can be toggled on/off at runtime via **App Settings → Modular Plu
 
 ## Quick Start
 
-### 1. Local Development (`Node.js >= 20`, `pnpm >= 9`)
+### 1. Instant Local Launch via `npx` (Zero Config)
+
+```bash
+npx mindmapix
+```
+
+Starts a zero-dependency local server with the built-in zero-knowledge `/ws-signaling` relay and opens `mindmapix` in your browser (`--port 4173`, `--lan` for local network P2P collaboration, `--no-open`).
+
+### 2. Local Development (`Node.js >= 20`, `pnpm >= 9`)
 
 ```bash
 git clone https://github.com/Vedariy/mindmapix.git
@@ -137,7 +145,7 @@ pnpm build           # Production static SPA bundle -> dist/
 pnpm generate:demos  # Regenerate public synthetic fixtures/imx/*.imx
 ```
 
-### 2. Self-Hosting with Docker (Static SPA on Port `8080`)
+### 3. Self-Hosting with Docker (Static SPA on Port `8080`)
 
 ```bash
 docker build -t mindmapix .
@@ -146,7 +154,7 @@ docker run --rm -p 8080:8080 mindmapix
 
 Open `http://localhost:8080`. Even as a purely static container, P2P collaboration works out-of-the-box via serverless public WebRTC signaling (`trystero`) + public STUN servers, or you can point custom signaling / TURN in the **Live P2P** popover.
 
-### 3. Optional Standalone WebRTC Signaling Relay (~50 LoC)
+### 4. Optional Standalone WebRTC Signaling Relay (~50 LoC)
 
 ```bash
 PORT=8787 node scripts/signaling-server.mjs

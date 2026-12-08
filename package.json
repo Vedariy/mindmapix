@@ -3,6 +3,20 @@
   "version": "0.1.0",
   "description": "Local-first organic mind map editor with legacy .imx (v7–v11) archive support, bubble Fast Capture, 360° Radial view, and E2EE P2P collaboration over WebRTC + Yjs.",
   "license": "MIT AND Apache-2.0",
+  "type": "module",
+  "bin": {
+    "mindmapix": "./bin/mindmapix.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "LICENSE",
+    "LICENSES",
+    "NOTICE",
+    "src/plugins/LICENSE",
+    "README.md",
+    "README.ru.md"
+  ],
   "homepage": "https://vedariy.github.io/mindmapix/",
   "repository": {
     "type": "git",
@@ -11,7 +25,6 @@
   "bugs": {
     "url": "https://github.com/Vedariy/mindmapix/issues"
   },
-  "type": "module",
   "keywords": [
     "mindmap",
     "mind-mapping",
@@ -31,7 +44,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "start": "node bin/mindmapix.mjs",
     "preview": "vite preview",
+    "prepublishOnly": "pnpm typecheck && pnpm test && VITE_BASE_PATH=/ pnpm build",
     "signaling": "node scripts/signaling-server.mjs",
     "generate:demos": "node scripts/generate-demo-imx.mjs",
     "typecheck": "tsc -b",

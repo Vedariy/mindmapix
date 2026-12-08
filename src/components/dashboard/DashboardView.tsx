@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Archive,
   Compass,
   CornerDownRight,
   Disc3,
@@ -31,7 +32,13 @@ import { AppSettingsModal } from '../settings/AppSettingsModal';
 import productLaunchImxUrl from '../../../fixtures/imx/Product_Launch_v11.imx?url';
 import systemArchImxUrl from '../../../fixtures/imx/System_Architecture_MultiMap_v10.imx?url';
 import researchNotesImxUrl from '../../../fixtures/imx/Research_Notes_v7.imx?url';
+import { triggerFileDownload } from '../../io/exporters/pngExporter';
 import { importImxArchive } from '../../io/imx/imxImporter';
+import {
+  buildWorkspaceBackupArchive,
+  isWorkspaceBackupArchive,
+  restoreWorkspaceBackupToRepository,
+} from '../../io/omx/workspaceBackupCodec';
 import {
   mapQueryKeys,
   mapsListQueryOptions,
@@ -41,6 +48,7 @@ import {
   useDeleteWorkspaceMutation,
   useImportMapFileMutation,
   useMoveMapToWorkspaceMutation,
+  workspaceQueryKeys,
   workspacesListQueryOptions,
 } from '../../io/queries/mapQueries';
 import { mapRepository } from '../../io/storage/mapRepository';
@@ -104,6 +112,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const [search, setSearch] = useState('');
   const [dragging, setDragging] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [exportingBackup, setExportingBackup] = useState(false);
   const [loadingSample, setLoadingSample] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const uiIsDark = useResolvedUiDark();
@@ -149,18 +159,60 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setErrorMsg(null);
+    setStatusMsg(null);
     try {
       let lastId: string | null = null;
+      let restoredBackupSummary: string | null = null;
+
       for (const file of Array.from(files)) {
+        if (file.name.toLowerCase().endsWith('.zip')) {
+          const buf = await file.arrayBuffer();
+          if (isWorkspaceBackupArchive(buf)) {
+            const restored = await restoreWorkspaceBackupToRepository(buf);
+            await queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+            await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.list() });
+            if (restored.primaryWorkspaceId) {
+              selectWorkspace(restored.primaryWorkspaceId);
+            }
+            restoredBackupSummary = `Восстановлено из бэкапа «${file.name}»: карт — ${restored.restoredMaps}, новых пространств — ${restored.restoredWorkspaces}.`;
+            continue;
+          }
+        }
         const bundle = await importFileMutation.mutateAsync({
           file,
           workspaceId: targetWorkspaceId,
         });
         lastId = bundle.document.id;
       }
-      if (lastId) onOpenMap(lastId);
+
+      if (restoredBackupSummary) {
+        setStatusMsg(restoredBackupSummary);
+      } else if (lastId) {
+        onOpenMap(lastId);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Ошибка импорта файла');
+    }
+  };
+
+  const handleExportWorkspaceBackup = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setExportingBackup(true);
+    try {
+      const { bytes, fileName, mapCount, workspaceCount } = await buildWorkspaceBackupArchive({
+        workspaceId: activeWorkspaceId,
+      });
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      triggerFileDownload(new Blob([copy], { type: 'application/zip' }), fileName);
+      setStatusMsg(
+        `Бэкап «${fileName}» создан (карт с подкартами: ${mapCount}, пространств: ${workspaceCount}).`,
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Не удалось создать бэкап');
+    } finally {
+      setExportingBackup(false);
     }
   };
 
@@ -342,11 +394,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           </div>
         )}
 
+        {statusMsg && (
+          <div
+            style={{
+              background: 'rgba(16, 185, 129, 0.12)',
+              border: '1px solid rgba(16, 185, 129, 0.38)',
+              color: 'var(--text-primary)',
+              padding: '10px 14px',
+              borderRadius: 'var(--radius-md)',
+              marginBottom: 18,
+              fontSize: 13.5,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }}
+          >
+            <span>{statusMsg}</span>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ height: 24, minWidth: 24, padding: 0 }}
+              onClick={() => setStatusMsg(null)}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
         {/* Drag & Drop баннер */}
         <div className={`dropzone-banner ${dragging ? 'dragging' : ''}`}>
           <div>
             <div style={{ fontWeight: 650, fontSize: 15, marginBottom: 4 }}>
-              Перетащите сюда архивы карт (<code>.imx</code>, <code>.mmap</code>, <code>.mytx</code>) или проекты <code>.omx</code>
+              Перетащите сюда архивы карт (<code>.imx</code>, <code>.mmap</code>, <code>.mytx</code>), проекты <code>.omx</code> или бэкап <code>.mindmapix.zip</code>
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
               Все данные, заметки и изображения распаковываются локально в браузере (IndexedDB) без
@@ -499,6 +579,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
             >
               <FolderPlus size={14} />
               <span>Новое пространство</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn"
+              style={{ height: 32, padding: '0 11px', fontSize: 12.5, borderRadius: 999 }}
+              disabled={exportingBackup || maps.length === 0}
+              onClick={() => void handleExportWorkspaceBackup()}
+              title="Скачать единый .zip бэкап текущего пространства (или всей библиотеки) вместе со всеми вложенными подкартами и файлами"
+            >
+              <Archive size={14} />
+              <span>
+                {exportingBackup
+                  ? 'Сборка бэкапа…'
+                  : activeWorkspaceId === 'all'
+                    ? 'Бэкап библиотеки (.zip)'
+                    : 'Бэкап пространства (.zip)'}
+              </span>
             </button>
           </div>
 

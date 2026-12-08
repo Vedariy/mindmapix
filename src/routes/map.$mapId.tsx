@@ -31,9 +31,15 @@ import type {
 import { useAppSettings, useResolvedUiDark } from '../core/store/appSettingsStore';
 import { createEditorStore } from '../core/store/editorStore';
 import { exportDocumentToOpml } from '../io/exporters/opmlExporter';
+import { printVectorMapToPdf, renderMapPdfBlob } from '../io/exporters/pdfExporter';
 import { renderHiDpiPngBlob, triggerFileDownload } from '../io/exporters/pngExporter';
 import { renderStandaloneSvg } from '../io/exporters/svgExporter';
 import { encodeOmxArchive } from '../io/omx/omxCodec';
+import {
+  buildWorkspaceBackupArchive,
+  isWorkspaceBackupArchive,
+  restoreWorkspaceBackupToRepository,
+} from '../io/omx/workspaceBackupCodec';
 import {
   mapDetailQueryOptions,
   mapQueryKeys,
@@ -41,8 +47,10 @@ import {
   useCreateMapMutation,
   useExtractSubtreeToSubmapMutation,
   useImportMapFileMutation,
+  workspaceQueryKeys,
   workspacesListQueryOptions,
 } from '../io/queries/mapQueries';
+import { getLinkedLocalFileName, saveOmxToLocalFile } from '../io/storage/localFileSync';
 import { getCachedAssetBytes, mapRepository } from '../io/storage/mapRepository';
 import { rootRoute } from './__root';
 
@@ -126,8 +134,34 @@ function MapEditorRoutePage(): React.ReactElement {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [presenting, setPresenting] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
+  const [linkedDiskFileName, setLinkedDiskFileName] = useState<string | null>(null);
+  const [diskSaveFeedback, setDiskSaveFeedback] = useState<string | null>(null);
+  const diskFeedbackTimerRef = useRef<number | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const appSettings = useAppSettings();
+
+  const flashDiskFeedback = useCallback((message: string) => {
+    setDiskSaveFeedback(message);
+    if (diskFeedbackTimerRef.current) {
+      window.clearTimeout(diskFeedbackTimerRef.current);
+    }
+    diskFeedbackTimerRef.current = window.setTimeout(() => {
+      setDiskSaveFeedback(null);
+    }, 2800);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getLinkedLocalFileName(mapId).then((name) => {
+      if (!cancelled) setLinkedDiskFileName(name);
+    });
+    return () => {
+      cancelled = true;
+      if (diskFeedbackTimerRef.current) {
+        window.clearTimeout(diskFeedbackTimerRef.current);
+      }
+    };
+  }, [mapId]);
 
   const handleOpenAttachedFiles = useCallback(
     (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => {
@@ -326,14 +360,81 @@ function MapEditorRoutePage(): React.ReactElement {
     [collectAllAssetBlobs, editor, extractSubmapMutation, navigate],
   );
 
-  const handleSaveOmx = useCallback(() => {
+  const handleSaveOmx = useCallback(
+    async (forcePicker = false) => {
+      const currentDoc = editor.store.state.doc;
+      const omxBytes = encodeOmxArchive(currentDoc, collectAllAssetBlobs());
+      const suggestedFileName = `${sanitizeFileSlug(currentDoc.meta.title)}.omx`;
+      const outcome = await saveOmxToLocalFile({
+        mapId: currentDoc.id,
+        omxBytes,
+        suggestedFileName,
+        forcePicker,
+      });
+      if (outcome.mode === 'disk-handle') {
+        setLinkedDiskFileName(outcome.fileName);
+        flashDiskFeedback(`Сохранено: ${outcome.fileName}`);
+      } else if (outcome.mode === 'download') {
+        flashDiskFeedback(`Скачано: ${outcome.fileName}`);
+      }
+    },
+    [collectAllAssetBlobs, editor, flashDiskFeedback],
+  );
+
+  const handleExportPdf = useCallback(async () => {
     const currentDoc = editor.store.state.doc;
-    const omxBytes = encodeOmxArchive(currentDoc, collectAllAssetBlobs());
-    const copy = new Uint8Array(omxBytes.byteLength);
-    copy.set(omxBytes);
-    const blob = new Blob([copy], { type: 'application/octet-stream' });
-    triggerFileDownload(blob, `${sanitizeFileSlug(currentDoc.meta.title)}.omx`);
+    const pdfBlob = await renderMapPdfBlob(currentDoc, collectAllAssetBlobs(), 3);
+    triggerFileDownload(pdfBlob, `${sanitizeFileSlug(currentDoc.meta.title)}.pdf`);
+    flashDiskFeedback('PDF готов');
+  }, [collectAllAssetBlobs, editor, flashDiskFeedback]);
+
+  const handlePrintVectorPdf = useCallback(() => {
+    const currentDoc = editor.store.state.doc;
+    printVectorMapToPdf(currentDoc, collectAllAssetBlobs());
   }, [collectAllAssetBlobs, editor]);
+
+  const handleExportWorkspaceBackup = useCallback(async () => {
+    await mapRepository.saveMap(editor.store.state.doc);
+    const { bytes, fileName, mapCount } = await buildWorkspaceBackupArchive({
+      workspaceId: docWorkspaceId,
+    });
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    triggerFileDownload(new Blob([copy], { type: 'application/zip' }), fileName);
+    flashDiskFeedback(`Бэкап: ${mapCount} карт`);
+  }, [docWorkspaceId, editor, flashDiskFeedback]);
+
+  const handleOpenOrRestoreFile = useCallback(
+    async (file: File) => {
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        const buf = await file.arrayBuffer();
+        if (isWorkspaceBackupArchive(buf)) {
+          const restored = await restoreWorkspaceBackupToRepository(buf);
+          await queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+          await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.list() });
+          flashDiskFeedback(`Восстановлено карт: ${restored.restoredMaps}`);
+          if (restored.firstMapId) {
+            void navigate({
+              to: '/map/$mapId',
+              params: { mapId: restored.firstMapId },
+              search: {},
+            });
+          }
+          return;
+        }
+      }
+      const imported = await importMapMutation.mutateAsync({
+        file,
+        workspaceId: docWorkspaceId,
+      });
+      void navigate({
+        to: '/map/$mapId',
+        params: { mapId: imported.document.id },
+        search: {},
+      });
+    },
+    [docWorkspaceId, flashDiskFeedback, importMapMutation, navigate, queryClient],
+  );
 
   const handleExportSvg = useCallback(() => {
     const currentDoc = editor.store.state.doc;
@@ -399,7 +500,7 @@ function MapEditorRoutePage(): React.ReactElement {
 
       if (mod && e.code === 'KeyS') {
         e.preventDefault();
-        handleSaveOmx();
+        void handleSaveOmx(e.shiftKey);
         return;
       }
 
@@ -722,12 +823,7 @@ function MapEditorRoutePage(): React.ReactElement {
         const file = e.dataTransfer.files?.[0];
         if (!file) return;
         if (isSupportedImportFileName(file.name)) {
-          const imported = await importMapMutation.mutateAsync(file);
-          void navigate({
-            to: '/map/$mapId',
-            params: { mapId: imported.document.id },
-            search: {},
-          });
+          await handleOpenOrRestoreFile(file);
         }
       }}
     >
@@ -740,12 +836,7 @@ function MapEditorRoutePage(): React.ReactElement {
           const file = e.target.files?.[0];
           e.target.value = '';
           if (!file) return;
-          const imported = await importMapMutation.mutateAsync(file);
-          void navigate({
-            to: '/map/$mapId',
-            params: { mapId: imported.document.id },
-            search: {},
-          });
+          await handleOpenOrRestoreFile(file);
         }}
       />
 
@@ -781,7 +872,13 @@ function MapEditorRoutePage(): React.ReactElement {
                 });
               }}
               onOpenFileDialog={() => fileInputRef.current?.click()}
-              onSaveOmx={handleSaveOmx}
+              onSaveOmx={() => void handleSaveOmx(false)}
+              onSaveOmxAs={() => void handleSaveOmx(true)}
+              linkedDiskFileName={linkedDiskFileName}
+              diskSaveFeedback={diskSaveFeedback}
+              onExportWorkspaceBackup={() => void handleExportWorkspaceBackup()}
+              onExportPdf={() => void handleExportPdf()}
+              onPrintVectorPdf={handlePrintVectorPdf}
               onExportSvg={handleExportSvg}
               onExportPng={() => void handleExportPng()}
               onExportOpml={handleExportOpml}

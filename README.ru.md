@@ -66,6 +66,16 @@
 
 ## Быстрый старт
 
+### 1. Мгновенный запуск через `npx`
+
+```bash
+npx mindmapix
+```
+
+Запускает автономный локальный сервер со встроенным zero-knowledge WebRTC `/ws-signaling` ретранслятором и сразу открывает редактор в браузере (поддерживаются флаги `--port`, `--lan` для P2P в локальной сети, `--no-open`).
+
+### 2. Локальная разработка (`Node.js >= 20`, `pnpm >= 9`)
+
 ```bash
 git clone https://github.com/Vedariy/mindmapix.git
 cd mindmapix

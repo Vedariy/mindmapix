@@ -8,7 +8,7 @@ import {
 import { renderPreviewSvg } from '../exporters/svgExporter';
 
 const DB_NAME = 'mindmapix-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 export function createDefaultWorkspace(): Workspace {
   const now = new Date().toISOString();
@@ -36,6 +36,13 @@ interface StoredYjsRecord {
   updatedAt: string;
 }
 
+interface StoredFileHandleRecord {
+  mapId: string;
+  handle: unknown;
+  fileName: string;
+  updatedAt: string;
+}
+
 interface MindMapixDBSchema {
   maps: {
     key: string;
@@ -57,6 +64,10 @@ interface MindMapixDBSchema {
   workspaces: {
     key: string;
     value: Workspace;
+  };
+  fileHandles: {
+    key: string;
+    value: StoredFileHandleRecord;
   };
 }
 
@@ -117,6 +128,9 @@ function getDb(): Promise<IDBPDatabase<MindMapixDBSchema>> {
         if (!db.objectStoreNames.contains('workspaces')) {
           db.createObjectStore('workspaces', { keyPath: 'id' });
         }
+        if (!db.objectStoreNames.contains('fileHandles')) {
+          db.createObjectStore('fileHandles', { keyPath: 'mapId' });
+        }
       },
     }).then(async (db) => {
       await migrateLegacyDbIfEmpty(db);
@@ -134,6 +148,7 @@ const memoryYjsStates = new Map<string, StoredYjsRecord>();
 const memoryWorkspaces = new Map<string, Workspace>([
   [DEFAULT_WORKSPACE_ID, createDefaultWorkspace()],
 ]);
+const memoryFileHandles = new Map<string, StoredFileHandleRecord>();
 
 // Кэш Object URL для мгновенного отображения ассетов на SVG-холсте
 const objectUrlCache = new Map<string, string>();
@@ -329,10 +344,11 @@ export const mapRepository = {
     }
 
     const db = await getDb();
-    const tx = db.transaction(['maps', 'summaries', 'assets', 'yjsStates'], 'readwrite');
+    const tx = db.transaction(['maps', 'summaries', 'assets', 'yjsStates', 'fileHandles'], 'readwrite');
     await tx.objectStore('maps').delete(mapId);
     await tx.objectStore('summaries').delete(mapId);
     await tx.objectStore('yjsStates').delete(mapId);
+    await tx.objectStore('fileHandles').delete(mapId);
     const assetStore = tx.objectStore('assets');
     const keys = await assetStore.index('by-map').getAllKeys(mapId);
     for (const k of keys) {
@@ -454,5 +470,41 @@ export const mapRepository = {
       await tx.objectStore('summaries').put(buildMapSummary(doc));
     }
     await tx.done;
+  },
+
+  async saveFileHandle(mapId: string, handle: unknown, fileName: string): Promise<void> {
+    const rec: StoredFileHandleRecord = {
+      mapId,
+      handle,
+      fileName,
+      updatedAt: new Date().toISOString(),
+    };
+    if (!hasIndexedDB()) {
+      memoryFileHandles.set(mapId, rec);
+      return;
+    }
+    const db = await getDb();
+    await db.put('fileHandles', rec);
+  },
+
+  async loadFileHandle(
+    mapId: string,
+  ): Promise<{ handle: unknown; fileName: string } | null> {
+    if (!hasIndexedDB()) {
+      const rec = memoryFileHandles.get(mapId);
+      return rec ? { handle: rec.handle, fileName: rec.fileName } : null;
+    }
+    const db = await getDb();
+    const rec = await db.get('fileHandles', mapId);
+    return rec ? { handle: rec.handle, fileName: rec.fileName } : null;
+  },
+
+  async clearFileHandle(mapId: string): Promise<void> {
+    if (!hasIndexedDB()) {
+      memoryFileHandles.delete(mapId);
+      return;
+    }
+    const db = await getDb();
+    await db.delete('fileHandles', mapId);
   },
 };

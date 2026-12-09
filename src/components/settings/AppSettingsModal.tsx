@@ -10,13 +10,15 @@ import {
   updateAppSettings,
   useAppSettings,
 } from '../../core/store/appSettingsStore';
+import type { EditorController } from '../../core/store/editorStore';
 
 interface AppSettingsModalProps {
   open: boolean;
   onClose: () => void;
+  editor?: EditorController;
 }
 
-export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClose }) => {
+export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClose, editor }) => {
   const settings = useAppSettings();
   const pluginCatalog = usePluginCatalog();
 
@@ -400,6 +402,31 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                 onChange={(e) => updateAppSettings({ fastToolbarVisible: e.target.checked })}
               />
             </label>
+
+            <div className="field-group" style={{ marginTop: 4 }}>
+              <span className="field-label">
+                Крутизна изгиба под-веток: {Math.round(settings.branchSteepness * 100)}% (
+                {settings.branchSteepness < 0.3
+                  ? 'Пологий'
+                  : settings.branchSteepness > 0.68
+                    ? 'Крутой'
+                    : 'Сбалансированный'}
+                )
+              </span>
+              <input
+                type="range"
+                aria-label="Крутизна изгиба под-веток"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.branchSteepness}
+                onChange={(e) => {
+                  const next = Number.parseFloat(e.target.value);
+                  updateAppSettings({ branchSteepness: next });
+                  editor?.updateSettings({ branchSteepness: next });
+                }}
+              />
+            </div>
 
             <div className="field-group" style={{ marginTop: 4 }}>
               <span className="field-label">

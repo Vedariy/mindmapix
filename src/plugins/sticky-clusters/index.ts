@@ -9,9 +9,12 @@ import {
   computeOrganicClusterContour,
 } from './organicContour';
 import {
+  canDemoteBranchesToStickyLeaflets,
   createStickyLeaflet,
   crystallizeStickyLeafletsToBranch,
   deleteStickyLeaflets,
+  demoteLeafBranchesToStickyLeaflets,
+  inferStickyToneFromBranchColor,
   moveOrCloneStickyLeaflets,
   setStickyClusterTitle,
   setStickyLeafletTone,
@@ -48,14 +51,17 @@ export {
   DEFAULT_CLUSTER_GAP_THRESHOLD,
   DROP_TARGET_CAPTURE_RADIUS,
   STICKY_CLUSTERS_NAMESPACE,
+  canDemoteBranchesToStickyLeaflets,
   computeAnchorTetherSvgPath,
   computeOrganicClusterContour,
   createStickyLeaflet,
   crystallizeStickyLeafletsToBranch,
   deleteStickyLeaflets,
+  demoteLeafBranchesToStickyLeaflets,
   findDropTargetMapNodeId,
   findNearestMapNodeId,
   getStickyDocData,
+  inferStickyToneFromBranchColor,
   moveOrCloneStickyLeaflets,
   pickSmartStickyDropSpot,
   reconcileStickyClustersInDraft,
@@ -119,6 +125,10 @@ export const stickyClustersPlugin: MindMapixPlugin = {
         createStickyLeaflet(editor, { worldPos: worldPoint, startEdit: true });
         return true;
       },
+      canConvertDetachedLeafToNote: ({ doc, nodeIds }) =>
+        canDemoteBranchesToStickyLeaflets(doc, nodeIds),
+      onConvertDetachedLeafToNote: ({ editor, items, inTransaction }) =>
+        demoteLeafBranchesToStickyLeaflets(editor, { items, inTransaction }).length > 0,
       renderStandaloneSvgLayer: ({ doc, isDarkTheme }) =>
         buildStickyStandaloneSvgLayer(doc, isDarkTheme),
     },

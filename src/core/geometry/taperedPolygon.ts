@@ -4,17 +4,43 @@ import { type CubicBezier, evalCubic, evalCubicNormal } from './bezier';
 export function getBranchWidths(
   parent: MindNode,
   branchThickness: [number, number, number],
+  nodesMap?: Record<string, MindNode>,
 ): { startWidth: number; endWidth: number } {
   const [w0, w1, w2] = branchThickness;
+  const lvl1End = Math.max(2.4, w1);
+  const lvl2End = Math.max(1.5, w2);
+  const lvl3End = Math.max(1.2, lvl2End * 0.84);
+
   if (parent.kind === 'central') {
     return {
       startWidth: Math.max(8, w0),
-      endWidth: Math.max(2, w1),
+      endWidth: lvl1End,
     };
   }
+
+  // Определяем глубину родительской ветки, чтобы старт новой ветки бесшовно совпадал с кончиком родителя без «ступеньки»
+  if (nodesMap && parent.parentId) {
+    const grandParent = nodesMap[parent.parentId];
+    if (grandParent && grandParent.kind !== 'central') {
+      // Ветка 3-го уровня и глубже: родитель завершился на lvl2End (или lvl3End)
+      const isDepth4Plus =
+        Boolean(grandParent.parentId) && nodesMap[grandParent.parentId!]?.kind !== 'central';
+      if (isDepth4Plus) {
+        return {
+          startWidth: lvl3End,
+          endWidth: lvl3End,
+        };
+      }
+      return {
+        startWidth: lvl2End,
+        endWidth: lvl3End,
+      };
+    }
+  }
+
   return {
-    startWidth: Math.max(2.5, w1),
-    endWidth: Math.max(1.2, w2),
+    startWidth: lvl1End,
+    endWidth: lvl2End,
   };
 }
 

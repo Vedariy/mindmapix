@@ -3,6 +3,7 @@ import { createRoute, useNavigate } from '@tanstack/react-router';
 import { useStore } from '@tanstack/react-store';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MindMapCanvas } from '../components/canvas/MindMapCanvas';
+import { HistoryDrawer } from '../components/history/HistoryDrawer';
 import { NodeInspector } from '../components/inspector/NodeInspector';
 import { OutlineDrawer } from '../components/outline/OutlineDrawer';
 import { PresentationOverlay } from '../components/presentation/PresentationOverlay';
@@ -14,10 +15,14 @@ import {
   type FilePreviewRequest,
   FilePreviewSplitPane,
 } from '../components/viewer/FilePreviewSplitPane';
-import { resolveEffectiveMapTitle } from '../core/model/document';
+import { createId, resolveEffectiveMapTitle } from '../core/model/document';
 import { isDarkBackgroundColor, isDarkThemeId } from '../core/model/palettes';
 import { buildMapBreadcrumbs } from '../core/model/submap';
-import { type AttachedFile, DEFAULT_WORKSPACE_ID } from '../core/model/types';
+import {
+  type AttachedFile,
+  DEFAULT_WORKSPACE_ID,
+  type MapSnapshot,
+} from '../core/model/types';
 import {
   isSupportedImportFileName,
   useActiveCollabProvider,
@@ -132,6 +137,9 @@ function MapEditorRoutePage(): React.ReactElement {
   const [filePreview, setFilePreview] = useState<FilePreviewRequest | null>(null);
   const [splitWidthPct, setSplitWidthPct] = useState(46);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [snapshotsRevision, setSnapshotsRevision] = useState(0);
+  const lastAutoSnapshotAtRef = useRef<number>(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [presenting, setPresenting] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
@@ -250,6 +258,7 @@ function MapEditorRoutePage(): React.ReactElement {
   useEffect(() => {
     if (!bundle || initializedMapIdRef.current === bundle.document.id) return;
     initializedMapIdRef.current = bundle.document.id;
+    lastAutoSnapshotAtRef.current = 0;
     editor.loadDocument(bundle.document);
 
     if (search.focus && bundle.document.nodes[search.focus]) {
@@ -291,6 +300,17 @@ function MapEditorRoutePage(): React.ReactElement {
     collabSession.publishAwareness({});
   }, [collabSession, collabStatus, selectedNodeId, editingNodeId, viewMode, viewport]);
 
+  // Тихое сохранение позиции камеры (pan/zoom) без мигания индикатора «Не сохранено»
+  useEffect(() => {
+    const canPersist = Boolean(bundle) || syncedInitialDoc;
+    if (!canPersist) return;
+    const timer = window.setTimeout(() => {
+      const currentDoc = editor.store.state.doc;
+      void mapRepository.saveMap(currentDoc);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [viewport.x, viewport.y, viewport.zoom, bundle, syncedInitialDoc, editor]);
+
   // Debounced автосохранение (400 мс) в IndexedDB (как для локальных, так и для входящих P2P правок)
   useEffect(() => {
     const canPersist = Boolean(bundle) || syncedInitialDoc;
@@ -309,6 +329,21 @@ function MapEditorRoutePage(): React.ReactElement {
       }));
       void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
       editor.setSaveStatus('saved');
+
+      // Периодический автоснимок версии (первая правка в сессии или раз в 4 минуты активной работы)
+      const nowMs = Date.now();
+      const AUTO_SNAPSHOT_INTERVAL_MS = 4 * 60 * 1000;
+      if (
+        lastAutoSnapshotAtRef.current === 0 ||
+        nowMs - lastAutoSnapshotAtRef.current >= AUTO_SNAPSHOT_INTERVAL_MS
+      ) {
+        lastAutoSnapshotAtRef.current = nowMs;
+        await mapRepository.saveSnapshot(currentDoc, {
+          label: 'Автоснимок',
+          kind: 'auto',
+        });
+        setSnapshotsRevision((r) => r + 1);
+      }
     }, appSettings.autoSaveDelayMs);
 
     return () => window.clearTimeout(timer);
@@ -323,6 +358,35 @@ function MapEditorRoutePage(): React.ReactElement {
     }
     return out;
   }, [bundle, editor]);
+
+  const handleForkSnapshotAsMap = useCallback(
+    async (snapshot: MapSnapshot) => {
+      const blobs = collectAllAssetBlobs();
+      const nowIso = new Date().toISOString();
+      const forkedDoc = structuredClone(snapshot.document);
+      const newMapId = createId();
+      forkedDoc.id = newMapId;
+      forkedDoc.meta = {
+        ...forkedDoc.meta,
+        title: `${resolveEffectiveMapTitle(snapshot.document)} (${snapshot.label})`,
+        titleCustomized: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        workspaceId: editor.store.state.doc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID,
+        parentMapId: undefined,
+        parentNodeId: undefined,
+      };
+      await mapRepository.saveMap(forkedDoc, blobs);
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+      setHistoryOpen(false);
+      void navigate({
+        to: '/map/$mapId',
+        params: { mapId: newMapId },
+        search: {},
+      });
+    },
+    [collectAllAssetBlobs, editor, navigate, queryClient],
+  );
 
   const handleOpenLinkedMap = useCallback(
     async (targetMapId: string) => {
@@ -534,7 +598,21 @@ function MapEditorRoutePage(): React.ReactElement {
 
       if (mod && e.code === 'KeyK') {
         e.preventDefault();
-        setOutlineOpen((v) => !v);
+        setOutlineOpen((v) => {
+          const next = !v;
+          if (next) setHistoryOpen(false);
+          return next;
+        });
+        return;
+      }
+
+      if (!mod && e.altKey && !e.shiftKey && e.code === 'KeyH') {
+        e.preventDefault();
+        setHistoryOpen((v) => {
+          const next = !v;
+          if (next) setOutlineOpen(false);
+          return next;
+        });
         return;
       }
 
@@ -633,6 +711,25 @@ function MapEditorRoutePage(): React.ReactElement {
         return;
       }
 
+      if (!mod && e.altKey && !e.shiftKey) {
+        if (e.code === 'Digit0') {
+          e.preventDefault();
+          editor.expandAll();
+          return;
+        }
+        if (
+          e.code === 'Digit1' ||
+          e.code === 'Digit2' ||
+          e.code === 'Digit3' ||
+          e.code === 'Digit4'
+        ) {
+          e.preventDefault();
+          const level = Number(e.code.replace('Digit', ''));
+          editor.collapseToLevel(level);
+          return;
+        }
+      }
+
       if (!selectedId) {
         if (selectedRelIds.length > 0) {
           const primaryRel = editor.store.state.doc.relationships?.find(
@@ -683,6 +780,19 @@ function MapEditorRoutePage(): React.ReactElement {
       if (!selectedNode) return;
       const activeIds = selectedIds.length > 0 ? selectedIds : [selectedId];
 
+      if (!mod && e.altKey && activeIds.length >= 2) {
+        if (e.code === 'BracketRight') {
+          e.preventDefault();
+          editor.reorderSiblingNodes(activeIds, e.shiftKey ? 'sort-cw' : 'rotate-cw');
+          return;
+        }
+        if (e.code === 'BracketLeft') {
+          e.preventDefault();
+          editor.reorderSiblingNodes(activeIds, e.shiftKey ? 'sort-ccw' : 'rotate-ccw');
+          return;
+        }
+      }
+
       if (mod && e.shiftKey && e.key === 'Enter') {
         e.preventDefault();
         editor.addChildNode(selectedId, 'box');
@@ -711,7 +821,31 @@ function MapEditorRoutePage(): React.ReactElement {
 
       if (mod && e.code === 'Slash') {
         e.preventDefault();
-        editor.toggleCollapseNodes(activeIds);
+        editor.toggleCollapseNodes(activeIds, { recursive: e.shiftKey });
+        return;
+      }
+
+      if (!mod && e.altKey && e.code === 'Minus') {
+        e.preventDefault();
+        const curNodes = editor.store.state.doc.nodes;
+        const toCollapse = activeIds.filter(
+          (id) => curNodes[id] && curNodes[id]!.childrenIds.length > 0 && !curNodes[id]!.collapsed,
+        );
+        if (toCollapse.length > 0) {
+          editor.toggleCollapseNodes(toCollapse, { recursive: e.shiftKey });
+        }
+        return;
+      }
+
+      if (!mod && e.altKey && e.code === 'Equal') {
+        e.preventDefault();
+        const curNodes = editor.store.state.doc.nodes;
+        const toExpand = activeIds.filter(
+          (id) => curNodes[id] && curNodes[id]!.childrenIds.length > 0 && curNodes[id]!.collapsed,
+        );
+        if (toExpand.length > 0) {
+          editor.toggleCollapseNodes(toExpand, { recursive: e.shiftKey });
+        }
         return;
       }
 
@@ -868,65 +1002,37 @@ function MapEditorRoutePage(): React.ReactElement {
             <EditorToolbars
               editor={editor}
               collabToolbarSlot={collabSession?.renderToolbarControl()}
+              currentWorkspace={currentWorkspace ?? null}
+              workspaceMaps={workspaceSiblingMaps}
+              currentMapId={mapId}
+              onSwitchWorkspaceMap={(targetId) => void handleOpenLinkedMap(targetId)}
               contextStrip={
-                breadcrumbs.length > 1 || workspaceSiblingMaps.length > 1 ? (
+                breadcrumbs.length > 1 ? (
                   <div
                     className="floating-panel editor-context-strip"
-                    aria-label="Навигация пространства и подкарт"
+                    aria-label="Хлебные крошки вложенных подкарт"
                   >
-                    {currentWorkspace && (
-                      <div className="editor-ws-chip" title={`Пространство: ${currentWorkspace.name}`}>
-                        <span
-                          className="workspace-color-dot"
-                          style={{ background: currentWorkspace.color }}
-                        />
-                        <span>{currentWorkspace.icon}</span>
-                        <span>{currentWorkspace.name}</span>
-                      </div>
-                    )}
-
-                    {breadcrumbs.length > 1 && (
-                      <nav className="editor-breadcrumbs" aria-label="Хлебные крошки подкарт">
-                        {breadcrumbs.map((crumb, idx) => {
-                          const isLast = idx === breadcrumbs.length - 1;
-                          return (
-                            <React.Fragment key={crumb.id}>
-                              {idx > 0 && <span className="breadcrumb-sep">/</span>}
-                              {isLast ? (
-                                <span className="breadcrumb-current">{crumb.title}</span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="breadcrumb-btn"
-                                  onClick={() => void handleOpenLinkedMap(crumb.id)}
-                                >
-                                  {crumb.title}
-                                </button>
-                              )}
-                            </React.Fragment>
-                          );
-                        })}
-                      </nav>
-                    )}
-
-                    {workspaceSiblingMaps.length > 1 && (
-                      <select
-                        aria-label="Переключить карту в пространстве"
-                        className="editor-ws-map-select"
-                        value={mapId}
-                        onChange={(e) => {
-                          if (e.target.value && e.target.value !== mapId) {
-                            void handleOpenLinkedMap(e.target.value);
-                          }
-                        }}
-                      >
-                        {workspaceSiblingMaps.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.parentMapId ? `↳ ${m.title}` : m.title}
-                          </option>
-                        ))}
-                      </select>
-                    )}
+                    <nav className="editor-breadcrumbs" aria-label="Хлебные крошки подкарт">
+                      {breadcrumbs.map((crumb, idx) => {
+                        const isLast = idx === breadcrumbs.length - 1;
+                        return (
+                          <React.Fragment key={crumb.id}>
+                            {idx > 0 && <span className="breadcrumb-sep">/</span>}
+                            {isLast ? (
+                              <span className="breadcrumb-current">{crumb.title}</span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="breadcrumb-btn"
+                                onClick={() => void handleOpenLinkedMap(crumb.id)}
+                              >
+                                {crumb.title}
+                              </button>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </nav>
                   </div>
                 ) : undefined
               }
@@ -934,6 +1040,7 @@ function MapEditorRoutePage(): React.ReactElement {
               onRunPluginExporter={(exporter) => void handleRunPluginExporter(exporter)}
               inspectorOpen={inspectorOpen}
               outlineOpen={outlineOpen}
+              historyOpen={historyOpen}
               onToggleInspector={() =>
                 setInspectorOpen((v) => {
                   const next = !v;
@@ -941,7 +1048,20 @@ function MapEditorRoutePage(): React.ReactElement {
                   return next;
                 })
               }
-              onToggleOutline={() => setOutlineOpen((v) => !v)}
+              onToggleOutline={() =>
+                setOutlineOpen((v) => {
+                  const next = !v;
+                  if (next) setHistoryOpen(false);
+                  return next;
+                })
+              }
+              onToggleHistory={() =>
+                setHistoryOpen((v) => {
+                  const next = !v;
+                  if (next) setOutlineOpen(false);
+                  return next;
+                })
+              }
               onStartPresentation={() => setPresenting(true)}
               onNavigateDashboard={() => void navigate({ to: '/' })}
               onCreateNewMap={async () => {
@@ -978,6 +1098,15 @@ function MapEditorRoutePage(): React.ReactElement {
 
           {outlineOpen && !presenting && (
             <OutlineDrawer editor={editor} onClose={() => setOutlineOpen(false)} />
+          )}
+
+          {historyOpen && !presenting && (
+            <HistoryDrawer
+              editor={editor}
+              snapshotsRevision={snapshotsRevision}
+              onClose={() => setHistoryOpen(false)}
+              onForkSnapshotAsMap={handleForkSnapshotAsMap}
+            />
           )}
 
           {viewMode === 'radial' && !presenting ? (
@@ -1040,7 +1169,11 @@ function MapEditorRoutePage(): React.ReactElement {
         <PresentationOverlay editor={editor} onExit={() => setPresenting(false)} />
       )}
 
-      <AppSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <AppSettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        editor={editor}
+      />
     </div>
   );
 }

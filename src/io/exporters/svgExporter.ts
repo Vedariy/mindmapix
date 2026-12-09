@@ -2,7 +2,12 @@ import {
   computeRelationshipCurve,
   computeSubtreeCloudPath,
 } from '../../core/geometry/annotations';
-import { computeBranchCurve, cubicToSvgPath } from '../../core/geometry/bezier';
+import {
+  computeBranchCurve,
+  cubicToSvgPath,
+  getNodeExitDirection,
+  getOutwardGizmoAnchor,
+} from '../../core/geometry/bezier';
 import {
   buildBoxShapeGeometry,
   buildCentralShapeGeometry,
@@ -177,8 +182,17 @@ export function renderStandaloneSvg(
     if (node.parentId && visibleSet.has(node.parentId)) {
       const parent = doc.nodes[node.parentId];
       if (parent) {
-        const curve = computeBranchCurve(node, parent, doc.settings.organicness);
-        const { startWidth, endWidth } = getBranchWidths(parent, doc.settings.branchThickness);
+        const curve = computeBranchCurve(
+          node,
+          parent,
+          doc.settings.organicness,
+          doc.settings.branchSteepness,
+        );
+        const { startWidth, endWidth } = getBranchWidths(
+          parent,
+          doc.settings.branchThickness,
+          doc.nodes,
+        );
         const polyD = computeTaperedBranchPath(curve, startWidth, endWidth, 28);
         branchesSvg.push(
           `<path d="${polyD}" fill="${escapeXml(node.style.branchColor)}" />`,
@@ -196,6 +210,7 @@ export function renderStandaloneSvg(
             curve,
             doc.settings.branchThickness,
             displayLabel,
+            doc.nodes,
           );
           defs.push(`<path id="${pathId}" d="${guide.pathD}" />`);
           const weight = node.style.bold ? '700' : '400';
@@ -293,11 +308,30 @@ export function renderStandaloneSvg(
     // 4. Индикатор свёрнутого поддерева
     if (node.collapsed && node.childrenIds.length > 0) {
       const hiddenCount = getDescendantCount(doc, node.id);
-      const cx = node.geometry.x.toFixed(2);
-      const cy = node.geometry.y.toFixed(2);
-      labelsAndAttachmentsSvg.push(
-        `<g transform="translate(${cx}, ${cy})"><rect x="-15" y="-11" width="30" height="22" rx="11" fill="#ffffff" stroke="${escapeXml(node.style.branchColor)}" stroke-width="2" /><text x="0" y="4" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="#334155">+${hiddenCount}</text></g>`,
-      );
+      const pillW = hiddenCount >= 100 ? 40 : hiddenCount >= 10 ? 34 : 30;
+      const stroke = escapeXml(node.style.branchColor);
+      const badgeFill = isDarkTheme ? '#182132' : '#ffffff';
+      const textFill = isDarkTheme ? '#e6edf7' : '#334155';
+
+      if (node.kind === 'central') {
+        const cDims = computeCentralDimensions(node);
+        const cx = node.geometry.x.toFixed(2);
+        const cy = (node.geometry.y + cDims.height / 2 + 6).toFixed(2);
+        labelsAndAttachmentsSvg.push(
+          `<g transform="translate(${cx}, ${cy})"><rect x="${-pillW / 2}" y="-11" width="${pillW}" height="22" rx="11" fill="${badgeFill}" stroke="${stroke}" stroke-width="2" /><text x="0" y="4" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="${textFill}">+${hiddenCount}</text></g>`,
+        );
+      } else {
+        const exitDir = getNodeExitDirection(doc, node.id);
+        const parentNode = node.parentId ? doc.nodes[node.parentId] : undefined;
+        const outAnchor = getOutwardGizmoAnchor(node, parentNode, exitDir);
+        const stubEnd = outAnchor.x + exitDir * 8;
+        const cx = (outAnchor.x + exitDir * (8 + pillW / 2)).toFixed(2);
+        const cy = outAnchor.y.toFixed(2);
+        labelsAndAttachmentsSvg.push(
+          `<line x1="${outAnchor.x.toFixed(2)}" y1="${cy}" x2="${stubEnd.toFixed(2)}" y2="${cy}" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round" />` +
+            `<g transform="translate(${cx}, ${cy})"><rect x="${-pillW / 2}" y="-11" width="${pillW}" height="22" rx="11" fill="${badgeFill}" stroke="${stroke}" stroke-width="2" /><text x="0" y="4" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="${textFill}">+${hiddenCount}</text></g>`,
+        );
+      }
     }
   }
 
@@ -467,8 +501,17 @@ export function renderPreviewSvg(doc: MapDocument): string {
     if (node.parentId && visibleSet.has(node.parentId)) {
       const parent = doc.nodes[node.parentId];
       if (parent) {
-        const curve = computeBranchCurve(node, parent, doc.settings.organicness);
-        const { startWidth, endWidth } = getBranchWidths(parent, doc.settings.branchThickness);
+        const curve = computeBranchCurve(
+          node,
+          parent,
+          doc.settings.organicness,
+          doc.settings.branchSteepness,
+        );
+        const { startWidth, endWidth } = getBranchWidths(
+          parent,
+          doc.settings.branchThickness,
+          doc.nodes,
+        );
         const d = computeTaperedBranchPath(
           curve,
           Math.max(startWidth, 7),

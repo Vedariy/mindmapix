@@ -1,6 +1,7 @@
 import { useStore } from '@tanstack/react-store';
-import { ChevronDown, ChevronRight, Plus, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus, Search, X } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { getDescendantCount } from '../../core/model/document';
 import { useRegisteredOutlineFilters } from '../../core/plugins/registry';
 import type { EditorController } from '../../core/store/editorStore';
 
@@ -108,11 +109,14 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
             <button
               type="button"
               className="outline-chevron"
+              title={
+                node.collapsed
+                  ? 'Развернуть ветку (Alt+Клик — всё поддерево)'
+                  : 'Свернуть ветку (Alt+Клик — всё поддерево)'
+              }
               onClick={(e) => {
                 e.stopPropagation();
-                if (node.kind !== 'central') {
-                  editor.toggleCollapse(nodeId);
-                }
+                editor.toggleCollapse(nodeId, { recursive: e.altKey });
               }}
             >
               {node.collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
@@ -129,6 +133,20 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
           <span className="outline-label">
             {node.attachments.icons?.join('')} {node.text || '(без текста)'}
           </span>
+
+          {hasChildren && node.collapsed && (
+            <span
+              className="badge"
+              style={{ fontSize: 10.5, padding: '1px 6px', cursor: 'pointer' }}
+              title="Развернуть поддерево"
+              onClick={(e) => {
+                e.stopPropagation();
+                editor.toggleCollapse(nodeId, { recursive: e.altKey });
+              }}
+            >
+              +{getDescendantCount(doc, nodeId)}
+            </span>
+          )}
 
           {node.locked && <span title="Заблокирован">🔒</span>}
           {node.attachments.notesHtml && <span title="Заметка">📝</span>}
@@ -175,6 +193,48 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
+        </div>
+
+        <div
+          className="outline-fold-bar"
+          style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 7, flexWrap: 'wrap' }}
+        >
+          <button
+            type="button"
+            className="popup-chip"
+            style={{ fontSize: 11, padding: '2px 7px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            title="Свернуть дерево до 1-го уровня (⌥1)"
+            onClick={() => editor.collapseToLevel(1)}
+          >
+            <ChevronsDownUp size={12} /> Ур. 1
+          </button>
+          <button
+            type="button"
+            className="popup-chip"
+            style={{ fontSize: 11, padding: '2px 7px' }}
+            title="Свернуть дерево до 2-го уровня (⌥2)"
+            onClick={() => editor.collapseToLevel(2)}
+          >
+            Ур. 2
+          </button>
+          <button
+            type="button"
+            className="popup-chip"
+            style={{ fontSize: 11, padding: '2px 7px' }}
+            title="Свернуть дерево до 3-го уровня (⌥3)"
+            onClick={() => editor.collapseToLevel(3)}
+          >
+            Ур. 3
+          </button>
+          <button
+            type="button"
+            className="popup-chip"
+            style={{ fontSize: 11, padding: '2px 7px', marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            title="Развернуть все свёрнутые ветви (⌥0)"
+            onClick={() => editor.expandAll()}
+          >
+            <ChevronsUpDown size={12} /> Все
+          </button>
         </div>
 
         {filterChips.length > 0 && (

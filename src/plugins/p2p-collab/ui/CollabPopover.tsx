@@ -117,7 +117,7 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
       >
         <span className={`collab-dot ${isActive ? 'online' : ''}`} />
         <Radio size={15} />
-        <span>Live P2P</span>
+        <span className="toolbar-plugin-label">Live P2P</span>
         {isActive && (
           <span className="collab-peer-count">{state.peers.length + 1}</span>
         )}

@@ -201,6 +201,8 @@ export interface MapDocument {
     gridVisible: boolean;
     controlPointsVisible: boolean;
     organicness: number;
+    /** Крутизна S-колена органических под-веток: 0 = пологий изгиб, 0.45 = баланс, 1 = крутое классическое колено */
+    branchSteepness?: number;
     viewMode?: WorkspaceViewMode;
     themeId?: string;
   };
@@ -229,4 +231,18 @@ export interface MapSummary {
   parentMapId?: string;
   parentNodeId?: string;
   previewSvg?: string;
+}
+
+export type MapSnapshotKind = 'manual' | 'auto';
+
+export interface MapSnapshot {
+  id: string;
+  mapId: string;
+  label: string;
+  kind: MapSnapshotKind;
+  createdAt: string;
+  nodeCount: number;
+  relCount: number;
+  previewSvg?: string;
+  document: MapDocument;
 }

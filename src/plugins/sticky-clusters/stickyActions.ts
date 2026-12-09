@@ -426,3 +426,188 @@ export function crystallizeStickyLeafletsToBranch(
 
   return createdBranchIds;
 }
+
+function parseHexToRgb(hex: string): [number, number, number] | null {
+  const clean = hex.trim().replace(/^#/, '');
+  if (clean.length === 3) {
+    const r = Number.parseInt(clean[0]! + clean[0]!, 16);
+    const g = Number.parseInt(clean[1]! + clean[1]!, 16);
+    const b = Number.parseInt(clean[2]! + clean[2]!, 16);
+    return Number.isNaN(r + g + b) ? null : [r, g, b];
+  }
+  if (clean.length === 6) {
+    const r = Number.parseInt(clean.slice(0, 2), 16);
+    const g = Number.parseInt(clean.slice(2, 4), 16);
+    const b = Number.parseInt(clean.slice(4, 6), 16);
+    return Number.isNaN(r + g + b) ? null : [r, g, b];
+  }
+  return null;
+}
+
+/**
+ * Подбирает ближайший оттенок листка-заметки по цвету исходной ветки карты.
+ */
+export function inferStickyToneFromBranchColor(hex: string): Exclude<StickyTone, 'auto'> {
+  const rgb = parseHexToRgb(hex);
+  if (!rgb) return 'amber';
+  const [r, g, b] = [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  if (delta < 0.1) {
+    return 'amber';
+  }
+
+  let hue = 0;
+  if (max === r) {
+    hue = ((g - b) / delta) % 6;
+  } else if (max === g) {
+    hue = (b - r) / delta + 2;
+  } else {
+    hue = (r - g) / delta + 4;
+  }
+  hue = Math.round(hue * 60);
+  if (hue < 0) hue += 360;
+
+  if (hue >= 15 && hue < 80) return 'amber';
+  if (hue >= 80 && hue < 175) return 'mint';
+  if (hue >= 175 && hue < 250) return 'sky';
+  if (hue >= 250 && hue < 320) return 'lavender';
+  return 'rose';
+}
+
+/**
+ * Проверяет, являются ли все указанные узлы незаблокированными крайними листьями дерева (не центрами и без дочерних узлов).
+ */
+export function canDemoteBranchesToStickyLeaflets(
+  doc: MapDocument,
+  nodeIds: string[],
+): boolean {
+  if (nodeIds.length === 0) return false;
+  return nodeIds.every((id) => {
+    const node = doc.nodes[id];
+    return Boolean(
+      node &&
+        !node.locked &&
+        node.kind !== 'central' &&
+        node.parentId !== null &&
+        node.childrenIds.length === 0,
+    );
+  });
+}
+
+/**
+ * Обратная операция к кристаллизации: отсоединяет крайние листья дерева от родительских веток
+ * и атомарно превращает их в свободные заметки-листки в указанных точках холста (за 1 шаг Undo).
+ */
+export function demoteLeafBranchesToStickyLeaflets(
+  editor: EditorController,
+  params: {
+    items: Array<{ nodeId: string; worldPoint: Point }>;
+    inTransaction?: boolean;
+  },
+): string[] {
+  const { items, inTransaction = false } = params;
+  if (items.length === 0) return [];
+  const docSnapshot = editor.store.state.doc;
+  const uniqueIds = Array.from(new Set(items.map((it) => it.nodeId)));
+  if (!canDemoteBranchesToStickyLeaflets(docSnapshot, uniqueIds)) {
+    return [];
+  }
+
+  const createdNoteIds: string[] = [];
+
+  editor.applyDocMutation(
+    uniqueIds.length > 1
+      ? 'Превращение веток в заметки-листки'
+      : 'Превращение ветки в заметку-листок',
+    (draft) => {
+      const store = ensureMutableStickyData(draft);
+      const pendingLeaflets: Array<{
+        noteId: string;
+        text: string;
+        tone: Exclude<StickyTone, 'auto'>;
+        worldPos: Point;
+      }> = [];
+      const deletedSet = new Set<string>();
+
+      for (const item of items) {
+        if (deletedSet.has(item.nodeId)) continue;
+        const leaf = draft.nodes[item.nodeId];
+        if (
+          !leaf ||
+          leaf.locked ||
+          leaf.kind === 'central' ||
+          leaf.parentId === null ||
+          leaf.childrenIds.length > 0
+        ) {
+          continue;
+        }
+
+        const iconPrefix = leaf.attachments.icons?.length
+          ? `${leaf.attachments.icons.join('')} `
+          : '';
+        const rawText = `${iconPrefix}${leaf.text}`.trim() || 'Заметка';
+        const tone = inferStickyToneFromBranchColor(leaf.style.branchColor);
+
+        if (leaf.parentId && draft.nodes[leaf.parentId]) {
+          const parent = draft.nodes[leaf.parentId]!;
+          parent.childrenIds = parent.childrenIds.filter((cid) => cid !== leaf.id);
+        }
+        delete draft.nodes[leaf.id];
+        deletedSet.add(leaf.id);
+
+        pendingLeaflets.push({
+          noteId: createId(),
+          text: rawText,
+          tone,
+          worldPos: item.worldPoint,
+        });
+      }
+
+      if (deletedSet.size === 0) return;
+
+      if (draft.boundaries) {
+        draft.boundaries = draft.boundaries.filter((b) => !deletedSet.has(b.nodeId));
+      }
+      if (draft.relationships) {
+        draft.relationships = draft.relationships.filter(
+          (r) => !deletedSet.has(r.sourceNodeId) && !deletedSet.has(r.targetNodeId),
+        );
+      }
+
+      // Привязываем новые листки уже к оставшимся узлам дерева после удаления крайних листьев
+      for (const pl of pendingLeaflets) {
+        const anchorNodeId = findNearestMapNodeId(draft, [pl.worldPos]);
+        const anchor = draft.nodes[anchorNodeId];
+        const wx = Math.round(pl.worldPos.x * 10) / 10;
+        const wy = Math.round(pl.worldPos.y * 10) / 10;
+
+        store.notes[pl.noteId] = {
+          id: pl.noteId,
+          text: pl.text,
+          colorTone: pl.tone,
+          anchorNodeId,
+          offsetX: anchor ? Math.round((wx - anchor.geometry.x) * 10) / 10 : wx,
+          offsetY: anchor ? Math.round((wy - anchor.geometry.y) * 10) / 10 : wy,
+          fallbackWorldX: wx,
+          fallbackWorldY: wy,
+          tiltDeg: computeDeterministicTilt(pl.noteId),
+          createdAt: new Date().toISOString(),
+        };
+        createdNoteIds.push(pl.noteId);
+      }
+
+      reconcileStickyClustersInDraft(draft);
+    },
+    { inTransaction },
+  );
+
+  if (createdNoteIds.length > 0) {
+    stopEditingSticky();
+    editor.selectNode(null);
+    selectStickyNote(createdNoteIds[0]!);
+  }
+
+  return createdNoteIds;
+}

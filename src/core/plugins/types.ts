@@ -190,6 +190,22 @@ export interface CanvasOverlayContribution {
       event: React.MouseEvent<SVGSVGElement>;
     },
   ) => boolean | void;
+  /**
+   * Проверяет, может ли плагин превратить отсоединённые крайние листья дерева в свободные заметки на холсте.
+   */
+  canConvertDetachedLeafToNote?: (ctx: {
+    doc: MapDocument;
+    nodeIds: string[];
+  }) => boolean;
+  /**
+   * Превращает отсоединённые с зажатым модификатором крайние листья дерева в заметки на холсте.
+   */
+  onConvertDetachedLeafToNote?: (ctx: {
+    doc: MapDocument;
+    editor: EditorController;
+    items: Array<{ nodeId: string; worldPoint: Point }>;
+    inTransaction?: boolean;
+  }) => boolean;
   renderStandaloneSvgLayer?: (ctx: {
     doc: MapDocument;
     isDarkTheme: boolean;

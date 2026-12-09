@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUp,
   ChevronsDownUp,
+  ChevronsUpDown,
   CircleDot,
   Cloud,
   Disc3,
@@ -12,6 +13,7 @@ import {
   EyeOff,
   GitBranchPlus,
   Grid3X3,
+  History,
   ListOrdered,
   ListTree,
   Lock,
@@ -22,6 +24,7 @@ import {
   Play,
   Redo2,
   RotateCcw,
+  RotateCw,
   SlidersHorizontal,
   Sparkles,
   Spline,
@@ -34,6 +37,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
+import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
 import { useRegisteredQuickActions } from '../../core/plugins/registry';
 import {
   DEFAULT_FAST_TOOLBAR_ACTIONS,
@@ -60,10 +64,12 @@ interface FastToolbarProps {
   editor: EditorController;
   inspectorOpen: boolean;
   outlineOpen: boolean;
+  historyOpen?: boolean;
   mainToolbarVisible: boolean;
   hasContextStrip: boolean;
   onToggleInspector: () => void;
   onToggleOutline: () => void;
+  onToggleHistory?: () => void;
   onStartPresentation: () => void;
   onSaveOmx: () => void;
   onFitScreen: () => void;
@@ -73,10 +79,12 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
   editor,
   inspectorOpen,
   outlineOpen,
+  historyOpen = false,
   mainToolbarVisible,
   hasContextStrip,
   onToggleInspector,
   onToggleOutline,
+  onToggleHistory,
   onStartPresentation,
   onSaveOmx,
   onFitScreen,
@@ -245,15 +253,32 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'toggle-collapse',
-        label: 'Свернуть',
+        label: selectedNode?.collapsed ? 'Развернуть' : 'Свернуть',
         category: 'Ветки и структура',
         shortcut: '⌘/',
-        icon: <ChevronsDownUp size={16} />,
+        icon: selectedNode?.collapsed ? <ChevronsUpDown size={16} /> : <ChevronsDownUp size={16} />,
         active: Boolean(selectedNode?.collapsed),
         disabled: !selectedNode || selectedNode.childrenIds.length === 0,
         onRun: () => {
           if (activeIds.length > 0) editor.toggleCollapseNodes(activeIds);
         },
+      },
+      {
+        id: 'expand-all',
+        label: 'Развернуть всё',
+        category: 'Ветки и структура',
+        shortcut: '⌥0',
+        icon: <ChevronsUpDown size={16} />,
+        disabled: !Object.values(doc.nodes).some((n) => n.collapsed && n.childrenIds.length > 0),
+        onRun: () => editor.expandAll(),
+      },
+      {
+        id: 'collapse-level-1',
+        label: 'Уровень 1',
+        category: 'Ветки и структура',
+        shortcut: '⌥1',
+        icon: <ChevronsDownUp size={16} />,
+        onRun: () => editor.collapseToLevel(1),
       },
       {
         id: 'toggle-pin',
@@ -277,6 +302,50 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
         disabled: activeIds.length === 0,
         onRun: () => {
           if (activeIds.length > 0) editor.toggleLockNodes(activeIds);
+        },
+      },
+      {
+        id: 'sibling-rotate-cw',
+        label: 'Сдвиг ↻',
+        category: 'Ветки и структура',
+        shortcut: '⌥]',
+        icon: <RotateCw size={16} />,
+        disabled: !canReorderSiblingNodes(doc, activeIds),
+        onRun: () => {
+          editor.reorderSiblingNodes(activeIds, 'rotate-cw');
+        },
+      },
+      {
+        id: 'sibling-rotate-ccw',
+        label: 'Сдвиг ↺',
+        category: 'Ветки и структура',
+        shortcut: '⌥[',
+        icon: <RotateCcw size={16} />,
+        disabled: !canReorderSiblingNodes(doc, activeIds),
+        onRun: () => {
+          editor.reorderSiblingNodes(activeIds, 'rotate-ccw');
+        },
+      },
+      {
+        id: 'sibling-sort-cw',
+        label: 'Сорт. А→Я ↻',
+        category: 'Ветки и структура',
+        shortcut: '⌥⇧]',
+        icon: <RotateCw size={16} />,
+        disabled: !canReorderSiblingNodes(doc, activeIds),
+        onRun: () => {
+          editor.reorderSiblingNodes(activeIds, 'sort-cw');
+        },
+      },
+      {
+        id: 'sibling-sort-ccw',
+        label: 'Сорт. А→Я ↺',
+        category: 'Ветки и структура',
+        shortcut: '⌥⇧[',
+        icon: <RotateCcw size={16} />,
+        disabled: !canReorderSiblingNodes(doc, activeIds),
+        onRun: () => {
+          editor.reorderSiblingNodes(activeIds, 'sort-ccw');
         },
       },
 
@@ -322,6 +391,19 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
         active: outlineOpen,
         onRun: onToggleOutline,
       },
+      ...(onToggleHistory
+        ? [
+            {
+              id: 'toggle-history',
+              label: 'История',
+              category: 'Режимы и панели',
+              shortcut: '⌥H',
+              icon: <History size={16} />,
+              active: historyOpen,
+              onRun: onToggleHistory,
+            },
+          ]
+        : []),
       {
         id: 'toggle-inspector',
         label: 'Инспектор',
@@ -377,10 +459,12 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
     editor,
     effectiveDark,
     hasNumberedSelection,
+    historyOpen,
     inspectorOpen,
     onFitScreen,
     onSaveOmx,
     onStartPresentation,
+    onToggleHistory,
     onToggleInspector,
     onToggleOutline,
     outlineOpen,
@@ -532,6 +616,17 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
             </div>
 
             <div style={{ display: 'inline-flex', gap: 4, marginLeft: 'auto' }}>
+              <button
+                type="button"
+                className={`popup-chip ${settings.mainToolbarAutoHide ? 'active' : ''}`}
+                style={{ fontSize: 11.5 }}
+                onClick={() =>
+                  updateAppSettings({ mainToolbarAutoHide: !settings.mainToolbarAutoHide })
+                }
+                title="Дзен-режим: скрыть верхний основной тулбар (показывается при наведении на логотип справа)"
+              >
+                Дзен
+              </button>
               <button
                 type="button"
                 className={`popup-chip ${settings.fastToolbarShowLabels ? 'active' : ''}`}

@@ -49,8 +49,9 @@ export function computeOrganicTextGuide(
   curve: CubicBezier,
   branchThickness: [number, number, number],
   displayLabel?: string,
+  nodesMap?: Record<string, MindNode>,
 ): OrganicTextGuide {
-  const { startWidth, endWidth } = getBranchWidths(parent, branchThickness);
+  const { startWidth, endWidth } = getBranchWidths(parent, branchThickness, nodesMap);
   const leftSide = isLeftHemisphere(curve);
 
   let tStart = 0.16;
@@ -75,6 +76,23 @@ export function computeOrganicTextGuide(
       }
     }
     tStart = Math.min(0.66, Math.max(0.18, foundExit));
+  } else {
+    // На крутых S-коленах под-веток пропускаем вертикальный участок изгиба,
+    // чтобы текст ложился на пологую «полку» для комфортного чтения без залома букв
+    const dy = Math.abs(curve.p3.y - curve.p0.y);
+    if (dy > 16) {
+      let shelfT = 0.48;
+      for (let step = 0; step <= 18; step++) {
+        const candT = 0.16 + (0.34 * step) / 18;
+        const tan = evalCubicTangent(curve, candT);
+        const slope = Math.abs(tan.y) / Math.max(0.18, Math.abs(tan.x));
+        if (slope <= 0.58) {
+          shelfT = candT;
+          break;
+        }
+      }
+      tStart = shelfT;
+    }
   }
 
   const samplesCount = 16;
@@ -417,14 +435,22 @@ export function computeCentralDimensions(node: MindNode): { width: number; heigh
   };
 }
 
-export function adjustOrganicBranchLengthForText(doc: MapDocument, nodeId: string): void {
+export function adjustOrganicBranchLengthForText(
+  doc: MapDocument,
+  nodeId: string,
+  options?: { shrinkToFit?: boolean },
+): void {
   const node = doc.nodes[nodeId];
   if (!node || node.kind !== 'organic' || !node.parentId) return;
   const parent = doc.nodes[node.parentId];
   if (!parent) return;
 
-  const curve = computeBranchCurve(node, parent, doc.settings.organicness);
-  const currentLength = estimateCurveLength(curve, 20);
+  const curve = computeBranchCurve(
+    node,
+    parent,
+    doc.settings.organicness,
+    doc.settings.branchSteepness,
+  );
   const textWidth = estimateTextWidth(
     node.text,
     node.style.fontSize,
@@ -432,24 +458,51 @@ export function adjustOrganicBranchLengthForText(doc: MapDocument, nodeId: strin
     node.style.bold,
     node.style.italic,
   );
-  const centralCoverSpan =
-    parent.kind === 'central' ? (parent.geometry.width ?? 220) * 0.5 + 24 : 0;
-  const minRequired = Math.max(
-    parent.kind === 'central' ? 180 : 98,
-    centralCoverSpan + textWidth + 68,
-  );
-  if (currentLength >= minRequired) return;
 
-  const extra = minRequired - currentLength;
+  const currentDx = Math.abs(curve.p3.x - curve.p0.x);
+  const dy = Math.abs(curve.p3.y - curve.p0.y);
+
+  let requiredDx: number;
+  if (parent.kind === 'central') {
+    const centralCoverX = (parent.geometry.width ?? 220) * 0.5 + 14;
+    requiredDx = Math.max(158, centralCoverX + textWidth + 36);
+  } else {
+    // Резервируем горизонтальный вылет под S-колено отдельно от самой текстовой полки,
+    // чтобы длинные подписи на ветках с большим dy никогда не зажимались в вертикальный спуск
+    const elbowReserveX = Math.min(82, dy * 0.36 + 18);
+    requiredDx = Math.max(92, elbowReserveX + textWidth + 28);
+  }
+
+  // На ветках с кастомными контрольными точками проверяем и общую дуговую длину
+  let deltaX = 0;
+  if (currentDx < requiredDx) {
+    deltaX = requiredDx - currentDx;
+  } else if (
+    options?.shrinkToFit &&
+    !node.pinned &&
+    !node.geometry.controlPoints &&
+    !doc.meta.sourceImxVersion &&
+    currentDx > requiredDx + 14
+  ) {
+    deltaX = requiredDx - currentDx;
+  } else {
+    const currentLength = estimateCurveLength(curve, 20);
+    const minArc = parent.kind === 'central' ? 168 : 92;
+    if (currentLength < minArc) {
+      deltaX = minArc - currentLength;
+    }
+  }
+
+  if (Math.abs(deltaX) < 0.5) return;
+
   const signX = getNodeExitDirection(doc, nodeId);
-
-  node.geometry.x += signX * extra;
+  node.geometry.x += signX * deltaX;
 
   const descendantIds = getSubtreeIds(doc, nodeId, false);
   for (const childId of descendantIds) {
     const descendant = doc.nodes[childId];
     if (descendant && !descendant.pinned && !descendant.locked) {
-      descendant.geometry.x += signX * extra;
+      descendant.geometry.x += signX * deltaX;
     }
   }
 }

@@ -15,9 +15,10 @@ import {
   buildCentralShapeGeometry,
   getBoxAnchorInsetX,
 } from '../../core/geometry/boxShapes';
-import { computeTaperedBranchPath } from '../../core/geometry/taperedPolygon';
+import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import {
   computeCentralDimensions,
+  computeOrganicTextGuide,
   computeTextPathD,
   isLeftHemisphere,
 } from '../../core/geometry/textLayout';
@@ -680,5 +681,228 @@ describe('Geometry Kernel & Editor Store (Undo/Redo + Transactions + SmartLayout
     editor.setMapTitle('   ');
     expect(editor.store.state.doc.meta.titleCustomized).toBeUndefined();
     expect(editor.store.state.doc.meta.title).toBe('Обновлённый центр');
+  });
+
+  it('исправляет UX-геометрию веток: бесшовная толщина 3+ уровня, симметричный веер, настройка крутизны изгиба, удаление пустой ветки по Esc и тихий зум камеры', () => {
+    const editor = createEditorStore(createEmptyMapDocument('Local Mac'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+
+    // 1. Создание ветки «Proxy» подтягивает избыточную длину хвоста под короткое слово
+    const proxyId = editor.addChildNode(rootId, 'organic')!;
+    const initialProxyX = editor.store.state.doc.nodes[proxyId]!.geometry.x;
+    editor.updateNodeText(proxyId, 'Proxy');
+    editor.stopEditing();
+    const compactProxyX = editor.store.state.doc.nodes[proxyId]!.geometry.x;
+    expect(compactProxyX).toBeLessThanOrEqual(initialProxyX);
+
+    // 2. Три дочерние ветки под «Proxy» раскрываются симметричным веером вокруг Y родителя, а не свисают только вниз
+    const e1 = editor.addChildNode(proxyId, 'organic', {
+      text: 'vedariy@gmail.com',
+      startEdit: false,
+    })!;
+    const e2 = editor.addChildNode(proxyId, 'organic', {
+      text: 'vedariy@proton.me',
+      startEdit: false,
+    })!;
+    const e3 = editor.addChildNode(proxyId, 'organic', {
+      text: 'protovedariy@gmail.com',
+      startEdit: false,
+    })!;
+
+    const proxyY = editor.store.state.doc.nodes[proxyId]!.geometry.y;
+    const y1 = editor.store.state.doc.nodes[e1]!.geometry.y;
+    const y2 = editor.store.state.doc.nodes[e2]!.geometry.y;
+    const y3 = editor.store.state.doc.nodes[e3]!.geometry.y;
+    expect(y1).toBeLessThan(proxyY);
+    expect(y2).toBe(proxyY);
+    expect(y3).toBeGreaterThan(proxyY);
+    expect(Math.abs(proxyY - y1)).toBeCloseTo(Math.abs(y3 - proxyY), 2);
+
+    // Длинная подпись на отклонённой ветке получает достаточный горизонтальный вылет полки
+    const e3SpanX =
+      editor.store.state.doc.nodes[e3]!.geometry.x -
+      editor.store.state.doc.nodes[proxyId]!.geometry.x;
+    expect(e3SpanX).toBeGreaterThan(175);
+
+    // 3. Бесшовная стыковка толщины веток на глубине 1 -> 2 -> 3 -> 4 (без «ступеньки»)
+    const lvl3Id = editor.addChildNode(e1, 'organic', { text: 'Уровень 3', startEdit: false })!;
+    const lvl4Id = editor.addChildNode(lvl3Id, 'organic', { text: 'Уровень 4', startEdit: false })!;
+    const doc = editor.store.state.doc;
+    const thickness = doc.settings.branchThickness;
+    const wLvl1 = getBranchWidths(doc.nodes[rootId]!, thickness, doc.nodes);
+    const wLvl2 = getBranchWidths(doc.nodes[proxyId]!, thickness, doc.nodes);
+    const wLvl3 = getBranchWidths(doc.nodes[e1]!, thickness, doc.nodes);
+    const wLvl4 = getBranchWidths(doc.nodes[lvl3Id]!, thickness, doc.nodes);
+
+    expect(wLvl2.startWidth).toBeCloseTo(wLvl1.endWidth, 5);
+    expect(wLvl3.startWidth).toBeCloseTo(wLvl2.endWidth, 5);
+    expect(wLvl4.startWidth).toBeCloseTo(wLvl3.endWidth, 5);
+    expect(doc.nodes[lvl4Id]).toBeDefined();
+
+    // 4. Крутизна изгиба веток (branchSteepness) плавно меняет геометрию S-колена и полку текста
+    const gentleCurve = computeBranchCurve(doc.nodes[e3]!, doc.nodes[proxyId]!, 0, 0.15);
+    const steepCurve = computeBranchCurve(doc.nodes[e3]!, doc.nodes[proxyId]!, 0, 0.9);
+    expect(gentleCurve.c1.x).toBeGreaterThan(steepCurve.c1.x);
+    expect(gentleCurve.c1.y).toBeLessThan(steepCurve.c1.y);
+    const guide = computeOrganicTextGuide(
+      doc.nodes[e3]!,
+      doc.nodes[proxyId]!,
+      gentleCurve,
+      thickness,
+      doc.nodes[e3]!.text,
+      doc.nodes,
+    );
+    expect(guide.pathD.startsWith('M ')).toBe(true);
+
+    // 5. Нажатие Esc (cancelEditing) на только что созданной ветке без текста удаляет её и не засоряет Undo
+    const countBeforeEsc = Object.keys(editor.store.state.doc.nodes).length;
+    const historyBeforeEsc = editor.store.state.past.length;
+    const tempBranchId = editor.addChildNode(e1, 'organic')!;
+    expect(editor.store.state.editingNodeId).toBe(tempBranchId);
+    expect(editor.store.state.freshlyCreatedNodeId).toBe(tempBranchId);
+
+    editor.cancelEditing();
+    expect(editor.store.state.doc.nodes[tempBranchId]).toBeUndefined();
+    expect(Object.keys(editor.store.state.doc.nodes).length).toBe(countBeforeEsc);
+    expect(editor.store.state.past.length).toBe(historyBeforeEsc);
+
+    // Но Esc при редактировании уже существующей ветки сохраняет её прежний текст и сам узел
+    editor.startEditing(proxyId);
+    editor.cancelEditing();
+    expect(editor.store.state.doc.nodes[proxyId]?.text).toBe('Proxy');
+
+    // 6. Зум и сдвиг камеры (setViewport) не переключают saveStatus в тревожный 'unsaved'
+    editor.setSaveStatus('saved');
+    editor.panBy(40, -25);
+    editor.zoomAtScreenPoint(1.2, 400, 300);
+    expect(editor.store.state.saveStatus).toBe('saved');
+  });
+
+  it('сортирует и циклически переупорядочивает одноранговые ветви по часовой (↻) и против часовой (↺) в одном полушарии и по кругу 360° с зеркалированием поддеревьев', () => {
+    const editor = createEditorStore(createEmptyMapDocument('Круг веток'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+
+    // 1. Правое полушарие: по часовой = сверху вниз, против часовой = снизу вверх
+    const rightParent = editor.addChildNode(rootId, 'organic', {
+      position: { x: 220, y: 0 },
+      text: 'Справа',
+      startEdit: false,
+    })!;
+    const rC = editor.addChildNode(rightParent, 'organic', {
+      position: { x: 400, y: -60 },
+      text: 'В. Третья',
+      startEdit: false,
+    })!;
+    const rA = editor.addChildNode(rightParent, 'organic', {
+      position: { x: 400, y: 0 },
+      text: 'А. Первая',
+      startEdit: false,
+    })!;
+    const rB = editor.addChildNode(rightParent, 'organic', {
+      position: { x: 400, y: 60 },
+      text: 'Б. Вторая',
+      startEdit: false,
+    })!;
+
+    // Сортировка А→Я по часовой (↻): А сверху (-60), Б в центре (0), В снизу (+60)
+    expect(editor.reorderSiblingNodes([rC, rA, rB], 'sort-cw')).toBe(true);
+    expect(editor.store.state.doc.nodes[rA]!.geometry.y).toBe(-60);
+    expect(editor.store.state.doc.nodes[rB]!.geometry.y).toBe(0);
+    expect(editor.store.state.doc.nodes[rC]!.geometry.y).toBe(60);
+    expect(editor.store.state.doc.nodes[rightParent]!.childrenIds).toEqual([rA, rB, rC]);
+
+    // Сортировка А→Я против часовой (↺): А снизу (+60), Б в центре (0), В сверху (-60)
+    expect(editor.reorderSiblingNodes([rC, rA, rB], 'sort-ccw')).toBe(true);
+    expect(editor.store.state.doc.nodes[rA]!.geometry.y).toBe(60);
+    expect(editor.store.state.doc.nodes[rB]!.geometry.y).toBe(0);
+    expect(editor.store.state.doc.nodes[rC]!.geometry.y).toBe(-60);
+
+    // 2. Левое полушарие: по часовой стрелке идёт снизу вверх (7 ч -> 9 ч -> 11 ч)
+    const leftParent = editor.addChildNode(rootId, 'organic', {
+      position: { x: -220, y: 0 },
+      text: 'Слева',
+      startEdit: false,
+    })!;
+    const l1 = editor.addChildNode(leftParent, 'organic', {
+      position: { x: -400, y: -60 },
+      text: '2. Шаг',
+      startEdit: false,
+    })!;
+    const l2 = editor.addChildNode(leftParent, 'organic', {
+      position: { x: -400, y: 60 },
+      text: '1. Шаг',
+      startEdit: false,
+    })!;
+    // В левом полушарии слот +60 (7:30) раньше по часовой, чем -60 (10:30), поэтому сейчас уже 1 -> 2 по часовой;
+    // sort-ccw поставит «1. Шаг» наверх (-60), а «2. Шаг» вниз (+60)
+    expect(editor.reorderSiblingNodes([l1, l2], 'sort-ccw')).toBe(true);
+    expect(editor.store.state.doc.nodes[l2]!.geometry.y).toBe(-60);
+    expect(editor.store.state.doc.nodes[l1]!.geometry.y).toBe(60);
+
+    // 3. Полный круг 360° вокруг центральной идеи с дочерними поддеревьями (NE -> SE -> SW -> NW)
+    const cDoc = createEmptyMapDocument('360 CW');
+    const cEditor = createEditorStore(cDoc);
+    const cRoot = cDoc.rootIds[0]!;
+
+    const qNE = cEditor.addChildNode(cRoot, 'organic', {
+      position: { x: 240, y: -120 },
+      quadrantSlot: 'ne',
+      text: 'NE',
+      startEdit: false,
+    })!;
+    const qSE = cEditor.addChildNode(cRoot, 'organic', {
+      position: { x: 240, y: 120 },
+      quadrantSlot: 'se',
+      text: 'SE',
+      startEdit: false,
+    })!;
+    const neSub = cEditor.addChildNode(qNE, 'organic', {
+      position: { x: 390, y: -120 },
+      text: 'NE-child',
+      startEdit: false,
+    })!;
+    const seSub = cEditor.addChildNode(qSE, 'organic', {
+      position: { x: 390, y: 120 },
+      text: 'SE-child',
+      startEdit: false,
+    })!;
+    const qSW = cEditor.addChildNode(cRoot, 'organic', {
+      position: { x: -240, y: 120 },
+      quadrantSlot: 'sw',
+      text: 'SW',
+      startEdit: false,
+    })!;
+    const qNW = cEditor.addChildNode(cRoot, 'organic', {
+      position: { x: -240, y: -120 },
+      quadrantSlot: 'nw',
+      text: 'NW',
+      startEdit: false,
+    })!;
+
+    // Сдвиг на 1 шаг по часовой (rotate-cw): NE -> SE, SE -> SW (переход справа налево с зеркалированием seSub!), SW -> NW, NW -> NE
+    expect(cEditor.reorderSiblingNodes([qNE, qSE, qSW, qNW], 'rotate-cw')).toBe(true);
+    const afterCw = cEditor.store.state.doc;
+    expect(afterCw.nodes[qNW]!.geometry.x).toBeGreaterThan(0);
+    expect(afterCw.nodes[qNW]!.geometry.y).toBeLessThan(0);
+    expect(afterCw.nodes[qNW]!.geometry.quadrantSlot).toBe('ne');
+
+    expect(afterCw.nodes[qNE]!.geometry.x).toBeGreaterThan(0);
+    expect(afterCw.nodes[qNE]!.geometry.y).toBeGreaterThan(0);
+    expect(afterCw.nodes[neSub]!.geometry.x).toBeGreaterThan(afterCw.nodes[qNE]!.geometry.x);
+
+    // SE перешёл в SW (левое полушарие), и его дочерняя ветка seSub зеркально развернулась влево
+    expect(afterCw.nodes[qSE]!.geometry.x).toBeLessThan(0);
+    expect(afterCw.nodes[qSE]!.geometry.y).toBeGreaterThan(0);
+    expect(afterCw.nodes[qSE]!.geometry.quadrantSlot).toBe('sw');
+    expect(afterCw.nodes[seSub]!.geometry.x).toBeLessThan(afterCw.nodes[qSE]!.geometry.x);
+
+    expect(afterCw.nodes[cRoot]!.childrenIds).toEqual([qNW, qNE, qSE, qSW]);
+
+    // Сдвиг обратно против часовой (rotate-ccw) или Undo возвращает всё на исходные места
+    cEditor.undo();
+    const afterUndo = cEditor.store.state.doc;
+    expect(afterUndo.nodes[qSE]!.geometry.x).toBeGreaterThan(0);
+    expect(afterUndo.nodes[seSub]!.geometry.x).toBeGreaterThan(afterUndo.nodes[qSE]!.geometry.x);
+    expect(afterUndo.nodes[cRoot]!.childrenIds).toEqual([qNE, qSE, qSW, qNW]);
   });
 });

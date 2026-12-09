@@ -51,13 +51,15 @@
 
 | Capability | What you get out of the box |
 | :--- | :--- |
-| **🌿 True Organic Radiant Graphics** | Tapered cubic Bezier branches with text flowing above the contour, 4-orb interactive branch target gizmo, 9 semantic box shapes, 6 central shapes, cloud boundaries, and non-overlapping branch badges. |
-| **📦 Universal Archive Rescue** | Open legacy **`.imx`** (v7 / v10 / v11), **MindManager (`.mmap`)**, **ThinkIt / MyThoughts (`.mytx`)**, and open **`.omx`** archives 100% client-side — preserving MultiMaps, notes, links, tasks, relationships, and embedded images. |
+| **🌿 True Organic Radiant Graphics** | Tapered cubic Bezier branches with adjustable curve steepness, text flowing above the contour, 5-orb interactive branch target gizmo, 9 semantic box shapes, 6 central shapes, cloud boundaries, and non-overlapping branch badges. |
+| **🌳 Tree Folding & `Alt+Drag` Relinking** | 1-click on-canvas junction folding (`−` / `+N`, `Alt+Click` recursive subtree fold), level folding (`Alt+1..4`, `Alt+0` expand all), and **`Alt+Drag` branch detaching** to relink any subtree to a new parent or turn a leaf node into a sticky note. |
+| **🗒️ Sticky Leaflets & Organic Clusters** | Drop freeform sticky notes anywhere on the canvas — nearby notes auto-merge into titled organic cluster hulls tethered to the nearest branch, clone with `Shift+Drag`, and crystallize into map branches (or back via `Alt+Drag`) in 1 Undo step. |
+| **📦 Universal Archive Rescue** | Open legacy **`.imx`** (v7 / v10 / v11), **MindManager (`.mmap`)**, **ThinkIt / MyThoughts (`.mytx`)**, **`.omx`**, and full-library **`.mindmapix.zip`** backups 100% client-side — preserving MultiMaps, notes, links, tasks, relationships, and embedded images. |
 | **🧠 4 Synchronized Thinking Modes** | Switch the same graph instantaneously between **Organic**, **Speed Map**, **360° Radial Sunburst**, and **Fast Capture (Idea Bubbles)** with hierarchical cluster packing. |
 | **🗂️ Workspaces & Nested Sub-maps** | Organize independent contexts into color-coded **Workspaces**, and drill down infinitely with **Nested Sub-maps** (extract any subtree into a child map in 1 click, jump via `🗺️` portal badges, navigate back via **Breadcrumbs**). |
 | **📄 Split-Screen Document Preview** | Click any `📎` attachment (`.md`, `.docx`/`.docs`, `.txt`, `.pdf`) to auto-hide the formatting panel and split the screen — **mind map on the left, live document reader on the right** (resizable divider, plugin-extensible). |
 | **🔐 Zero-Backend E2EE P2P Collab** | Real-time multiplayer over **Yjs CRDT + WebRTC** (`#room=...&key=...`): AES-256-GCM key never leaves your browser URL fragment, per-user isolated `Undo/Redo`, live cursors, camera follow, and 32 KB chunked binary asset streaming. |
-| **🔢 Power-User Editing** | Multi-select group styling & **1-click list numbering (`1. 2. 3.`)**, first-class **Relationships** (multiline labels, notes, links, images, file attachments), `Alt+L` node locking, presentation fly-over (`F5`), and **Obsidian Velvet** Dark Theme. |
+| **🔢 Power-User Editing** | Multi-select group styling & **1-click list numbering (`1. 2. 3.`)**, customizable **Fast Toolbar** & Zen auto-hide top bar, first-class **Relationships**, `Alt+L` node locking, presentation fly-over (`F5`), and **Obsidian Velvet** Dark Theme. |
 
 <details>
 <summary><strong>🗺️ View MultiMaps Showcase (Multiple Central Ideas on One Canvas)</strong></summary>
@@ -102,18 +104,20 @@ flowchart LR
         P3["file-viewers\n.md · .docx/.docs · .txt · .pdf"]
         P4["aqal-methodology\nAQAL 2.0 + 64 Playbooks"]
         P5["markdown-export\nGFM .md Exporter"]
+        P6["sticky-clusters\nSticky Leaflets & Organic Clusters"]
     end
 
-    P1 & P2 & P3 & P4 & P5 --> Ports
+    P1 & P2 & P3 & P4 & P5 & P6 --> Ports
 ```
 
 | Plugin (`src/plugins/*`) | License | Capabilities |
 | :--- | :---: | :--- |
 | `p2p-collab` | `Apache-2.0` | Serverless WebRTC + Yjs CRDT real-time collaboration, AES-256-GCM E2EE, peer cursors, per-user Undo, 32 KB asset streaming |
+| `sticky-clusters` | `Apache-2.0` | Freeform sticky leaflets with automatic organic cluster hulls, branch tethering, `Shift+Drag` cloning, branch crystallization, and `Alt+Drag` leaf-to-note conversion |
 | `map-importers` | `Apache-2.0` | Client-side MindManager (`.mmap`: FloatingTopics, notes, links, tasks, relationships) & ThinkIt (`.mytx`: curves, colors, images) importers |
 | `file-viewers` | `Apache-2.0` | Split-screen document preview for Markdown (`.md`), Word (`.docx`/`.docs`), PDF (`.pdf`), and code/text (`.txt`, `.json`, `.csv`, etc.) |
-| `aqal-methodology` | `Apache-2.0` | AQAL 2.0 Integral Thinking Map template pack (Organic & 360° Radial) with 64 bundled Markdown playbooks |
-| `markdown-export` | `Apache-2.0` | Export hierarchy, task checkboxes, notes, attachments, and cross-relationships to clean GitHub-Flavored Markdown (`.md`) |
+| `aqal-methodology` | `Apache-2.0` | AQAL 2.0 Integral Thinking Map & Workspace (4-quadrant compass, blind-spot radar, Cynefin router, 63 Centaur playbooks, dialectical synthesis) |
+| `markdown-export` | `Apache-2.0` | Export hierarchy, task checkboxes, notes, sticky clusters, attachments, and cross-relationships to clean GitHub-Flavored Markdown (`.md`) |
 
 Every plugin can be toggled on/off at runtime via **App Settings → Modular Plugins** (`Cmd/Ctrl + ,`).
 
@@ -142,7 +146,7 @@ Open `http://127.0.0.1:5173`. The Vite dev server automatically attaches the zer
 
 ```bash
 pnpm typecheck       # TypeScript strict check
-pnpm test            # Vitest suite (40 tests: geometry, .imx/.mmap/.mytx, UI, P2P CRDT, Clean Architecture)
+pnpm test            # Vitest suite (61 tests: geometry, folding, history, sticky clusters, .imx/.mmap/.mytx, UI, P2P CRDT, Clean Architecture)
 pnpm build           # Production static SPA bundle -> dist/
 pnpm generate:demos  # Regenerate public synthetic fixtures/imx/*.imx
 ```
@@ -179,7 +183,10 @@ Room topics are `SHA-256` hashed and all SDP/ICE/Yjs payloads are `AES-256-GCM` 
 | `F` or `Cmd/Ctrl + 0` | Fit entire mind map to viewport |
 | `Cmd/Ctrl + K` | Toggle Outline & live search drawer |
 | `F5` | Start Presentation fly-over mode |
-| `Cmd/Ctrl + /` | Collapse / expand selected subtree |
+| `Cmd/Ctrl + /` (`Shift + Cmd/Ctrl + /`) | Fold / unfold selected subtree (with `Shift` — recursively all nested branches) |
+| `Alt + 1..4` / `Alt + 0` | Fold tree to Level 1..4 / Expand entire mind map (`Alt + -` / `Alt + =` fold/unfold selected) |
+| `Alt + Drag` *(on branch/node)* | Detach & relink branch to a new parent, or drop a leaf node in empty space to turn it into a sticky note |
+| `Alt + Double-Click` *(empty canvas)* | Spawn a freeform Sticky Leaflet note anywhere on the canvas |
 | `Alt + P` / `Alt + L` | Pin (lock from auto-layout) / Lock node |
 | `Cmd/Ctrl + Z` / `Shift + Z` | Undo / Redo (isolated per peer in Live P2P!) |
 | `Cmd/Ctrl + S` / `Cmd/Ctrl + O` | Save `.omx` archive / Open `.imx`, `.mmap`, `.mytx`, `.omx` |

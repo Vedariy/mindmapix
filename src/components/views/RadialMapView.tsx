@@ -1,6 +1,17 @@
 import { useStore } from '@tanstack/react-store';
-import { Crosshair, Edit3, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import {
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Crosshair,
+  Edit3,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Trash2,
+} from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
+import { getDescendantCount } from '../../core/model/document';
 import {
   adaptBranchColorForDark,
   isDarkBackgroundColor,
@@ -275,10 +286,15 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
             }
             const showHorizontal = arcLength > 110 && sec.depth === 1;
             const maxChars = Math.max(4, Math.floor(Math.max(arcLength, ringWidth - 16) / 7.5));
+            const hiddenCount =
+              sec.node.collapsed && sec.node.childrenIds.length > 0
+                ? getDescendantCount(doc, sec.node.id)
+                : 0;
+            const rawText = hiddenCount > 0 ? `${sec.node.text} (+${hiddenCount})` : sec.node.text;
             const label =
-              sec.node.text.length > maxChars
-                ? sec.node.text.slice(0, maxChars - 1) + '…'
-                : sec.node.text;
+              rawText.length > maxChars
+                ? rawText.slice(0, maxChars - 1) + '…'
+                : rawText;
 
             return (
               <g
@@ -374,8 +390,65 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
         </g>
       </svg>
 
-      {/* Быстрые действия над выбранным сектором в Radial View */}
-      {selectedNode && !editingText && (
+      {/* Быстрые действия над группой одноранговых секторов или одиночным сектором в Radial View */}
+      {selectedNodeIds.length > 1 && !editingText ? (
+        <div
+          className="floating-panel"
+          style={{
+            position: 'absolute',
+            bottom: 18,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 20,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '6px 10px',
+          }}
+        >
+          <span style={{ fontSize: 12.5, fontWeight: 650, padding: '0 4px' }}>
+            Секторов: {selectedNodeIds.length}
+          </span>
+          {canReorderSiblingNodes(doc, selectedNodeIds) && (
+            <>
+              <div className="toolbar-divider" />
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'rotate-ccw')}
+                title="Сдвинуть сектора против часовой стрелки (Alt + [)"
+              >
+                <RotateCcw size={15} /> Против час.
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'rotate-cw')}
+                title="Сдвинуть сектора по часовой стрелке (Alt + ])"
+              >
+                <RotateCw size={15} /> По часовой
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-cw')}
+                title="Отсортировать сектора (А→Я / 1→9) по часовой стрелке"
+              >
+                А→Я ↻
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-ccw')}
+                title="Отсортировать сектора (А→Я / 1→9) против часовой стрелки"
+              >
+                А→Я ↺
+              </button>
+            </>
+          )}
+        </div>
+      ) : (
+      selectedNode && !editingText && (
         <div
           className="floating-panel"
           style={{
@@ -411,6 +484,24 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
           >
             <Plus size={15} /> Сектор
           </button>
+          {selectedNode.childrenIds.length > 0 && (
+            <button
+              type="button"
+              className={`icon-btn ${selectedNode.collapsed ? 'active' : ''}`}
+              title="Свернуть / развернуть дочерние кольца (⌘/ · Alt+Клик — всё поддерево)"
+              onClick={(e) => editor.toggleCollapse(selectedNode.id, { recursive: e.altKey })}
+            >
+              {selectedNode.collapsed ? (
+                <>
+                  <ChevronsUpDown size={15} /> Развернуть (+{getDescendantCount(doc, selectedNode.id)})
+                </>
+              ) : (
+                <>
+                  <ChevronsDownUp size={15} /> Свернуть
+                </>
+              )}
+            </button>
+          )}
           {selectedNode.childrenIds.length > 0 && selectedNode.id !== focusRootId && (
             <button
               type="button"
@@ -438,6 +529,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
             </button>
           )}
         </div>
+      )
       )}
 
       {editingText && (

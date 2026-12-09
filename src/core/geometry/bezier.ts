@@ -228,7 +228,12 @@ export function getNodeExitDirection(
         return dxCenter > 0 ? 1 : -1;
       }
     } else {
-      const curve = computeBranchCurve(cur, parent, doc.settings.organicness);
+      const curve = computeBranchCurve(
+        cur,
+        parent,
+        doc.settings.organicness,
+        doc.settings.branchSteepness,
+      );
       const curveDir = getCurveExitDirection(curve);
       if (curveDir !== 0) {
         return curveDir;
@@ -241,10 +246,23 @@ export function getNodeExitDirection(
   return 1;
 }
 
+export const DEFAULT_BRANCH_STEEPNESS = 0.45;
+
+export function resolveBranchSteepness(
+  docSteepness?: number,
+  fallbackSteepness = DEFAULT_BRANCH_STEEPNESS,
+): number {
+  const raw = typeof docSteepness === 'number' && Number.isFinite(docSteepness)
+    ? docSteepness
+    : fallbackSteepness;
+  return Math.max(0, Math.min(1, raw));
+}
+
 export function computeBranchCurve(
   node: MindNode,
   parent: MindNode,
   organicness = 0,
+  branchSteepness?: number,
 ): CubicBezier {
   const approxTarget = { x: node.geometry.x, y: node.geometry.y };
   const p0 = getSourceAnchorPoint(parent, approxTarget);
@@ -263,30 +281,39 @@ export function computeBranchCurve(
   const dx = p3.x - p0.x;
   const dy = p3.y - p0.y;
   const orgShift = organicness * 8;
+  const steep = resolveBranchSteepness(branchSteepness);
 
   if (parent.kind === 'central') {
+    const c1x = 0.40 - 0.09 * steep;
+    const c1y = 0.46 + 0.18 * steep;
+    const c2x = 0.68 - 0.06 * steep;
     return {
       p0,
       c1: {
-        x: p0.x + 0.35 * dx,
-        y: p0.y + 0.55 * dy - orgShift,
+        x: p0.x + c1x * dx,
+        y: p0.y + c1y * dy - orgShift,
       },
       c2: {
-        x: p0.x + 0.65 * dx,
+        x: p0.x + c2x * dx,
         y: p3.y + orgShift * 0.4,
       },
       p3,
     };
   }
 
+  // Плавное S-колено под-ветки: steep = 0 (пологий выход) .. 0.45 (баланс) .. 1.0 (крутое классическое колено)
+  const c1FactorX = 0.36 - 0.19 * steep;
+  const c1FactorY = 0.58 + 0.29 * steep;
+  const c2FactorX = 0.64 - 0.20 * steep;
+
   return {
     p0,
     c1: {
-      x: p0.x + 0.18 * dx,
-      y: p0.y + 0.85 * dy - orgShift * 0.5,
+      x: p0.x + c1FactorX * dx,
+      y: p0.y + c1FactorY * dy - orgShift * 0.5,
     },
     c2: {
-      x: p0.x + 0.45 * dx,
+      x: p0.x + c2FactorX * dx,
       y: p3.y,
     },
     p3,

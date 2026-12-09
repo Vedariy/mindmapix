@@ -14,12 +14,15 @@ import {
   writeMapDocumentIntoYDoc,
 } from '../../plugins/p2p-collab/yjsBridge';
 import {
+  canDemoteBranchesToStickyLeaflets,
   computeOrganicClusterContour,
   createStickyLeaflet,
   crystallizeStickyLeafletsToBranch,
   deleteStickyLeaflets,
+  demoteLeafBranchesToStickyLeaflets,
   findDropTargetMapNodeId,
   getStickyDocData,
+  inferStickyToneFromBranchColor,
   moveOrCloneStickyLeaflets,
   resolveLeafletRawWorldPoint,
   resolveStickyScene,
@@ -407,6 +410,236 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
       posBeforeAnchorDelete.x,
       1,
     );
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('поддерживает Alt+перетаскивание на холсте: перепривязку родителя поддерева и превращение крайнего листа в заметку-листок за 1 шаг Undo', async () => {
+    const { doc, rootId, branchEastId, branchSouthId } = createTwoBranchMap();
+    doc.nodes[branchEastId]!.style.branchColor = '#0ea5e9'; // sky
+    doc.nodes[branchSouthId]!.style.branchColor = '#22c55e'; // mint
+
+    const leafChild = createChildNode({
+      doc,
+      parentId: branchEastId,
+      kind: 'box',
+      text: 'Тест лендинга',
+      x: 560,
+      y: -120,
+      branchColor: '#0ea5e9',
+    });
+    leafChild.attachments.icons = ['🚀'];
+    doc.nodes[leafChild.id] = leafChild;
+    doc.nodes[branchEastId]!.childrenIds.push(leafChild.id);
+
+    const editor = createEditorStore(doc);
+    editor.setViewport({ x: 500, y: 400, zoom: 1 });
+    const toClient = (wx: number, wy: number) => ({ x: 500 + wx, y: 400 + wy });
+
+    // Проверяем подбор оттенка заметки и защиту от недопустимой конвертации не-листьев / центра
+    expect(inferStickyToneFromBranchColor('#0ea5e9')).toBe('sky');
+    expect(inferStickyToneFromBranchColor('#22c55e')).toBe('mint');
+    expect(inferStickyToneFromBranchColor('#9333ea')).toBe('lavender');
+    expect(canDemoteBranchesToStickyLeaflets(editor.store.state.doc, [rootId])).toBe(false);
+    expect(canDemoteBranchesToStickyLeaflets(editor.store.state.doc, [branchEastId])).toBe(false);
+    expect(canDemoteBranchesToStickyLeaflets(editor.store.state.doc, [leafChild.id])).toBe(true);
+
+    // Защита от перепривязки к заблокированному родителю
+    editor.toggleLock(branchSouthId);
+    expect(editor.reparentNode(leafChild.id, branchSouthId)).toBe(false);
+    editor.toggleLock(branchSouthId);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(MindMapCanvas, {
+          editor,
+          spacePressed: false,
+          onOpenInspectorTab: () => {},
+        }),
+      );
+    });
+
+    // 1. Alt-перетаскивание не-листовой ветки branchEast (у неё есть дочерний leafChild):
+    //    - над пустым местом показывает seeking-parent (не превращает в заметку!)
+    //    - при наведении на branchSouth показывает relink и перепривязывает всё поддерево за 1 шаг Undo!
+    const preReparentEastPos = { ...editor.store.state.doc.nodes[branchEastId]!.geometry };
+    const pastBeforeReparent = editor.store.state.past.length;
+
+    await act(async () => {
+      editor.selectNode(branchEastId);
+    });
+    const moveOrbEast = container.querySelector('.bt-orb-move')!;
+    const startEast = toClient(preReparentEastPos.x, preReparentEastPos.y);
+    const emptySpot = toClient(-360, -280);
+    const targetSouth = toClient(340, 220);
+
+    await act(async () => {
+      moveOrbEast.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          altKey: true,
+          clientX: startEast.x,
+          clientY: startEast.y,
+        }),
+      );
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          altKey: true,
+          clientX: emptySpot.x,
+          clientY: emptySpot.y,
+        }),
+      );
+    });
+    expect(container.querySelector('[data-alt-detach-mode="seeking-parent"]')).not.toBeNull();
+    expect(container.querySelector('[data-alt-detach-mode="convert-to-note"]')).toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          altKey: true,
+          clientX: targetSouth.x,
+          clientY: targetSouth.y,
+        }),
+      );
+    });
+    const relinkPreview = container.querySelector('[data-alt-detach-mode="relink"]');
+    expect(relinkPreview).not.toBeNull();
+    expect(relinkPreview?.getAttribute('data-alt-target-id')).toBe(branchSouthId);
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          altKey: true,
+          clientX: targetSouth.x,
+          clientY: targetSouth.y,
+        }),
+      );
+    });
+
+    expect(editor.store.state.doc.nodes[branchEastId]!.parentId).toBe(branchSouthId);
+    expect(editor.store.state.doc.nodes[branchSouthId]!.childrenIds).toContain(branchEastId);
+    expect(editor.store.state.doc.nodes[rootId]!.childrenIds).not.toContain(branchEastId);
+    expect(editor.store.state.doc.nodes[branchEastId]!.style.branchColor).toBe('#22c55e');
+    expect(editor.store.state.doc.nodes[leafChild.id]!.style.branchColor).toBe('#22c55e');
+    // Перетаскивание + перепривязка записаны ровно как 1 атомарный шаг Undo
+    expect(editor.store.state.past.length).toBe(pastBeforeReparent + 1);
+
+    await act(async () => {
+      editor.undo();
+    });
+    expect(editor.store.state.doc.nodes[branchEastId]!.parentId).toBe(rootId);
+    expect(editor.store.state.doc.nodes[branchEastId]!.geometry.x).toBeCloseTo(
+      preReparentEastPos.x,
+      1,
+    );
+    expect(editor.store.state.doc.nodes[branchEastId]!.geometry.y).toBeCloseTo(
+      preReparentEastPos.y,
+      1,
+    );
+    expect(editor.store.state.doc.nodes[leafChild.id]!.style.branchColor).toBe('#0ea5e9');
+
+    // 2. Alt-перетаскивание крайнего листа дерева (leafChild) в пустое пространство холста ->
+    //    превращает его в заметку-листок за 1 атомарный шаг Undo!
+    await act(async () => {
+      editor.addRelationship(leafChild.id, branchSouthId, 'Зависимость');
+      editor.selectNode(leafChild.id);
+    });
+    expect(editor.store.state.doc.relationships).toHaveLength(1);
+
+    const preDemoteLeafPos = { ...editor.store.state.doc.nodes[leafChild.id]!.geometry };
+    const pastBeforeDemote = editor.store.state.past.length;
+    const moveOrbLeaf = container.querySelector('.bt-orb-move')!;
+    const startLeaf = toClient(preDemoteLeafPos.x, preDemoteLeafPos.y);
+    const dropEmptyWorld = { x: 680, y: -290 };
+    const dropEmptyClient = toClient(dropEmptyWorld.x, dropEmptyWorld.y);
+
+    await act(async () => {
+      moveOrbLeaf.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          altKey: true,
+          clientX: startLeaf.x,
+          clientY: startLeaf.y,
+        }),
+      );
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          altKey: true,
+          clientX: dropEmptyClient.x,
+          clientY: dropEmptyClient.y,
+        }),
+      );
+    });
+    expect(container.querySelector('[data-alt-detach-mode="convert-to-note"]')).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          altKey: true,
+          clientX: dropEmptyClient.x,
+          clientY: dropEmptyClient.y,
+        }),
+      );
+    });
+
+    // Крайний лист удалён из дерева и связей, на его месте создана заметка-листок
+    expect(editor.store.state.doc.nodes[leafChild.id]).toBeUndefined();
+    expect(editor.store.state.doc.nodes[branchEastId]!.childrenIds).not.toContain(leafChild.id);
+    expect(editor.store.state.doc.relationships).toHaveLength(0);
+
+    const stickyScene = resolveStickyScene(editor.store.state.doc);
+    expect(stickyScene.leaflets).toHaveLength(1);
+    const createdLeaflet = stickyScene.leaflets[0]!;
+    expect(createdLeaflet.note.text).toBe('🚀 Тест лендинга');
+    expect(createdLeaflet.note.colorTone).toBe('sky');
+    expect(createdLeaflet.x).toBeCloseTo(dropEmptyWorld.x, 1);
+    expect(createdLeaflet.y).toBeCloseTo(dropEmptyWorld.y, 1);
+    expect(container.querySelector(`[data-sticky-id="${createdLeaflet.note.id}"]`)).not.toBeNull();
+    expect(editor.store.state.past.length).toBe(pastBeforeDemote + 1);
+
+    // 1 шаг Undo возвращает крайний лист на прежнее место со связью и убирает заметку-листок
+    await act(async () => {
+      editor.undo();
+    });
+    expect(resolveStickyScene(editor.store.state.doc).leaflets).toHaveLength(0);
+    expect(editor.store.state.doc.nodes[leafChild.id]).toBeDefined();
+    expect(editor.store.state.doc.nodes[leafChild.id]!.parentId).toBe(branchEastId);
+    expect(editor.store.state.doc.nodes[leafChild.id]!.geometry.x).toBeCloseTo(
+      preDemoteLeafPos.x,
+      1,
+    );
+    expect(editor.store.state.doc.nodes[leafChild.id]!.geometry.y).toBeCloseTo(
+      preDemoteLeafPos.y,
+      1,
+    );
+    expect(editor.store.state.doc.relationships).toHaveLength(1);
+
+    // Прямой вызов demoteLeafBranchesToStickyLeaflets отклоняет не-листья
+    expect(
+      demoteLeafBranchesToStickyLeaflets(editor, {
+        items: [{ nodeId: branchEastId, worldPoint: { x: 400, y: -250 } }],
+      }),
+    ).toEqual([]);
 
     await act(async () => {
       root.unmount();

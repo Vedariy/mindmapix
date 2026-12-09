@@ -21,20 +21,23 @@ pnpm dev
 src/
 ├── core/                  # [MIT] Domain model, Bezier/polygon geometry, SmartLayout, Store & Plugin Ports
 │   ├── model/             # MapDocument, MindNode, Relationship types, palettes & dark-theme adaptation
-│   ├── geometry/          # Cubic Bezier curves, tapered organic polygons, text guides, cloud hulls, box shapes
+│   ├── geometry/          # Cubic Bezier curves, tapered organic polygons, text guides, cloud hulls, box shapes & hit-testing
 │   ├── layout/            # SmartLayout auto-arrangement engine
 │   ├── plugins/           # Clean Architecture Ports (types.ts) & reactive PluginRegistry (registry.ts)
-│   └── store/             # TanStack Store + Immer patches Undo/Redo & app settings store
+│   └── store/             # TanStack Store + Immer patches Undo/Redo, tree folding & app settings store
 ├── io/                    # [MIT] Codecs & local persistence
 │   ├── imx/               # Client-side .imx (v7/v10/v11) ZIP + mmGraphModel XML importer
-│   ├── omx/               # Native open .omx ZIP codec
-│   ├── exporters/         # Core SVG, HiDPI 2x PNG, and OPML 2.0 exporters
-│   └── storage/           # IndexedDB repository & in-memory asset cache
+│   ├── omx/               # Native open .omx ZIP codec & full-library .mindmapix.zip backup codec
+│   ├── exporters/         # Core SVG, HiDPI 2x PNG, PDF, and OPML 2.0 exporters
+│   └── storage/           # IndexedDB repository, File System Access API sync & asset cache
 ├── components/            # [MIT] Pure UI shell talking strictly to Core & Plugin Ports
 ├── routes/                # [MIT] TanStack Router pages (/ and /map/$mapId)
 ├── plugins/               # [Apache-2.0] First-party feature plugins (see src/plugins/LICENSE)
 │   ├── p2p-collab/        # WebRTC + Yjs CRDT + AES-256-GCM E2EE collaboration plugin
-│   ├── aqal-methodology/  # AQAL 2.0 integral methodology template pack (64 playbooks)
+│   ├── sticky-clusters/   # Freeform sticky leaflets, organic clusters & Alt+Drag leaf-to-note plugin
+│   ├── map-importers/     # Client-side MindManager (.mmap) & ThinkIt (.mytx) archive importers
+│   ├── file-viewers/      # Split-Screen document previewers (.md, .docx/.docs, .txt, .pdf)
+│   ├── aqal-methodology/  # AQAL 2.0 integral methodology workspace & 63 Centaur playbooks
 │   └── markdown-export/   # GitHub-Flavored Markdown (.md) exporter plugin
 └── main.tsx               # Composition Root: wires plugins into the MIT core at startup
 ```
@@ -45,7 +48,7 @@ src/
 
 ## Authoring a New Plugin
 
-Implement `MindMapixPlugin` from `src/core/plugins/types.ts` (`templates`, `exporters`, or `collabProvider`) and register it via `registerPlugin(myPlugin)` in `src/plugins/index.ts`.
+Implement `MindMapixPlugin` from `src/core/plugins/types.ts` (`templates`, `importers`, `exporters`, `fileViewers`, `collabProvider`, `toolbarControls`, `canvasOverlays`, `inspectorSections`, `outlineFilters`, `fastCaptureAddons`, or `quickActions`) and register it via `registerPlugin(myPlugin)` in `src/plugins/index.ts`.
 
 ## Demo `.imx` Fixtures & Privacy
 

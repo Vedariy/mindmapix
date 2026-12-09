@@ -15,9 +15,12 @@ import {
   computeMapBoundingBox,
 } from '../geometry/textLayout';
 import {
+  type SiblingReorderMode,
   alignSubtreeToExitDirection,
   applySmartLayoutInPlace,
   computeNewChildPlacement,
+  rebalanceSimpleLeafSiblingsFan,
+  reorderSiblingNodesInPlace,
   resolveCartesianQuadrant,
 } from '../layout/smartLayout';
 import { appSettingsStore } from './appSettingsStore';
@@ -27,6 +30,7 @@ import {
   createEmptyMapDocument,
   createId,
   getFirstCentralNodeTitle,
+  getNextPaletteColor,
   getSubtreeIds,
   getVisibleNodeIds,
   normalizeSingleLineTitle,
@@ -59,9 +63,77 @@ import type {
 enablePatches();
 
 export interface HistoryEntry {
+  id: string;
   label: string;
+  timestamp: string;
   patches: Patch[];
   inversePatches: Patch[];
+}
+
+export interface DocumentDiffSummary {
+  addedNodes: number;
+  removedNodes: number;
+  modifiedNodes: number;
+  relDelta: number;
+  identical: boolean;
+}
+
+/**
+ * Сравнивает текущий документ с историческим снимком (показывает, чем текущая карта отличается от снимка).
+ */
+export function computeDocumentDiffSummary(
+  currentDoc: MapDocument,
+  snapshotDoc: MapDocument,
+): DocumentDiffSummary {
+  const curNodes = currentDoc.nodes;
+  const snapNodes = snapshotDoc.nodes;
+  let addedNodes = 0;
+  let removedNodes = 0;
+  let modifiedNodes = 0;
+
+  for (const id of Object.keys(curNodes)) {
+    if (!snapNodes[id]) {
+      addedNodes += 1;
+    } else {
+      const a = curNodes[id]!;
+      const b = snapNodes[id]!;
+      if (
+        a.text !== b.text ||
+        a.parentId !== b.parentId ||
+        a.kind !== b.kind ||
+        a.collapsed !== b.collapsed ||
+        a.style.branchColor !== b.style.branchColor ||
+        a.style.boxShape !== b.style.boxShape ||
+        Math.abs(a.geometry.x - b.geometry.x) > 1 ||
+        Math.abs(a.geometry.y - b.geometry.y) > 1 ||
+        (a.attachments.notesHtml ?? '') !== (b.attachments.notesHtml ?? '')
+      ) {
+        modifiedNodes += 1;
+      }
+    }
+  }
+
+  for (const id of Object.keys(snapNodes)) {
+    if (!curNodes[id]) {
+      removedNodes += 1;
+    }
+  }
+
+  const curRelCount = currentDoc.relationships?.length ?? 0;
+  const snapRelCount = snapshotDoc.relationships?.length ?? 0;
+  const relDelta = curRelCount - snapRelCount;
+  const identical =
+    addedNodes === 0 &&
+    removedNodes === 0 &&
+    modifiedNodes === 0 &&
+    relDelta === 0 &&
+    currentDoc.meta.title === snapshotDoc.meta.title &&
+    currentDoc.settings.themeId === snapshotDoc.settings.themeId &&
+    currentDoc.settings.backgroundColor === snapshotDoc.settings.backgroundColor &&
+    JSON.stringify(currentDoc.pluginData ?? null) ===
+      JSON.stringify(snapshotDoc.pluginData ?? null);
+
+  return { addedNodes, removedNodes, modifiedNodes, relDelta, identical };
 }
 
 export interface ActiveTransaction {
@@ -84,6 +156,8 @@ export interface EditorState {
   selectedRelIds: string[];
   editingNodeId: string | null;
   editingRelId: string | null;
+  /** ID только что созданной интерактивной ветки до её первого подтверждения текстом (для удаления пустой ветки по Esc) */
+  freshlyCreatedNodeId: string | null;
   hoveredNodeId: string | null;
   past: HistoryEntry[];
   future: HistoryEntry[];
@@ -98,7 +172,7 @@ export interface EditorState {
 
 const MAX_HISTORY_STEPS = 150;
 
-function getMinimalTopLevelNodeIds(doc: MapDocument, nodeIds: string[]): string[] {
+export function getMinimalTopLevelNodeIds(doc: MapDocument, nodeIds: string[]): string[] {
   const unique = Array.from(new Set(nodeIds.filter((id) => Boolean(doc.nodes[id]))));
   if (unique.length <= 1) return unique;
   const set = new Set(unique);
@@ -240,6 +314,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
     selectedRelIds: [],
     editingNodeId: null,
     editingRelId: null,
+    freshlyCreatedNodeId: null,
     hoveredNodeId: null,
     past: [],
     future: [],
@@ -295,7 +370,16 @@ export function createEditorStore(initialDoc?: MapDocument) {
         };
       }
 
-      const nextPast = [...prev.past, { label, patches, inversePatches }];
+      const nextPast = [
+        ...prev.past,
+        {
+          id: createId(),
+          label,
+          timestamp: new Date().toISOString(),
+          patches,
+          inversePatches,
+        },
+      ];
       if (nextPast.length > MAX_HISTORY_STEPS) {
         nextPast.splice(0, nextPast.length - MAX_HISTORY_STEPS);
       }
@@ -377,6 +461,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         selectedRelIds: [],
         editingNodeId: null,
         editingRelId: null,
+        freshlyCreatedNodeId: null,
         hoveredNodeId: null,
         past: [],
         future: [],
@@ -554,7 +639,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
       );
     },
 
-    startEditing(nodeId: string) {
+    startEditing(nodeId: string, isFreshlyCreated = false) {
       const target = store.state.doc.nodes[nodeId];
       if (!target || target.locked) return;
       store.setState((prev) => ({
@@ -565,6 +650,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         selectedRelIds: [],
         editingNodeId: nodeId,
         editingRelId: null,
+        freshlyCreatedNodeId: isFreshlyCreated ? nodeId : null,
       }));
     },
 
@@ -579,15 +665,61 @@ export function createEditorStore(initialDoc?: MapDocument) {
         selectedRelIds: [relId],
         editingNodeId: null,
         editingRelId: relId,
+        freshlyCreatedNodeId: null,
       }));
     },
 
     stopEditing() {
       store.setState((prev) =>
-        prev.editingNodeId === null && prev.editingRelId === null
+        prev.editingNodeId === null &&
+        prev.editingRelId === null &&
+        prev.freshlyCreatedNodeId === null
           ? prev
-          : { ...prev, editingNodeId: null, editingRelId: null },
+          : { ...prev, editingNodeId: null, editingRelId: null, freshlyCreatedNodeId: null },
       );
+    },
+
+    cancelEditing() {
+      const { editingNodeId, freshlyCreatedNodeId, collabActive, past, doc } = store.state;
+      if (editingNodeId && freshlyCreatedNodeId === editingNodeId && doc.nodes[editingNodeId]) {
+        const targetNode = doc.nodes[editingNodeId]!;
+        const fallbackParentId = targetNode.parentId ?? doc.rootIds[0] ?? null;
+
+        // В локальном режиме бесшовно откатываем последний шаг создания пустой ветки без засорения истории Undo
+        if (!collabActive && past.length > 0 && targetNode.childrenIds.length === 0) {
+          const lastEntry = past[past.length - 1]!;
+          const revertedDoc = applyPatches(doc, lastEntry.inversePatches);
+          if (!revertedDoc.nodes[editingNodeId]) {
+            const safeSelect =
+              fallbackParentId && revertedDoc.nodes[fallbackParentId]
+                ? fallbackParentId
+                : (revertedDoc.rootIds[0] ?? null);
+            store.setState((prev) => ({
+              ...prev,
+              doc: revertedDoc,
+              past: prev.past.slice(0, -1),
+              selectedNodeId: safeSelect,
+              selectedNodeIds: safeSelect ? [safeSelect] : [],
+              selectionAnchorId: safeSelect,
+              selectedRelIds: [],
+              editingNodeId: null,
+              editingRelId: null,
+              freshlyCreatedNodeId: null,
+              saveStatus: prev.past.length <= 1 ? 'saved' : 'unsaved',
+              revision: prev.revision + 1,
+              lastChangeOrigin: 'local',
+            }));
+            return;
+          }
+        }
+
+        // В режиме P2P коллаборации (или если после создания были ещё патчи) удаляем узел штатно
+        this.stopEditing();
+        this.deleteNode(editingNodeId);
+        return;
+      }
+
+      this.stopEditing();
     },
 
     beginTransaction(label: string) {
@@ -601,7 +733,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
       }));
     },
 
-    commitTransaction() {
+    commitTransaction(overrideLabel?: string) {
       externalUndoAdapter?.stopCapturing?.();
       store.setState((prev) => {
         const tx = prev.activeTransaction;
@@ -611,7 +743,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
         const nextPast = [
           ...prev.past,
           {
-            label: tx.label,
+            id: createId(),
+            label: overrideLabel ?? tx.label,
+            timestamp: new Date().toISOString(),
             patches: tx.patches,
             inversePatches: tx.inversePatches,
           },
@@ -624,6 +758,26 @@ export function createEditorStore(initialDoc?: MapDocument) {
           past: nextPast,
           future: [],
           activeTransaction: null,
+        };
+      });
+    },
+
+    cancelTransaction() {
+      externalUndoAdapter?.stopCapturing?.();
+      store.setState((prev) => {
+        const tx = prev.activeTransaction;
+        if (!tx || tx.inversePatches.length === 0) {
+          return { ...prev, activeTransaction: null };
+        }
+        const restoredDoc = applyPatches(prev.doc, tx.inversePatches);
+        const nextSelection = pruneSelectionForDoc(restoredDoc, prev, true);
+        return {
+          ...prev,
+          doc: restoredDoc,
+          ...nextSelection,
+          activeTransaction: null,
+          revision: prev.revision + 1,
+          lastChangeOrigin: 'local',
         };
       });
     },
@@ -680,6 +834,86 @@ export function createEditorStore(initialDoc?: MapDocument) {
       });
     },
 
+    /**
+     * Мгновенный переход к произвольному шагу в локальной ленте истории сессии (`0` — исходное состояние,
+     * `past.length` — текущее, `past.length + future.length` — самый свежий шаг Redo).
+     */
+    jumpToHistoryIndex(targetPastLength: number) {
+      if (externalUndoAdapter) return;
+      store.setState((prev) => {
+        const total = prev.past.length + prev.future.length;
+        const clamped = Math.max(0, Math.min(total, Math.round(targetPastLength)));
+        if (clamped === prev.past.length) return prev;
+
+        let nextDoc = prev.doc;
+        let nextPast = [...prev.past];
+        let nextFuture = [...prev.future];
+
+        if (clamped < prev.past.length) {
+          const stepsBack = prev.past.length - clamped;
+          const moved: HistoryEntry[] = [];
+          for (let i = 0; i < stepsBack; i++) {
+            const entry = nextPast.pop()!;
+            nextDoc = applyPatches(nextDoc, entry.inversePatches);
+            moved.unshift(entry);
+          }
+          nextFuture = [...moved, ...nextFuture];
+        } else {
+          const stepsForward = clamped - prev.past.length;
+          for (let i = 0; i < stepsForward; i++) {
+            const entry = nextFuture.shift()!;
+            nextDoc = applyPatches(nextDoc, entry.patches);
+            nextPast.push(entry);
+          }
+        }
+
+        const nextSelection = pruneSelectionForDoc(nextDoc, prev, true);
+        return {
+          ...prev,
+          doc: nextDoc,
+          ...nextSelection,
+          editingNodeId: null,
+          editingRelId: null,
+          freshlyCreatedNodeId: null,
+          past: nextPast,
+          future: nextFuture,
+          activeTransaction: null,
+          saveStatus: 'unsaved',
+          revision: prev.revision + 1,
+          lastChangeOrigin: 'local',
+        };
+      });
+    },
+
+    /**
+     * Неразрушающее восстановление документа из сохранённого снимка версии (записывается как 1 шаг Undo
+     * и сохраняет идентификатор карты, пространство, иерархию подкарт и текущий viewport).
+     */
+    restoreDocumentSnapshot(snapshotDoc: MapDocument, label?: string) {
+      const cloned = structuredClone(snapshotDoc);
+      applyDocRecipe(label ? `Восстановление: ${label}` : 'Восстановление версии из истории', (draft) => {
+        draft.rootIds = cloned.rootIds;
+        draft.nodes = cloned.nodes;
+        draft.relationships = cloned.relationships;
+        draft.boundaries = cloned.boundaries;
+        draft.assets = { ...draft.assets, ...cloned.assets };
+        draft.pluginData = cloned.pluginData;
+        draft.settings = {
+          ...cloned.settings,
+          viewMode: draft.settings.viewMode ?? cloned.settings.viewMode,
+        };
+        draft.meta.title = cloned.meta.title;
+        draft.meta.titleCustomized = cloned.meta.titleCustomized;
+      });
+      store.setState((prev) => ({
+        ...prev,
+        ...pruneSelectionForDoc(prev.doc, prev, true),
+        editingNodeId: null,
+        editingRelId: null,
+        freshlyCreatedNodeId: null,
+      }));
+    },
+
     setViewport(viewport: { x: number; y: number; zoom: number }) {
       const clampedZoom = Math.max(0.12, Math.min(4, viewport.zoom));
       store.setState((prev) => ({
@@ -692,7 +926,6 @@ export function createEditorStore(initialDoc?: MapDocument) {
             zoom: clampedZoom,
           },
         },
-        saveStatus: 'unsaved',
       }));
     },
 
@@ -814,6 +1047,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
         createdId = child.id;
         draft.nodes[child.id] = child;
         parent.childrenIds.push(child.id);
+        if (!options?.position) {
+          rebalanceSimpleLeafSiblingsFan(draft, parentId);
+        }
         if (child.kind === 'organic') {
           adjustOrganicBranchLengthForText(draft, child.id);
         } else if (child.kind === 'box' && child.style.boxShape) {
@@ -827,7 +1063,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
       if (createdId) {
         if (options?.startEdit ?? true) {
-          this.startEditing(createdId);
+          this.startEditing(createdId, !options?.text);
         } else {
           this.selectNode(createdId);
         }
@@ -873,6 +1109,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         } else {
           parent.childrenIds.splice(placeAbove ? idx : idx + 1, 0, child.id);
         }
+        rebalanceSimpleLeafSiblingsFan(draft, parent.id);
         if (child.kind === 'organic') {
           adjustOrganicBranchLengthForText(draft, child.id);
         } else if (child.kind === 'box' && child.style.boxShape) {
@@ -885,12 +1122,19 @@ export function createEditorStore(initialDoc?: MapDocument) {
       });
 
       if (createdId) {
-        this.startEditing(createdId);
+        this.startEditing(createdId, true);
       }
       return createdId || null;
     },
 
     updateNodeText(nodeId: string, text: string) {
+      if (store.state.freshlyCreatedNodeId === nodeId && text.trim().length === 0) {
+        this.cancelEditing();
+        return;
+      }
+      if (store.state.freshlyCreatedNodeId === nodeId) {
+        store.setState((prev) => ({ ...prev, freshlyCreatedNodeId: null }));
+      }
       applyDocRecipe('Изменение текста узла', (draft) => {
         const node = draft.nodes[nodeId];
         if (!node || node.locked) return;
@@ -902,7 +1146,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
           }
         }
         if (node.kind === 'organic') {
-          adjustOrganicBranchLengthForText(draft, nodeId);
+          adjustOrganicBranchLengthForText(draft, nodeId, { shrinkToFit: true });
         } else if (node.kind === 'box' && !node.geometry.userSized) {
           const dims = computeBoxDimensions(node);
           node.geometry.width = dims.width;
@@ -970,6 +1214,23 @@ export function createEditorStore(initialDoc?: MapDocument) {
           }
         }
       });
+    },
+
+    reorderSiblingNodes(nodeIds: string[], mode: SiblingReorderMode): boolean {
+      if (nodeIds.length < 2) return false;
+      const label =
+        mode === 'rotate-cw'
+          ? 'Сдвиг одноранговых ветвей по часовой стрелке'
+          : mode === 'rotate-ccw'
+            ? 'Сдвиг одноранговых ветвей против часовой стрелки'
+            : mode === 'sort-cw'
+              ? 'Сортировка одноранговых ветвей по часовой стрелке'
+              : 'Сортировка одноранговых ветвей против часовой стрелки';
+      let changed = false;
+      applyDocRecipe(label, (draft) => {
+        changed = reorderSiblingNodesInPlace(draft, nodeIds, mode);
+      });
+      return changed;
     },
 
     linkNodeToSubmap(
@@ -1483,58 +1744,209 @@ export function createEditorStore(initialDoc?: MapDocument) {
       });
     },
 
-    reparentNode(nodeId: string, newParentId: string): boolean {
+    reparentNode(
+      nodeId: string,
+      newParentId: string,
+      options?: {
+        inTransaction?: boolean;
+        arrangeOnCanvas?: boolean;
+        dropWorld?: Point;
+      },
+    ): boolean {
+      return this.reparentNodes([nodeId], newParentId, options) > 0;
+    },
+
+    reparentNodes(
+      nodeIds: string[],
+      newParentId: string,
+      options?: {
+        inTransaction?: boolean;
+        arrangeOnCanvas?: boolean;
+        dropWorld?: Point;
+      },
+    ): number {
       const currentDoc = store.state.doc;
-      const node = currentDoc.nodes[nodeId];
       const newParent = currentDoc.nodes[newParentId];
-      if (!node || !newParent || node.kind === 'central' || node.locked || nodeId === newParentId) {
-        return false;
-      }
-      if (node.parentId === newParentId) {
-        return false;
-      }
-      // Защита от циклов: нельзя перенести узел внутрь собственного потомка
-      const ownSubtree = new Set(getSubtreeIds(currentDoc, nodeId, true));
-      if (ownSubtree.has(newParentId)) {
-        return false;
+      if (!newParent || newParent.locked) {
+        return 0;
       }
 
-      applyDocRecipe('Перемещение пузыря в другую группу', (draft) => {
-        const targetNode = draft.nodes[nodeId];
-        const targetParent = draft.nodes[newParentId];
-        if (!targetNode || !targetParent) return;
-
-        if (targetNode.parentId && draft.nodes[targetNode.parentId]) {
-          const oldParent = draft.nodes[targetNode.parentId]!;
-          oldParent.childrenIds = oldParent.childrenIds.filter((id) => id !== nodeId);
+      const topIds = getMinimalTopLevelNodeIds(currentDoc, nodeIds);
+      const validIds = topIds.filter((nodeId) => {
+        const node = currentDoc.nodes[nodeId];
+        if (!node || node.kind === 'central' || node.locked || nodeId === newParentId) {
+          return false;
         }
-
-        targetParent.collapsed = false;
-        targetParent.childrenIds.push(nodeId);
-        targetNode.parentId = newParentId;
-        targetNode.geometry.capturePos = undefined;
-
-        const nextColor =
-          targetParent.kind === 'central'
-            ? (draft.settings.palette[
-                (targetParent.childrenIds.length - 1) %
-                  Math.max(1, draft.settings.palette.length)
-              ] ?? targetNode.style.branchColor)
-            : targetParent.style.branchColor;
-
-        const isDark = isDarkThemeId(draft.settings.themeId);
-        for (const sid of getSubtreeIds(draft, nodeId, true)) {
-          const sub = draft.nodes[sid];
-          if (!sub) continue;
-          sub.style.branchColor = nextColor;
-          if (sub.kind === 'box') {
-            sub.style.fillColor = tintForTheme(nextColor, isDark);
-          }
+        if (node.parentId === newParentId) {
+          return false;
         }
+        // Защита от циклов: нельзя перенести узел внутрь собственного потомка
+        const ownSubtree = new Set(getSubtreeIds(currentDoc, nodeId, true));
+        return !ownSubtree.has(newParentId);
       });
 
-      this.selectNode(nodeId);
-      return true;
+      if (validIds.length === 0) {
+        return 0;
+      }
+
+      const orderedIds = [...validIds].sort((a, b) => {
+        const na = currentDoc.nodes[a];
+        const nb = currentDoc.nodes[b];
+        if (!na || !nb) return 0;
+        const dy = na.geometry.y - nb.geometry.y;
+        return Math.abs(dy) > 4 ? dy : na.geometry.x - nb.geometry.x;
+      });
+
+      applyDocRecipe(
+        orderedIds.length > 1
+          ? 'Перепривязка веток к новому родителю'
+          : 'Перепривязка ветки к новому родителю',
+        (draft) => {
+          const targetParent = draft.nodes[newParentId];
+          if (!targetParent || targetParent.locked) return;
+          targetParent.collapsed = false;
+          const isDark = isDarkThemeId(draft.settings.themeId);
+
+          for (const nodeId of orderedIds) {
+            const targetNode = draft.nodes[nodeId];
+            if (!targetNode || targetNode.locked || targetNode.kind === 'central') continue;
+
+            if (targetNode.parentId && draft.nodes[targetNode.parentId]) {
+              const oldParent = draft.nodes[targetNode.parentId]!;
+              oldParent.childrenIds = oldParent.childrenIds.filter((id) => id !== nodeId);
+            }
+
+            const nextColor =
+              targetParent.kind === 'central'
+                ? getNextPaletteColor(draft, targetParent.id)
+                : targetParent.style.branchColor;
+
+            if (options?.arrangeOnCanvas) {
+              let desiredPos: Point | null = null;
+
+              if (targetParent.kind === 'central') {
+                const dropX = options.dropWorld?.x;
+                const dir: 1 | -1 =
+                  dropX !== undefined && Math.abs(dropX - targetParent.geometry.x) > 20
+                    ? dropX < targetParent.geometry.x
+                      ? -1
+                      : 1
+                    : targetNode.geometry.x < targetParent.geometry.x
+                      ? -1
+                      : 1;
+                const minClearX =
+                  (targetParent.geometry.width ?? 220) * 0.5 +
+                  (targetNode.kind === 'box' ? 110 : 120);
+                const relOutX = (targetNode.geometry.x - targetParent.geometry.x) * dir;
+                const sameSideSiblings = targetParent.childrenIds
+                  .map((cid) => draft.nodes[cid])
+                  .filter(
+                    (c): c is MindNode =>
+                      Boolean(c) &&
+                      (dir === 1
+                        ? c!.geometry.x >= targetParent.geometry.x
+                        : c!.geometry.x < targetParent.geometry.x),
+                  );
+                const collides = sameSideSiblings.some(
+                  (s) =>
+                    Math.abs(s.geometry.y - targetNode.geometry.y) < 42 &&
+                    Math.abs(s.geometry.x - targetNode.geometry.x) < 150,
+                );
+                if (relOutX < minClearX || relOutX > 520 || collides) {
+                  const dist = targetNode.kind === 'box' ? 240 : 206;
+                  if (sameSideSiblings.length === 0) {
+                    desiredPos = {
+                      x: targetParent.geometry.x + dir * dist,
+                      y: targetParent.geometry.y,
+                    };
+                  } else {
+                    const minY = Math.min(...sameSideSiblings.map((s) => s.geometry.y));
+                    const maxY = Math.max(...sameSideSiblings.map((s) => s.geometry.y));
+                    const refY = options.dropWorld?.y ?? targetNode.geometry.y;
+                    const distAbove = Math.abs(minY - 76 - refY);
+                    const distBelow = Math.abs(maxY + 76 - refY);
+                    desiredPos = {
+                      x: targetParent.geometry.x + dir * dist,
+                      y: distBelow <= distAbove ? maxY + 76 : minY - 76,
+                    };
+                  }
+                }
+              } else {
+                const exitDir: 1 | -1 = getNodeExitDirection(draft, targetParent.id);
+                const anchorX =
+                  targetParent.kind === 'box'
+                    ? targetParent.geometry.x +
+                      exitDir * ((targetParent.geometry.width ?? 164) * 0.5)
+                    : targetParent.geometry.x;
+                const minOutX = targetNode.kind === 'box' ? 120 : 96;
+                const relOutX = (targetNode.geometry.x - anchorX) * exitDir;
+                const existingChildren = targetParent.childrenIds
+                  .map((cid) => draft.nodes[cid])
+                  .filter((c): c is MindNode => Boolean(c));
+                const collides = existingChildren.some(
+                  (s) =>
+                    Math.abs(s.geometry.y - targetNode.geometry.y) < 38 &&
+                    Math.abs(s.geometry.x - targetNode.geometry.x) < 140,
+                );
+                if (relOutX < minOutX || relOutX > 460 || collides) {
+                  desiredPos = computeNewChildPlacement(draft, newParentId, targetNode.kind);
+                }
+              }
+
+              if (desiredPos) {
+                const shiftX = desiredPos.x - targetNode.geometry.x;
+                const shiftY = desiredPos.y - targetNode.geometry.y;
+                for (const sid of getSubtreeIds(draft, nodeId, true)) {
+                  const sub = draft.nodes[sid];
+                  if (!sub || sub.locked) continue;
+                  sub.geometry.x += shiftX;
+                  sub.geometry.y += shiftY;
+                }
+              }
+            }
+
+            targetParent.childrenIds.push(nodeId);
+            targetNode.parentId = newParentId;
+            targetNode.geometry.capturePos = undefined;
+            targetNode.geometry.controlPoints = undefined;
+            targetNode.geometry.quadrantSlot =
+              targetParent.kind === 'central'
+                ? resolveCartesianQuadrant(targetNode.geometry, targetParent.geometry)
+                : undefined;
+
+            for (const sid of getSubtreeIds(draft, nodeId, true)) {
+              const sub = draft.nodes[sid];
+              if (!sub) continue;
+              sub.style.branchColor = nextColor;
+              if (sub.kind === 'box') {
+                sub.style.fillColor = tintForTheme(nextColor, isDark);
+              }
+            }
+
+            alignSubtreeToExitDirection(draft, nodeId);
+            if (targetNode.kind === 'organic') {
+              adjustOrganicBranchLengthForText(draft, nodeId);
+            }
+          }
+        },
+        { inTransaction: options?.inTransaction },
+      );
+
+      if (orderedIds.length === 1) {
+        this.selectNode(orderedIds[0]!);
+      } else {
+        const primary = orderedIds[0]!;
+        store.setState((prev) => ({
+          ...prev,
+          selectedNodeId: primary,
+          selectedNodeIds: orderedIds,
+          selectionAnchorId: primary,
+          selectedRelIds: [],
+          editingNodeId: null,
+          editingRelId: null,
+        }));
+      }
+      return orderedIds.length;
     },
 
     setNodeCapturePosition(nodeId: string, pos: Point, inTransaction = false) {
@@ -1674,24 +2086,162 @@ export function createEditorStore(initialDoc?: MapDocument) {
       );
     },
 
-    toggleCollapse(nodeId: string) {
-      this.toggleCollapseNodes([nodeId]);
+    toggleCollapse(nodeId: string, options?: { recursive?: boolean }) {
+      this.toggleCollapseNodes([nodeId], options);
     },
 
-    toggleCollapseNodes(nodeIds: string[]) {
+    toggleCollapseNodes(nodeIds: string[], options?: { recursive?: boolean }) {
       if (nodeIds.length === 0) return;
-      applyDocRecipe('Сворачивание/разворачивание веток', (draft) => {
-        const eligible = nodeIds
-          .map((id) => draft.nodes[id])
-          .filter((n): n is MindNode => Boolean(n && n.kind !== 'central' && n.childrenIds.length > 0));
-        if (eligible.length === 0) return;
-        const shouldCollapse = eligible.some((n) => !n.collapsed);
-        for (const node of eligible) {
-          node.collapsed = shouldCollapse;
-          if (!node.collapsed) {
-            alignSubtreeToExitDirection(draft, node.id);
+      applyDocRecipe(
+        options?.recursive
+          ? 'Рекурсивное сворачивание/разворачивание поддерева'
+          : 'Сворачивание/разворачивание веток',
+        (draft) => {
+          const eligible = nodeIds
+            .map((id) => draft.nodes[id])
+            .filter((n): n is MindNode => Boolean(n && n.childrenIds.length > 0));
+          if (eligible.length === 0) return;
+          const shouldCollapse = eligible.some((n) => !n.collapsed);
+          for (const node of eligible) {
+            if (options?.recursive) {
+              for (const sid of getSubtreeIds(draft, node.id, true)) {
+                const sub = draft.nodes[sid];
+                if (sub && sub.childrenIds.length > 0) {
+                  sub.collapsed = shouldCollapse;
+                }
+              }
+            } else {
+              node.collapsed = shouldCollapse;
+            }
+            if (!node.collapsed) {
+              alignSubtreeToExitDirection(draft, node.id);
+            }
+          }
+        },
+      );
+      this.liftHiddenSelectionToVisibleAncestor();
+    },
+
+    setSubtreeCollapsed(nodeId: string, collapsed: boolean) {
+      if (!store.state.doc.nodes[nodeId]) return;
+      applyDocRecipe(
+        collapsed ? 'Сворачивание всего поддерева' : 'Разворачивание всего поддерева',
+        (draft) => {
+          const rootTarget = draft.nodes[nodeId];
+          if (!rootTarget) return;
+          for (const sid of getSubtreeIds(draft, nodeId, true)) {
+            const sub = draft.nodes[sid];
+            if (!sub || sub.childrenIds.length === 0) continue;
+            if (collapsed && sid === nodeId && sub.kind === 'central') {
+              sub.collapsed = false;
+            } else {
+              sub.collapsed = collapsed;
+            }
+          }
+          if (!rootTarget.collapsed) {
+            alignSubtreeToExitDirection(draft, nodeId);
+          }
+        },
+      );
+      this.liftHiddenSelectionToVisibleAncestor();
+    },
+
+    expandAll() {
+      const hasCollapsed = Object.values(store.state.doc.nodes).some(
+        (n) => n.collapsed && n.childrenIds.length > 0,
+      );
+      if (!hasCollapsed) return;
+      applyDocRecipe('Разворачивание всего дерева', (draft) => {
+        for (const node of Object.values(draft.nodes)) {
+          if (node.collapsed) {
+            node.collapsed = false;
           }
         }
+        for (const rootId of draft.rootIds) {
+          alignSubtreeToExitDirection(draft, rootId);
+        }
+      });
+    },
+
+    collapseToLevel(maxVisibleDepth: number) {
+      const clampedLevel = Math.max(0, Math.round(maxVisibleDepth));
+      applyDocRecipe(
+        clampedLevel === 0
+          ? 'Сворачивание до центральных идей'
+          : `Сворачивание дерева до уровня ${clampedLevel}`,
+        (draft) => {
+          const visited = new Set<string>();
+          const walk = (id: string, depth: number) => {
+            if (visited.has(id)) return;
+            visited.add(id);
+            const node = draft.nodes[id];
+            if (!node) return;
+            if (node.childrenIds.length > 0) {
+              node.collapsed = depth >= clampedLevel;
+            } else if (node.collapsed) {
+              node.collapsed = false;
+            }
+            for (const cid of node.childrenIds) {
+              walk(cid, depth + 1);
+            }
+          };
+          for (const rootId of draft.rootIds) {
+            walk(rootId, 0);
+            if (!draft.nodes[rootId]?.collapsed) {
+              alignSubtreeToExitDirection(draft, rootId);
+            }
+          }
+        },
+      );
+      this.liftHiddenSelectionToVisibleAncestor();
+    },
+
+    liftHiddenSelectionToVisibleAncestor() {
+      store.setState((prev) => {
+        const visibleSet = new Set(getVisibleNodeIds(prev.doc));
+        const liftId = (id: string | null): string | null => {
+          if (!id || !prev.doc.nodes[id]) return null;
+          if (visibleSet.has(id)) return id;
+          let cur = prev.doc.nodes[id];
+          const seen = new Set<string>();
+          while (cur && cur.parentId && !seen.has(cur.id)) {
+            seen.add(cur.id);
+            const p = prev.doc.nodes[cur.parentId];
+            if (!p) break;
+            if (visibleSet.has(p.id)) return p.id;
+            cur = p;
+          }
+          return prev.doc.rootIds[0] ?? null;
+        };
+
+        const allVisible =
+          prev.selectedNodeIds.every((id) => visibleSet.has(id)) &&
+          (!prev.selectedNodeId || visibleSet.has(prev.selectedNodeId)) &&
+          (!prev.editingNodeId || visibleSet.has(prev.editingNodeId));
+        if (allVisible) return prev;
+
+        const liftedIds = Array.from(
+          new Set(
+            prev.selectedNodeIds
+              .map((id) => liftId(id))
+              .filter((id): id is string => Boolean(id)),
+          ),
+        );
+        const liftedPrimary =
+          liftId(prev.selectedNodeId) ?? liftedIds[0] ?? prev.doc.rootIds[0] ?? null;
+        const nextIds =
+          liftedPrimary && !liftedIds.includes(liftedPrimary)
+            ? [...liftedIds, liftedPrimary]
+            : liftedIds;
+
+        return {
+          ...prev,
+          selectedNodeId: liftedPrimary,
+          selectedNodeIds: nextIds,
+          selectionAnchorId: liftId(prev.selectionAnchorId) ?? liftedPrimary,
+          editingNodeId:
+            prev.editingNodeId && visibleSet.has(prev.editingNodeId) ? prev.editingNodeId : null,
+        };
       });
     },
 
@@ -2431,8 +2981,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
       });
     },
 
-    applyDocMutation(label: string, mutator: (draft: MapDocument) => void) {
-      applyDocRecipe(label, mutator);
+    applyDocMutation(
+      label: string,
+      mutator: (draft: MapDocument) => void,
+      options?: { recordHistory?: boolean; inTransaction?: boolean },
+    ) {
+      applyDocRecipe(label, mutator, options);
     },
   };
 }

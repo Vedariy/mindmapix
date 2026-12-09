@@ -7,6 +7,7 @@ import {
   resolveBoxShape,
   resolveCentralShape,
 } from '../../core/geometry/boxShapes';
+import { getDescendantCount } from '../../core/model/document';
 import { CLEAN_V4_PALETTE, isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
 import type { AttachedFile, MapDocument, MindNode } from '../../core/model/types';
 import { useRegisteredInspectorSections } from '../../core/plugins/registry';
@@ -413,13 +414,16 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
             >
               <i>I</i>
             </button>
-            {!isCentral && node.childrenIds.length > 0 && (
+            {node.childrenIds.length > 0 && (
               <button
                 type="button"
                 className={`popup-chip ${node.collapsed ? 'active' : ''}`}
-                onClick={() => editor.toggleCollapse(node.id)}
+                title="⌘/ · Alt+Клик — рекурсивно всё поддерево"
+                onClick={(e) => editor.toggleCollapse(node.id, { recursive: e.altKey })}
               >
-                {node.collapsed ? 'Развернуть' : 'Свернуть'}
+                {node.collapsed
+                  ? `Развернуть (+${getDescendantCount(doc, node.id)})`
+                  : 'Свернуть'}
               </button>
             )}
             <button

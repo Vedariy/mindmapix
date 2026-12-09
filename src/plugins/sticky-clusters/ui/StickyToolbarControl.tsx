@@ -89,7 +89,7 @@ export const StickyToolbarControl: React.FC<{
         }
       >
         <StickyNote size={16} color={active ? '#eab308' : undefined} />
-        <span className="toolbar-label-wide">
+        <span className="toolbar-plugin-label">
           Листки{notesCount > 0 ? ` (${notesCount})` : ''}
         </span>
       </button>

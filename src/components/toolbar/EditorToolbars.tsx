@@ -2,11 +2,14 @@ import { useStore } from '@tanstack/react-store';
 import {
   Check,
   ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
   CircleDot,
   Download,
   FolderOpen,
   GitBranchPlus,
   Grid3X3,
+  History,
   LayoutGrid,
   ListTree,
   Maximize2,
@@ -51,7 +54,16 @@ const MindMapixLogoGlyph: React.FC<{ size?: number }> = ({ size = 20 }) => (
     aria-hidden="true"
     style={{ flexShrink: 0 }}
   >
-    <rect width="64" height="64" rx="15" fill="#0f172a" />
+    <rect
+      x="1.5"
+      y="1.5"
+      width="61"
+      height="61"
+      rx="14"
+      fill="#0f172a"
+      stroke="rgba(148, 163, 184, 0.48)"
+      strokeWidth="2.6"
+    />
     <path d="M 32 32 C 40 32, 43 18, 52 16" stroke="#38bdf8" strokeWidth="4.5" strokeLinecap="round" />
     <path d="M 32 32 C 40 32, 43 46, 52 48" stroke="#34d399" strokeWidth="4.5" strokeLinecap="round" />
     <path d="M 32 32 C 24 32, 21 18, 12 16" stroke="#c084fc" strokeWidth="4.5" strokeLinecap="round" />
@@ -69,12 +81,18 @@ interface EditorToolbarsProps {
   editor: EditorController;
   collabToolbarSlot?: React.ReactNode;
   contextStrip?: React.ReactNode;
+  currentWorkspace?: { id: string; name: string; icon: string; color: string } | null;
+  workspaceMaps?: Array<{ id: string; title: string; parentMapId?: string }>;
+  currentMapId?: string;
+  onSwitchWorkspaceMap?: (targetMapId: string) => void;
   pluginExporters?: ExporterContribution[];
   onRunPluginExporter?: (exporter: ExporterContribution) => void;
   inspectorOpen: boolean;
   outlineOpen: boolean;
+  historyOpen?: boolean;
   onToggleInspector: () => void;
   onToggleOutline: () => void;
+  onToggleHistory?: () => void;
   onStartPresentation: () => void;
   onNavigateDashboard: () => void;
   onCreateNewMap: () => void;
@@ -97,12 +115,18 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   editor,
   collabToolbarSlot,
   contextStrip,
+  currentWorkspace,
+  workspaceMaps = [],
+  currentMapId,
+  onSwitchWorkspaceMap,
   pluginExporters,
   onRunPluginExporter,
   inspectorOpen,
   outlineOpen,
+  historyOpen = false,
   onToggleInspector,
   onToggleOutline,
+  onToggleHistory,
   onStartPresentation,
   onNavigateDashboard,
   onCreateNewMap,
@@ -121,11 +145,16 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   onOpenSettings,
 }) => {
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [wsMenuOpen, setWsMenuOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [foldMenuOpen, setFoldMenuOpen] = useState(false);
   const [titleFocused, setTitleFocused] = useState(false);
   const [hoverRevealed, setHoverRevealed] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const wsMenuRef = useRef<HTMLDivElement | null>(null);
   const themeRef = useRef<HTMLDivElement | null>(null);
+  const foldMenuRef = useRef<HTMLDivElement | null>(null);
+  const hudStackRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const appSettings = useAppSettings();
 
@@ -185,21 +214,34 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   const effectiveDark =
     uiIsDark || isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(doc.settings.backgroundColor);
 
+  const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
+
   useEffect(() => {
-    if (!fileMenuOpen && !themeMenuOpen) return;
+    if (!fileMenuOpen && !themeMenuOpen && !wsMenuOpen && !foldMenuOpen) return;
     const close = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setFileMenuOpen(false);
       }
+      if (wsMenuRef.current && !wsMenuRef.current.contains(e.target as Node)) {
+        setWsMenuOpen(false);
+      }
       if (themeRef.current && !themeRef.current.contains(e.target as Node)) {
         setThemeMenuOpen(false);
+      }
+      if (foldMenuRef.current && !foldMenuRef.current.contains(e.target as Node)) {
+        setFoldMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
-  }, [fileMenuOpen, themeMenuOpen]);
+  }, [fileMenuOpen, themeMenuOpen, wsMenuOpen, foldMenuOpen]);
 
   const targetParentId = selectedNodeId ?? rootIds[0] ?? null;
+  const selectedNode = selectedNodeId ? doc.nodes[selectedNodeId] : undefined;
+  const hasAnyCollapsedNodes = useMemo(
+    () => Object.values(doc.nodes).some((n) => n.collapsed && n.childrenIds.length > 0),
+    [doc.nodes],
+  );
 
   // Автоматическая ширина поля заголовка карты по реальной длине текста (сжатие через CSS flex при нехватке места)
   const titleWidthPx = useMemo(() => {
@@ -215,8 +257,30 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
         : 'Все изменения сохранены локально в браузере';
 
   const autoHideEnabled = appSettings.mainToolbarAutoHide;
-  const keepOpenForInteraction = fileMenuOpen || themeMenuOpen || titleFocused;
+  const keepOpenForInteraction =
+    fileMenuOpen || themeMenuOpen || wsMenuOpen || foldMenuOpen || titleFocused;
   const mainToolbarVisible = !autoHideEnabled || hoverRevealed || keepOpenForInteraction;
+
+  // Динамически измеряем реальную высоту верхнего стека HUD, чтобы боковые панели (Инспектор / Структура)
+  // никогда не перекрывались перенесённым вторым рядом тулбара даже на узком Split-Screen
+  useEffect(() => {
+    const el = hudStackRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const host = (el.closest('.editor-map-pane') ?? el.parentElement) as HTMLElement | null;
+    if (!host) return;
+
+    const syncHudOffset = () => {
+      const h = el.offsetHeight;
+      const offsetPx = mainToolbarVisible || contextStrip ? Math.max(58, Math.ceil(12 + h + 10)) : 56;
+      host.style.setProperty('--editor-hud-bottom', `${offsetPx}px`);
+    };
+
+    syncHudOffset();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHudOffset);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mainToolbarVisible, contextStrip]);
 
   return (
     <>
@@ -257,13 +321,13 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
         </div>
       )}
 
-      <div className="editor-top-hud-stack">
+      <div ref={hudStackRef} className="editor-top-hud-stack">
         <div
           className={`editor-top-rail ${mainToolbarVisible ? 'is-visible' : 'is-autohidden'}`}
           onPointerEnter={autoHideEnabled ? revealMainToolbar : undefined}
           onPointerLeave={autoHideEnabled ? scheduleHideMainToolbar : undefined}
         >
-          {/* Левый остров: Мои карты + Структура + авто-раскрывающийся заголовок + Файл */}
+          {/* Левый остров: Мои карты + Структура + Пространство + авто-раскрывающийся заголовок + Файл */}
           <div className="floating-panel topbar-left" ref={menuRef}>
           <button
             type="button"
@@ -285,6 +349,83 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           </button>
 
           <div className="toolbar-divider" />
+
+          {currentWorkspace && (
+            <div ref={wsMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
+              <button
+                type="button"
+                className={`icon-btn workspace-inline-pill ${wsMenuOpen ? 'active' : ''}`}
+                onClick={() => {
+                  if (workspaceMaps.length > 1) {
+                    setWsMenuOpen((v) => !v);
+                  } else {
+                    onNavigateDashboard();
+                  }
+                }}
+                title={
+                  workspaceMaps.length > 1
+                    ? `Пространство «${currentWorkspace.name}» — переключить карту (${workspaceMaps.length})`
+                    : `Пространство «${currentWorkspace.name}»`
+                }
+                aria-label="Переключить карту в пространстве"
+              >
+                <span
+                  className="workspace-color-dot"
+                  style={{ background: currentWorkspace.color }}
+                />
+                <span style={{ fontSize: 13 }}>{currentWorkspace.icon}</span>
+                {workspaceMaps.length > 1 && <ChevronDown size={12} style={{ opacity: 0.65 }} />}
+              </button>
+
+              {wsMenuOpen && workspaceMaps.length > 1 && (
+                <div
+                  className="floating-panel dropdown-menu"
+                  style={{ minWidth: 240, maxHeight: 320, overflowY: 'auto' }}
+                >
+                  <div
+                    style={{
+                      padding: '5px 10px 6px',
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: 'var(--text-muted)',
+                      borderBottom: '1px solid var(--border-subtle)',
+                      marginBottom: 4,
+                    }}
+                  >
+                    {currentWorkspace.icon} {currentWorkspace.name}
+                  </div>
+                  {workspaceMaps.map((m) => {
+                    const isCurrent = m.id === currentMapId;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className="dropdown-item"
+                        style={{ fontWeight: isCurrent ? 700 : 500 }}
+                        onClick={() => {
+                          setWsMenuOpen(false);
+                          if (!isCurrent) {
+                            onSwitchWorkspaceMap?.(m.id);
+                          }
+                        }}
+                      >
+                        <span
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {m.parentMapId ? `↳ ${m.title}` : m.title}
+                        </span>
+                        {isCurrent && <span className="badge">✓</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="map-title-wrap">
             <input
@@ -546,6 +687,18 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           >
             <Redo2 size={17} />
           </button>
+          {onToggleHistory && (
+            <button
+              type="button"
+              className={`icon-btn ${historyOpen ? 'active' : ''}`}
+              aria-label="История изменений"
+              aria-pressed={historyOpen}
+              onClick={onToggleHistory}
+              title="История действий и снимки версий (⌥H)"
+            >
+              <History size={17} />
+            </button>
+          )}
 
           <div className="toolbar-divider" />
 
@@ -594,6 +747,122 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           >
             <WandSparkles size={17} />
           </button>
+
+          {/* Сворачивание и разворачивание уровней дерева */}
+          <div style={{ position: 'relative' }} ref={foldMenuRef}>
+            <button
+              type="button"
+              className={`icon-btn ${foldMenuOpen || hasAnyCollapsedNodes ? 'active' : ''}`}
+              aria-label="Сворачивание и уровни дерева"
+              onClick={() => setFoldMenuOpen((v) => !v)}
+              title="Свернуть / развернуть ветви и уровни дерева (⌘/ · ⌥0..⌥3)"
+            >
+              {hasAnyCollapsedNodes ? <ChevronsUpDown size={17} /> : <ChevronsDownUp size={17} />}
+            </button>
+
+            {foldMenuOpen && (
+              <div className="floating-panel dropdown-menu" style={{ minWidth: 256 }}>
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  disabled={!selectedNode || selectedNode.childrenIds.length === 0}
+                  onClick={() => {
+                    const ids =
+                      selectedNodeIds.length > 0
+                        ? selectedNodeIds
+                        : selectedNodeId
+                          ? [selectedNodeId]
+                          : [];
+                    if (ids.length > 0) editor.toggleCollapseNodes(ids);
+                    setFoldMenuOpen(false);
+                  }}
+                >
+                  <span>
+                    {selectedNode?.collapsed ? 'Развернуть выбранный узел' : 'Свернуть выбранный узел'}
+                  </span>
+                  <span className="shortcut-hint">⌘/</span>
+                </button>
+
+                {selectedNode && selectedNode.childrenIds.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      onClick={() => {
+                        editor.setSubtreeCollapsed(selectedNode.id, false);
+                        setFoldMenuOpen(false);
+                      }}
+                    >
+                      <span>Развернуть всё поддерево</span>
+                      <span className="shortcut-hint">⌥Клик</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="dropdown-item"
+                      onClick={() => {
+                        editor.setSubtreeCollapsed(selectedNode.id, true);
+                        setFoldMenuOpen(false);
+                      }}
+                    >
+                      <span>Свернуть всё поддерево</span>
+                      <span className="shortcut-hint">⇧⌘/</span>
+                    </button>
+                  </>
+                )}
+
+                <div className="dropdown-divider" />
+
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  disabled={!hasAnyCollapsedNodes}
+                  onClick={() => {
+                    editor.expandAll();
+                    setFoldMenuOpen(false);
+                  }}
+                >
+                  <span>Развернуть всю карту</span>
+                  <span className="shortcut-hint">⌥0</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  onClick={() => {
+                    editor.collapseToLevel(1);
+                    setFoldMenuOpen(false);
+                  }}
+                >
+                  <span>Уровень 1 (главные ветви)</span>
+                  <span className="shortcut-hint">⌥1</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  onClick={() => {
+                    editor.collapseToLevel(2);
+                    setFoldMenuOpen(false);
+                  }}
+                >
+                  <span>Уровень 2</span>
+                  <span className="shortcut-hint">⌥2</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  onClick={() => {
+                    editor.collapseToLevel(3);
+                    setFoldMenuOpen(false);
+                  }}
+                >
+                  <span>Уровень 3</span>
+                  <span className="shortcut-hint">⌥3</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {viewMode !== 'radial' && viewMode !== 'capture' && (
             <>
@@ -778,10 +1047,12 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
         editor={editor}
         inspectorOpen={inspectorOpen}
         outlineOpen={outlineOpen}
+        historyOpen={historyOpen}
         mainToolbarVisible={mainToolbarVisible}
         hasContextStrip={Boolean(contextStrip)}
         onToggleInspector={onToggleInspector}
         onToggleOutline={onToggleOutline}
+        onToggleHistory={onToggleHistory}
         onStartPresentation={onStartPresentation}
         onSaveOmx={onSaveOmx}
         onFitScreen={onFitScreen}

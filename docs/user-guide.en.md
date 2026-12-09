@@ -2,7 +2,7 @@
 
 > 🇷🇺 **[Читать на русском (`docs/user-guide.md`)](./user-guide.md)** · 🇬🇧 **English**
 
-Welcome to **`mindmapix`** — a private, **Local-First** organic mind map editor with native client-side import for iMindMap (`.imx` v7–v11), MindManager (`.mmap`), and ThinkIt / MyThoughts (`.mytx`), four synchronized thinking views, nested sub-maps, Split-Screen document preview, the **AQAL Workspace 2.0** integral thinking engine, and zero-backend **Live P2P Collaboration (WebRTC + Yjs + AES-256-GCM E2EE)**.
+Welcome to **`mindmapix`** — a private, **Local-First** organic mind map editor with native client-side import for iMindMap (`.imx` v7–v11), MindManager (`.mmap`), and ThinkIt / MyThoughts (`.mytx`), four synchronized thinking views, freeform sticky leaflets with organic clusters, nested sub-maps, Split-Screen document preview, the **AQAL Workspace 2.0** integral thinking engine, and zero-backend **Live P2P Collaboration (WebRTC + Yjs + AES-256-GCM E2EE)**.
 
 ---
 
@@ -12,7 +12,7 @@ Welcome to **`mindmapix`** — a private, **Local-First** organic mind map edito
 2. [Get Started: Launch & Your First Mind Map in 5 Minutes](#2-get-started-launch--your-first-mind-map-in-5-minutes)
 3. [Dashboard, Workspaces & Library Management](#3-dashboard-workspaces--library-management)
 4. [4 Synchronized Thinking Modes (Views)](#4-4-synchronized-thinking-modes-views)
-5. [Working with Nodes, the 4-Orb Target Gizmo & the `•••` Menu](#5-working-with-nodes-the-4-orb-target-gizmo--the--menu)
+5. [Working with Nodes, 5-Orb Gizmo, Tree Folding, Alt-Relinking & Sticky Leaflets](#5-working-with-nodes-5-orb-gizmo-tree-folding-alt-relinking--sticky-leaflets)
 6. [Rich Node Content, Split-Screen Document Reader & Nested Sub-maps](#6-rich-node-content-split-screen-document-reader--nested-sub-maps)
 7. [First-Class Relationships (Cross-Branch Links)](#7-first-class-relationships-cross-branch-links)
 8. [AQAL Workspace 2.0 Integral Mode & 63 Centaur Playbooks](#8-aqal-workspace-20-integral-mode--63-centaur-playbooks)
@@ -28,8 +28,8 @@ Welcome to **`mindmapix`** — a private, **Local-First** organic mind map edito
 ## 1. Local-First Philosophy & Storage Architecture
 
 - **100% Data Ownership:** Every workspace, mind map, formatted note, image, and attached document lives directly inside your browser's local **`IndexedDB`** database. No account, no cloud sign-up, and no telemetry.
-- **Instant Auto-Save:** Every edit on the canvas is automatically persisted to `IndexedDB` within ~400 ms (indicated by the green `✓` badge next to the map title in the top toolbar).
-- **Portable `.omx` Project Archives:** Press `Cmd/Ctrl + S` anytime to package the entire map — including all high-resolution images and binary file attachments — into a single self-contained `.omx` archive for Git versioning, offline backups, or sharing.
+- **Instant Auto-Save & Smart Map Naming:** Every edit on the canvas is automatically persisted to `IndexedDB` within ~400 ms (indicated by the green `✓` badge in the top toolbar). Until manually customized in the top title bar, a new map's title automatically follows the text of its first Central Idea.
+- **Portable `.omx` Archives & Direct Disk Sync:** Press `Cmd/Ctrl + S` anytime to package the entire map — including all high-resolution images and binary file attachments — into a single self-contained `.omx` archive (with direct local file overwrite in Chromium browsers via the File System Access API), or export your entire library as `.mindmapix.zip`.
 
 ---
 
@@ -71,12 +71,12 @@ flowchart LR
 
 ## 3. Dashboard, Workspaces & Library Management
 
-- **Color-Coded Workspaces:** Use the workspace bar at the top of the Dashboard to separate personal notes, engineering architectures, client engagements, and research into distinct spaces with custom icons and accent colors.
+- **Two-Pane Calm Workspace Dashboard:** The left navigation sidebar organizes personal notes, engineering architectures, client engagements, and research into color-coded **Workspaces** with custom icons.
   - Create a new workspace via **`+ Workspace`**.
-  - Move any map between workspaces using the workspace selector on its card.
+  - Move or delete maps from the compact **`⋯`** menu on any card, switch between **Grid** and **List** views, press **`/`** to jump straight into search, or click **`Download Backup`** to export your entire library as `.mindmapix.zip`.
   - Deleting a workspace **never deletes your maps** — they safely return to the default workspace.
-- **Drag & Drop Universal Rescue:** Drop `.imx`, `.mmap`, `.mytx`, `.omx`, or `.json` files anywhere on the Dashboard (or directly onto an open editor window) to unpack and open them locally in milliseconds.
-- **1-Click Templates & Reference Samples:** Launch methodology templates from active plugins or test-drive bundled `.imx` reference maps in a single click.
+- **Full-Window Drag & Drop Rescue:** Drop `.imx`, `.mmap`, `.mytx`, `.omx`, `.mindmapix.zip`, or `.json` files anywhere on the Dashboard (or directly onto an open editor window) to unpack and open them locally in milliseconds.
+- **Adaptive Progressive Start:** First-time visitors get guided action cards (*Jot Ideas*, *Break Down a Problem*, *Open Sample*), while returning users immediately see their recent maps at the top.
 
 ---
 
@@ -87,7 +87,7 @@ Use the view switcher pills in the top center toolbar (**`Organic` · `Speed` ·
 ### 4.1. Organic View (`Organic Mind Map`)
 Classic Tony Buzan / iMindMap radiant aesthetics:
 - Smoothly tapered cubic Bezier branches with labels flowing cleanly along the upper contour (automatically reversed in the left hemisphere so text never renders upside down).
-- **Custom Bezier Sculpting:** Toggle **`Control Points`** (spline icon in the toolbar or blue tile in the `•••` popup) to drag handles `C1` and `C2`. Bending the terminal tangent `C2 → P3` across the vertical axis automatically mirrors the child subtree to match the exit direction.
+- **Custom Bezier Sculpting & Curve Steepness:** Toggle **`Control Points`** (spline icon in the toolbar or blue tile in the `•••` popup) to drag handles `C1` and `C2`. Bending the terminal tangent `C2 → P3` across the vertical axis automatically mirrors the child subtree to match the exit direction. Deselecting nodes switches the Inspector to the compact **Canvas & Map Style** card where you can tune overall **Branch Steepness** (*Gentle* · *Classic* · *Steep*).
 - **MultiMaps (Multiple Central Ideas):** Click the target icon (**`Add Central Idea`**) in the top toolbar to place multiple independent or cross-linked trees on the same infinite canvas.
 
 ### 4.2. Speed Map (`Speed`)
@@ -110,19 +110,19 @@ Frictionless, non-judgmental idea capture before hierarchy gets in the way:
 
 ### 4.5. Customizable Fast Toolbar & Zen Main-Toolbar Auto-Hide
 Maximize canvas space while keeping your favorite commands one click away:
-- **Fast Toolbar:** A floating quick-action dock (bottom-center by default). Click the sliders button on the dock to pin or unpin actions (branches, boxes, `Clean Up`, `1.2.3.` numbering, view modes, Outline, `AQAL` compass, etc.), reorder buttons with `←` / `→`, toggle text labels, or move the dock to **Bottom / Left / Top**.
+- **Fast Toolbar:** A floating quick-action dock (bottom-center by default). Click the sliders button on the dock to pin or unpin actions (branches, boxes, `Clean Up`, tree folding, `1.2.3.` numbering, view modes, Outline, `AQAL` compass, etc.), reorder buttons with `←` / `→`, toggle text labels, or move the dock to **Bottom / Left / Top**.
 - **Zen Auto-Hide via Right Brand Logo:** Click the `mindmapix` logo button at the far right of the top toolbar to unpin and hide the main toolbar into a compact corner badge. Hovering over the top-right logo smoothly reveals the full toolbar whenever needed, and clicking the logo again pins it back permanently.
 
 ---
 
-## 5. Working with Nodes, the 4-Orb Target Gizmo & the `•••` Menu
+## 5. Working with Nodes, 5-Orb Gizmo, Tree Folding, Alt-Relinking & Sticky Leaflets
 
-Hovering or selecting any node in `Organic` or `Speed` view reveals the **4-Orb Branch Target Gizmo** at its outward tip:
+Hovering or selecting any node in `Organic` or `Speed` view reveals the **5-Orb Branch Target Gizmo** at its outward tip:
 
-1. **Blue Move Orb (Arrows):** Drag to reposition the branch and its entire subtree freely (crossing the central root automatically mirrors the subtree).
-2. **Orange `+` Orb (Organic):** Click or drag outward to grow a new organic child branch.
-3. **Purple Square Orb (Box):** Click or drag outward to create a child Box node.
-4. **Green `•••` Orb (Context Popup):** Opens the **3×3 Quick Tool Grid**:
+1. **Blue Move Orb (Arrows):** Drag to reposition the branch and its entire subtree freely (crossing the central root automatically mirrors the subtree; holding `Alt` detaches the branch to relink its parent or convert a leaf node into a sticky note).
+2. **Red-Orange `+` Orb (Organic):** Click or drag outward to grow a new organic child branch.
+3. **Yellow Box `+` Orb (Box):** Click or drag outward to create a child Box node.
+4. **Top Grey `•••` Orb (Context Popup):** Opens the **3×3 Quick Tool Grid**:
    - **(1,1) Yellow:** Convert an organic branch into a `Box` node (or vice versa).
    - **(1,2) Lime:** Draw a cross-branch **Relationship** arrow to another node.
    - **(1,3) Blue:** Show / hide cubic Bezier control handles.
@@ -130,8 +130,25 @@ Hovering or selecting any node in `Organic` or `Speed` view reveals the **4-Orb 
    - **(2,2) Emerald:** Insert an intermediate parent branch *before* this node (on a central node: run `Clean Up`).
    - **(2,3) Cyan:** Wrap or unwrap the entire subtree in a wavy **Cloud Boundary**.
    - **(3,1) Indigo:** Inline edit node text (`F2`).
-   - **(3,2) Terracotta (Brush):** Swatch palette, central/box shape picker, Bold/Italic, Collapse, `📌 Pin`, and `🔒 Lock`.
+   - **(3,2) Terracotta (Brush):** Swatch palette, central/box shape picker, Bold/Italic, Fold/Unfold (`+N`), `📌 Pin`, and `🔒 Lock`.
    - **(3,3) Pink (Attachments):** Quick emoji icons (`⭐`, `💡`, `🔥`, `✅`, `⚠️`, etc.) and jump to Notes / Files.
+5. **Bottom Symmetrical `−` / `+N` Orb (Fold / Unfold):** Appears on every node with children — folds or unfolds the subtree in 1 click (`Alt + Click` recursively folds/unfolds all nested sub-branches).
+
+### Tree Folding & Level Navigation
+- **Direct On-Canvas Junction Controls:** Expanded branches display a compact **`−`** circle right at their fork junction, while folded branches (and folded Central Ideas in `MultiMaps`) display an outward **`+N`** pill showing hidden descendant count. Hold `Alt + Click` for recursive subtree folding.
+- **1-Click & Keyboard Tree Levels:** Use the Tree Folding menu next to `Clean Up` in the top toolbar, the **`Lv. 1` · `Lv. 2` · `Lv. 3` · `All`** bar in the Outline Drawer, or press **`Alt + 1..4`** to fold the map to Level `1..4` and **`Alt + 0`** to expand all.
+- **Smart Selection Lifting:** If a deeply nested selected node becomes hidden inside a folded ancestor, selection automatically lifts to the nearest visible ancestor.
+
+### Detach, Relink Parent & Demote Leaf to Note (`Alt + Drag`)
+Hold **`Alt`** (`Option` on macOS) while dragging any branch or box (you can press or release `Alt` dynamically mid-drag, or press `Esc` to cancel):
+- **Drop onto another node/branch → Relink Parent (`🔗 Attach to "…"`):** Works on any unlocked non-central branch (including entire subtrees and multi-selections) with cycle and lock protection. Inherits the new parent's branch color, aligns subtree exit direction, and records the entire move + relink as **1 single Undo step**.
+- **Drop an extreme leaf node in empty canvas space → Sticky Leaflet (`🗒 Release → to sticky leaflet`):** If the dragged node has no children (`childrenIds.length === 0`) and is released over open canvas without connecting to another node, it atomically turns into a freeform Sticky Leaflet preserving text, icons, and matching color tone (also in **1 single Undo step**).
+
+### Freeform Sticky Leaflets & Organic Clusters (`sticky-clusters`)
+The **`sticky-clusters`** plugin lets you jot down loose thoughts anywhere near your map before deciding where they belong:
+- **Spawn Leaflets:** **`Alt + Double-Click`** anywhere on the empty canvas (or enable **`🗒 Leaflets`** mode in the top-right toolbar for plain double-click creation). Pressing **`Tab`** while typing spawns the next adjacent leaflet in the same cluster.
+- **Automatic Organic Clusters:** Nearby leaflets automatically merge inside a smooth organic hull (double-click its pill header to name the cluster). Each cluster is coordinate-tethered to the nearest map branch and moves smoothly with it (collapsing neatly into a `🗒 N` badge when its host branch is folded).
+- **Clone & Crystallize into Branches:** Hold **`Shift + Drag`** to clone a leaflet or entire cluster, or drag any leaflet/cluster **onto a map node** (or click `🌿` on the cluster header) to crystallize it into real child branches!
 
 ### Central & Box Semantic Shapes
 - **6 Central Idea Shapes:** Ellipse, Rounded Card, Rectangle, Cloud, Hexagon, Diamond.
@@ -140,6 +157,32 @@ Hovering or selecting any node in `Organic` or `Speed` view reveals the **4-Orb 
 ### Multi-Select, Batch Styling & List Numbering (`1. 2. 3.`)
 - Hold **`Cmd/Ctrl + Click`** to toggle individual nodes/relationships, or **`Shift + Click`** to select a contiguous range of siblings.
 - Apply batch color, typography, box shape, locking (`Alt + L`), or click **`Number 1. 2. 3.`** in the Inspector to number selected branches strictly in top-to-bottom visual order (idempotent on re-run, reversible in 1 click or via a single `Cmd/Ctrl + Z`).
+
+### Sorting & Reordering Sibling Branches Clockwise / Counter-Clockwise (`↻` / `↺`)
+Whenever you select **two or more sibling branches sharing the same parent** (`Shift + Click` or `Cmd/Ctrl + Click`), reorder controls appear in the floating selection bar, the right Inspector, and `360° Radial` view — following an intuitive **clock-face** layout around the parent node:
+
+```text
+             12:00
+        ↖             ↘
+   10:00               02:00
+     ↑    [ Center ]     ↓
+   08:00               04:00
+        ↖             ↙
+             06:00
+```
+
+- **How "Clockwise `↻`" flows on each side of the map:**
+  - **On the right side (12:00 → 06:00):** a clock hand sweeps **top to bottom** (`02:00 → 03:00 → 04:00`).
+  - **On the left side (06:00 → 12:00):** the same clock hand sweeps **bottom to top** (`07:00 → 09:00 → 11:00`).
+  - **All around the Central Idea:** selected branches follow one continuous 360° circle starting from `12:00`.
+- **Whole-Branch (Subtree) Movement:** Each branch moves together with all of its sub-items (`subtree`). For example, moving *"Marketing"* carries `Ads`, `Social`, and `Budget` along with it — and if a branch steps across from the right side of the map to the left, its sub-items automatically flip outward to the left and space themselves cleanly with zero text overlaps.
+- **Two ways to reorder (example with three right-side branches: `C. Testing`, `A. Design`, `B. Engineering`):**
+  1. **`Shift ↻ / ↺` (`Alt + ]` / `Alt + [`):** Rotates each selected branch one seat around the circle without alphabetical sorting (when 2 branches are selected, swaps them in 1 click):
+     - *Before (top to bottom):* `Design` → `Engineering` → `Testing`
+     - *After one click on `Shift ↻`:* `Testing` → `Design` → `Engineering`
+  2. **`Sort A→Z ↻ / ↺` (`Alt + Shift + ]` / `Alt + Shift + [`):** Natural alphabetical & numeric sorting (`1, 2, 3... 10`, `A → Z`):
+     - *After `A→Z ↻` (right side, top to bottom):* `A. Design` → `B. Engineering` → `C. Testing`
+     - *After `A→Z ↺` (right side, bottom to top):* `C. Testing` → `B. Engineering` → `A. Design`
 
 ### Pinning (`Pin`) vs. Locking (`Lock`)
 - **`📌 Pin (Alt + P)`** — protects a branch's manual coordinates when running `Clean Up / SmartLayout`.
@@ -250,13 +293,14 @@ Collaborate live across browsers over **WebRTC + Yjs CRDT** with zero database s
 
 | Format | Import | Export | Fidelity & Included Data |
 | :--- | :---: | :---: | :--- |
-| **`.omx` (`mindmapix` archive)** | ✅ | ✅ (`Cmd/Ctrl+S`) | **100% lossless:** geometry, curves, themes, MultiMaps, notes, images, all `📎` binary files, relationships, AQAL plugin metadata |
+| **`.omx` (`mindmapix` archive)** | ✅ | ✅ (`Cmd/Ctrl+S`) | **100% lossless:** geometry, curves, themes, MultiMaps, notes, sticky clusters, images, all `📎` binary files, relationships, AQAL plugin metadata |
+| **`.mindmapix.zip` (library backup)** | ✅ | ✅ | Complete backup of all workspaces, mind maps, nested sub-maps, and binary assets in one archive |
 | **`.imx` (iMindMap v7 / v10 / v11)** | ✅ | — | Trees, `MultiMaps`, `branchBox`, custom Bezier handles, colors, HTML notes, links, task metadata, relationships, embedded images |
 | **`.mmap` (MindManager)** | ✅ | — | Central & subtopics, `FloatingTopics`, colors, bold text, notes, hyperlinks, task completion/priority, `Relationships` |
 | **`.mytx` (ThinkIt / MyThoughts)** | ✅ | — | Nodes, Bezier curves, Cocoa-HTML titles, `#RRGGBBAA` colors, auto-detected URLs, embedded images |
 | **`.svg` (Standalone Vector)** | — | ✅ | Crisp vector output with embedded base64 images for print, docs, and web publishing |
-| **`.png` (HiDPI 2× Raster)** | — | ✅ | High-resolution 2× transparent/themed PNG snapshot for slides and messaging |
-| **`.md` (GitHub-Flavored Markdown)** | — | ✅ | Clean heading/list hierarchy, task checkboxes, blockquoted notes, file lists, relationships section + AQAL Cynefin / Hot Spots header |
+| **`.png` / `.pdf` (HiDPI 2× & Print)** | — | ✅ | High-resolution 2× PNG snapshot, `.pdf` document export, and vector PDF print |
+| **`.md` (GitHub-Flavored Markdown)** | — | ✅ | Clean heading/list hierarchy, task checkboxes, blockquoted notes, sticky clusters, file lists, relationships section + AQAL Cynefin / Hot Spots header |
 | **`.opml` (Outline Processor ML)** | — | ✅ | Universal outline interchange with Workflowy, Dynalist, OmniOutliner, and mind map tools |
 
 ---
@@ -268,8 +312,8 @@ Press **`Cmd/Ctrl + ,`** (or click the gear icon in the top-right toolbar):
 - **Appearance & *Obsidian Velvet* Dark Theme:** Switch between `Light`, `Dark`, and `System` (also toggleable via the Sun/Moon toolbar icon). Light maps automatically adapt canvas and text contrast in dark mode without mutating saved document colors.
 - **UI & Canvas Control Scaling:** One-click presets (`Compact`, `Large`, `Extra Large`) plus independent sliders for toolbar/panel icons (90%–140%) and on-canvas gizmos/badges/handles (85%–180%).
 - **Canvas & Grid:** Choose `Dots`, `Lines`, or `No Grid`, with separate light/dark opacity, grid step, and dot radius sliders.
-- **New Map Defaults & Navigation:** Default theme, initial view mode, default font family, auto-save debounce delay, zoom sensitivity, and automatic `C2 → P3` tangent subtree flipping.
-- **Modular Plugins (`Plugin Registry`):** Enable or disable any built-in `Apache-2.0` plugin (`p2p-collab`, `map-importers`, `file-viewers`, `aqal-methodology`, `markdown-export`) at runtime — the MIT core adapts immediately without reloading.
+- **New Map Defaults & Navigation:** Default theme, default branch curve steepness, initial view mode, default font family, auto-save debounce delay, zoom sensitivity, and automatic `C2 → P3` tangent subtree flipping.
+- **Modular Plugins (`Plugin Registry`):** Enable or disable any built-in `Apache-2.0` plugin (`p2p-collab`, `sticky-clusters`, `map-importers`, `file-viewers`, `aqal-methodology`, `markdown-export`) at runtime — the MIT core adapts immediately without reloading.
 
 ---
 
@@ -277,27 +321,36 @@ Press **`Cmd/Ctrl + ,`** (or click the gear icon in the top-right toolbar):
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Tab` or `Insert` | Add child organic branch |
+| `Tab` or `Insert` | Add child organic branch (while editing a sticky leaflet: spawn next leaflet in cluster) |
 | `Cmd/Ctrl + Shift + Enter` | Add child box branch (`Box`) |
 | `Enter` / `Shift + Enter` | Add sibling branch below / above |
 | `F2` *(or start typing)* | Inline edit selected node or relationship label |
 | `Arrow Keys ↑ ↓ ← →` | Spatial navigation across visible branches |
 | `Cmd/Ctrl + Click` / `Shift + Click` | Multi-select toggle / contiguous sibling range select |
+| `Alt + ]` / `Alt + [` *(with 2+ sibling branches selected)* | Rotate selected sibling branches one step clockwise `↻` / counter-clockwise `↺` |
+| `Alt + Shift + ]` / `Alt + Shift + [` *(2+ siblings)* | Sort selected sibling branches (`A→Z` / `1→9`) clockwise `↻` / counter-clockwise `↺` |
+| `Alt + Drag` *(on branch/box)* | Detach & relink branch to a new parent, or drop an extreme leaf node in empty space to convert it into a sticky leaflet |
+| `Alt + Double-Click` *(empty canvas)* | Spawn a freeform Sticky Leaflet note at the clicked spot |
+| `Shift + Drag` *(on leaflet/cluster)* | Clone a sticky leaflet or entire organic cluster |
 | `Cmd/Ctrl + B` / `Cmd/Ctrl + I` | Toggle Bold / Italic (nodes & relationship labels) |
 | `Cmd/Ctrl + ]` / `Cmd/Ctrl + [` | Increase / decrease font size |
-| `Cmd/Ctrl + /` | Collapse / expand selected subtree |
+| `Cmd/Ctrl + /` (`Shift + Cmd/Ctrl + /`) | Fold / unfold selected node (with `Shift` — recursively all nested branches) |
+| `Alt + -` / `Alt + =` | Explicitly fold / unfold selected nodes |
+| `Alt + 1..4` / `Alt + 0` *(on map canvas)* | Fold tree to Level `1..4` / Expand entire mind map |
+| `Alt + Click` *(on `−` / `+N` or chevron)* | Recursively fold / unfold all nested branches inside subtree |
 | `Alt + P` | Pin / unpin branch position from `Clean Up` |
 | `Alt + L` | Lock / unlock node against edits |
 | `Alt + 1` / `2` / `3` / `4` *(Fast Capture + AQAL)* | Target bubble stream into `UL` / `UR` / `LR` / `LL` quadrant |
-| `Delete` or `Backspace` | Delete selected nodes and/or relationships |
+| `Delete` or `Backspace` | Delete selected nodes, sticky leaflets, and/or relationships |
 | `Space + Drag` / Mouse Wheel | Pan canvas (`Cmd/Ctrl + Wheel` to zoom) |
 | `F` or `Cmd/Ctrl + 0` | Fit entire map to viewport |
 | `Cmd/Ctrl + Z` / `Cmd/Ctrl + Shift + Z` (`Cmd+Y`) | Undo / Redo (150+ steps; isolated per user in `Live P2P`) |
+| `Alt + H` | Toggle History drawer (session action timeline + persistent version snapshots) |
 | `Cmd/Ctrl + K` | Toggle Outline & live search drawer |
-| `Cmd/Ctrl + S` / `Cmd/Ctrl + O` | Save `.omx` archive / Open map archive |
+| `Cmd/Ctrl + S` / `Cmd/Ctrl + O` | Save `.omx` archive (or overwrite linked local file) / Open map archive |
 | `Cmd/Ctrl + ,` | Open App Settings |
 | `F5` | Start Presentation fly-over mode |
-| `Esc` | Close Split-Screen reader, exit Presentation, or clear multi-select |
+| `Esc` | Cancel active drag, close Split-Screen reader, exit Presentation, or clear multi-select |
 
 ---
 

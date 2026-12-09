@@ -53,7 +53,7 @@ export const AqalToolbarControl: React.FC<{
       aria-pressed={active}
     >
       <Compass size={16} color={active ? '#7c3aed' : undefined} />
-      <span className="toolbar-label-wide">AQAL</span>
+      <span className="toolbar-plugin-label">AQAL</span>
     </button>
   );
 };

@@ -7,6 +7,7 @@ import ReactDOM from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
 import { DashboardView } from '../../components/dashboard/DashboardView';
+import { HistoryDrawer } from '../../components/history/HistoryDrawer';
 import { NodeInspector } from '../../components/inspector/NodeInspector';
 import { OutlineDrawer } from '../../components/outline/OutlineDrawer';
 import { PresentationOverlay } from '../../components/presentation/PresentationOverlay';
@@ -899,5 +900,479 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     await act(async () => {
       resetAppSettings();
     });
+  });
+
+  it('удаляет новую пустую ветку по Esc в InlineEditor, рендерит компактный Инспектор холста с крутизной веток и встроенный переключатель пространства', async () => {
+    resetAppSettings();
+    await act(async () => {
+      updateAppSettings({ uiAppearance: 'dark' });
+    });
+
+    const editor = createEditorStore(createEmptyMapDocument('Local Mac'));
+    let switchedToMapId: string | null = null;
+
+    const Wrapper: React.FC = () => {
+      const [inspectorOpen, setInspectorOpen] = React.useState(true);
+      const [inspectorTab, setInspectorTab] = React.useState<'style' | 'content'>('style');
+      return (
+        <div className="editor-map-pane">
+          <EditorToolbars
+            editor={editor}
+            currentWorkspace={{
+              id: 'default',
+              name: 'Основное пространство',
+              icon: '📁',
+              color: '#3b82f6',
+            }}
+            workspaceMaps={[
+              { id: 'map-1', title: 'Local Mac' },
+              { id: 'map-2', title: 'Архитектура VPN' },
+            ]}
+            currentMapId="map-1"
+            onSwitchWorkspaceMap={(id) => {
+              switchedToMapId = id;
+            }}
+            inspectorOpen={inspectorOpen}
+            outlineOpen={false}
+            onToggleInspector={() => setInspectorOpen((v) => !v)}
+            onToggleOutline={() => {}}
+            onStartPresentation={() => {}}
+            onNavigateDashboard={() => {}}
+            onCreateNewMap={() => {}}
+            onOpenFileDialog={() => {}}
+            onSaveOmx={() => {}}
+            onExportSvg={() => {}}
+            onExportPng={() => {}}
+            onExportOpml={() => {}}
+            onFitScreen={() => {}}
+          />
+          <MindMapCanvas
+            editor={editor}
+            spacePressed={false}
+            onOpenInspectorTab={setInspectorTab}
+          />
+          {inspectorOpen && (
+            <NodeInspector
+              editor={editor}
+              activeTab={inspectorTab}
+              onTabChange={setInspectorTab}
+              onClose={() => setInspectorOpen(false)}
+            />
+          )}
+        </div>
+      );
+    };
+
+    await act(async () => {
+      root.render(<Wrapper />);
+    });
+
+    // 1. Встроенный переключатель карт пространства в topbar-left работает без лишней второй плашки
+    expect(container.querySelector('.editor-context-strip')).toBeNull();
+    const wsBtn = container.querySelector('.workspace-inline-pill') as HTMLButtonElement;
+    expect(wsBtn).not.toBeNull();
+    await act(async () => {
+      wsBtn.click();
+    });
+    const mapOption = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.topbar-left .dropdown-item'),
+    ).find((b) => b.textContent?.includes('Архитектура VPN'))!;
+    expect(mapOption).toBeDefined();
+    await act(async () => {
+      mapOption.click();
+    });
+    expect(switchedToMapId).toBe('map-2');
+
+    // 2. Сброс выделения переводит Инспектор в компактную карточку «Холст и стиль карты» (.is-empty)
+    // с реальным тёмным цветом холста (#111622) вместо белого и слайдером крутизны изгиба веток
+    await act(async () => {
+      editor.selectNode(null);
+    });
+    const inspector = container.querySelector('.inspector-drawer') as HTMLElement;
+    expect(inspector.classList.contains('is-empty')).toBe(true);
+    expect(inspector.textContent).toContain('Холст и стиль карты');
+    expect(inspector.textContent).toContain('Авто (по теме)');
+    expect(inspector.textContent).not.toContain('Белый');
+
+    const bgInput = inspector.querySelector(
+      'input[aria-label="Цвет фона холста"]',
+    ) as HTMLInputElement;
+    expect(bgInput.value.toLowerCase()).toBe('#111622');
+
+    const gentleChip = Array.from(inspector.querySelectorAll<HTMLButtonElement>('.popup-chip')).find(
+      (b) => b.textContent === 'Пологий',
+    )!;
+    await act(async () => {
+      gentleChip.click();
+    });
+    expect(editor.store.state.doc.settings.branchSteepness).toBe(0.15);
+
+    // 3. Создание новой ветки и нажатие Escape в InlineEditor удаляет пустую ветку (без ложного onBlur-коммита «Новая ветка»)
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const countBefore = Object.keys(editor.store.state.doc.nodes).length;
+    let createdId = '';
+    await act(async () => {
+      createdId = editor.addChildNode(rootId, 'organic')!;
+    });
+    const inlineTextarea = container.querySelector(
+      '.inline-editor-textarea',
+    ) as HTMLTextAreaElement;
+    expect(inlineTextarea).not.toBeNull();
+
+    await act(async () => {
+      inlineTextarea.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+    });
+    expect(container.querySelector('.inline-editor-textarea')).toBeNull();
+    expect(editor.store.state.doc.nodes[createdId]).toBeUndefined();
+    expect(Object.keys(editor.store.state.doc.nodes).length).toBe(countBefore);
+
+    // 4. Групповое выделение 3 одноранговых веток показывает кнопки сортировки/сдвига по часовой и против часовой на холсте и в Инспекторе
+    let b1 = '';
+    let b2 = '';
+    let b3 = '';
+    await act(async () => {
+      b1 = editor.addChildNode(rootId, 'organic', {
+        position: { x: 240, y: -60 },
+        text: 'В. Деплой',
+        startEdit: false,
+      })!;
+      b2 = editor.addChildNode(rootId, 'organic', {
+        position: { x: 240, y: 0 },
+        text: 'А. Архитектура',
+        startEdit: false,
+      })!;
+      b3 = editor.addChildNode(rootId, 'organic', {
+        position: { x: 240, y: 60 },
+        text: 'Б. Бэкенд',
+        startEdit: false,
+      })!;
+      editor.setSelectedNodes([b1, b2, b3]);
+    });
+
+    const floatingBar = container.querySelector('.multi-select-floating-bar') as HTMLElement;
+    expect(floatingBar).not.toBeNull();
+    expect(floatingBar.textContent).toContain('↻ По часовой');
+    expect(floatingBar.textContent).toContain('↺ Против час.');
+
+    const sortCwBtn = Array.from(floatingBar.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('А→Я ↻'),
+    )!;
+    await act(async () => {
+      sortCwBtn.click();
+    });
+    expect(editor.store.state.doc.nodes[b2]!.geometry.y).toBe(-60);
+    expect(editor.store.state.doc.nodes[b3]!.geometry.y).toBe(0);
+    expect(editor.store.state.doc.nodes[b1]!.geometry.y).toBe(60);
+
+    const inspectorRotateCwBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.multi-select-inspector-card button'),
+    ).find((b) => b.textContent?.includes('Сдвиг ↻'))!;
+    expect(inspectorRotateCwBtn).toBeDefined();
+    await act(async () => {
+      inspectorRotateCwBtn.click();
+    });
+    // После сдвига по часовой Б. Бэкенд спустился вниз (+60), В. Деплой перешёл наверх (-60), А. Архитектура в центр (0)
+    expect(editor.store.state.doc.nodes[b1]!.geometry.y).toBe(-60);
+    expect(editor.store.state.doc.nodes[b2]!.geometry.y).toBe(0);
+    expect(editor.store.state.doc.nodes[b3]!.geometry.y).toBe(60);
+
+    await act(async () => {
+      resetAppSettings();
+    });
+  });
+
+  it('поддерживает сворачивание/разворачивание дерева: кнопки −/+N на холсте и в пульте узла, уровни дерева 1..3, рекурсивный Alt-фолдинг и подъём скрытого выделения', async () => {
+    resetAppSettings();
+    const doc = createEmptyMapDocument('Дерево релиза');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+
+    let lvl1Id = '';
+    let lvl2Id = '';
+    let lvl3Id = '';
+    await act(async () => {
+      lvl1Id = editor.addChildNode(rootId, 'box', { text: 'Бэкенд', startEdit: false })!;
+      lvl2Id = editor.addChildNode(lvl1Id, 'organic', { text: 'Авторизация', startEdit: false })!;
+      lvl3Id = editor.addChildNode(lvl2Id, 'organic', { text: 'JWT Refresh', startEdit: false })!;
+      editor.selectNode(rootId);
+    });
+
+    const Wrapper: React.FC = () => (
+      <div className="editor-map-pane">
+        <EditorToolbars
+          editor={editor}
+          inspectorOpen={false}
+          outlineOpen={true}
+          onToggleInspector={() => {}}
+          onToggleOutline={() => {}}
+          onStartPresentation={() => {}}
+          onNavigateDashboard={() => {}}
+          onCreateNewMap={() => {}}
+          onOpenFileDialog={() => {}}
+          onSaveOmx={() => {}}
+          onExportSvg={() => {}}
+          onExportPng={() => {}}
+          onExportOpml={() => {}}
+          onFitScreen={() => {}}
+        />
+        <MindMapCanvas
+          editor={editor}
+          spacePressed={false}
+          onOpenInspectorTab={() => {}}
+        />
+        <OutlineDrawer editor={editor} onClose={() => {}} />
+      </div>
+    );
+
+    await act(async () => {
+      root.render(<Wrapper />);
+    });
+
+    // 1. На холсте у развёрнутых не-активных веток с детьми отображается индикатор развилки «−»
+    const foldToggleLvl1 = container.querySelector(
+      `[data-fold-toggle="${lvl1Id}"]`,
+    ) as SVGGElement;
+    expect(foldToggleLvl1).not.toBeNull();
+    expect(foldToggleLvl1.getAttribute('data-fold-state')).toBe('expanded');
+
+    // Клик по «−» на холсте сворачивает поддерево Бэкенд -> появляется бейдж +2
+    await act(async () => {
+      foldToggleLvl1.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(editor.store.state.doc.nodes[lvl1Id]!.collapsed).toBe(true);
+    const collapsedBadgeLvl1 = container.querySelector(
+      `[data-fold-toggle="${lvl1Id}"]`,
+    ) as SVGGElement;
+    expect(collapsedBadgeLvl1).not.toBeNull();
+    expect(collapsedBadgeLvl1.getAttribute('data-fold-state')).toBe('collapsed');
+    expect(collapsedBadgeLvl1.textContent).toContain('+2');
+
+    // Клик по бейджу +2 разворачивает обратно
+    await act(async () => {
+      collapsedBadgeLvl1.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(editor.store.state.doc.nodes[lvl1Id]!.collapsed).toBe(false);
+
+    // 2. При выделении ветки с детьми 5-я нижняя кнопка BranchTargetGizmo позволяет свернуть рекурсивно (Alt+Click)
+    await act(async () => {
+      editor.selectNode(lvl1Id);
+    });
+    const gizmoFoldOrb = container.querySelector('[data-gizmo-fold-orb="true"]') as SVGGElement;
+    expect(gizmoFoldOrb).not.toBeNull();
+
+    await act(async () => {
+      gizmoFoldOrb.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, altKey: true }),
+      );
+    });
+    expect(editor.store.state.doc.nodes[lvl1Id]!.collapsed).toBe(true);
+    expect(editor.store.state.doc.nodes[lvl2Id]!.collapsed).toBe(true);
+
+    // Обычный клик без Alt разворачивает только верхний узел lvl1Id, а вложенный lvl2Id остаётся свёрнутым (+1)
+    const gizmoCollapsedOrb = container.querySelector(
+      '[data-gizmo-fold-orb="true"]',
+    ) as SVGGElement;
+    expect(gizmoCollapsedOrb.textContent).toContain('+2');
+    await act(async () => {
+      gizmoCollapsedOrb.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(editor.store.state.doc.nodes[lvl1Id]!.collapsed).toBe(false);
+    expect(editor.store.state.doc.nodes[lvl2Id]!.collapsed).toBe(true);
+
+    // 3. Меню уровней дерева в основном тулбаре: «Развернуть всю карту» -> затем «Уровень 1 (главные ветви)»
+    const foldMenuBtn = container.querySelector(
+      'button[aria-label="Сворачивание и уровни дерева"]',
+    ) as HTMLButtonElement;
+    expect(foldMenuBtn).not.toBeNull();
+    await act(async () => {
+      foldMenuBtn.click();
+    });
+    const expandAllItem = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.topbar-center .dropdown-item'),
+    ).find((b) => b.textContent?.includes('Развернуть всю карту'))!;
+    await act(async () => {
+      expandAllItem.click();
+    });
+    expect(editor.store.state.doc.nodes[lvl2Id]!.collapsed).toBe(false);
+
+    // Выделяем глубокий лист lvl3Id и сворачиваем дерево до Уровня 1 -> выделение автоматически поднимается к видимому предку lvl1Id!
+    await act(async () => {
+      editor.selectNode(lvl3Id);
+      editor.collapseToLevel(1);
+    });
+    expect(editor.store.state.doc.nodes[rootId]!.collapsed).toBe(false);
+    expect(editor.store.state.doc.nodes[lvl1Id]!.collapsed).toBe(true);
+    expect(editor.store.state.selectedNodeId).toBe(lvl1Id);
+
+    // Сворачивание самой Центральной идеи также поддерживается (например, для MultiMaps)
+    await act(async () => {
+      editor.expandAll();
+      editor.toggleCollapse(rootId);
+    });
+    expect(editor.store.state.doc.nodes[rootId]!.collapsed).toBe(true);
+
+    await act(async () => {
+      editor.expandAll();
+    });
+    expect(editor.store.state.doc.nodes[rootId]!.collapsed).toBe(false);
+    expect(editor.store.state.doc.nodes[lvl1Id]!.collapsed).toBe(false);
+  });
+
+  it('поддерживает панель «История»: прыжок по шагам ленты сессии и сохранение/восстановление/форк снимков версий', async () => {
+    resetAppSettings();
+    const doc = createEmptyMapDocument('Дорожная карта Q1');
+    const rootId = doc.rootIds[0]!;
+    await mapRepository.saveMap(doc);
+    const editor = createEditorStore(doc);
+
+    let b1Id = '';
+    let b2Id = '';
+    let b3Id = '';
+    await act(async () => {
+      b1Id = editor.addChildNode(rootId, 'organic', { text: 'Этап 1', startEdit: false })!;
+      b2Id = editor.addChildNode(rootId, 'organic', { text: 'Этап 2', startEdit: false })!;
+      b3Id = editor.addChildNode(rootId, 'box', { text: 'Этап 3', startEdit: false })!;
+    });
+
+    let forkedLabel: string | null = null;
+    const Wrapper: React.FC = () => {
+      const [historyOpen, setHistoryOpen] = React.useState(false);
+      return (
+        <div className="editor-map-pane">
+          <EditorToolbars
+            editor={editor}
+            inspectorOpen={false}
+            outlineOpen={false}
+            historyOpen={historyOpen}
+            onToggleInspector={() => {}}
+            onToggleOutline={() => {}}
+            onToggleHistory={() => setHistoryOpen((v) => !v)}
+            onStartPresentation={() => {}}
+            onNavigateDashboard={() => {}}
+            onCreateNewMap={() => {}}
+            onOpenFileDialog={() => {}}
+            onSaveOmx={() => {}}
+            onExportSvg={() => {}}
+            onExportPng={() => {}}
+            onExportOpml={() => {}}
+            onFitScreen={() => {}}
+          />
+          {historyOpen && (
+            <HistoryDrawer
+              editor={editor}
+              onClose={() => setHistoryOpen(false)}
+              onForkSnapshotAsMap={(snap) => {
+                forkedLabel = snap.label;
+              }}
+            />
+          )}
+        </div>
+      );
+    };
+
+    await act(async () => {
+      root.render(<Wrapper />);
+    });
+
+    // 1. Открываем панель истории кнопкой в тулбаре
+    const historyBtn = container.querySelector(
+      'button[aria-label="История изменений"]',
+    ) as HTMLButtonElement;
+    expect(historyBtn).not.toBeNull();
+    await act(async () => {
+      historyBtn.click();
+    });
+    expect(container.querySelector('.history-drawer')).not.toBeNull();
+
+    // 2. Прыжок назад по ленте сессии на шаг #1 (остаётся только Этап 1, Этап 2 и 3 уходят в future)
+    const step1Btn = container.querySelector('[data-history-step="1"]') as HTMLButtonElement;
+    expect(step1Btn).not.toBeNull();
+    await act(async () => {
+      step1Btn.click();
+    });
+    expect(editor.store.state.doc.nodes[b1Id]).toBeDefined();
+    expect(editor.store.state.doc.nodes[b2Id]).toBeUndefined();
+    expect(editor.store.state.doc.nodes[b3Id]).toBeUndefined();
+    expect(editor.store.state.past).toHaveLength(1);
+    expect(editor.store.state.future).toHaveLength(2);
+    expect(
+      container.querySelector('[data-history-step="3"]')?.getAttribute('data-history-status'),
+    ).toBe('future');
+
+    // Прыжок вперёд обратно к шагу #3 восстанавливает все ветки
+    const step3Btn = container.querySelector('[data-history-step="3"]') as HTMLButtonElement;
+    await act(async () => {
+      step3Btn.click();
+    });
+    expect(editor.store.state.doc.nodes[b2Id]).toBeDefined();
+    expect(editor.store.state.doc.nodes[b3Id]).toBeDefined();
+    expect(editor.store.state.past).toHaveLength(3);
+    expect(editor.store.state.future).toHaveLength(0);
+
+    // 3. Сохраняем именованный снимок версии v1
+    const snapInput = container.querySelector(
+      'input[aria-label="Название снимка версии"]',
+    ) as HTMLInputElement;
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value',
+    )?.set;
+    await act(async () => {
+      nativeSetter?.call(snapInput, 'Релиз v1');
+      snapInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const saveSnapBtn = container.querySelector('.history-save-btn') as HTMLButtonElement;
+    await act(async () => {
+      saveSnapBtn.click();
+    });
+
+    const savedList = await mapRepository.listSnapshots(doc.id);
+    expect(savedList).toHaveLength(1);
+    expect(savedList[0]!.label).toBe('Релиз v1');
+    expect(savedList[0]!.kind).toBe('manual');
+    expect(savedList[0]!.previewSvg).toContain('<svg');
+
+    // Добавляем ещё одну ветку -> карточка снимка показывает diff (+1 нов.)
+    let b4Id = '';
+    await act(async () => {
+      b4Id = editor.addChildNode(rootId, 'organic', { text: 'Эксперимент 4', startEdit: false })!;
+    });
+    const snapCard = container.querySelector(
+      `[data-snapshot-id="${savedList[0]!.id}"]`,
+    ) as HTMLElement;
+    expect(snapCard).not.toBeNull();
+    expect(snapCard.textContent).toContain('+1 нов.');
+
+    // Форк снимка как новой карты
+    const forkBtn = snapCard.querySelector('.history-action-secondary') as HTMLButtonElement;
+    await act(async () => {
+      forkBtn.click();
+    });
+    expect(forkedLabel).toBe('Релиз v1');
+
+    // Неразрушающее восстановление снимка «Релиз v1» -> убирает Эксперимент 4, сохраняет автоснимок и откатывается 1 шагом Undo!
+    const restoreBtn = snapCard.querySelector('.history-action-restore') as HTMLButtonElement;
+    await act(async () => {
+      restoreBtn.click();
+    });
+    expect(editor.store.state.doc.nodes[b4Id]).toBeUndefined();
+    expect(editor.store.state.doc.nodes[b3Id]).toBeDefined();
+
+    // Перед восстановлением автоматически создан страховочный автоснимок
+    const afterRestoreSnaps = await mapRepository.listSnapshots(doc.id);
+    expect(afterRestoreSnaps.length).toBe(2);
+    expect(afterRestoreSnaps.some((s) => s.kind === 'auto')).toBe(true);
+
+    // 1 Undo возвращает состояние с Экспериментом 4
+    await act(async () => {
+      editor.undo();
+    });
+    expect(editor.store.state.doc.nodes[b4Id]).toBeDefined();
+
+    // Удаление карты очищает и её снимки
+    await mapRepository.deleteMap(doc.id);
+    expect(await mapRepository.listSnapshots(doc.id)).toHaveLength(0);
   });
 });

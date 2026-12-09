@@ -20,8 +20,10 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
 }) => {
   const [draft, setDraft] = useState(node.text);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const handledRef = useRef(false);
 
   useEffect(() => {
+    handledRef.current = false;
     setDraft(node.text);
   }, [node.id, node.text]);
 
@@ -38,7 +40,12 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
   let worldY = node.geometry.y;
 
   if (node.kind === 'organic' && node.parentId && doc.nodes[node.parentId]) {
-    const curve = computeBranchCurve(node, doc.nodes[node.parentId]!, doc.settings.organicness);
+    const curve = computeBranchCurve(
+      node,
+      doc.nodes[node.parentId]!,
+      doc.settings.organicness,
+      doc.settings.branchSteepness,
+    );
     const mid = evalCubic(curve, 0.58);
     worldX = mid.x;
     worldY = mid.y - 18;
@@ -116,25 +123,33 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
           overflowY: estimatedRows >= 10 ? 'auto' : 'hidden',
         }}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => onCommit(node.id, draft)}
+        onBlur={() => {
+          if (handledRef.current) return;
+          handledRef.current = true;
+          onCommit(node.id, draft);
+        }}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.code === 'KeyS') {
+            handledRef.current = true;
             onCommit(node.id, draft);
             return;
           }
           e.stopPropagation();
           if (e.key === 'Escape') {
             e.preventDefault();
+            handledRef.current = true;
             onCancel();
             return;
           }
           if (e.key === 'Tab') {
             e.preventDefault();
+            handledRef.current = true;
             onCommitAndAddChild(node.id, draft);
             return;
           }
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
+            handledRef.current = true;
             onCommit(node.id, draft);
           }
         }}

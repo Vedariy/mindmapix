@@ -8,12 +8,16 @@ interface BranchTargetGizmoProps {
   direction: 1 | -1;
   popupOpen: boolean;
   locked?: boolean;
+  hasChildren?: boolean;
+  collapsed?: boolean;
+  hiddenCount?: number;
   onStartMoveNode: (e: React.PointerEvent<SVGGElement>) => void;
   onStartCreateDrag: (
     kind: 'organic' | 'box',
     e: React.PointerEvent<SVGGElement>,
   ) => void;
   onTogglePopup: () => void;
+  onToggleFold?: (recursive: boolean) => void;
 }
 
 export const BranchTargetGizmo: React.FC<BranchTargetGizmoProps> = ({
@@ -23,11 +27,16 @@ export const BranchTargetGizmo: React.FC<BranchTargetGizmoProps> = ({
   direction,
   popupOpen,
   locked = false,
+  hasChildren = false,
+  collapsed = false,
+  hiddenCount = 0,
   onStartMoveNode,
   onStartCreateDrag,
   onTogglePopup,
+  onToggleFold,
 }) => {
   const [dotsHovered, setDotsHovered] = useState(false);
+  const [foldHovered, setFoldHovered] = useState(false);
   const invScale = (1 / Math.max(0.2, zoom)) * controlScale;
 
   // Слегка выносим центр синего круга наружу от кончика ветки/грани блока
@@ -141,7 +150,7 @@ export const BranchTargetGizmo: React.FC<BranchTargetGizmoProps> = ({
         <title>
           {locked
             ? 'Узел заблокирован от изменений (Alt+L для разблокировки)'
-            : 'Потяните синий круг для перемещения ветки'}
+            : 'Потяните для перемещения ветки (с Alt — сменить родителя или вынести крайний лист в заметку)'}
         </title>
       </g>
 
@@ -226,6 +235,76 @@ export const BranchTargetGizmo: React.FC<BranchTargetGizmoProps> = ({
         />
         <title>Кликните или потяните, чтобы добавить ветку-блок (Box)</title>
       </g>
+
+      {/* 5. Нижний круг «− / +N» — сворачивание и разворачивание поддерева */}
+      {hasChildren && onToggleFold && (
+        <g
+          className="bt-orb bt-orb-fold"
+          data-gizmo-fold-orb="true"
+          transform="translate(0, 24.5)"
+          style={{ cursor: 'pointer' }}
+          onPointerEnter={() => setFoldHovered(true)}
+          onPointerLeave={() => setFoldHovered(false)}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFold(Boolean(e.altKey));
+          }}
+        >
+          {foldHovered && (
+            <circle cx={0} cy={0} r={15.5} fill="rgba(56, 189, 248, 0.34)" />
+          )}
+          {collapsed ? (
+            <>
+              <rect
+                x={hiddenCount >= 10 ? -15 : -12.5}
+                y={-9.5}
+                width={hiddenCount >= 10 ? 30 : 25}
+                height={19}
+                rx={9.5}
+                fill="#0284c7"
+                stroke="#e0f2fe"
+                strokeWidth={1.6}
+              />
+              <text
+                x={0}
+                y={3.6}
+                textAnchor="middle"
+                fontFamily="Inter, sans-serif"
+                fontSize={9.5}
+                fontWeight={800}
+                fill="#ffffff"
+                pointerEvents="none"
+              >
+                +{hiddenCount}
+              </text>
+            </>
+          ) : (
+            <>
+              <circle
+                cx={0}
+                cy={0}
+                r={10.5}
+                fill="url(#bt-grey-grad)"
+                stroke="#e2e8f0"
+                strokeWidth={1.6}
+              />
+              <path
+                d="M -4.2 0 L 4.2 0"
+                stroke="#0f172a"
+                strokeWidth={2.1}
+                strokeLinecap="round"
+                pointerEvents="none"
+              />
+            </>
+          )}
+          <title>
+            {collapsed
+              ? `Развернуть поддерево (+${hiddenCount}) · ⌘/ (Alt+Клик — развернуть все вложенные ветви)`
+              : 'Свернуть поддерево (⌘/) · Alt+Клик — рекурсивно свернуть все вложенные ветви'}
+          </title>
+        </g>
+      )}
     </g>
   );
 };

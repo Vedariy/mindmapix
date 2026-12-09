@@ -358,14 +358,17 @@ export function computeNewChildPlacement(
           (direction === 1 ? c!.geometry.x >= parent.geometry.x : c!.geometry.x < parent.geometry.x),
       );
 
-    const dist = kind === 'box' ? 240 : 210;
+    const dist = kind === 'box' ? 240 : 206;
     if (sameSideSiblings.length === 0) {
-      return { x: parent.geometry.x + direction * dist, y: parent.geometry.y - 24 };
+      return { x: parent.geometry.x + direction * dist, y: parent.geometry.y };
     }
+    const minY = Math.min(...sameSideSiblings.map((s) => s.geometry.y));
     const maxY = Math.max(...sameSideSiblings.map((s) => s.geometry.y));
+    const distAbove = Math.abs(minY - 76 - parent.geometry.y);
+    const distBelow = Math.abs(maxY + 76 - parent.geometry.y);
     return {
       x: parent.geometry.x + direction * dist,
-      y: maxY + 78,
+      y: distBelow <= distAbove ? maxY + 76 : minY - 76,
     };
   }
 
@@ -384,9 +387,335 @@ export function computeNewChildPlacement(
   if (existingChildren.length === 0) {
     return { x: anchorX + direction * dist, y: parent.geometry.y };
   }
+  const step = kind === 'box' ? 60 : 50;
+  const minY = Math.min(...existingChildren.map((c) => c.geometry.y));
   const maxY = Math.max(...existingChildren.map((c) => c.geometry.y));
+  const distAbove = Math.abs(minY - step - parent.geometry.y);
+  const distBelow = Math.abs(maxY + step - parent.geometry.y);
   return {
     x: anchorX + direction * dist,
-    y: maxY + 54,
+    y: distBelow <= distAbove ? maxY + step : minY - step,
   };
+}
+
+/**
+ * Симметрично центрирует веер простых незакреплённых листовых под-веток вокруг Y родителя,
+ * чтобы при последовательном наборе (Tab / Enter) поддерево раскрывалось равномерно вверх и вниз, а не свисало вниз.
+ */
+export function rebalanceSimpleLeafSiblingsFan(doc: MapDocument, parentId: string): void {
+  const parent = doc.nodes[parentId];
+  if (!parent || parent.kind === 'central') return;
+  const children = parent.childrenIds
+    .map((cid) => doc.nodes[cid])
+    .filter((c): c is MindNode => Boolean(c));
+  if (children.length < 2) return;
+
+  // Перебалансируем только простые листовые сиблинги без ручного закрепления, блокировок и собственных поддеревьев
+  const allSimpleLeaves = children.every(
+    (c) => !c.pinned && !c.locked && c.childrenIds.length === 0 && !c.geometry.controlPoints,
+  );
+  if (!allSimpleLeaves) return;
+
+  const hasBoxes = children.some((c) => c.kind === 'box');
+  const step = hasBoxes ? 60 : 48;
+  const totalSpan = (children.length - 1) * step;
+  const startY = parent.geometry.y - totalSpan / 2;
+
+  for (let i = 0; i < children.length; i++) {
+    children[i]!.geometry.y = Math.round(startY + i * step);
+  }
+}
+
+export type SiblingReorderMode = 'rotate-cw' | 'rotate-ccw' | 'sort-cw' | 'sort-ccw';
+
+const NATURAL_NODE_COLLATOR = new Intl.Collator(['ru', 'en'], {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+export interface ReorderableSiblingGroup {
+  parentId: string | null;
+  siblingIds: string[];
+}
+
+/**
+ * Группирует выделенные разблокированные узлы по общему родителю и возвращает группы,
+ * в которых выбрано минимум 2 одноранговых узла/ветви.
+ */
+export function getReorderableSiblingGroups(
+  doc: MapDocument,
+  nodeIds: string[],
+): ReorderableSiblingGroup[] {
+  const uniqueIds = Array.from(new Set(nodeIds));
+  const byParent = new Map<string | null, string[]>();
+
+  for (const id of uniqueIds) {
+    const node = doc.nodes[id];
+    if (!node || node.locked) continue;
+    const pKey = node.parentId ?? null;
+    if (pKey !== null && !doc.nodes[pKey]) continue;
+    const bucket = byParent.get(pKey);
+    if (bucket) {
+      bucket.push(id);
+    } else {
+      byParent.set(pKey, [id]);
+    }
+  }
+
+  const groups: ReorderableSiblingGroup[] = [];
+  for (const [parentId, siblingIds] of byParent.entries()) {
+    if (siblingIds.length >= 2) {
+      groups.push({ parentId, siblingIds });
+    }
+  }
+  return groups;
+}
+
+export function canReorderSiblingNodes(doc: MapDocument, nodeIds: string[]): boolean {
+  return getReorderableSiblingGroups(doc, nodeIds).length > 0;
+}
+
+function measureVisibleSubtreeExtentY(
+  doc: MapDocument,
+  rootId: string,
+): { topRel: number; bottomRel: number; height: number } {
+  const root = doc.nodes[rootId];
+  if (!root) return { topRel: -24, bottomRel: 24, height: 48 };
+  const baseY = root.geometry.y;
+  let minY = baseY - computeNodeOwnHeight(root) * 0.5;
+  let maxY = baseY + computeNodeOwnHeight(root) * 0.5;
+
+  const walk = (nid: string) => {
+    const n = doc.nodes[nid];
+    if (!n) return;
+    const halfH = computeNodeOwnHeight(n) * 0.5;
+    minY = Math.min(minY, n.geometry.y - halfH);
+    maxY = Math.max(maxY, n.geometry.y + halfH);
+    if (n.collapsed) return;
+    for (const cid of n.childrenIds) {
+      walk(cid);
+    }
+  };
+  walk(rootId);
+
+  return {
+    topRel: minY - baseY,
+    bottomRel: maxY - baseY,
+    height: Math.max(36, maxY - minY),
+  };
+}
+
+/**
+ * Переупорядочивает одноранговые выделенные ветви вокруг их общего родителя:
+ * - 'rotate-cw'  — циклический сдвиг на 1 позицию по часовой стрелке (↻)
+ * - 'rotate-ccw' — циклический сдвиг на 1 позицию против часовой стрелки (↺)
+ * - 'sort-cw'    — естественная сортировка (1→9, А→Я, A→Z) по часовой стрелке (↻)
+ * - 'sort-ccw'   — естественная сортировка (1→9, А→Я, A→Z) против часовой стрелки (↺)
+ *
+ * Синхронно обновляет как 2D-позиции ветвей с их поддеревьями (включая зеркалирование при переходе
+ * между левым и правым полушариями и защиту от наложения высоких поддеревьев), так и порядок в parent.childrenIds.
+ */
+export function reorderSiblingNodesInPlace(
+  doc: MapDocument,
+  nodeIds: string[],
+  mode: SiblingReorderMode,
+): boolean {
+  const groups = getReorderableSiblingGroups(doc, nodeIds);
+  if (groups.length === 0) return false;
+
+  let anyChanged = false;
+  const isRadialMode = doc.settings.viewMode === 'radial';
+
+  for (const group of groups) {
+    const parent = group.parentId ? doc.nodes[group.parentId] : undefined;
+    const childrenArray = parent ? parent.childrenIds : doc.rootIds;
+    const siblings = group.siblingIds
+      .map((id) => doc.nodes[id])
+      .filter((n): n is MindNode => Boolean(n && !n.locked));
+    if (siblings.length < 2) continue;
+
+    const pivot: Point = parent
+      ? { x: parent.geometry.x, y: parent.geometry.y }
+      : {
+          x: siblings.reduce((acc, n) => acc + n.geometry.x, 0) / siblings.length,
+          y: siblings.reduce((acc, n) => acc + n.geometry.y, 0) / siblings.length,
+        };
+
+    const resolveSide = (n: MindNode): 1 | -1 => {
+      const dx = n.geometry.x - pivot.x;
+      if (dx > 0.5) return 1;
+      if (dx < -0.5) return -1;
+      return group.parentId ? getNodeExitDirection(doc, n.id) : 1;
+    };
+
+    const treeIndexOf = (id: string) => {
+      const idx = childrenArray.indexOf(id);
+      return idx >= 0 ? idx : Number.MAX_SAFE_INTEGER;
+    };
+
+    // Текущий порядок одноранговых ветвей по часовой стрелке (от 12 часов):
+    // правое полушарие сверху вниз (12 -> 3 -> 6 ч), затем левое полушарие снизу вверх (6 -> 9 -> 12 ч)
+    let cwCurrentNodes: MindNode[];
+    if (isRadialMode) {
+      cwCurrentNodes = [...siblings].sort((a, b) => treeIndexOf(a.id) - treeIndexOf(b.id));
+    } else {
+      const rightSide = siblings
+        .filter((n) => resolveSide(n) === 1)
+        .sort((a, b) => {
+          const dy = a.geometry.y - b.geometry.y;
+          return Math.abs(dy) > 1 ? dy : treeIndexOf(a.id) - treeIndexOf(b.id);
+        });
+      const leftSide = siblings
+        .filter((n) => resolveSide(n) === -1)
+        .sort((a, b) => {
+          const dy = b.geometry.y - a.geometry.y;
+          return Math.abs(dy) > 1 ? dy : treeIndexOf(a.id) - treeIndexOf(b.id);
+        });
+      cwCurrentNodes = [...rightSide, ...leftSide];
+    }
+
+    const k = cwCurrentNodes.length;
+    const cwSlots = cwCurrentNodes.map((n) => ({
+      side: resolveSide(n),
+      x: n.geometry.x,
+      y: n.geometry.y,
+      quadrantSlot: n.geometry.quadrantSlot,
+    }));
+
+    let nextCwNodes: MindNode[];
+    if (mode === 'rotate-cw') {
+      nextCwNodes = [cwCurrentNodes[k - 1]!, ...cwCurrentNodes.slice(0, k - 1)];
+    } else if (mode === 'rotate-ccw') {
+      nextCwNodes = [...cwCurrentNodes.slice(1), cwCurrentNodes[0]!];
+    } else {
+      const currentOrderIndex = new Map(cwCurrentNodes.map((n, idx) => [n.id, idx]));
+      const sorted = [...cwCurrentNodes].sort((a, b) => {
+        const cmp = NATURAL_NODE_COLLATOR.compare(a.text.trim(), b.text.trim());
+        if (cmp !== 0) return cmp;
+        return (currentOrderIndex.get(a.id) ?? 0) - (currentOrderIndex.get(b.id) ?? 0);
+      });
+      nextCwNodes = mode === 'sort-cw' ? sorted : sorted.reverse();
+    }
+
+    // Проверяем, изменился ли порядок в слотах или в массиве childrenIds
+    const selectedSet = new Set(cwCurrentNodes.map((n) => n.id));
+    const occupiedIndices: number[] = [];
+    for (let idx = 0; idx < childrenArray.length; idx++) {
+      if (selectedSet.has(childrenArray[idx]!)) {
+        occupiedIndices.push(idx);
+      }
+    }
+
+    const sameSlotAssignment = nextCwNodes.every((n, i) => n.id === cwCurrentNodes[i]!.id);
+    const sameTreeOrder = occupiedIndices.every(
+      (arrIdx, i) => childrenArray[arrIdx] === nextCwNodes[i]?.id,
+    );
+    if (sameSlotAssignment && sameTreeOrder) {
+      continue;
+    }
+    anyChanged = true;
+
+    // Рассчитываем целевые Y по каждому полушарию с учётом высот развёрнутых поддеревьев, чтобы исключить наложение
+    const targetSlotY = cwSlots.map((s) => s.y);
+    const extentsById = new Map(
+      cwCurrentNodes.map((n) => [n.id, measureVisibleSubtreeExtentY(doc, n.id)]),
+    );
+
+    for (const side of [1, -1] as const) {
+      const sideSlotIndices = cwSlots
+        .map((s, idx) => ({ s, idx }))
+        .filter((item) => item.s.side === side)
+        .sort((a, b) => a.s.y - b.s.y)
+        .map((item) => item.idx);
+
+      if (sideSlotIndices.length < 2) continue;
+
+      const anyExpandedSubtree = sideSlotIndices.some((slotIdx) => {
+        const assigned = nextCwNodes[slotIdx]!;
+        return assigned.childrenIds.length > 0 && !assigned.collapsed;
+      });
+      if (!anyExpandedSubtree) continue;
+
+      const firstOrigNode = cwCurrentNodes[sideSlotIndices[0]!]!;
+      const lastOrigNode = cwCurrentNodes[sideSlotIndices[sideSlotIndices.length - 1]!]!;
+      const origBandTop =
+        firstOrigNode.geometry.y + (extentsById.get(firstOrigNode.id)?.topRel ?? -24);
+      const origBandBottom =
+        lastOrigNode.geometry.y + (extentsById.get(lastOrigNode.id)?.bottomRel ?? 24);
+      const origBandCenterY = (origBandTop + origBandBottom) * 0.5;
+
+      const origHeightsSum = sideSlotIndices.reduce(
+        (acc, idx) => acc + (extentsById.get(cwCurrentNodes[idx]!.id)?.height ?? 48),
+        0,
+      );
+      const avgGap = Math.max(
+        18,
+        ((origBandBottom - origBandTop) - origHeightsSum) / Math.max(1, sideSlotIndices.length - 1),
+      );
+
+      const newHeightsSum = sideSlotIndices.reduce(
+        (acc, idx) => acc + (extentsById.get(nextCwNodes[idx]!.id)?.height ?? 48),
+        0,
+      );
+      const totalNewBandH = newHeightsSum + avgGap * (sideSlotIndices.length - 1);
+      let cursorTop = origBandCenterY - totalNewBandH * 0.5;
+
+      for (const slotIdx of sideSlotIndices) {
+        const assigned = nextCwNodes[slotIdx]!;
+        const ext = extentsById.get(assigned.id) ?? { topRel: -24, bottomRel: 24, height: 48 };
+        targetSlotY[slotIdx] = Math.round(cursorTop - ext.topRel);
+        cursorTop += ext.height + avgGap;
+      }
+    }
+
+    // Снимаем исходные координаты и списки потомков до мутации
+    const snapshots = nextCwNodes.map((node, slotIdx) => ({
+      node,
+      slot: cwSlots[slotIdx]!,
+      nextY: targetSlotY[slotIdx]!,
+      oldX: node.geometry.x,
+      oldY: node.geometry.y,
+      oldSide: resolveSide(node),
+      descendantIds: getSubtreeIds(doc, node.id, false),
+    }));
+
+    for (const snap of snapshots) {
+      const { node, slot, nextY, oldX, oldY, oldSide, descendantIds } = snap;
+      const ownSpanX = Math.max(40, Math.abs(oldX - pivot.x));
+      const nextX = group.parentId ? pivot.x + slot.side * ownSpanX : slot.x;
+      const dx = nextX - oldX;
+      const dy = nextY - oldY;
+
+      node.geometry.x = nextX;
+      node.geometry.y = nextY;
+
+      if (
+        parent?.kind === 'central' &&
+        (node.geometry.quadrantSlot !== undefined || slot.quadrantSlot !== undefined)
+      ) {
+        node.geometry.quadrantSlot =
+          slot.quadrantSlot ?? resolveCartesianQuadrant({ x: nextX, y: nextY }, pivot);
+      }
+
+      for (const cid of descendantIds) {
+        const desc = doc.nodes[cid];
+        if (desc && !desc.locked) {
+          desc.geometry.x += dx;
+          desc.geometry.y += dy;
+        }
+      }
+
+      if (group.parentId && slot.side !== oldSide) {
+        mirrorNodeOwnAttachmentsAndCurve(node);
+        alignSubtreeToExitDirection(doc, node.id);
+      }
+    }
+
+    // Синхронизируем порядок в parent.childrenIds / doc.rootIds строго по часовой стрелке
+    for (let i = 0; i < occupiedIndices.length && i < nextCwNodes.length; i++) {
+      childrenArray[occupiedIndices[i]!] = nextCwNodes[i]!.id;
+    }
+  }
+
+  return anyChanged;
 }

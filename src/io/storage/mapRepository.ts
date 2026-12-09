@@ -1,15 +1,18 @@
 import { type IDBPDatabase, openDB } from 'idb';
-import { resolveEffectiveMapTitle } from '../../core/model/document';
+import { createId, resolveEffectiveMapTitle } from '../../core/model/document';
 import {
   DEFAULT_WORKSPACE_ID,
   type MapDocument,
+  type MapSnapshot,
+  type MapSnapshotKind,
   type MapSummary,
   type Workspace,
 } from '../../core/model/types';
 import { renderPreviewSvg } from '../exporters/svgExporter';
 
 const DB_NAME = 'mindmapix-db';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
+const MAX_AUTO_SNAPSHOTS_PER_MAP = 25;
 
 export function createDefaultWorkspace(): Workspace {
   const now = new Date().toISOString();
@@ -69,6 +72,11 @@ interface MindMapixDBSchema {
   fileHandles: {
     key: string;
     value: StoredFileHandleRecord;
+  };
+  snapshots: {
+    key: string;
+    value: MapSnapshot;
+    indexes: { 'by-map': string };
   };
 }
 
@@ -132,6 +140,10 @@ function getDb(): Promise<IDBPDatabase<MindMapixDBSchema>> {
         if (!db.objectStoreNames.contains('fileHandles')) {
           db.createObjectStore('fileHandles', { keyPath: 'mapId' });
         }
+        if (!db.objectStoreNames.contains('snapshots')) {
+          const snapStore = db.createObjectStore('snapshots', { keyPath: 'id' });
+          snapStore.createIndex('by-map', 'mapId', { unique: false });
+        }
       },
     }).then(async (db) => {
       await migrateLegacyDbIfEmpty(db);
@@ -150,6 +162,7 @@ const memoryWorkspaces = new Map<string, Workspace>([
   [DEFAULT_WORKSPACE_ID, createDefaultWorkspace()],
 ]);
 const memoryFileHandles = new Map<string, StoredFileHandleRecord>();
+const memorySnapshots = new Map<string, MapSnapshot>();
 
 // Кэш Object URL для мгновенного отображения ассетов на SVG-холсте
 const objectUrlCache = new Map<string, string>();
@@ -346,11 +359,17 @@ export const mapRepository = {
       for (const key of Array.from(memoryAssets.keys())) {
         if (key.startsWith(`${mapId}:`)) memoryAssets.delete(key);
       }
+      for (const [sid, snap] of Array.from(memorySnapshots.entries())) {
+        if (snap.mapId === mapId) memorySnapshots.delete(sid);
+      }
       return;
     }
 
     const db = await getDb();
-    const tx = db.transaction(['maps', 'summaries', 'assets', 'yjsStates', 'fileHandles'], 'readwrite');
+    const tx = db.transaction(
+      ['maps', 'summaries', 'assets', 'yjsStates', 'fileHandles', 'snapshots'],
+      'readwrite',
+    );
     await tx.objectStore('maps').delete(mapId);
     await tx.objectStore('summaries').delete(mapId);
     await tx.objectStore('yjsStates').delete(mapId);
@@ -359,6 +378,11 @@ export const mapRepository = {
     const keys = await assetStore.index('by-map').getAllKeys(mapId);
     for (const k of keys) {
       await assetStore.delete(k);
+    }
+    const snapStore = tx.objectStore('snapshots');
+    const snapKeys = await snapStore.index('by-map').getAllKeys(mapId);
+    for (const sk of snapKeys) {
+      await snapStore.delete(sk);
     }
     await tx.done;
   },
@@ -512,5 +536,122 @@ export const mapRepository = {
     }
     const db = await getDb();
     await db.delete('fileHandles', mapId);
+  },
+
+  async listSnapshots(mapId: string): Promise<MapSnapshot[]> {
+    if (!hasIndexedDB()) {
+      return Array.from(memorySnapshots.values())
+        .filter((s) => s.mapId === mapId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((s) => structuredClone(s));
+    }
+    const db = await getDb();
+    const list = await db.getAllFromIndex('snapshots', 'by-map', mapId);
+    return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  },
+
+  async saveSnapshot(
+    doc: MapDocument,
+    options?: { label?: string; kind?: MapSnapshotKind },
+  ): Promise<MapSnapshot> {
+    const kind: MapSnapshotKind = options?.kind ?? 'manual';
+    const createdAt = new Date().toISOString();
+    const cleanedLabel = options?.label?.trim();
+    const fallbackLabel =
+      kind === 'auto'
+        ? 'Автоснимок'
+        : `Версия от ${new Date(createdAt).toLocaleTimeString('ru-RU', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })}`;
+
+    const snapshot: MapSnapshot = {
+      id: createId(),
+      mapId: doc.id,
+      label: cleanedLabel || fallbackLabel,
+      kind,
+      createdAt,
+      nodeCount: Object.keys(doc.nodes).length,
+      relCount: doc.relationships?.length ?? 0,
+      previewSvg: renderPreviewSvg(doc),
+      document: structuredClone(doc),
+    };
+
+    if (!hasIndexedDB()) {
+      memorySnapshots.set(snapshot.id, structuredClone(snapshot));
+      if (kind === 'auto') {
+        const autos = Array.from(memorySnapshots.values())
+          .filter((s) => s.mapId === doc.id && s.kind === 'auto')
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        for (const stale of autos.slice(MAX_AUTO_SNAPSHOTS_PER_MAP)) {
+          memorySnapshots.delete(stale.id);
+        }
+      }
+      return snapshot;
+    }
+
+    const db = await getDb();
+    const tx = db.transaction('snapshots', 'readwrite');
+    await tx.store.put(snapshot);
+    if (kind === 'auto') {
+      const existing = await tx.store.index('by-map').getAll(doc.id);
+      const autos = existing
+        .filter((s) => s.kind === 'auto')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      for (const stale of autos.slice(MAX_AUTO_SNAPSHOTS_PER_MAP)) {
+        await tx.store.delete(stale.id);
+      }
+    }
+    await tx.done;
+    return snapshot;
+  },
+
+  async renameSnapshot(snapshotId: string, label: string): Promise<MapSnapshot | null> {
+    const cleaned = label.trim();
+    if (!cleaned) return null;
+
+    if (!hasIndexedDB()) {
+      const existing = memorySnapshots.get(snapshotId);
+      if (!existing) return null;
+      const next: MapSnapshot = { ...existing, label: cleaned, kind: 'manual' };
+      memorySnapshots.set(snapshotId, next);
+      return structuredClone(next);
+    }
+
+    const db = await getDb();
+    const existing = await db.get('snapshots', snapshotId);
+    if (!existing) return null;
+    const next: MapSnapshot = { ...existing, label: cleaned, kind: 'manual' };
+    await db.put('snapshots', next);
+    return next;
+  },
+
+  async deleteSnapshot(snapshotId: string): Promise<void> {
+    if (!hasIndexedDB()) {
+      memorySnapshots.delete(snapshotId);
+      return;
+    }
+    const db = await getDb();
+    await db.delete('snapshots', snapshotId);
+  },
+
+  async clearAutoSnapshots(mapId: string): Promise<void> {
+    if (!hasIndexedDB()) {
+      for (const [sid, snap] of Array.from(memorySnapshots.entries())) {
+        if (snap.mapId === mapId && snap.kind === 'auto') {
+          memorySnapshots.delete(sid);
+        }
+      }
+      return;
+    }
+    const db = await getDb();
+    const tx = db.transaction('snapshots', 'readwrite');
+    const all = await tx.store.index('by-map').getAll(mapId);
+    for (const snap of all) {
+      if (snap.kind === 'auto') {
+        await tx.store.delete(snap.id);
+      }
+    }
+    await tx.done;
   },
 };

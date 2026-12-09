@@ -13,6 +13,7 @@ import {
   Paperclip,
   Pin,
   RotateCcw,
+  RotateCw,
   Trash2,
   Unlock,
   X,
@@ -30,16 +31,23 @@ import {
   resolveCentralShape,
 } from '../../core/geometry/boxShapes';
 import { createId } from '../../core/model/document';
+import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
 import {
   AVAILABLE_FONT_FAMILIES,
   CLEAN_V4_PALETTE,
+  MAP_THEME_PRESETS,
   isDarkBackgroundColor,
   isDarkThemeId,
   lightenHex,
+  resolveCanvasBackground,
 } from '../../core/model/palettes';
 import type { AttachedFile, MapSummary } from '../../core/model/types';
 import { useRegisteredInspectorSections } from '../../core/plugins/registry';
-import { useResolvedUiDark } from '../../core/store/appSettingsStore';
+import {
+  updateAppSettings,
+  useAppSettings,
+  useResolvedUiDark,
+} from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
 import {
@@ -80,9 +88,15 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onExtractSubmap,
 }) => {
   const doc = useStore(editor.store, (s) => s.doc);
+  const appSettings = useAppSettings();
   const uiDark = useResolvedUiDark();
+  const resolvedCanvasBg = resolveCanvasBackground(
+    doc.settings.backgroundColor,
+    doc.settings.themeId,
+    uiDark,
+  );
   const isDark =
-    uiDark || isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(doc.settings.backgroundColor);
+    uiDark || isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(resolvedCanvasBg);
   const pluginInspectorSections = useRegisteredInspectorSections();
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
@@ -233,25 +247,39 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     triggerFileDownload(blob, item.name || 'attachment');
   };
 
+  const isEmptySelection = !selectedNode && !primaryRel;
+  const effectiveSteepness = doc.settings.branchSteepness ?? appSettings.branchSteepness;
+  const activePreset = MAP_THEME_PRESETS.find((p) => p.id === (doc.settings.themeId ?? 'clean-v4'));
+  const defaultPresetBg = activePreset?.backgroundColor ?? '#ffffff';
+
   return (
-    <aside className="floating-panel inspector-drawer" aria-label="Инспектор узла">
+    <aside
+      className={`floating-panel inspector-drawer ${isEmptySelection ? 'is-empty' : ''}`}
+      aria-label={isEmptySelection ? 'Настройки холста карты' : 'Инспектор узла'}
+    >
       <div className="inspector-header">
-        <div className="inspector-tabs">
-          <button
-            type="button"
-            className={`inspector-tab ${activeTab === 'style' ? 'active' : ''}`}
-            onClick={() => onTabChange('style')}
-          >
-            Стиль
-          </button>
-          <button
-            type="button"
-            className={`inspector-tab ${activeTab === 'content' ? 'active' : ''}`}
-            onClick={() => onTabChange('content')}
-          >
-            Контент
-          </button>
-        </div>
+        {isEmptySelection ? (
+          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
+            Холст и стиль карты
+          </div>
+        ) : (
+          <div className="inspector-tabs">
+            <button
+              type="button"
+              className={`inspector-tab ${activeTab === 'style' ? 'active' : ''}`}
+              onClick={() => onTabChange('style')}
+            >
+              Стиль
+            </button>
+            <button
+              type="button"
+              className={`inspector-tab ${activeTab === 'content' ? 'active' : ''}`}
+              onClick={() => onTabChange('content')}
+            >
+              Контент
+            </button>
+          </div>
+        )}
         <button type="button" className="icon-btn" onClick={onClose} title="Скрыть инспектор">
           <X size={16} />
         </button>
@@ -261,44 +289,117 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
         {!selectedNode ? (
           !primaryRel ? (
             <>
-            <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              Выберите любую ветку, центральную идею или соединительную линию на холсте для
-              настройки её внешнего вида, текста, заметок, файлов, ссылок и изображений.
-            </div>
-            <div className="field-group">
-              <span className="field-label">Фон холста</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <input
-                  type="color"
-                  value={doc.settings.backgroundColor}
-                  onChange={(e) => editor.updateSettings({ backgroundColor: e.target.value })}
-                />
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ height: 30, fontSize: 12 }}
-                  onClick={() => editor.updateSettings({ backgroundColor: '#ffffff' })}
-                >
-                  Белый
-                </button>
+              <div className="field-group">
+                <span className="field-label">Фон холста</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    type="color"
+                    aria-label="Цвет фона холста"
+                    value={resolvedCanvasBg}
+                    onChange={(e) => editor.updateSettings({ backgroundColor: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className={`popup-chip ${
+                      doc.settings.backgroundColor.toLowerCase() === defaultPresetBg.toLowerCase()
+                        ? 'active'
+                        : ''
+                    }`}
+                    style={{ fontSize: 11.5 }}
+                    onClick={() => editor.updateSettings({ backgroundColor: defaultPresetBg })}
+                    title="Адаптировать фон автоматически под выбранную светлую/тёмную тему"
+                  >
+                    Авто (по теме)
+                  </button>
+                  <div style={{ display: 'inline-flex', gap: 5, marginLeft: 'auto' }}>
+                    {(
+                      [
+                        { hex: '#111622', label: 'Тёмный сланец' },
+                        { hex: '#ffffff', label: 'Чистый белый' },
+                        { hex: '#fdfaf3', label: 'Тёплая бумага' },
+                      ] as const
+                    ).map((sw) => (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        className={`color-swatch ${
+                          resolvedCanvasBg.toLowerCase() === sw.hex ? 'selected' : ''
+                        }`}
+                        style={{ width: 22, height: 22, backgroundColor: sw.hex }}
+                        title={sw.label}
+                        onClick={() => editor.updateSettings({ backgroundColor: sw.hex })}
+                      />
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
-            <div className="field-group">
-              <span className="field-label">
-                Органичность изгибов ({doc.settings.organicness})
-              </span>
-              <input
-                type="range"
-                min={-2}
-                max={2}
-                step={0.5}
-                value={doc.settings.organicness}
-                onChange={(e) =>
-                  editor.updateSettings({ organicness: Number.parseFloat(e.target.value) })
-                }
-              />
-            </div>
-          </>
+
+              <div className="field-group">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className="field-label">
+                    Крутизна изгиба веток ({Math.round(effectiveSteepness * 100)}%)
+                  </span>
+                  <div style={{ display: 'inline-flex', gap: 4 }}>
+                    {(
+                      [
+                        { label: 'Пологий', val: 0.15 },
+                        { label: 'Баланс', val: 0.45 },
+                        { label: 'Крутой', val: 0.85 },
+                      ] as const
+                    ).map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        className={`popup-chip ${
+                          Math.abs(effectiveSteepness - p.val) < 0.06 ? 'active' : ''
+                        }`}
+                        style={{ fontSize: 10.5, padding: '2px 6px' }}
+                        onClick={() => {
+                          editor.updateSettings({ branchSteepness: p.val });
+                          updateAppSettings({ branchSteepness: p.val });
+                        }}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Крутизна изгиба веток"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={effectiveSteepness}
+                  onChange={(e) => {
+                    const next = Number.parseFloat(e.target.value);
+                    editor.updateSettings({ branchSteepness: next });
+                    updateAppSettings({ branchSteepness: next });
+                  }}
+                />
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">
+                  Органичность изгибов ({doc.settings.organicness})
+                </span>
+                <input
+                  type="range"
+                  min={-2}
+                  max={2}
+                  step={0.5}
+                  value={doc.settings.organicness}
+                  onChange={(e) =>
+                    editor.updateSettings({ organicness: Number.parseFloat(e.target.value) })
+                  }
+                />
+              </div>
+
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                Кликните по любой ветке или соединительной линии на холсте для настройки её формы,
+                текста и вложений.
+              </div>
+            </>
           ) : (
           /* ======================== ИНСПЕКТОР СОЕДИНИТЕЛЬНОЙ ЛИНИИ (RELATIONSHIP) ======================== */
           (() => {
@@ -1024,6 +1125,64 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     </button>
                   )}
                 </div>
+
+                {canReorderSiblingNodes(doc, targetIds) && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      paddingTop: 8,
+                      borderTop: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <span className="field-label">Порядок одноранговых ветвей</span>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
+                        disabled={allLocked}
+                        onClick={() => editor.reorderSiblingNodes(targetIds, 'rotate-ccw')}
+                        title="Циклически сдвинуть выделенные одноранговые ветки против часовой стрелки (Alt + [)"
+                      >
+                        <RotateCcw size={13} />
+                        <span>Сдвиг ↺</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
+                        disabled={allLocked}
+                        onClick={() => editor.reorderSiblingNodes(targetIds, 'rotate-cw')}
+                        title="Циклически сдвинуть выделенные одноранговые ветки по часовой стрелке (Alt + ])"
+                      >
+                        <RotateCw size={13} />
+                        <span>Сдвиг ↻</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
+                        disabled={allLocked}
+                        onClick={() => editor.reorderSiblingNodes(targetIds, 'sort-cw')}
+                        title="Отсортировать одноранговые ветки (А→Я / 1→9) по часовой стрелке (Alt + Shift + ])"
+                      >
+                        <span>Сорт. А→Я ↻</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
+                        disabled={allLocked}
+                        onClick={() => editor.reorderSiblingNodes(targetIds, 'sort-ccw')}
+                        title="Отсортировать одноранговые ветки (А→Я / 1→9) против часовой стрелки (Alt + Shift + [)"
+                      >
+                        <span>Сорт. А→Я ↺</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="field-group">

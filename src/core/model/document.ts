@@ -189,6 +189,7 @@ export function createEmptyMapDocument(title = 'Новая интеллект-к
       gridVisible: true,
       controlPointsVisible: false,
       organicness: 0,
+      branchSteepness: 0.45,
     },
     viewport: {
       x: 0,

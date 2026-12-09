@@ -14,9 +14,9 @@ export const DEFAULT_FAST_TOOLBAR_ACTIONS: string[] = [
   'add-box',
   'clean-up',
   'number-nodes',
-  'fit-screen',
   'toggle-outline',
   'aqal-toggle',
+  'sticky-drop-leaflet',
 ];
 
 export interface AppSettings {
@@ -32,6 +32,8 @@ export interface AppSettings {
   defaultViewMode: WorkspaceViewMode;
   defaultFontFamily: string;
   autoFlipSubtreeOnDrag: boolean;
+  /** Крутизна S-колена органических под-веток по умолчанию (0.0 — пологий, 0.45 — баланс, 1.0 — крутой) */
+  branchSteepness: number;
   zoomSensitivity: number;
   showSelectionHints: boolean;
   autoSaveDelayMs: number;
@@ -55,6 +57,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   defaultViewMode: 'organic',
   defaultFontFamily: 'Helvetica Neue',
   autoFlipSubtreeOnDrag: true,
+  branchSteepness: 0.45,
   zoomSensitivity: 1,
   showSelectionHints: true,
   autoSaveDelayMs: 400,
@@ -127,6 +130,10 @@ function sanitizeSettings(raw: Partial<AppSettings> | null | undefined): AppSett
       typeof s.autoFlipSubtreeOnDrag === 'boolean'
         ? s.autoFlipSubtreeOnDrag
         : DEFAULT_APP_SETTINGS.autoFlipSubtreeOnDrag,
+    branchSteepness:
+      Math.round(
+        clamp(Number(s.branchSteepness), 0, 1, DEFAULT_APP_SETTINGS.branchSteepness) * 20,
+      ) / 20,
     zoomSensitivity:
       Math.round(clamp(Number(s.zoomSensitivity), 0.4, 2.2, DEFAULT_APP_SETTINGS.zoomSensitivity) * 10) /
       10,

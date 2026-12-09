@@ -19,6 +19,7 @@ import {
   getBoxTextLayoutSpec,
   getCentralTextInnerWidth,
 } from '../../core/geometry/boxShapes';
+import { findCanvasDropTargetNodeId } from '../../core/geometry/hitTest';
 import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import {
   type OrganicTextGuide,
@@ -29,9 +30,11 @@ import {
   isLeftHemisphere,
   wrapTextToLines,
 } from '../../core/geometry/textLayout';
+import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
 import {
   getDescendantCount,
   getNextPaletteColor,
+  getSubtreeIds,
   getVisibleNodeIds,
 } from '../../core/model/document';
 import {
@@ -44,15 +47,18 @@ import {
   resolveCanvasBackground,
   tintForTheme,
 } from '../../core/model/palettes';
-import type { AttachedFile, MindNode, Point } from '../../core/model/types';
+import type { AttachedFile, MapDocument, MindNode, Point } from '../../core/model/types';
 import { useRegisteredCanvasOverlays } from '../../core/plugins/registry';
-import type { CollabSessionPort } from '../../core/plugins/types';
+import type { CanvasOverlayContribution, CollabSessionPort } from '../../core/plugins/types';
 import {
   appSettingsStore,
   useAppSettings,
   useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
-import type { EditorController } from '../../core/store/editorStore';
+import {
+  type EditorController,
+  getMinimalTopLevelNodeIds,
+} from '../../core/store/editorStore';
 import { getCachedAssetObjectUrl } from '../../io/storage/mapRepository';
 import { BranchTargetGizmo } from './BranchTargetGizmo';
 import { ControlPointsOverlay } from './ControlPointsOverlay';
@@ -74,6 +80,8 @@ type DragState =
       startClientY: number;
       lastWorld: Point;
       moved: boolean;
+      altPressed: boolean;
+      hitNodeId: string | null;
     }
   | {
       type: 'controlPoint';
@@ -150,6 +158,67 @@ interface MindMapCanvasProps {
   onOpenInspectorTab: (tab: 'style' | 'content') => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
   onOpenLinkedMap?: (linkedMapId: string) => void;
+}
+
+function computeMoveNodeForbiddenIds(doc: MapDocument, dragNodeIds: string[]): Set<string> {
+  const forbidden = new Set<string>();
+  for (const id of dragNodeIds) {
+    for (const sid of getSubtreeIds(doc, id, true)) {
+      forbidden.add(sid);
+    }
+  }
+  return forbidden;
+}
+
+function getDetachableTopBranchIds(doc: MapDocument, dragNodeIds: string[]): string[] {
+  return getMinimalTopLevelNodeIds(doc, dragNodeIds).filter((id) => {
+    const node = doc.nodes[id];
+    return Boolean(node && !node.locked && node.kind !== 'central' && node.parentId !== null);
+  });
+}
+
+function areAllDetachableLeafNodes(doc: MapDocument, dragNodeIds: string[]): boolean {
+  if (dragNodeIds.length === 0) return false;
+  return dragNodeIds.every((id) => {
+    const node = doc.nodes[id];
+    return Boolean(
+      node &&
+        !node.locked &&
+        node.kind !== 'central' &&
+        node.parentId !== null &&
+        node.childrenIds.length === 0,
+    );
+  });
+}
+
+function buildPreviewDogEarPaths(
+  w: number,
+  h: number,
+  fold = 13,
+  r = 10,
+): { bodyPath: string; foldPath: string } {
+  const x0 = -w / 2;
+  const y0 = -h / 2;
+  const x1 = w / 2;
+  const y1 = h / 2;
+  const fx = x1 - fold;
+  const fy = y0 + fold;
+  const f = (v: number) => v.toFixed(1);
+  return {
+    bodyPath: [
+      `M ${f(x0 + r)} ${f(y0)}`,
+      `L ${f(fx)} ${f(y0)}`,
+      `L ${f(x1)} ${f(fy)}`,
+      `L ${f(x1)} ${f(y1 - r)}`,
+      `A ${r} ${r} 0 0 1 ${f(x1 - r)} ${f(y1)}`,
+      `L ${f(x0 + r)} ${f(y1)}`,
+      `A ${r} ${r} 0 0 1 ${f(x0)} ${f(y1 - r)}`,
+      `L ${f(x0)} ${f(y0 + r)}`,
+      `A ${r} ${r} 0 0 1 ${f(x0 + r)} ${f(y0)}`,
+      'Z',
+    ].join(' '),
+    foldPath: `M ${f(fx)} ${f(y0)} L ${f(fx)} ${f(fy)} L ${f(x1)} ${f(fy)} Z`,
+  };
 }
 
 export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
@@ -288,6 +357,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           e.clientY - dragState.startClientY,
         );
         if (!dragState.moved && screenDist < 4) {
+          if (e.altKey !== dragState.altPressed) {
+            setDragState({ ...dragState, altPressed: e.altKey });
+          }
           return;
         }
         if (!dragState.moved) {
@@ -299,10 +371,20 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         const dx = world.x - dragState.lastWorld.x;
         const dy = world.y - dragState.lastWorld.y;
         editor.moveNodesBy(dragState.dragNodeIds, dx, dy, true);
+
+        const curDoc = editor.store.state.doc;
+        const hitNodeId = e.altKey
+          ? findCanvasDropTargetNodeId(curDoc, world, {
+              excludedIds: computeMoveNodeForbiddenIds(curDoc, dragState.dragNodeIds),
+            })
+          : null;
+
         setDragState({
           ...dragState,
           lastWorld: world,
           moved: true,
+          altPressed: e.altKey,
+          hitNodeId,
         });
         return;
       }
@@ -457,7 +539,76 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     const onPointerUp = (e: PointerEvent) => {
       if (dragState.type === 'moveNode') {
         if (dragState.moved) {
-          editor.commitTransaction();
+          let committedLabel: string | undefined;
+          if (e.altKey) {
+            const curDoc = editor.store.state.doc;
+            const endWorld = clientToWorld(e.clientX, e.clientY);
+            const detachableTopIds = getDetachableTopBranchIds(curDoc, dragState.dragNodeIds);
+            if (detachableTopIds.length > 0) {
+              const finalHitId = findCanvasDropTargetNodeId(curDoc, endWorld, {
+                excludedIds: computeMoveNodeForbiddenIds(curDoc, dragState.dragNodeIds),
+              });
+
+              if (finalHitId && curDoc.nodes[finalHitId] && !curDoc.nodes[finalHitId]!.locked) {
+                const relinkIds = detachableTopIds.filter(
+                  (id) => curDoc.nodes[id]?.parentId !== finalHitId,
+                );
+                if (relinkIds.length > 0) {
+                  const movedCount = editor.reparentNodes(relinkIds, finalHitId, {
+                    inTransaction: true,
+                    arrangeOnCanvas: true,
+                    dropWorld: endWorld,
+                  });
+                  if (movedCount > 0) {
+                    committedLabel =
+                      movedCount > 1
+                        ? 'Перепривязка веток к новому родителю'
+                        : 'Перепривязка ветки к новому родителю';
+                  }
+                }
+              } else if (
+                finalHitId === null &&
+                areAllDetachableLeafNodes(curDoc, dragState.dragNodeIds)
+              ) {
+                const converter = canvasOverlays.find((ov) =>
+                  ov.canConvertDetachedLeafToNote?.({
+                    doc: curDoc,
+                    nodeIds: detachableTopIds,
+                  }),
+                );
+                if (converter?.onConvertDetachedLeafToNote) {
+                  const primaryNode =
+                    curDoc.nodes[dragState.nodeId] ?? curDoc.nodes[detachableTopIds[0]!];
+                  const items = detachableTopIds.map((id) => {
+                    const n = curDoc.nodes[id];
+                    if (!n || !primaryNode || detachableTopIds.length === 1) {
+                      return { nodeId: id, worldPoint: endWorld };
+                    }
+                    return {
+                      nodeId: id,
+                      worldPoint: {
+                        x: endWorld.x + (n.geometry.x - primaryNode.geometry.x),
+                        y: endWorld.y + (n.geometry.y - primaryNode.geometry.y),
+                      },
+                    };
+                  });
+                  const converted = converter.onConvertDetachedLeafToNote({
+                    doc: curDoc,
+                    editor,
+                    items,
+                    inTransaction: true,
+                  });
+                  if (converted) {
+                    committedLabel =
+                      detachableTopIds.length > 1
+                        ? 'Превращение веток в заметки-листки'
+                        : 'Превращение ветки в заметку-листок';
+                  }
+                }
+              }
+            }
+          }
+          editor.commitTransaction(committedLabel);
         } else if (dragState.collapseToSingleOnUp) {
           editor.selectNode(dragState.nodeId);
         }
@@ -491,16 +642,51 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       setDragState(null);
     };
 
+    const onKeyChange = (e: KeyboardEvent) => {
+      if (dragState.type !== 'moveNode') return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (dragState.moved) {
+          editor.cancelTransaction();
+        }
+        setDragState(null);
+        return;
+      }
+      if (e.key === 'Alt' && e.type === 'keydown') {
+        e.preventDefault();
+      }
+      if (e.altKey !== dragState.altPressed) {
+        const curDoc = editor.store.state.doc;
+        const hitNodeId =
+          e.altKey && dragState.moved
+            ? findCanvasDropTargetNodeId(curDoc, dragState.lastWorld, {
+                excludedIds: computeMoveNodeForbiddenIds(curDoc, dragState.dragNodeIds),
+              })
+            : null;
+        setDragState({
+          ...dragState,
+          altPressed: e.altKey,
+          hitNodeId,
+        });
+      }
+    };
+
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('keydown', onKeyChange);
+    window.addEventListener('keyup', onKeyChange);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('keydown', onKeyChange);
+      window.removeEventListener('keyup', onKeyChange);
     };
-  }, [dragState, editor]);
+  }, [dragState, editor, canvasOverlays]);
 
   const visibleIds = useMemo(() => getVisibleNodeIds(doc), [doc]);
   const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
+
+  const effectiveSteepness = doc.settings.branchSteepness ?? appSettings.branchSteepness;
 
   const branchCurves = useMemo(() => {
     const map = new Map<string, CubicBezier>();
@@ -509,10 +695,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       if (!node || !node.parentId || !visibleSet.has(node.parentId)) continue;
       const parent = doc.nodes[node.parentId];
       if (!parent) continue;
-      map.set(id, computeBranchCurve(node, parent, doc.settings.organicness));
+      map.set(
+        id,
+        computeBranchCurve(node, parent, doc.settings.organicness, effectiveSteepness),
+      );
     }
     return map;
-  }, [doc, visibleIds, visibleSet]);
+  }, [doc, visibleIds, visibleSet, effectiveSteepness]);
 
   const organicTextGuides = useMemo(() => {
     const map = new Map<string, OrganicTextGuide>();
@@ -533,6 +722,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           curve,
           doc.settings.branchThickness,
           `${iconPrefix}${node.text}`,
+          doc.nodes,
         ),
       );
     }
@@ -594,8 +784,80 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       startClientY: e.clientY,
       lastWorld: world,
       moved: false,
+      altPressed: Boolean(e.altKey),
+      hitNodeId: null,
     });
   };
+
+  const altDetachIntent = useMemo(():
+    | {
+        mode: 'relink';
+        branchIds: string[];
+        targetParent: MindNode;
+        cursorWorld: Point;
+      }
+    | {
+        mode: 'convert-to-note';
+        branchIds: string[];
+        cursorWorld: Point;
+        converter: CanvasOverlayContribution;
+      }
+    | {
+        mode: 'seeking-parent';
+        branchIds: string[];
+        cursorWorld: Point;
+      }
+    | null => {
+    if (!dragState || dragState.type !== 'moveNode' || !dragState.moved || !dragState.altPressed) {
+      return null;
+    }
+    const detachableTopIds = getDetachableTopBranchIds(doc, dragState.dragNodeIds);
+    if (detachableTopIds.length === 0) {
+      return null;
+    }
+
+    const hitNode = dragState.hitNodeId ? doc.nodes[dragState.hitNodeId] : undefined;
+    if (hitNode && !hitNode.locked) {
+      const relinkIds = detachableTopIds.filter((id) => doc.nodes[id]?.parentId !== hitNode.id);
+      if (relinkIds.length > 0) {
+        return {
+          mode: 'relink',
+          branchIds: relinkIds,
+          targetParent: hitNode,
+          cursorWorld: dragState.lastWorld,
+        };
+      }
+      return null;
+    }
+
+    if (dragState.hitNodeId === null && areAllDetachableLeafNodes(doc, dragState.dragNodeIds)) {
+      const converter = canvasOverlays.find((ov) =>
+        ov.canConvertDetachedLeafToNote?.({
+          doc,
+          nodeIds: detachableTopIds,
+        }),
+      );
+      if (converter) {
+        return {
+          mode: 'convert-to-note',
+          branchIds: detachableTopIds,
+          cursorWorld: dragState.lastWorld,
+          converter,
+        };
+      }
+    }
+
+    return {
+      mode: 'seeking-parent',
+      branchIds: detachableTopIds,
+      cursorWorld: dragState.lastWorld,
+    };
+  }, [dragState, doc, canvasOverlays]);
+
+  const detachingBranchSet = useMemo(
+    () => new Set(altDetachIntent?.branchIds ?? []),
+    [altDetachIntent],
+  );
 
   // Контекстный пульт остаётся зафиксированным на выбранном узле (как в iMindMap при клике),
   // а при групповом выделении скрывается, чтобы не мешать перетаскиванию и стилизации группы
@@ -668,22 +930,32 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     const dx = p3.x - p0.x;
     const dy = p3.y - p0.y;
 
+    const c1FactorX = 0.36 - 0.19 * effectiveSteepness;
+    const c1FactorY = 0.58 + 0.29 * effectiveSteepness;
+    const c2FactorX = 0.64 - 0.20 * effectiveSteepness;
     const curve: CubicBezier =
       parent.kind === 'central'
         ? {
             p0,
-            c1: { x: p0.x + 0.35 * dx, y: p0.y + 0.55 * dy },
-            c2: { x: p0.x + 0.65 * dx, y: p3.y },
+            c1: {
+              x: p0.x + (0.4 - 0.09 * effectiveSteepness) * dx,
+              y: p0.y + (0.46 + 0.18 * effectiveSteepness) * dy,
+            },
+            c2: { x: p0.x + (0.68 - 0.06 * effectiveSteepness) * dx, y: p3.y },
             p3,
           }
         : {
             p0,
-            c1: { x: p0.x + 0.18 * dx, y: p0.y + 0.85 * dy },
-            c2: { x: p0.x + 0.45 * dx, y: p3.y },
+            c1: { x: p0.x + c1FactorX * dx, y: p0.y + c1FactorY * dy },
+            c2: { x: p0.x + c2FactorX * dx, y: p3.y },
             p3,
           };
 
-    const { startWidth, endWidth } = getBranchWidths(parent, doc.settings.branchThickness);
+    const { startWidth, endWidth } = getBranchWidths(
+      parent,
+      doc.settings.branchThickness,
+      doc.nodes,
+    );
     const pathD = computeTaperedBranchPath(curve, startWidth, endWidth, 20);
 
     return {
@@ -692,7 +964,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       kind: dragState.kind,
       end: p3,
     };
-  }, [dragState, doc]);
+  }, [dragState, doc, effectiveSteepness]);
 
   const tryStartInlineEdit = (nodeId: string) => {
     if (collabSession?.isNodeBusyByRemotePeer(nodeId)) {
@@ -912,20 +1184,23 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             const { startWidth, endWidth } = getBranchWidths(
               parent,
               doc.settings.branchThickness,
+              doc.nodes,
             );
             const polyD = computeTaperedBranchPath(curve, startWidth, endWidth, 28);
             const strokePathD = cubicToSvgPath(curve);
             const isSelected = selectedSet.has(id);
+            const isDetaching = detachingBranchSet.has(id);
 
             return (
               <g
                 key={`branch-${id}`}
+                opacity={isDetaching ? 0.24 : 1}
                 onPointerEnter={() => editor.setHoveredNode(id)}
                 onPointerLeave={() => {
                   if (hoveredNodeId === id) editor.setHoveredNode(null);
                 }}
               >
-                {isSelected && (
+                {isSelected && !isDetaching && (
                   <path
                     d={strokePathD}
                     fill="none"
@@ -933,6 +1208,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     strokeWidth={isSpeedMode ? 9 : Math.max(startWidth + 6, 12)}
                     strokeLinecap="round"
                     opacity={0.28}
+                    pointerEvents="none"
+                  />
+                )}
+                {isDetaching && (
+                  <path
+                    d={strokePathD}
+                    fill="none"
+                    stroke={adaptBranchColorForDark(node.style.branchColor, isDarkTheme)}
+                    strokeWidth={2.2 * invZoom}
+                    strokeDasharray={`${6 * invZoom} ${5 * invZoom}`}
+                    strokeLinecap="round"
                     pointerEvents="none"
                   />
                 )}
@@ -1729,38 +2015,139 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     );
                   })()}
 
-                {hiddenCount > 0 && (
-                  <g
-                    transform={`translate(${node.geometry.x}, ${node.geometry.y}) scale(${controlScale.toFixed(2)})`}
-                    style={{ cursor: 'pointer' }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      editor.toggleCollapse(id);
-                    }}
-                  >
-                    <rect
-                      x={-15}
-                      y={-11}
-                      width={30}
-                      height={22}
-                      rx={11}
-                      fill={isDarkTheme ? '#182132' : '#ffffff'}
-                      stroke={adaptBranchColorForDark(node.style.branchColor, isDarkTheme)}
-                      strokeWidth={2.2}
-                    />
-                    <text
-                      x={0}
-                      y={4}
-                      textAnchor="middle"
-                      fontSize={11}
-                      fontWeight={700}
-                      fill={isDarkTheme ? '#e6edf7' : '#0f172a'}
-                    >
-                      +{hiddenCount}
-                    </text>
-                    <title>Развернуть поддерево ({hiddenCount})</title>
-                  </g>
-                )}
+                {node.childrenIds.length > 0 &&
+                  (() => {
+                    const isGizmoHost =
+                      activeGizmoNodeId === id &&
+                      !editingNodeId &&
+                      !dragState &&
+                      !connectingSourceId;
+                    const strokeColor = adaptBranchColorForDark(node.style.branchColor, isDarkTheme);
+                    const parentNode = node.parentId ? doc.nodes[node.parentId] : undefined;
+                    const exitDir: 1 | -1 =
+                      node.kind === 'central' ? 1 : getNodeExitDirection(doc, id);
+
+                    if (hiddenCount > 0) {
+                      // Если пульт узла активен прямо сейчас — кнопка +N уже встроена в нижний слот BranchTargetGizmo
+                      if (isGizmoHost) return null;
+
+                      let badgeX: number;
+                      let badgeY: number;
+                      let stubFromX: number | null = null;
+                      let stubToX: number | null = null;
+                      const pillW = hiddenCount >= 100 ? 40 : hiddenCount >= 10 ? 34 : 30;
+
+                      if (node.kind === 'central') {
+                        const cDims = computeCentralDimensions(node);
+                        badgeX = node.geometry.x;
+                        badgeY = node.geometry.y + cDims.height / 2 + 6 * controlScale;
+                      } else {
+                        const outAnchor = getOutwardGizmoAnchor(node, parentNode, exitDir);
+                        const gap = 8 * controlScale;
+                        badgeX = outAnchor.x + exitDir * (gap + (pillW * controlScale) / 2);
+                        badgeY = outAnchor.y;
+                        stubFromX = outAnchor.x;
+                        stubToX = outAnchor.x + exitDir * gap;
+                      }
+
+                      return (
+                        <g className="branch-fold-indicator is-collapsed">
+                          {stubFromX !== null && stubToX !== null && (
+                            <line
+                              x1={stubFromX}
+                              y1={badgeY}
+                              x2={stubToX}
+                              y2={badgeY}
+                              stroke={strokeColor}
+                              strokeWidth={2.2}
+                              strokeLinecap="round"
+                              pointerEvents="none"
+                            />
+                          )}
+                          <g
+                            data-fold-toggle={id}
+                            data-fold-state="collapsed"
+                            transform={`translate(${badgeX.toFixed(1)}, ${badgeY.toFixed(1)}) scale(${controlScale.toFixed(2)})`}
+                            style={{ cursor: 'pointer' }}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              editor.toggleCollapse(id, { recursive: e.altKey });
+                            }}
+                          >
+                            <rect
+                              x={-pillW / 2}
+                              y={-11}
+                              width={pillW}
+                              height={22}
+                              rx={11}
+                              fill={isDarkTheme ? '#182132' : '#ffffff'}
+                              stroke={strokeColor}
+                              strokeWidth={2.2}
+                            />
+                            <text
+                              x={0}
+                              y={4}
+                              textAnchor="middle"
+                              fontSize={11}
+                              fontWeight={700}
+                              fill={isDarkTheme ? '#e6edf7' : '#0f172a'}
+                              pointerEvents="none"
+                            >
+                              +{hiddenCount}
+                            </text>
+                            <title>
+                              Развернуть поддерево (+{hiddenCount}) · ⌘/ (Alt+Клик — развернуть все вложенные ветви)
+                            </title>
+                          </g>
+                        </g>
+                      );
+                    }
+
+                    // Узел развёрнут и имеет дочерние ветки: на развилке веток рисуем компактную кнопку сворачивания «−»
+                    if (node.kind === 'central' || isGizmoHost) {
+                      return null;
+                    }
+
+                    const outAnchor = getOutwardGizmoAnchor(node, parentNode, exitDir);
+                    return (
+                      <g
+                        className="branch-fold-indicator is-expanded"
+                        data-fold-toggle={id}
+                        data-fold-state="expanded"
+                        transform={`translate(${outAnchor.x.toFixed(1)}, ${outAnchor.y.toFixed(1)}) scale(${controlScale.toFixed(2)})`}
+                        style={{ cursor: 'pointer' }}
+                        opacity={0.86}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          editor.toggleCollapse(id, { recursive: e.altKey });
+                        }}
+                      >
+                        <circle
+                          cx={0}
+                          cy={0}
+                          r={8}
+                          fill={isDarkTheme ? '#182132' : '#ffffff'}
+                          stroke={strokeColor}
+                          strokeWidth={1.8}
+                        />
+                        <line
+                          x1={-3.4}
+                          y1={0}
+                          x2={3.4}
+                          y2={0}
+                          stroke={isDarkTheme ? '#e6edf7' : '#334155'}
+                          strokeWidth={1.9}
+                          strokeLinecap="round"
+                          pointerEvents="none"
+                        />
+                        <title>
+                          Свернуть поддерево (⌘/) · Alt+Клик — рекурсивно свернуть все вложенные ветви
+                        </title>
+                      </g>
+                    );
+                  })()}
               </g>
             );
           })}
@@ -2472,6 +2859,228 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             ) : null,
           )}
 
+          {/* Слой 5.8: Живой предпросмотр Alt-отсоединения (перепривязка к новому родителю / превращение крайнего листа в заметку) */}
+          {altDetachIntent && (
+            <g className="alt-detach-preview-layer" pointerEvents="none">
+              {(() => {
+                if (altDetachIntent.mode === 'relink') {
+                  const target = altDetachIntent.targetParent;
+                  const accent = '#10b981';
+                  let rx = 74;
+                  let ry = 32;
+                  if (target.kind === 'central') {
+                    const d = computeCentralDimensions(target);
+                    rx = d.width / 2 + 14;
+                    ry = d.height / 2 + 14;
+                  } else if (target.kind === 'box') {
+                    const d = computeBoxDimensions(target);
+                    rx = d.width / 2 + 12;
+                    ry = d.height / 2 + 12;
+                  }
+
+                  const primaryNode = doc.nodes[altDetachIntent.branchIds[0]!];
+                  const p0 = primaryNode
+                    ? getSourceAnchorPoint(target, primaryNode.geometry)
+                    : target.geometry;
+                  const p3 = primaryNode ? primaryNode.geometry : altDetachIntent.cursorWorld;
+                  const midX = (p0.x + p3.x) * 0.5;
+                  const tetherPath = `M ${p0.x.toFixed(1)} ${p0.y.toFixed(1)} C ${midX.toFixed(1)} ${p0.y.toFixed(1)}, ${midX.toFixed(1)} ${p3.y.toFixed(1)}, ${p3.x.toFixed(1)} ${p3.y.toFixed(1)}`;
+
+                  const shortTargetName =
+                    target.text.trim().length > 26
+                      ? `${target.text.trim().slice(0, 25)}…`
+                      : target.text.trim() || 'узел';
+                  const label =
+                    altDetachIntent.branchIds.length > 1
+                      ? `🔗 Привязать (${altDetachIntent.branchIds.length}) к «${shortTargetName}»`
+                      : `🔗 Привязать к «${shortTargetName}»`;
+                  const badgeW = Math.max(
+                    148,
+                    estimateTextWidth(label, 11.5, 'Inter', true) + 26,
+                  );
+
+                  return (
+                    <g data-alt-detach-mode="relink" data-alt-target-id={target.id}>
+                      <path
+                        d={tetherPath}
+                        fill="none"
+                        stroke={accent}
+                        strokeWidth={2.4 * Math.min(1.4, invZoom)}
+                        strokeDasharray={`${7 * invZoom} ${5 * invZoom}`}
+                        strokeLinecap="round"
+                        opacity={0.85}
+                      />
+                      <rect
+                        x={target.geometry.x - rx}
+                        y={target.geometry.y - ry}
+                        width={rx * 2}
+                        height={ry * 2}
+                        rx={Math.min(rx, ry, 28)}
+                        fill={accent}
+                        fillOpacity={0.14}
+                        stroke={accent}
+                        strokeWidth={2.8 * Math.min(1.4, invZoom)}
+                        strokeDasharray="7 4"
+                      />
+                      <g
+                        transform={`translate(${target.geometry.x}, ${target.geometry.y - ry - 18})`}
+                      >
+                        <rect
+                          x={-badgeW / 2}
+                          y={-12}
+                          width={badgeW}
+                          height={24}
+                          rx={12}
+                          fill={accent}
+                        />
+                        <text
+                          x={0}
+                          y={4}
+                          textAnchor="middle"
+                          fontFamily="Inter, sans-serif"
+                          fontSize={11.5}
+                          fontWeight={700}
+                          fill="#ffffff"
+                        >
+                          {label}
+                        </text>
+                      </g>
+                    </g>
+                  );
+                }
+
+                if (altDetachIntent.mode === 'convert-to-note') {
+                  const primaryLeaf = doc.nodes[altDetachIntent.branchIds[0]!];
+                  const iconPrefix = primaryLeaf?.attachments.icons?.length
+                    ? `${primaryLeaf.attachments.icons.join('')} `
+                    : '';
+                  const rawLabel =
+                    `${iconPrefix}${primaryLeaf?.text ?? ''}`.trim() || 'Заметка';
+                  const lines = wrapTextToLines(rawLabel, 150, 13, 'Inter', false).slice(0, 3);
+                  const maxLineW = lines.reduce(
+                    (acc, ln) => Math.max(acc, estimateTextWidth(ln, 13, 'Inter', false)),
+                    0,
+                  );
+                  const cardW = Math.max(120, Math.min(186, Math.ceil(maxLineW + 28)));
+                  const cardH = Math.max(46, lines.length * 17.5 + 20);
+                  const { bodyPath, foldPath } = buildPreviewDogEarPaths(cardW, cardH);
+                  const branchStroke = adaptBranchColorForDark(
+                    primaryLeaf?.style.branchColor ?? '#eab308',
+                    isDarkTheme,
+                  );
+                  const cardFill = isDarkTheme ? '#3b2f13' : '#fef9c3';
+                  const cardFold = isDarkTheme ? '#713f12' : '#fde047';
+                  const cardText = isDarkTheme ? '#fef9c3' : '#422006';
+                  const badgeText =
+                    altDetachIntent.branchIds.length > 1
+                      ? `🗒 Отпустите → в заметки (${altDetachIntent.branchIds.length})`
+                      : '🗒 Отпустите → в заметку-листок';
+                  const badgeW = Math.max(
+                    168,
+                    estimateTextWidth(badgeText, 11, 'Inter', true) + 24,
+                  );
+                  const cx = altDetachIntent.cursorWorld.x;
+                  const cy = altDetachIntent.cursorWorld.y;
+                  const startTextY = -(lines.length * 17.5) / 2 + 12.5;
+
+                  return (
+                    <g
+                      data-alt-detach-mode="convert-to-note"
+                      transform={`translate(${cx.toFixed(1)}, ${cy.toFixed(1)})`}
+                    >
+                      <g transform="rotate(-1.5)" opacity={0.94}>
+                        <path
+                          d={bodyPath}
+                          fill={cardFill}
+                          stroke={branchStroke}
+                          strokeWidth={2}
+                          strokeDasharray="6 3"
+                        />
+                        <path
+                          d={foldPath}
+                          fill={cardFold}
+                          stroke={branchStroke}
+                          strokeWidth={1.2}
+                          strokeLinejoin="round"
+                        />
+                        <text
+                          textAnchor="start"
+                          fontFamily="Inter, sans-serif"
+                          fontSize={13}
+                          fontWeight={500}
+                          fill={cardText}
+                        >
+                          {lines.map((ln, idx) => (
+                            <tspan key={idx} x={-cardW / 2 + 13} y={startTextY + idx * 17.5}>
+                              {ln}
+                            </tspan>
+                          ))}
+                        </text>
+                      </g>
+                      <g transform={`translate(0, ${(-cardH / 2 - 18).toFixed(1)})`}>
+                        <rect
+                          x={-badgeW / 2}
+                          y={-11}
+                          width={badgeW}
+                          height={22}
+                          rx={11}
+                          fill="#d97706"
+                        />
+                        <text
+                          x={0}
+                          y={3.8}
+                          textAnchor="middle"
+                          fontFamily="Inter, sans-serif"
+                          fontSize={11}
+                          fontWeight={700}
+                          fill="#ffffff"
+                        >
+                          {badgeText}
+                        </text>
+                      </g>
+                    </g>
+                  );
+                }
+
+                // Режим seeking-parent (ветка с дочерним поддеревом над пустым пространством)
+                const hintLabel = '🔗 Наведите на другой узел для смены родителя';
+                const hintW = Math.max(
+                  210,
+                  estimateTextWidth(hintLabel, 11, 'Inter', true) + 24,
+                );
+                return (
+                  <g
+                    data-alt-detach-mode="seeking-parent"
+                    transform={`translate(${altDetachIntent.cursorWorld.x.toFixed(1)}, ${(altDetachIntent.cursorWorld.y - 26).toFixed(1)})`}
+                  >
+                    <rect
+                      x={-hintW / 2}
+                      y={-11}
+                      width={hintW}
+                      height={22}
+                      rx={11}
+                      fill={isDarkTheme ? '#1e293b' : '#0f172a'}
+                      fillOpacity={0.9}
+                      stroke="#38bdf8"
+                      strokeWidth={1.4}
+                    />
+                    <text
+                      x={0}
+                      y={3.8}
+                      textAnchor="middle"
+                      fontFamily="Inter, sans-serif"
+                      fontSize={11}
+                      fontWeight={650}
+                      fill="#f8fafc"
+                    >
+                      {hintLabel}
+                    </text>
+                  </g>
+                );
+              })()}
+            </g>
+          )}
+
           {/* Слой 6: Контекстный 4-кнопочный пульт узла (iMindMap Branch Action Target) */}
           {activeGizmoNode && gizmoAnchor && !editingNodeId && !dragState && !connectingSourceId && (
             <BranchTargetGizmo
@@ -2481,6 +3090,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               direction={gizmoDirection}
               popupOpen={popupNodeId === activeGizmoNode.id}
               locked={Boolean(activeGizmoNode.locked)}
+              hasChildren={activeGizmoNode.childrenIds.length > 0}
+              collapsed={activeGizmoNode.collapsed}
+              hiddenCount={
+                activeGizmoNode.collapsed && activeGizmoNode.childrenIds.length > 0
+                  ? getDescendantCount(doc, activeGizmoNode.id)
+                  : 0
+              }
               onStartMoveNode={(e) => startNodeMove(activeGizmoNode.id, e)}
               onStartCreateDrag={(kind, e) => {
                 setPopupNodeId(null);
@@ -2501,6 +3117,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 setPopupNodeId((prev) =>
                   prev === activeGizmoNode.id ? null : activeGizmoNode.id,
                 );
+              }}
+              onToggleFold={(recursive) => {
+                setPopupNodeId(null);
+                editor.toggleCollapse(activeGizmoNode.id, { recursive });
               }}
             />
           )}
@@ -2563,6 +3183,49 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           <span style={{ fontSize: 12.5, fontWeight: 650 }}>
             Выбрано узлов: {selectedNodeIds.length}
           </span>
+
+          {canReorderSiblingNodes(doc, selectedNodeIds) && (
+            <>
+              <div className="toolbar-divider" />
+              <button
+                type="button"
+                className="btn"
+                style={{ height: 28, padding: '0 9px', fontSize: 12 }}
+                onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'rotate-ccw')}
+                title="Сдвинуть одноранговые ветки на шаг против часовой стрелки (Alt + [)"
+              >
+                <span>↺ Против час.</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ height: 28, padding: '0 9px', fontSize: 12 }}
+                onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'rotate-cw')}
+                title="Сдвинуть одноранговые ветки на шаг по часовой стрелке (Alt + ])"
+              >
+                <span>↻ По часовой</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ height: 28, padding: '0 9px', fontSize: 12 }}
+                onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-cw')}
+                title="Отсортировать одноранговые ветки (А→Я / 1→9) по часовой стрелке (Alt + Shift + ])"
+              >
+                <span>А→Я ↻</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ height: 28, padding: '0 9px', fontSize: 12 }}
+                onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-ccw')}
+                title="Отсортировать одноранговые ветки (А→Я / 1→9) против часовой стрелки (Alt + Shift + [)"
+              >
+                <span>А→Я ↺</span>
+              </button>
+            </>
+          )}
+
           <div className="toolbar-divider" />
           <button
             type="button"
@@ -2597,7 +3260,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             editor.updateNodeText(nodeId, text);
             editor.stopEditing();
           }}
-          onCancel={() => editor.stopEditing()}
+          onCancel={() => editor.cancelEditing()}
           onCommitAndAddChild={(nodeId, text) => {
             editor.updateNodeText(nodeId, text);
             editor.stopEditing();

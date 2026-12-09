@@ -905,7 +905,7 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
 
     // Все фронтенд-зависимости сбандлены в dist/ — runtime dependencies должны отсутствовать
     expect(Object.keys(pkg.dependencies ?? {})).toEqual([]);
-    expect(pkg.bin?.mindmapix).toBe('./bin/mindmapix.mjs');
+    expect(pkg.bin?.mindmapix).toBe('bin/mindmapix.mjs');
     expect(pkg.files).toContain('bin');
     expect(pkg.files).toContain('dist');
 

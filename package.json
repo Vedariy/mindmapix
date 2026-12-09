@@ -5,7 +5,7 @@
   "license": "MIT AND Apache-2.0",
   "type": "module",
   "bin": {
-    "mindmapix": "./bin/mindmapix.mjs"
+    "mindmapix": "bin/mindmapix.mjs"
   },
   "files": [
     "bin",

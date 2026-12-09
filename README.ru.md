@@ -71,7 +71,7 @@
 
 ## Быстрый старт
 
-### 1. Мгновенный запуск через `npx`
+### 1. Мгновенный запуск через `npx` (0 зависимостей, ~850 КБ)
 
 ```bash
 npx mindmapix
@@ -79,7 +79,24 @@ npx mindmapix
 
 Запускает автономный локальный сервер со встроенным zero-knowledge WebRTC `/ws-signaling` ретранслятором и сразу открывает редактор в браузере (поддерживаются флаги `--port`, `--lan` для P2P в локальной сети, `--no-open`).
 
-### 2. Локальная разработка (`Node.js >= 20`, `pnpm >= 9`)
+### 2. Запуск в Docker одной командой (GHCR, порт `8080`)
+
+```bash
+docker run --rm -p 8080:8080 ghcr.io/vedariy/mindmapix:latest
+```
+
+Откройте `http://localhost:8080`. Готовый мультиархитектурный образ (`linux/amd64`, `linux/arm64`) включает PWA-приложение и встроенный zero-knowledge ретранслятор `/ws-signaling` (плюс `/health`). Сборка из исходников:
+
+```bash
+docker build -t mindmapix .
+docker run --rm -p 8080:8080 mindmapix
+```
+
+### 3. Установка как офлайн-приложения (PWA) в 1 клик
+
+Откройте **[vedariy.github.io/mindmapix](https://vedariy.github.io/mindmapix/)** (или локальный сервер) и нажмите иконку **«Установить приложение»** в адресной строке браузера — встроенный Service Worker кэширует приложение для полноценной работы офлайн.
+
+### 4. Локальная разработка (`Node.js >= 20`, `pnpm >= 9`)
 
 ```bash
 git clone https://github.com/Vedariy/mindmapix.git
@@ -92,16 +109,9 @@ pnpm dev
 
 ```bash
 pnpm typecheck       # Проверка типов TypeScript
-pnpm test            # 61 автотест Vitest (геометрия, фолдинг, история, листки-кластеры, .imx/.mmap/.mytx, UI, P2P, Clean Architecture)
-pnpm build           # Продакшен-сборка в dist/
+pnpm test            # Автотесты Vitest (геометрия, фолдинг, история, листки-кластеры, .imx/.mmap/.mytx, UI, P2P, CLI/PWA, Clean Architecture)
+pnpm build           # Продакшен-сборка SPA + PWA в dist/
 pnpm signaling       # Опциональный автономный WebSocket-ретранслятор WebRTC сигналинга
-```
-
-### Запуск в Docker
-
-```bash
-docker build -t mindmapix .
-docker run --rm -p 8080:8080 mindmapix
 ```
 
 ---

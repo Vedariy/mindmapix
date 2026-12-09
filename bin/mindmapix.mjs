@@ -21,6 +21,7 @@ const MIME_TYPES = {
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -446,10 +447,16 @@ function parseCliArgs(argv) {
   return opts;
 }
 
-const isMainModule =
-  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+function isInvokedAsCli() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(__filename);
+  } catch {
+    return path.resolve(process.argv[1]) === path.resolve(__filename);
+  }
+}
 
-if (isMainModule) {
+if (isInvokedAsCli()) {
   const opts = parseCliArgs(process.argv.slice(2));
   if (opts.version) {
     console.log(`mindmapix v${readPackageVersion()}`);

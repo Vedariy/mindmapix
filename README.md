@@ -125,7 +125,7 @@ Every plugin can be toggled on/off at runtime via **App Settings → Modular Plu
 
 ## Quick Start
 
-### 1. Instant Local Launch via `npx` (Zero Config)
+### 1. Instant Local Launch via `npx` (Zero Dependencies, ~850 KB)
 
 ```bash
 npx mindmapix
@@ -133,7 +133,24 @@ npx mindmapix
 
 Starts a zero-dependency local server with the built-in zero-knowledge `/ws-signaling` relay and opens `mindmapix` in your browser (`--port 4173`, `--lan` for local network P2P collaboration, `--no-open`).
 
-### 2. Local Development (`Node.js >= 20`, `pnpm >= 9`)
+### 2. One-Command Self-Hosting with Docker (GHCR, Port `8080`)
+
+```bash
+docker run --rm -p 8080:8080 ghcr.io/vedariy/mindmapix:latest
+```
+
+Open `http://localhost:8080`. The multi-arch container (`linux/amd64`, `linux/arm64`) includes both the Local-First PWA bundle and the built-in zero-knowledge `/ws-signaling` WebRTC relay (with `/health` probe). To build locally from source instead:
+
+```bash
+docker build -t mindmapix .
+docker run --rm -p 8080:8080 mindmapix
+```
+
+### 3. Install as Offline Desktop / Mobile App (PWA)
+
+Open **[vedariy.github.io/mindmapix](https://vedariy.github.io/mindmapix/)** (or your local instance) and click **Install App** in your browser's address bar / menu — `mindmapix` installs as a standalone offline-ready app with a built-in Service Worker cache.
+
+### 4. Local Development (`Node.js >= 20`, `pnpm >= 9`)
 
 ```bash
 git clone https://github.com/Vedariy/mindmapix.git
@@ -146,21 +163,12 @@ Open `http://127.0.0.1:5173`. The Vite dev server automatically attaches the zer
 
 ```bash
 pnpm typecheck       # TypeScript strict check
-pnpm test            # Vitest suite (61 tests: geometry, folding, history, sticky clusters, .imx/.mmap/.mytx, UI, P2P CRDT, Clean Architecture)
-pnpm build           # Production static SPA bundle -> dist/
+pnpm test            # Vitest suite (geometry, folding, history, sticky clusters, .imx/.mmap/.mytx, UI, P2P CRDT, CLI/PWA, Clean Architecture)
+pnpm build           # Production static SPA + PWA bundle -> dist/
 pnpm generate:demos  # Regenerate public synthetic fixtures/imx/*.imx
 ```
 
-### 3. Self-Hosting with Docker (Static SPA on Port `8080`)
-
-```bash
-docker build -t mindmapix .
-docker run --rm -p 8080:8080 mindmapix
-```
-
-Open `http://localhost:8080`. Even as a purely static container, P2P collaboration works out-of-the-box via serverless public WebRTC signaling (`trystero`) + public STUN servers, or you can point custom signaling / TURN in the **Live P2P** popover.
-
-### 4. Optional Standalone WebRTC Signaling Relay (~50 LoC)
+### 5. Optional Standalone WebRTC Signaling Relay (~50 LoC)
 
 ```bash
 PORT=8787 node scripts/signaling-server.mjs

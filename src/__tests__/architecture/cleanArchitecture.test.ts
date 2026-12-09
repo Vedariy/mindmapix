@@ -1,4 +1,14 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -853,9 +863,73 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
 
       wsA.close();
       wsB.close();
+
+      // 4. .webmanifest MIME-тип и запуск CLI через симлинк (как делает npx mindmapix)
+      writeFileSync(
+        join(tempDist, 'manifest.webmanifest'),
+        readFileSync(resolve(REPO_ROOT, 'public/manifest.webmanifest'), 'utf8'),
+        'utf8',
+      );
+      const manifestRes = await new Promise<{ status: number; contentType: string }>((resReq, rejReq) => {
+        http
+          .get(`${instance.url}/manifest.webmanifest`, (res) => {
+            res.resume();
+            resReq({
+              status: res.statusCode ?? 0,
+              contentType: String(res.headers['content-type'] ?? ''),
+            });
+          })
+          .on('error', rejReq);
+      });
+      expect(manifestRes.status).toBe(200);
+      expect(manifestRes.contentType).toContain('application/manifest+json');
+
+      const symlinkPath = join(tempDist, 'mindmapix');
+      symlinkSync(cliModulePath, symlinkPath);
+      const versionOut = execFileSync(process.execPath, [symlinkPath, '--version'], {
+        encoding: 'utf8',
+      });
+      expect(versionOut.trim()).toMatch(/^mindmapix v\d+\.\d+\.\d+/);
     } finally {
       await instance.close();
       rmSync(tempDist, { recursive: true, force: true });
+    }
+  });
+
+  it('гарантирует zero-dependency npm-пакет для мгновенного npx mindmapix и валидный PWA-манифест с PNG-иконками', () => {
+    const pkg = JSON.parse(readFileSync(resolve(REPO_ROOT, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>;
+      bin?: Record<string, string>;
+      files?: string[];
+    };
+
+    // Все фронтенд-зависимости сбандлены в dist/ — runtime dependencies должны отсутствовать
+    expect(Object.keys(pkg.dependencies ?? {})).toEqual([]);
+    expect(pkg.bin?.mindmapix).toBe('./bin/mindmapix.mjs');
+    expect(pkg.files).toContain('bin');
+    expect(pkg.files).toContain('dist');
+
+    // PWA-манифест, Service Worker и иконки 192/512/maskable на месте
+    expect(existsSync(resolve(REPO_ROOT, 'public/sw.js'))).toBe(true);
+    const manifest = JSON.parse(
+      readFileSync(resolve(REPO_ROOT, 'public/manifest.webmanifest'), 'utf8'),
+    ) as {
+      start_url: string;
+      scope: string;
+      display: string;
+      icons: Array<{ src: string; sizes: string; type: string }>;
+    };
+    expect(manifest.start_url).toBe('./');
+    expect(manifest.scope).toBe('./');
+    expect(manifest.display).toBe('standalone');
+    expect(manifest.icons.some((i) => i.sizes === '192x192' && i.type === 'image/png')).toBe(true);
+    expect(manifest.icons.some((i) => i.sizes === '512x512' && i.type === 'image/png')).toBe(true);
+
+    for (const icon of manifest.icons) {
+      const rel = icon.src.replace(/^\.\//, '');
+      expect(existsSync(resolve(REPO_ROOT, 'public', rel)), `Missing PWA icon public/${rel}`).toBe(
+        true,
+      );
     }
   });
 });

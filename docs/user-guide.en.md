@@ -39,10 +39,10 @@ Welcome to **`mindmapix`** — a private, **Local-First** organic mind map edito
 
 | Scenario | Command / Action | Best For |
 | :--- | :--- | :--- |
-| **1. Instant Web App** | Open **[vedariy.github.io/mindmapix](https://vedariy.github.io/mindmapix/)** | Zero-install use on any desktop or tablet browser |
-| **2. One-Command CLI (`npx`)** | `npx mindmapix` *(flags: `--port 4173`, `--lan`, `--no-open`)* | Offline desktop workflow + built-in LAN WebRTC signaling relay |
-| **3. From Source (`pnpm`)** | `pnpm install && pnpm dev` → `http://127.0.0.1:5173` | Customizing the app or authoring new plugins |
-| **4. Self-Hosted Docker** | `docker build -t mindmapix . && docker run --rm -p 8080:8080 mindmapix` | Hosting inside a private company network on port `8080` |
+| **1. Instant Web App / 1-Click PWA** | Open **[vedariy.github.io/mindmapix](https://vedariy.github.io/mindmapix/)** *(click Install App for offline desktop use)* | Zero-install & offline use on any desktop or tablet browser |
+| **2. One-Command CLI (`npx`)** | `npx mindmapix` *(zero dependencies, flags: `--port 4173`, `--lan`, `--no-open`)* | Offline desktop workflow + built-in LAN WebRTC signaling relay |
+| **3. One-Command Docker (GHCR)** | `docker run --rm -p 8080:8080 ghcr.io/vedariy/mindmapix:latest` | Hosting inside a private company network on port `8080` with built-in `/ws-signaling` |
+| **4. From Source (`pnpm`)** | `pnpm install && pnpm dev` → `http://127.0.0.1:5173` | Customizing the app or authoring new plugins |
 
 ### 2.2. Build Your First Mind Map in 60 Seconds
 

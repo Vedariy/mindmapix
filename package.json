@@ -1,6 +1,6 @@
 {
   "name": "mindmapix",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local-first organic mind map editor with legacy .imx (v7–v11) archive support, bubble Fast Capture, 360° Radial view, and E2EE P2P collaboration over WebRTC + Yjs.",
   "license": "MIT AND Apache-2.0",
   "type": "module",

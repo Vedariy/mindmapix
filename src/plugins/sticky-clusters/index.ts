@@ -20,6 +20,7 @@ import {
   setStickyLeafletTone,
   spawnAdjacentClusterLeaflet,
   toggleStickyQuickDropMode,
+  updateStickyLeafletContent,
   updateStickyLeafletText,
 } from './stickyActions';
 import {
@@ -35,6 +36,9 @@ import {
   findDropTargetMapNodeId,
   findNearestMapNodeId,
   getStickyDocData,
+  getStickyLeafletContent,
+  getStickyLeafletPlainText,
+  getStickyLeafletSummary,
   reconcileStickyClustersInDraft,
   resolveLeafletRawWorldPoint,
   resolveStickyScene,
@@ -61,6 +65,9 @@ export {
   findDropTargetMapNodeId,
   findNearestMapNodeId,
   getStickyDocData,
+  getStickyLeafletContent,
+  getStickyLeafletPlainText,
+  getStickyLeafletSummary,
   inferStickyToneFromBranchColor,
   moveOrCloneStickyLeaflets,
   pickSmartStickyDropSpot,
@@ -71,6 +78,7 @@ export {
   setStickyLeafletTone,
   spawnAdjacentClusterLeaflet,
   toggleStickyQuickDropMode,
+  updateStickyLeafletContent,
   updateStickyLeafletText,
   type ComputedStickyCluster,
   type OrganicClusterContour,
@@ -129,8 +137,8 @@ export const stickyClustersPlugin: MindMapixPlugin = {
         canDemoteBranchesToStickyLeaflets(doc, nodeIds),
       onConvertDetachedLeafToNote: ({ editor, items, inTransaction }) =>
         demoteLeafBranchesToStickyLeaflets(editor, { items, inTransaction }).length > 0,
-      renderStandaloneSvgLayer: ({ doc, isDarkTheme }) =>
-        buildStickyStandaloneSvgLayer(doc, isDarkTheme),
+      renderStandaloneSvgLayer: ({ doc, isDarkTheme, resolveAssetDataUrl }) =>
+        buildStickyStandaloneSvgLayer(doc, isDarkTheme, resolveAssetDataUrl),
     },
   ],
   outlineFilters: [

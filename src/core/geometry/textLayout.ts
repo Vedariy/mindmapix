@@ -1,6 +1,8 @@
+import { isNonTextContent } from '../model/content';
 import { getSubtreeIds, getVisibleNodeIds } from '../model/document';
 import type { MapDocument, MindNode, Point } from '../model/types';
 import { getRegisteredCanvasOverlays } from '../plugins/registry';
+import { measureNonTextContentUnit } from './fallbackVisuals';
 import {
   type CubicBezier,
   computeBranchCurve,
@@ -288,7 +290,29 @@ export function wrapTextToLines(
   return lines.length > 0 ? lines : [''];
 }
 
-export function computeBoxDimensions(node: MindNode): { width: number; height: number } {
+const EMPTY_MEASURE_DOC = {
+  schemaVersion: 1,
+  id: '',
+  meta: { title: '', createdAt: '', updatedAt: '' },
+  settings: {
+    backgroundColor: '#ffffff',
+    palette: [],
+    branchThickness: [16, 9, 5],
+    levelFontSizes: [28, 20, 16, 14],
+    gridVisible: true,
+    controlPointsVisible: false,
+    organicness: 0,
+  },
+  viewport: { x: 0, y: 0, zoom: 1 },
+  rootIds: [],
+  nodes: {},
+  assets: {},
+} as MapDocument;
+
+export function computeBoxDimensions(
+  node: MindNode,
+  doc?: MapDocument,
+): { width: number; height: number } {
   if (node.geometry.userSized && node.geometry.width && node.geometry.height) {
     return {
       width: Math.max(80, node.geometry.width),
@@ -297,6 +321,20 @@ export function computeBoxDimensions(node: MindNode): { width: number; height: n
   }
 
   const shape = resolveBoxShape(node.style.boxShape);
+  if (isNonTextContent(node.content)) {
+    const unit = measureNonTextContentUnit({
+      doc: doc ?? EMPTY_MEASURE_DOC,
+      content: node.content!,
+      explicitFallback: node.fallbackRepresentation,
+      surface: 'node-box',
+    });
+    const padW = shape === 'diamond' ? Math.round(unit.width * 0.55) : shape === 'cloud' || shape === 'hexagon' ? 36 : 20;
+    const padH = shape === 'diamond' ? Math.round(unit.height * 0.6) : shape === 'callout' ? 34 : 18;
+    return {
+      width: Math.max(114, unit.width + padW),
+      height: Math.max(54, unit.height + padH),
+    };
+  }
   const baseWidth = node.geometry.width ?? 180;
   const singleLineWidth = estimateTextWidth(
     node.text,
@@ -451,13 +489,22 @@ export function adjustOrganicBranchLengthForText(
     doc.settings.organicness,
     doc.settings.branchSteepness,
   );
-  const textWidth = estimateTextWidth(
+  const rawTextWidth = estimateTextWidth(
     node.text,
     node.style.fontSize,
     node.style.fontFamily,
     node.style.bold,
     node.style.italic,
   );
+  const mediaWidth = isNonTextContent(node.content)
+    ? measureNonTextContentUnit({
+        doc,
+        content: node.content!,
+        explicitFallback: node.fallbackRepresentation,
+        surface: 'node-organic',
+      }).width + 12
+    : 0;
+  const textWidth = Math.max(rawTextWidth, mediaWidth);
 
   const currentDx = Math.abs(curve.p3.x - curve.p0.x);
   const dy = Math.abs(curve.p3.y - curve.p0.y);

@@ -19,6 +19,8 @@ const NODE_FIELDS: Array<keyof MindNode> = [
   'childrenIds',
   'kind',
   'text',
+  'content',
+  'fallbackRepresentation',
   'collapsed',
   'pinned',
   'locked',
@@ -181,6 +183,14 @@ export function materializeMapDocumentFromYDoc(
       childrenIds: structuredClone((yNode.get('childrenIds') as string[]) ?? []),
       kind: (yNode.get('kind') as MindNode['kind']) ?? 'organic',
       text: (yNode.get('text') as string) ?? '',
+      content: yNode.get('content')
+        ? structuredClone(yNode.get('content') as MindNode['content'])
+        : undefined,
+      fallbackRepresentation: yNode.get('fallbackRepresentation')
+        ? structuredClone(
+            yNode.get('fallbackRepresentation') as MindNode['fallbackRepresentation'],
+          )
+        : undefined,
       collapsed: Boolean(yNode.get('collapsed')),
       pinned: Boolean(yNode.get('pinned')),
       locked: Boolean(yNode.get('locked')) || undefined,

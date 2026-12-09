@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  type ContentPayload,
+  type FallbackRepresentation,
+  getNodeContent,
+  resolveContentDisplaySummary,
+} from '../../core/model/content';
 import type { MapDocument, MindNode } from '../../core/model/types';
 import type { MindMapixPlugin } from '../../core/plugins/types';
 
@@ -30,7 +36,10 @@ function renderNodeLines(
   depth: number,
   out: string[],
 ): void {
-  const cleanTitle = node.text.replace(/\s*\n\s*/g, ' ').trim() || 'Без названия';
+  const cleanTitle =
+    resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation)
+      .replace(/\s*\n\s*/g, ' ')
+      .trim() || 'Без названия';
   const task = node.attachments.legacyTask;
   const checkbox =
     task && typeof task.completion === 'number'
@@ -69,12 +78,30 @@ function renderNodeLines(
   }
 
   const stickyRaw = doc.pluginData?.['sticky-clusters'] as
-    | { notes?: Record<string, { text?: string; anchorNodeId?: string }> }
+    | {
+        notes?: Record<
+          string,
+          {
+            text?: string;
+            content?: ContentPayload;
+            fallbackRepresentation?: FallbackRepresentation;
+            anchorNodeId?: string;
+          }
+        >;
+      }
     | undefined;
   if (stickyRaw?.notes) {
     const anchoredStickies = Object.values(stickyRaw.notes)
-      .filter((sn) => sn.anchorNodeId === node.id && Boolean(sn.text?.trim()))
-      .map((sn) => sn.text!.replace(/\s+/g, ' ').trim());
+      .filter((sn) => sn.anchorNodeId === node.id)
+      .map((sn) =>
+        resolveContentDisplaySummary(
+          sn.content ?? { type: 'text', text: sn.text ?? '' },
+          sn.fallbackRepresentation,
+        )
+          .replace(/\s+/g, ' ')
+          .trim(),
+      )
+      .filter(Boolean);
     if (anchoredStickies.length > 0) {
       out.push(`${subIndent}> 🗒 **Наброски рядом (${anchoredStickies.length}):** ${anchoredStickies.join(' · ')}`);
       if (depth <= 1) out.push('');

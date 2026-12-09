@@ -3,10 +3,12 @@
 import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
 import { useMemo } from 'react';
-import type { AttachedFile } from '../model/types';
+import { setPluginIdGeneratorResolver } from '../model/idGenerator';
+import type { AttachedFile, ContentPayload } from '../model/types';
 import type {
   CanvasOverlayContribution,
   CollabProviderContribution,
+  ContentHandlerContribution,
   ExporterContribution,
   FastCaptureAddonContribution,
   FileViewerContribution,
@@ -51,6 +53,15 @@ function persistDisabledPluginIds(ids: string[]): void {
 export const pluginRegistryStore = new Store<PluginRegistryState>({
   plugins: [],
   disabledPluginIds: loadDisabledPluginIds(),
+});
+
+setPluginIdGeneratorResolver(() => {
+  for (const plugin of getEnabledPlugins(pluginRegistryStore.state)) {
+    if (plugin.idGenerator) {
+      return plugin.idGenerator;
+    }
+  }
+  return null;
 });
 
 export function isPluginEnabledInState(
@@ -393,6 +404,38 @@ export function useRegisteredQuickActions(): QuickActionContribution[] {
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   return useMemo(
     () => getRegisteredQuickActions({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function getRegisteredContentHandlers(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): ContentHandlerContribution[] {
+  const out: ContentHandlerContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.contentHandlers) {
+      out.push(...plugin.contentHandlers);
+    }
+  }
+  return out;
+}
+
+export function findContentHandlerFor(
+  content: ContentPayload,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): ContentHandlerContribution | undefined {
+  return getRegisteredContentHandlers(state).find(
+    (handler) =>
+      handler.contentTypes.includes(content.type) ||
+      Boolean(handler.canHandle?.(content)),
+  );
+}
+
+export function useRegisteredContentHandlers(): ContentHandlerContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredContentHandlers({ plugins, disabledPluginIds: disabledIds }),
     [plugins, disabledIds],
   );
 }

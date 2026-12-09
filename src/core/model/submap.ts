@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 import { applySmartLayoutInPlace } from '../layout/smartLayout';
+import {
+  collectContentAssetIds,
+  getNodeContent,
+  resolveContentDisplaySummary,
+} from './content';
 import { createCentralNode, createEmptyMapDocument, createId } from './document';
 import {
   DEFAULT_WORKSPACE_ID,
@@ -25,8 +30,14 @@ export function createSubmapFromNode(params: {
     throw new Error(`Узел ${nodeId} не найден в исходной карте`);
   }
 
-  const cleanTitle = sourceNode.text.replace(/\s*\n\s*/g, ' ').trim() || 'Вложенная карта';
-  const subDoc = createEmptyMapDocument(cleanTitle);
+  const cleanTitle =
+    resolveContentDisplaySummary(
+      getNodeContent(sourceNode),
+      sourceNode.fallbackRepresentation,
+    )
+      .replace(/\s*\n\s*/g, ' ')
+      .trim() || 'Вложенная карта';
+  const subDoc = createEmptyMapDocument(cleanTitle, { entity: 'map', origin: 'submap' });
   subDoc.rootIds = [];
   subDoc.nodes = {};
   subDoc.relationships = [];
@@ -50,6 +61,11 @@ export function createSubmapFromNode(params: {
   // Центральная идея новой подкарты — это сам выбранный узел
   const central = createCentralNode({
     text: sourceNode.text,
+    content: sourceNode.content ? structuredClone(sourceNode.content) : undefined,
+    fallbackRepresentation: sourceNode.fallbackRepresentation
+      ? structuredClone(sourceNode.fallbackRepresentation)
+      : undefined,
+    idHint: { entity: 'node', origin: 'submap', traits: ['central'] },
     x: 0,
     y: 0,
     branchColor: sourceNode.style.branchColor,
@@ -73,6 +89,9 @@ export function createSubmapFromNode(params: {
   copyAssetIfPresent(central.attachments.centralImageAssetId);
   for (const img of central.attachments.branchImages) copyAssetIfPresent(img.assetId);
   for (const f of central.attachments.attachedFiles ?? []) copyAssetIfPresent(f.assetId);
+  for (const aid of collectContentAssetIds(central.content, central.fallbackRepresentation)) {
+    copyAssetIfPresent(aid);
+  }
 
   subDoc.rootIds.push(central.id);
   subDoc.nodes[central.id] = central;
@@ -91,7 +110,12 @@ export function createSubmapFromNode(params: {
     for (const oldChildId of oldParent.childrenIds) {
       const oldChild = sourceDoc.nodes[oldChildId];
       if (!oldChild) continue;
-      const newChildId = createId();
+      const newChildId = createId({
+        entity: 'node',
+        origin: 'submap',
+        contentType: oldChild.content?.type ?? 'text',
+        traits: [oldChild.kind],
+      });
       oldToNewId.set(oldChildId, newChildId);
 
       const cloned: MindNode = structuredClone(oldChild);
@@ -104,6 +128,9 @@ export function createSubmapFromNode(params: {
       copyAssetIfPresent(cloned.attachments.centralImageAssetId);
       for (const img of cloned.attachments.branchImages) copyAssetIfPresent(img.assetId);
       for (const f of cloned.attachments.attachedFiles ?? []) copyAssetIfPresent(f.assetId);
+      for (const aid of collectContentAssetIds(cloned.content, cloned.fallbackRepresentation)) {
+        copyAssetIfPresent(aid);
+      }
 
       subDoc.nodes[newChildId] = cloned;
       subDoc.nodes[newParentId]!.childrenIds.push(newChildId);

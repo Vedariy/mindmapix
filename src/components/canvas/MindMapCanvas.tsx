@@ -19,6 +19,7 @@ import {
   getBoxTextLayoutSpec,
   getCentralTextInnerWidth,
 } from '../../core/geometry/boxShapes';
+import { measureNonTextContentUnit } from '../../core/geometry/fallbackVisuals';
 import { findCanvasDropTargetNodeId } from '../../core/geometry/hitTest';
 import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import {
@@ -31,6 +32,11 @@ import {
   wrapTextToLines,
 } from '../../core/geometry/textLayout';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
+import {
+  getNodeContent,
+  isNonTextContent,
+  resolveContentDisplaySummary,
+} from '../../core/model/content';
 import {
   getDescendantCount,
   getNextPaletteColor,
@@ -48,7 +54,10 @@ import {
   tintForTheme,
 } from '../../core/model/palettes';
 import type { AttachedFile, MapDocument, MindNode, Point } from '../../core/model/types';
-import { useRegisteredCanvasOverlays } from '../../core/plugins/registry';
+import {
+  isSupportedImportFileName,
+  useRegisteredCanvasOverlays,
+} from '../../core/plugins/registry';
 import type { CanvasOverlayContribution, CollabSessionPort } from '../../core/plugins/types';
 import {
   appSettingsStore,
@@ -62,6 +71,7 @@ import {
 import { getCachedAssetObjectUrl } from '../../io/storage/mapRepository';
 import { BranchTargetGizmo } from './BranchTargetGizmo';
 import { ControlPointsOverlay } from './ControlPointsOverlay';
+import { ContentUnitWorldSvg } from './FallbackRepresentationSvg';
 import { InlineEditor } from './InlineEditor';
 import { NodeContextPopup } from './NodeContextPopup';
 
@@ -973,6 +983,55 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     editor.startEditing(nodeId);
   };
 
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.isContentEditable)
+      ) {
+        return;
+      }
+      const files = Array.from(e.clipboardData?.files ?? []).filter(
+        (f) => !isSupportedImportFileName(f.name),
+      );
+      if (files.length === 0) return;
+
+      const curDoc = editor.store.state.doc;
+      const rect = svgRef.current?.getBoundingClientRect();
+      const centerWorld: Point = rect
+        ? {
+            x: (rect.width * 0.5 - curDoc.viewport.x) / curDoc.viewport.zoom,
+            y: (rect.height * 0.5 - curDoc.viewport.y) / curDoc.viewport.zoom,
+          }
+        : { x: 160, y: -80 };
+      const targetNodeId = editor.store.state.selectedNodeId;
+
+      for (const ov of canvasOverlays) {
+        if (ov.onCanvasExternalFiles) {
+          e.preventDefault();
+          void ov.onCanvasExternalFiles({
+            doc: curDoc,
+            editor,
+            isDark: isDarkTheme,
+            files,
+            worldPoint: centerWorld,
+            targetNodeId,
+            source: 'paste',
+            onOpenAttachedFiles,
+            onOpenInspectorTab,
+          });
+          break;
+        }
+      }
+    };
+
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [canvasOverlays, editor, isDarkTheme, onOpenAttachedFiles, onOpenInspectorTab]);
+
   return (
     <div ref={containerRef} style={{ width: '100%', height: '100%', position: 'relative' }}>
       <svg
@@ -981,6 +1040,38 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           dragState?.type === 'createBranch' || connectingSourceId ? 'creating-branch' : ''
         }`}
         style={{ backgroundColor: effectiveCanvasBg }}
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+          }
+        }}
+        onDrop={(e) => {
+          const rawFiles = Array.from(e.dataTransfer?.files ?? []);
+          if (rawFiles.length === 0) return;
+          if (rawFiles.some((f) => isSupportedImportFileName(f.name))) {
+            return;
+          }
+          const worldPoint = clientToWorld(e.clientX, e.clientY);
+          const targetNodeId = findCanvasDropTargetNodeId(doc, worldPoint, { captureRadius: 34 });
+          for (const ov of canvasOverlays) {
+            if (ov.onCanvasExternalFiles) {
+              e.preventDefault();
+              e.stopPropagation();
+              void ov.onCanvasExternalFiles({
+                doc,
+                editor,
+                isDark: isDarkTheme,
+                files: rawFiles,
+                worldPoint,
+                targetNodeId,
+                source: 'drop',
+                onOpenAttachedFiles,
+                onOpenInspectorTab,
+              });
+              break;
+            }
+          }
+        }}
         onPointerMove={(e) => {
           const w = clientToWorld(e.clientX, e.clientY);
           if (connectingSourceId) {
@@ -1460,7 +1551,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               : '';
 
             if (node.kind === 'box') {
-              const dims = computeBoxDimensions(node);
+              const dims = computeBoxDimensions(node, doc);
               const x = node.geometry.x - dims.width / 2;
               const y = node.geometry.y - dims.height / 2;
               const strokeColor = adaptBranchColorForDark(node.style.branchColor, isDarkTheme);
@@ -1526,16 +1617,37 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     />
                   )}
                   {!isEditing &&
-                    renderSvgMultilineText(
-                      node,
-                      dims.width,
-                      textSpec.align,
-                      iconPrefix,
-                      textSpec.innerWidth,
-                      textSpec.offsetX,
-                      textSpec.offsetY,
-                      isDarkTheme,
-                    )}
+                    (isNonTextContent(node.content) ? (
+                      <g
+                        transform={`translate(${(node.geometry.x + textSpec.offsetX).toFixed(1)}, ${(node.geometry.y + textSpec.offsetY).toFixed(1)})`}
+                      >
+                        <ContentUnitWorldSvg
+                          doc={doc}
+                          editor={editor}
+                          ownerId={node.id}
+                          ownerKind="node"
+                          content={node.content!}
+                          explicitFallback={node.fallbackRepresentation}
+                          width={Math.max(72, dims.width - 16)}
+                          height={Math.max(36, dims.height - 12)}
+                          accentColor={strokeColor}
+                          textColor={adaptTextColorForDark(node.style.textColor, isDarkTheme)}
+                          isDark={isDarkTheme}
+                          surface="node-box"
+                        />
+                      </g>
+                    ) : (
+                      renderSvgMultilineText(
+                        node,
+                        dims.width,
+                        textSpec.align,
+                        iconPrefix,
+                        textSpec.innerWidth,
+                        textSpec.offsetX,
+                        textSpec.offsetY,
+                        isDarkTheme,
+                      )
+                    ))}
 
                   {isPrimarySingle && !node.locked && (
                     <rect
@@ -1659,16 +1771,35 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   )}
 
                   {!isEditing &&
-                    renderSvgMultilineText(
-                      node,
-                      w - 16,
-                      'center',
-                      iconPrefix,
-                      centralTextInnerW,
-                      0,
-                      0,
-                      isDarkTheme,
-                    )}
+                    (isNonTextContent(node.content) ? (
+                      <g transform={`translate(${node.geometry.x.toFixed(1)}, ${node.geometry.y.toFixed(1)})`}>
+                        <ContentUnitWorldSvg
+                          doc={doc}
+                          editor={editor}
+                          ownerId={node.id}
+                          ownerKind="node"
+                          content={node.content!}
+                          explicitFallback={node.fallbackRepresentation}
+                          width={Math.max(88, centralTextInnerW)}
+                          height={Math.max(48, h - 24)}
+                          accentColor={adaptBranchColorForDark(node.style.branchColor, isDarkTheme)}
+                          textColor={adaptTextColorForDark(node.style.textColor, isDarkTheme)}
+                          isDark={isDarkTheme}
+                          surface="node-central"
+                        />
+                      </g>
+                    ) : (
+                      renderSvgMultilineText(
+                        node,
+                        w - 16,
+                        'center',
+                        iconPrefix,
+                        centralTextInnerW,
+                        0,
+                        0,
+                        isDarkTheme,
+                      )
+                    ))}
 
                   {isPrimarySingle && !node.locked && (
                     <rect
@@ -1720,10 +1851,71 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             const iconPrefix = node.attachments.icons?.length
               ? node.attachments.icons.join('') + ' '
               : '';
-            const displayLabel = `${iconPrefix}${node.text}`;
+            const hasRichContent = isNonTextContent(node.content);
+            const displayLabel = hasRichContent
+              ? `${iconPrefix}${resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation)}`
+              : `${iconPrefix}${node.text}`;
 
             return (
               <g key={`labels-${id}`}>
+                {node.kind === 'organic' && curve && !isEditing && !isSpeedMode && hasRichContent && (
+                  (() => {
+                    const unitDims = measureNonTextContentUnit({
+                      doc,
+                      content: node.content!,
+                      explicitFallback: node.fallbackRepresentation,
+                      surface: 'node-organic',
+                    });
+                    const leftSide = isLeftHemisphere(curve);
+                    const cx = leftSide
+                      ? node.geometry.x + unitDims.width / 2 + 6
+                      : node.geometry.x - unitDims.width / 2 - 6;
+                    const cy = node.geometry.y - unitDims.height / 2 - 7;
+                    const stroke = adaptBranchColorForDark(node.style.branchColor, isDarkTheme);
+                    const bgFill = tintForTheme(node.style.branchColor, isDarkTheme);
+
+                    return (
+                      <g
+                        className="organic-content-capsule"
+                        data-node-content-capsule={id}
+                        transform={`translate(${cx.toFixed(1)}, ${cy.toFixed(1)})`}
+                        style={{ cursor: 'pointer' }}
+                        onPointerEnter={() => editor.setHoveredNode(id)}
+                        onPointerDown={(e) => startNodeMove(id, e)}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          tryStartInlineEdit(id);
+                        }}
+                      >
+                        <rect
+                          x={-unitDims.width / 2}
+                          y={-unitDims.height / 2}
+                          width={unitDims.width}
+                          height={unitDims.height}
+                          rx={Math.min(18, unitDims.height / 2)}
+                          fill={bgFill}
+                          stroke={selectedSet.has(id) ? '#38bdf8' : stroke}
+                          strokeWidth={selectedSet.has(id) ? 2.4 : 1.5}
+                        />
+                        <ContentUnitWorldSvg
+                          doc={doc}
+                          editor={editor}
+                          ownerId={node.id}
+                          ownerKind="node"
+                          content={node.content!}
+                          explicitFallback={node.fallbackRepresentation}
+                          width={unitDims.width - 8}
+                          height={unitDims.height - 6}
+                          accentColor={stroke}
+                          textColor={adaptTextColorForDark(node.style.textColor, isDarkTheme)}
+                          isDark={isDarkTheme}
+                          surface="node-organic"
+                        />
+                      </g>
+                    );
+                  })()
+                )}
+
                 {node.kind === 'organic' && curve && !isEditing && isSpeedMode && (
                   (() => {
                     const speedFontSize = Math.min(18, Math.max(13, node.style.fontSize - 2));
@@ -1790,6 +1982,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   curve &&
                   !isEditing &&
                   !isSpeedMode &&
+                  !hasRichContent &&
                   displayLabel.trim() &&
                   (() => {
                     const guide = organicTextGuides.get(id);

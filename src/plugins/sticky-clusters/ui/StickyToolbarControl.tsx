@@ -35,7 +35,7 @@ export function pickSmartStickyDropSpot(doc: MapDocument, selectedNodeId: string
   const newDims = computeLeafletDimensions('');
   const existing = Object.values(data.notes).map((n) => {
     const p = resolveLeafletRawWorldPoint(doc, n);
-    const d = computeLeafletDimensions(n.text);
+    const d = computeLeafletDimensions(n, doc);
     return { x: p.x, y: p.y, width: d.width, height: d.height };
   });
 

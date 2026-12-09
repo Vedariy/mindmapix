@@ -14,6 +14,10 @@ import {
   getBoxTextLayoutSpec,
   getCentralTextInnerWidth,
 } from '../../core/geometry/boxShapes';
+import {
+  buildStandaloneNonTextContentSvg,
+  measureNonTextContentUnit,
+} from '../../core/geometry/fallbackVisuals';
 import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import {
   computeBoxDimensions,
@@ -21,8 +25,10 @@ import {
   computeMapBoundingBox,
   computeOrganicTextGuide,
   estimateTextWidth,
+  isLeftHemisphere,
   wrapTextToLines,
 } from '../../core/geometry/textLayout';
+import { isNonTextContent } from '../../core/model/content';
 import { getDescendantCount, getVisibleNodeIds } from '../../core/model/document';
 import { lightenHex, tintForTheme } from '../../core/model/palettes';
 import type { MapDocument, MindNode } from '../../core/model/types';
@@ -202,7 +208,35 @@ export function renderStandaloneSvg(
           ? node.attachments.icons.join('') + ' '
           : '';
         const displayLabel = `${iconPrefix}${node.text}`;
-        if (node.kind === 'organic' && displayLabel.trim()) {
+        if (node.kind === 'organic' && isNonTextContent(node.content)) {
+          const unitDims = measureNonTextContentUnit({
+            doc,
+            content: node.content!,
+            explicitFallback: node.fallbackRepresentation,
+            surface: 'node-organic',
+          });
+          const leftSide = isLeftHemisphere(curve);
+          const cx = leftSide
+            ? node.geometry.x + unitDims.width / 2 + 6
+            : node.geometry.x - unitDims.width / 2 - 6;
+          const cy = node.geometry.y - unitDims.height / 2 - 7;
+          const bgFill = tintForTheme(node.style.branchColor, isDarkTheme);
+          const innerSvg = buildStandaloneNonTextContentSvg({
+            doc,
+            content: node.content!,
+            explicitFallback: node.fallbackRepresentation,
+            width: unitDims.width - 8,
+            height: unitDims.height - 6,
+            accentColor: node.style.branchColor,
+            textColor: node.style.textColor,
+            isDark: isDarkTheme,
+            surface: 'node-organic',
+            resolveAssetDataUrl: dataUrlForAsset,
+          });
+          labelsAndAttachmentsSvg.push(
+            `<g transform="translate(${cx.toFixed(1)}, ${cy.toFixed(1)})"><rect x="${(-unitDims.width / 2).toFixed(1)}" y="${(-unitDims.height / 2).toFixed(1)}" width="${unitDims.width.toFixed(1)}" height="${unitDims.height.toFixed(1)}" rx="${Math.min(18, unitDims.height / 2).toFixed(1)}" fill="${escapeXml(bgFill)}" stroke="${escapeXml(node.style.branchColor)}" stroke-width="1.5" />${innerSvg}</g>`,
+          );
+        } else if (node.kind === 'organic' && displayLabel.trim()) {
           const pathId = `tp-${escapeXml(node.id)}`;
           const guide = computeOrganicTextGuide(
             node,
@@ -239,7 +273,7 @@ export function renderStandaloneSvg(
 
     // 3. Box или Central Idea
     if (node.kind === 'box') {
-      const dims = computeBoxDimensions(node);
+      const dims = computeBoxDimensions(node, doc);
       const x = node.geometry.x - dims.width / 2;
       const y = node.geometry.y - dims.height / 2;
       const fill = node.style.fillColor ?? lightenHex(node.style.branchColor, 0.85);
@@ -260,15 +294,33 @@ export function renderStandaloneSvg(
           `<path d="${shapeGeom.detailPathD}" fill="none" stroke="${escapeXml(node.style.branchColor)}" stroke-width="2" stroke-linejoin="round" opacity="0.78" />`,
         );
       }
-      renderWrappedNodeText(
-        node,
-        dims.width,
-        boxesAndCentralsSvg,
-        textSpec.align,
-        textSpec.innerWidth,
-        textSpec.offsetX,
-        textSpec.offsetY,
-      );
+      if (isNonTextContent(node.content)) {
+        const innerSvg = buildStandaloneNonTextContentSvg({
+          doc,
+          content: node.content!,
+          explicitFallback: node.fallbackRepresentation,
+          width: Math.max(72, dims.width - 16),
+          height: Math.max(36, dims.height - 12),
+          accentColor: node.style.branchColor,
+          textColor: node.style.textColor,
+          isDark: isDarkTheme,
+          surface: 'node-box',
+          resolveAssetDataUrl: dataUrlForAsset,
+        });
+        boxesAndCentralsSvg.push(
+          `<g transform="translate(${(node.geometry.x + textSpec.offsetX).toFixed(2)}, ${(node.geometry.y + textSpec.offsetY).toFixed(2)})">${innerSvg}</g>`,
+        );
+      } else {
+        renderWrappedNodeText(
+          node,
+          dims.width,
+          boxesAndCentralsSvg,
+          textSpec.align,
+          textSpec.innerWidth,
+          textSpec.offsetX,
+          textSpec.offsetY,
+        );
+      }
     } else if (node.kind === 'central') {
       const { width: w, height: h } = computeCentralDimensions(node);
       const x = node.geometry.x - w / 2;
@@ -296,13 +348,31 @@ export function renderStandaloneSvg(
           `<path d="${centralInnerGeom.pathD}" fill="none" stroke="${escapeXml(lightenHex(node.style.branchColor, 0.55))}" stroke-width="1.6" stroke-opacity="0.68" stroke-linejoin="${centralInnerGeom.strokeLinejoin}" />`,
         );
       }
-      renderWrappedNodeText(
-        node,
-        w,
-        boxesAndCentralsSvg,
-        'center',
-        coverHref ? Math.max(96, w - 32) : getCentralTextInnerWidth(node.style.centralShape, w),
-      );
+      if (isNonTextContent(node.content)) {
+        const innerSvg = buildStandaloneNonTextContentSvg({
+          doc,
+          content: node.content!,
+          explicitFallback: node.fallbackRepresentation,
+          width: Math.max(88, getCentralTextInnerWidth(node.style.centralShape, w)),
+          height: Math.max(48, h - 24),
+          accentColor: node.style.branchColor,
+          textColor: node.style.textColor,
+          isDark: isDarkTheme,
+          surface: 'node-central',
+          resolveAssetDataUrl: dataUrlForAsset,
+        });
+        boxesAndCentralsSvg.push(
+          `<g transform="translate(${node.geometry.x.toFixed(2)}, ${node.geometry.y.toFixed(2)})">${innerSvg}</g>`,
+        );
+      } else {
+        renderWrappedNodeText(
+          node,
+          w,
+          boxesAndCentralsSvg,
+          'center',
+          coverHref ? Math.max(96, w - 32) : getCentralTextInnerWidth(node.style.centralShape, w),
+        );
+      }
     }
 
     // 4. Индикатор свёрнутого поддерева
@@ -338,7 +408,11 @@ export function renderStandaloneSvg(
   const pluginUnderlaysSvg: string[] = [];
   const pluginOverlaysSvg: string[] = [];
   for (const ov of getRegisteredCanvasOverlays()) {
-    const layer = ov.renderStandaloneSvgLayer?.({ doc, isDarkTheme });
+    const layer = ov.renderStandaloneSvgLayer?.({
+      doc,
+      isDarkTheme,
+      resolveAssetDataUrl: dataUrlForAsset,
+    });
     if (layer?.underlaySvg) pluginUnderlaysSvg.push(layer.underlaySvg);
     if (layer?.overlaySvg) pluginOverlaysSvg.push(layer.overlaySvg);
   }

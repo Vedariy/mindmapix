@@ -25,6 +25,12 @@ import {
 } from '../layout/smartLayout';
 import { appSettingsStore } from './appSettingsStore';
 import {
+  isNonTextContent,
+  resolveFallbackRepresentation,
+  resolveTextMirror,
+} from '../model/content';
+import {
+  type EntityIdHint,
   createCentralNode,
   createChildNode,
   createEmptyMapDocument,
@@ -48,6 +54,8 @@ import type {
   BoxShape,
   BranchImage,
   CentralShape,
+  ContentPayload,
+  FallbackRepresentation,
   MapDocument,
   MindNode,
   QuadrantSlot,
@@ -373,7 +381,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
       const nextPast = [
         ...prev.past,
         {
-          id: createId(),
+          id: createId({ entity: 'history', origin: 'system' }),
           label,
           timestamp: new Date().toISOString(),
           patches,
@@ -743,7 +751,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         const nextPast = [
           ...prev.past,
           {
-            id: createId(),
+            id: createId({ entity: 'history', origin: 'system' }),
             label: overrideLabel ?? tx.label,
             timestamp: new Date().toISOString(),
             patches: tx.patches,
@@ -1003,6 +1011,10 @@ export function createEditorStore(initialDoc?: MapDocument) {
       options?: {
         position?: Point;
         text?: string;
+        content?: ContentPayload;
+        fallbackRepresentation?: FallbackRepresentation;
+        assetMetas?: AssetMeta[];
+        idHint?: EntityIdHint;
         startEdit?: boolean;
         boxShape?: BoxShape;
         quadrantSlot?: QuadrantSlot;
@@ -1018,6 +1030,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
       applyDocRecipe('Добавление дочерней ветки', (draft) => {
         const parent = draft.nodes[parentId];
         if (!parent) return;
+        for (const meta of options?.assetMetas ?? []) {
+          draft.assets[meta.id] = meta;
+        }
         parent.collapsed = false;
         const pos =
           options?.position ??
@@ -1027,6 +1042,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
           parentId,
           kind,
           text: options?.text,
+          content: options?.content,
+          fallbackRepresentation: options?.fallbackRepresentation,
+          idHint: options?.idHint,
           x: pos.x,
           y: pos.y,
           branchColor: options?.branchColor,
@@ -1052,18 +1070,19 @@ export function createEditorStore(initialDoc?: MapDocument) {
         }
         if (child.kind === 'organic') {
           adjustOrganicBranchLengthForText(draft, child.id);
-        } else if (child.kind === 'box' && child.style.boxShape) {
+        } else if (child.kind === 'box') {
           child.geometry.width = undefined;
           child.geometry.height = undefined;
-          const dims = computeBoxDimensions(child);
+          const dims = computeBoxDimensions(child, draft);
           child.geometry.width = dims.width;
           child.geometry.height = dims.height;
         }
       });
 
       if (createdId) {
-        if (options?.startEdit ?? true) {
-          this.startEditing(createdId, !options?.text);
+        const defaultStartEdit = !isNonTextContent(options?.content);
+        if (options?.startEdit ?? defaultStartEdit) {
+          this.startEditing(createdId, !options?.text && !options?.content);
         } else {
           this.selectNode(createdId);
         }
@@ -1138,7 +1157,21 @@ export function createEditorStore(initialDoc?: MapDocument) {
       applyDocRecipe('Изменение текста узла', (draft) => {
         const node = draft.nodes[nodeId];
         if (!node || node.locked) return;
-        node.text = text;
+        if (isNonTextContent(node.content)) {
+          const baseFb =
+            node.fallbackRepresentation ?? resolveFallbackRepresentation(node.content!);
+          const cleanCaption = text.trim();
+          node.fallbackRepresentation = {
+            ...baseFb,
+            text: cleanCaption.length > 0 ? cleanCaption : undefined,
+          };
+          node.text = cleanCaption;
+        } else {
+          node.text = text;
+          if (node.content?.type === 'text') {
+            node.content = { type: 'text', text };
+          }
+        }
         if (!draft.meta.titleCustomized && !draft.meta.sourceImxVersion && draft.rootIds[0] === nodeId) {
           const derivedTitle = getFirstCentralNodeTitle(draft);
           if (derivedTitle) {
@@ -1148,9 +1181,51 @@ export function createEditorStore(initialDoc?: MapDocument) {
         if (node.kind === 'organic') {
           adjustOrganicBranchLengthForText(draft, nodeId, { shrinkToFit: true });
         } else if (node.kind === 'box' && !node.geometry.userSized) {
-          const dims = computeBoxDimensions(node);
+          const dims = computeBoxDimensions(node, draft);
           node.geometry.width = dims.width;
           node.geometry.height = dims.height;
+        }
+      });
+    },
+
+    setNodeContent(
+      nodeId: string,
+      content: ContentPayload,
+      options?: {
+        fallbackRepresentation?: FallbackRepresentation;
+        assetMetas?: AssetMeta[];
+      },
+    ) {
+      applyDocRecipe('Обновление контента узла', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        for (const meta of options?.assetMetas ?? []) {
+          draft.assets[meta.id] = meta;
+        }
+        node.content = structuredClone(content);
+        node.fallbackRepresentation = options?.fallbackRepresentation
+          ? structuredClone(options.fallbackRepresentation)
+          : undefined;
+        node.text = resolveTextMirror(content, options?.fallbackRepresentation);
+
+        if (!draft.meta.titleCustomized && !draft.meta.sourceImxVersion && draft.rootIds[0] === nodeId) {
+          const derivedTitle = getFirstCentralNodeTitle(draft);
+          if (derivedTitle) {
+            draft.meta.title = derivedTitle;
+          }
+        }
+
+        if (node.kind === 'organic') {
+          adjustOrganicBranchLengthForText(draft, nodeId, { shrinkToFit: true });
+        } else if (node.kind === 'box' && !node.geometry.userSized) {
+          node.geometry.width = undefined;
+          node.geometry.height = undefined;
+          const dims = computeBoxDimensions(node, draft);
+          node.geometry.width = dims.width;
+          node.geometry.height = dims.height;
+        } else if (node.kind === 'central' && !node.geometry.userSized && isNonTextContent(content)) {
+          node.geometry.width = Math.max(node.geometry.width ?? 220, 220);
+          node.geometry.height = Math.max(node.geometry.height ?? 124, 132);
         }
       });
     },
@@ -1468,7 +1543,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         }
         const node = draft.nodes[nodeId]!;
         draft.boundaries.push({
-          id: createId(),
+          id: createId({ entity: 'boundary', origin: 'manual' }),
           nodeId,
           color: node.style.branchColor,
           fillColor: lightenHex(node.style.branchColor, 0.88),
@@ -1500,7 +1575,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
           relId = duplicate.id;
           return;
         }
-        relId = createId();
+        relId = createId({ entity: 'relationship', origin: 'manual' });
         draft.relationships.push({
           id: relId,
           sourceNodeId,
@@ -1606,7 +1681,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         if (!rel) return;
         const att = ensureRelationshipAttachments(rel);
         att.links.push({
-          id: createId(),
+          id: createId({ entity: 'link', origin: 'manual' }),
           url: cleaned,
           kind,
         });
@@ -1628,7 +1703,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         draft.assets[assetMeta.id] = assetMeta;
         const att = ensureRelationshipAttachments(rel);
         const item: AttachedFile = {
-          id: createId(),
+          id: createId({ entity: 'attachment', origin: 'manual' }),
           assetId: assetMeta.id,
           name: assetMeta.originalName || 'file',
           mimeType: assetMeta.mimeType || 'application/octet-stream',
@@ -2502,7 +2577,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         const node = draft.nodes[nodeId];
         if (!node || node.locked) return;
         node.attachments.links.push({
-          id: createId(),
+          id: createId({ entity: 'link', origin: 'manual' }),
           url: cleaned,
           kind,
         });
@@ -2523,7 +2598,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         if (!node || node.locked) return;
         draft.assets[assetMeta.id] = assetMeta;
         const item: AttachedFile = {
-          id: createId(),
+          id: createId({ entity: 'attachment', origin: 'manual' }),
           assetId: assetMeta.id,
           name: assetMeta.originalName || 'file',
           mimeType: assetMeta.mimeType || 'application/octet-stream',

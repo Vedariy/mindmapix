@@ -1,3 +1,23 @@
+import type {
+  BuiltinFallbackIcon,
+  ContentPayload,
+  ContentUnit,
+  CoreContentPayload,
+  FallbackRepresentation,
+  FallbackVisual,
+  PluginContentPayload,
+} from './content';
+
+export type {
+  BuiltinFallbackIcon,
+  ContentPayload,
+  ContentUnit,
+  CoreContentPayload,
+  FallbackRepresentation,
+  FallbackVisual,
+  PluginContentPayload,
+};
+
 export type NodeKind = 'central' | 'organic' | 'box';
 
 export type BoxShape =
@@ -114,6 +134,10 @@ export interface MindNode {
   kind: NodeKind;
 
   text: string;
+  /** Полиморфная единица контента узла (text, image, audio, video, link, plugin:*) */
+  content?: ContentPayload;
+  /** Визуальное и текстовое представление по умолчанию (иконка/эмодзи/превью при отсутствии плагина или текста) */
+  fallbackRepresentation?: FallbackRepresentation;
   collapsed: boolean;
   pinned: boolean;
   locked?: boolean;

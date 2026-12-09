@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 import type React from 'react';
+import type { IdGeneratorFn } from '../model/idGenerator';
 import type {
   AttachedFile,
+  ContentPayload,
+  FallbackRepresentation,
   MapDocument,
   MindNode,
   Point,
@@ -191,6 +194,17 @@ export interface CanvasOverlayContribution {
     },
   ) => boolean | void;
   /**
+   * Перехват брошенных (Drag & Drop) или вставленных из буфера (Paste) медиа/файлов на холст.
+   */
+  onCanvasExternalFiles?: (
+    ctx: PluginEditorContext & {
+      files: File[];
+      worldPoint: Point;
+      targetNodeId: string | null;
+      source: 'drop' | 'paste';
+    },
+  ) => Promise<boolean> | boolean;
+  /**
    * Проверяет, может ли плагин превратить отсоединённые крайние листья дерева в свободные заметки на холсте.
    */
   canConvertDetachedLeafToNote?: (ctx: {
@@ -209,6 +223,7 @@ export interface CanvasOverlayContribution {
   renderStandaloneSvgLayer?: (ctx: {
     doc: MapDocument;
     isDarkTheme: boolean;
+    resolveAssetDataUrl?: (assetId?: string) => string | null;
   }) => StandaloneSvgOverlayLayer | null;
 }
 
@@ -273,6 +288,51 @@ export interface QuickActionContribution {
   run: (ctx: PluginEditorContext & { selectedNodeIds: string[] }) => void;
 }
 
+export type ContentRenderSurface = 'node-box' | 'node-central' | 'node-organic' | 'sticky-leaflet';
+
+/**
+ * Порт расширения рендереров и обработчиков полиморфного контента (`ContentPayload`) для узлов и заметок-листков.
+ * Если плагин отключён или не найден, ядро автоматически рисует `FallbackRepresentation`.
+ */
+export interface ContentHandlerContribution {
+  id: string;
+  /** Поддерживаемые типы контента (например, ['audio', 'video'] или ['plugin:diagram']) */
+  contentTypes: string[];
+  canHandle?: (content: ContentPayload) => boolean;
+  measure?: (ctx: {
+    doc: MapDocument;
+    content: ContentPayload;
+    fallback: FallbackRepresentation;
+    surface: ContentRenderSurface;
+  }) => { width: number; height: number } | null;
+  renderWorldSvg?: (ctx: {
+    doc: MapDocument;
+    editor: EditorController;
+    ownerId: string;
+    ownerKind: 'node' | 'leaflet';
+    content: ContentPayload;
+    fallback: FallbackRepresentation;
+    width: number;
+    height: number;
+    accentColor: string;
+    textColor: string;
+    isDark: boolean;
+    surface: ContentRenderSurface;
+  }) => React.ReactNode;
+  renderStandaloneSvg?: (ctx: {
+    doc: MapDocument;
+    content: ContentPayload;
+    fallback: FallbackRepresentation;
+    width: number;
+    height: number;
+    accentColor: string;
+    textColor: string;
+    isDark: boolean;
+    resolveAssetDataUrl: (assetId?: string) => string | null;
+    surface: ContentRenderSurface;
+  }) => string | null;
+}
+
 /**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
@@ -284,10 +344,13 @@ export interface MindMapixPlugin {
   license: PluginLicenseId;
   description: string;
   enabledByDefault?: boolean;
+  /** Опциональный провайдер генерации идентификаторов сущностей */
+  idGenerator?: IdGeneratorFn;
   templates?: TemplateContribution[];
   exporters?: ExporterContribution[];
   importers?: MapImporterContribution[];
   fileViewers?: FileViewerContribution[];
+  contentHandlers?: ContentHandlerContribution[];
   collabProvider?: CollabProviderContribution;
   toolbarControls?: ToolbarControlContribution[];
   canvasOverlays?: CanvasOverlayContribution[];

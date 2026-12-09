@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { adjustOrganicBranchLengthForText } from '../../core/geometry/textLayout';
+import {
+  adjustOrganicBranchLengthForText,
+  computeBoxDimensions,
+} from '../../core/geometry/textLayout';
 import { computeNewChildPlacement } from '../../core/layout/smartLayout';
-import { createChildNode, createId } from '../../core/model/document';
-import type { MapDocument, NodeKind, Point } from '../../core/model/types';
+import {
+  type ContentPayload,
+  type FallbackRepresentation,
+  getNodeContent,
+  isNonTextContent,
+  resolveFallbackRepresentation,
+} from '../../core/model/content';
+import { type EntityIdHint, createChildNode, createId } from '../../core/model/document';
+import type { AssetMeta, MapDocument, NodeKind, Point } from '../../core/model/types';
 import type { EditorController } from '../../core/store/editorStore';
 import {
   DEFAULT_CLUSTER_GAP_THRESHOLD,
@@ -15,6 +25,8 @@ import {
   computeLeafletDimensions,
   findNearestMapNodeId,
   getStickyDocData,
+  getStickyLeafletContent,
+  getStickyLeafletPlainText,
   reconcileStickyClustersInDraft,
   rectGapBetweenLeaflets,
   resolveLeafletRawWorldPoint,
@@ -24,6 +36,13 @@ import {
   startEditingStickyNote,
   stopEditingSticky,
 } from './stickyUiStore';
+
+function clonePlainJson<T>(value: T): T {
+  if (value === undefined || value === null || typeof value !== 'object') {
+    return value;
+  }
+  return JSON.parse(JSON.stringify(value)) as T;
+}
 
 function ensureMutableStickyData(draft: MapDocument): StickyClustersDocData {
   if (!draft.pluginData) {
@@ -57,14 +76,29 @@ export function createStickyLeaflet(
   params: {
     worldPos: Point;
     text?: string;
+    content?: ContentPayload;
+    fallbackRepresentation?: FallbackRepresentation;
+    assetMetas?: AssetMeta[];
     colorTone?: StickyTone;
     startEdit?: boolean;
+    idHint?: EntityIdHint;
   },
 ): string {
-  const noteId = createId();
-  const initialText = params.text ?? '';
+  const payload: ContentPayload = params.content
+    ? clonePlainJson(params.content)
+    : { type: 'text', text: params.text ?? '' };
+  const noteId = createId({
+    entity: 'note',
+    pluginId: STICKY_CLUSTERS_NAMESPACE,
+    origin: 'manual',
+    contentType: payload.type,
+    ...params.idHint,
+  });
 
   editor.applyDocMutation('Добавление заметки-листка', (draft) => {
+    for (const meta of params.assetMetas ?? []) {
+      draft.assets[meta.id] = meta;
+    }
     const store = ensureMutableStickyData(draft);
     const anchorNodeId = findNearestMapNodeId(draft, [params.worldPos]);
     const anchor = draft.nodes[anchorNodeId];
@@ -73,7 +107,10 @@ export function createStickyLeaflet(
 
     const leaflet: StickyLeaflet = {
       id: noteId,
-      text: initialText,
+      content: payload,
+      ...(params.fallbackRepresentation
+        ? { fallbackRepresentation: clonePlainJson(params.fallbackRepresentation) }
+        : {}),
       colorTone: params.colorTone ?? 'amber',
       anchorNodeId,
       offsetX: anchor ? Math.round((wx - anchor.geometry.x) * 10) / 10 : wx,
@@ -88,9 +125,12 @@ export function createStickyLeaflet(
     reconcileStickyClustersInDraft(draft);
   });
 
-  if (params.startEdit ?? true) {
+  const isRich = isNonTextContent(payload);
+  const shouldEdit = params.startEdit ?? !isRich;
+  if (shouldEdit && !isRich) {
     editor.stopEditing();
-    startEditingStickyNote(noteId, initialText.trim().length === 0);
+    const initialTxt = payload.type === 'text' ? payload.text : '';
+    startEditingStickyNote(noteId, initialTxt.trim().length === 0);
   } else {
     selectStickyNote(noteId);
   }
@@ -98,7 +138,7 @@ export function createStickyLeaflet(
 }
 
 /**
- * Серийный брейншторм (Tab / Shift+Enter): создаёт следующий листок рядом в том же кластере
+ * Серийный брейншторм (Tab): создаёт следующий листок рядом в том же кластере
  * без перекрытия уже существующих карточек.
  */
 export function spawnAdjacentClusterLeaflet(
@@ -111,19 +151,18 @@ export function spawnAdjacentClusterLeaflet(
   if (!refNote) return null;
 
   const refWorld = resolveLeafletRawWorldPoint(doc, refNote);
-  const refDims = computeLeafletDimensions(refNote.text);
+  const refDims = computeLeafletDimensions(refNote, doc);
   const newDims = computeLeafletDimensions('');
 
   const existingBoxes = Object.values(data.notes).map((n) => {
     const p = resolveLeafletRawWorldPoint(doc, n);
-    const d = computeLeafletDimensions(n.text);
+    const d = computeLeafletDimensions(n, doc);
     return { x: p.x, y: p.y, width: d.width, height: d.height };
   });
 
   const stepX = (refDims.width + newDims.width) / 2 + 22;
   const stepY = (refDims.height + newDims.height) / 2 + 18;
 
-  // Проверяем естественные соседние слоты внутри радиуса кластеризации (справа, снизу, диагонали, второй ряд)
   const candidateOffsets: Point[] = [
     { x: stepX, y: 6 },
     { x: 8, y: stepY },
@@ -158,6 +197,31 @@ export function spawnAdjacentClusterLeaflet(
   });
 }
 
+export function updateStickyLeafletContent(
+  editor: EditorController,
+  noteId: string,
+  content: ContentPayload,
+  options?: {
+    fallbackRepresentation?: FallbackRepresentation;
+    assetMetas?: AssetMeta[];
+  },
+): void {
+  editor.applyDocMutation('Обновление контента заметки-листка', (draft) => {
+    for (const meta of options?.assetMetas ?? []) {
+      draft.assets[meta.id] = meta;
+    }
+    const store = ensureMutableStickyData(draft);
+    const target = store.notes[noteId];
+    if (!target) return;
+    target.content = clonePlainJson(content);
+    target.fallbackRepresentation = options?.fallbackRepresentation
+      ? clonePlainJson(options.fallbackRepresentation)
+      : undefined;
+    delete target.text;
+    reconcileStickyClustersInDraft(draft);
+  });
+}
+
 export function updateStickyLeafletText(
   editor: EditorController,
   noteId: string,
@@ -169,19 +233,34 @@ export function updateStickyLeafletText(
   const existing = getStickyDocData(currentDoc).notes[noteId];
   if (!existing) return;
 
-  if (!cleaned && options?.deleteIfEmpty) {
+  const existingContent = getStickyLeafletContent(existing);
+  const isRich = isNonTextContent(existingContent);
+
+  if (!cleaned && options?.deleteIfEmpty && !isRich) {
     deleteStickyLeaflets(editor, [noteId]);
     return;
   }
 
-  const nextText = cleaned || existing.text;
-  if (nextText === existing.text) return;
+  const prevPlain = getStickyLeafletPlainText(existing);
+  const nextText = isRich ? cleaned : cleaned || prevPlain;
+  if (nextText === prevPlain && existing.content !== undefined) return;
 
   editor.applyDocMutation('Текст заметки-листка', (draft) => {
     const store = ensureMutableStickyData(draft);
     const target = store.notes[noteId];
     if (!target) return;
-    target.text = nextText;
+    const curContent = getStickyLeafletContent(target);
+    if (isNonTextContent(curContent)) {
+      const baseFb =
+        target.fallbackRepresentation ?? resolveFallbackRepresentation(curContent);
+      target.fallbackRepresentation = {
+        ...clonePlainJson(baseFb),
+        text: nextText.length > 0 ? nextText : undefined,
+      };
+    } else {
+      target.content = { type: 'text', text: nextText };
+    }
+    delete target.text;
     reconcileStickyClustersInDraft(draft);
   });
 }
@@ -269,15 +348,26 @@ export function moveOrCloneStickyLeaflets(
         for (const srcId of noteIds) {
           const src = store.notes[srcId];
           if (!src) continue;
+          const srcContent = clonePlainJson(getStickyLeafletContent(src));
           const origWorld = resolveLeafletRawWorldPoint(draft, src);
           const nextWx = Math.round((origWorld.x + deltaX) * 10) / 10;
           const nextWy = Math.round((origWorld.y + deltaY) * 10) / 10;
-          const cloneId = createId();
+          const cloneId = createId({
+            entity: 'note',
+            pluginId: STICKY_CLUSTERS_NAMESPACE,
+            origin: 'clone',
+            contentType: srcContent.type,
+          });
           const anchor = draft.nodes[src.anchorNodeId];
 
           store.notes[cloneId] = {
-            ...src,
             id: cloneId,
+            content: srcContent,
+            ...(src.fallbackRepresentation
+              ? { fallbackRepresentation: clonePlainJson(src.fallbackRepresentation) }
+              : {}),
+            colorTone: src.colorTone,
+            anchorNodeId: src.anchorNodeId,
             offsetX: anchor ? Math.round((nextWx - anchor.geometry.x) * 10) / 10 : nextWx,
             offsetY: anchor ? Math.round((nextWy - anchor.geometry.y) * 10) / 10 : nextWy,
             fallbackWorldX: nextWx,
@@ -314,36 +404,60 @@ export function moveOrCloneStickyLeaflets(
   return clone ? createdCloneIds : noteIds;
 }
 
-function appendOrganicChildInDraft(
-  draft: MapDocument,
-  parentId: string,
-  text: string,
-  kind: Exclude<NodeKind, 'central'> = 'organic',
-): string | null {
+function appendPolymorphicChildInDraft(params: {
+  draft: MapDocument;
+  parentId: string;
+  content: ContentPayload;
+  fallbackRepresentation?: FallbackRepresentation;
+  kind?: Exclude<NodeKind, 'central'>;
+  origin: 'crystallized' | 'clone';
+}): string | null {
+  const { draft, parentId, content, fallbackRepresentation, kind = 'organic', origin } = params;
   const parent = draft.nodes[parentId];
   if (!parent || parent.locked) return null;
   parent.collapsed = false;
   const pos = computeNewChildPlacement(draft, parentId, kind);
+
+  const normalizedContent: ContentPayload =
+    content.type === 'text'
+      ? { type: 'text', text: content.text.replace(/\s*\n\s*/g, ' ').trim() || 'Заметка' }
+      : clonePlainJson(content);
+
   const child = createChildNode({
     doc: draft,
     parentId,
     kind,
-    text: text.trim() || 'Заметка',
+    text: normalizedContent.type === 'text' ? normalizedContent.text : undefined,
+    content: normalizedContent.type === 'text' ? undefined : normalizedContent,
+    fallbackRepresentation: fallbackRepresentation
+      ? clonePlainJson(fallbackRepresentation)
+      : undefined,
+    idHint: {
+      entity: 'node',
+      pluginId: STICKY_CLUSTERS_NAMESPACE,
+      origin,
+      contentType: normalizedContent.type,
+      traits: [kind],
+    },
     x: pos.x,
     y: pos.y,
   });
+
   draft.nodes[child.id] = child;
   parent.childrenIds.push(child.id);
   if (child.kind === 'organic') {
     adjustOrganicBranchLengthForText(draft, child.id);
+  } else if (child.kind === 'box') {
+    const dims = computeBoxDimensions(child, draft);
+    child.geometry.width = dims.width;
+    child.geometry.height = dims.height;
   }
   return child.id;
 }
 
 /**
- * Превращает перетащенный листок (или целый кластер) в дочернюю ветвь целевого узла карты.
- * Если `clone === false` — удаляет исходные листки из кластера и пересчитывает оставшийся кластер.
- * Если `clone === true` (Shift) — сохраняет оригинал в кластере нетронутым.
+ * Превращает перетащенный листок (или целый кластер) в дочернюю ветвь целевого узла карты,
+ * перенося полиморфный `content` и `fallbackRepresentation` один-к-одному.
  */
 export function crystallizeStickyLeafletsToBranch(
   editor: EditorController,
@@ -352,9 +466,10 @@ export function crystallizeStickyLeafletsToBranch(
     targetNodeId: string;
     clone: boolean;
     clusterTitle?: string;
+    branchKind?: Exclude<NodeKind, 'central'>;
   },
 ): string[] {
-  const { noteIds, targetNodeId, clone, clusterTitle } = params;
+  const { noteIds, targetNodeId, clone, clusterTitle, branchKind = 'organic' } = params;
   if (noteIds.length === 0) return [];
   const docSnapshot = editor.store.state.doc;
   if (!docSnapshot.nodes[targetNodeId] || docSnapshot.nodes[targetNodeId]!.locked) {
@@ -378,7 +493,6 @@ export function crystallizeStickyLeafletsToBranch(
         .filter((n): n is StickyLeaflet => Boolean(n));
       if (validNotes.length === 0) return;
 
-      // Упорядочиваем заметки визуально сверху вниз (и слева направо при равном Y)
       const ordered = [...validNotes].sort((a, b) => {
         const pa = resolveLeafletRawWorldPoint(draft, a);
         const pb = resolveLeafletRawWorldPoint(draft, b);
@@ -389,10 +503,16 @@ export function crystallizeStickyLeafletsToBranch(
 
       let attachParentId = targetNodeId;
       const cleanClusterTitle = clusterTitle?.trim();
+      const origin = clone ? 'clone' : 'crystallized';
 
-      // Если превращается целый именованный кластер — создаём группирующую родительскую ветку с его названием
       if (ordered.length > 1 && cleanClusterTitle) {
-        const groupNodeId = appendOrganicChildInDraft(draft, targetNodeId, cleanClusterTitle);
+        const groupNodeId = appendPolymorphicChildInDraft({
+          draft,
+          parentId: targetNodeId,
+          content: { type: 'text', text: cleanClusterTitle },
+          kind: 'organic',
+          origin,
+        });
         if (groupNodeId) {
           createdBranchIds.push(groupNodeId);
           attachParentId = groupNodeId;
@@ -400,8 +520,15 @@ export function crystallizeStickyLeafletsToBranch(
       }
 
       for (const note of ordered) {
-        const branchText = note.text.replace(/\s*\n\s*/g, ' ').trim() || 'Заметка';
-        const cid = appendOrganicChildInDraft(draft, attachParentId, branchText);
+        const noteContent = getStickyLeafletContent(note);
+        const cid = appendPolymorphicChildInDraft({
+          draft,
+          parentId: attachParentId,
+          content: noteContent,
+          fallbackRepresentation: note.fallbackRepresentation,
+          kind: branchKind,
+          origin,
+        });
         if (cid) {
           createdBranchIds.push(cid);
         }
@@ -444,9 +571,6 @@ function parseHexToRgb(hex: string): [number, number, number] | null {
   return null;
 }
 
-/**
- * Подбирает ближайший оттенок листка-заметки по цвету исходной ветки карты.
- */
 export function inferStickyToneFromBranchColor(hex: string): Exclude<StickyTone, 'auto'> {
   const rgb = parseHexToRgb(hex);
   if (!rgb) return 'amber';
@@ -476,9 +600,6 @@ export function inferStickyToneFromBranchColor(hex: string): Exclude<StickyTone,
   return 'rose';
 }
 
-/**
- * Проверяет, являются ли все указанные узлы незаблокированными крайними листьями дерева (не центрами и без дочерних узлов).
- */
 export function canDemoteBranchesToStickyLeaflets(
   doc: MapDocument,
   nodeIds: string[],
@@ -498,7 +619,7 @@ export function canDemoteBranchesToStickyLeaflets(
 
 /**
  * Обратная операция к кристаллизации: отсоединяет крайние листья дерева от родительских веток
- * и атомарно превращает их в свободные заметки-листки в указанных точках холста (за 1 шаг Undo).
+ * и атомарно превращает их в свободные заметки-листки с полным сохранением `content` и `fallbackRepresentation`.
  */
 export function demoteLeafBranchesToStickyLeaflets(
   editor: EditorController,
@@ -525,7 +646,8 @@ export function demoteLeafBranchesToStickyLeaflets(
       const store = ensureMutableStickyData(draft);
       const pendingLeaflets: Array<{
         noteId: string;
-        text: string;
+        content: ContentPayload;
+        fallbackRepresentation?: FallbackRepresentation;
         tone: Exclude<StickyTone, 'auto'>;
         worldPos: Point;
       }> = [];
@@ -544,10 +666,20 @@ export function demoteLeafBranchesToStickyLeaflets(
           continue;
         }
 
-        const iconPrefix = leaf.attachments.icons?.length
-          ? `${leaf.attachments.icons.join('')} `
-          : '';
-        const rawText = `${iconPrefix}${leaf.text}`.trim() || 'Заметка';
+        const leafContent = clonePlainJson(getNodeContent(leaf));
+        let nextContent: ContentPayload = leafContent;
+        if (leafContent.type === 'text') {
+          const iconPrefix = leaf.attachments.icons?.length
+            ? `${leaf.attachments.icons.join('')} `
+            : '';
+          nextContent = {
+            type: 'text',
+            text: `${iconPrefix}${leafContent.text}`.trim() || 'Заметка',
+          };
+        }
+        const nextFallback = leaf.fallbackRepresentation
+          ? clonePlainJson(leaf.fallbackRepresentation)
+          : undefined;
         const tone = inferStickyToneFromBranchColor(leaf.style.branchColor);
 
         if (leaf.parentId && draft.nodes[leaf.parentId]) {
@@ -558,8 +690,14 @@ export function demoteLeafBranchesToStickyLeaflets(
         deletedSet.add(leaf.id);
 
         pendingLeaflets.push({
-          noteId: createId(),
-          text: rawText,
+          noteId: createId({
+            entity: 'note',
+            pluginId: STICKY_CLUSTERS_NAMESPACE,
+            origin: 'demoted',
+            contentType: nextContent.type,
+          }),
+          content: nextContent,
+          fallbackRepresentation: nextFallback,
           tone,
           worldPos: item.worldPoint,
         });
@@ -576,7 +714,6 @@ export function demoteLeafBranchesToStickyLeaflets(
         );
       }
 
-      // Привязываем новые листки уже к оставшимся узлам дерева после удаления крайних листьев
       for (const pl of pendingLeaflets) {
         const anchorNodeId = findNearestMapNodeId(draft, [pl.worldPos]);
         const anchor = draft.nodes[anchorNodeId];
@@ -585,7 +722,10 @@ export function demoteLeafBranchesToStickyLeaflets(
 
         store.notes[pl.noteId] = {
           id: pl.noteId,
-          text: pl.text,
+          content: pl.content,
+          ...(pl.fallbackRepresentation
+            ? { fallbackRepresentation: pl.fallbackRepresentation }
+            : {}),
           colorTone: pl.tone,
           anchorNodeId,
           offsetX: anchor ? Math.round((wx - anchor.geometry.x) * 10) / 10 : wx,

@@ -1,6 +1,7 @@
 import { useStore } from '@tanstack/react-store';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus, Search, X } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
 import { getDescendantCount } from '../../core/model/document';
 import { useRegisteredOutlineFilters } from '../../core/plugins/registry';
 import type { EditorController } from '../../core/store/editorStore';
@@ -38,7 +39,12 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
         continue;
       }
       const filesHay = (node.attachments.attachedFiles ?? []).map((f) => f.name).join(' ');
-      const hay = `${node.text} ${node.attachments.notesHtml ?? ''} ${filesHay}`.toLowerCase();
+      const displaySummary = resolveContentDisplaySummary(
+        getNodeContent(node),
+        node.fallbackRepresentation,
+      );
+      const hay =
+        `${node.text} ${displaySummary} ${node.attachments.notesHtml ?? ''} ${filesHay}`.toLowerCase();
       if (!q || hay.includes(q)) {
         matched.add(node.id);
         // Подсвечиваем цепочку предков, чтобы сохранить контекст дерева
@@ -131,7 +137,9 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
           />
 
           <span className="outline-label">
-            {node.attachments.icons?.join('')} {node.text || '(без текста)'}
+            {node.attachments.icons?.join('')}{' '}
+            {resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation) ||
+              '(без текста)'}
           </span>
 
           {hasChildren && node.collapsed && (

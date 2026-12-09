@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { estimateTextWidth } from '../../core/geometry/textLayout';
+import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
 import { getSubtreeIds, getVisibleNodeIds } from '../../core/model/document';
 import {
   CLEAN_V4_PALETTE,
@@ -70,7 +71,11 @@ function fitBubbleMetrics(
   depth: number,
 ): { radius: number; fontSize: number; lineH: number; lines: string[] } {
   const iconPrefix = node.attachments.icons?.length ? node.attachments.icons.join('') + ' ' : '';
-  const fullText = `${iconPrefix}${node.text.trim() || '…'}`;
+  const summaryText = resolveContentDisplaySummary(
+    getNodeContent(node),
+    node.fallbackRepresentation,
+  ).trim();
+  const fullText = `${iconPrefix}${summaryText || '…'}`;
   const tokens = tokenizeForBubbleWrap(fullText);
   const longestTokenChars = tokens.reduce((m, t) => Math.max(m, t.length), 0);
 

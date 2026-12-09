@@ -29,6 +29,7 @@ import {
   setStickyClusterTitle,
   spawnAdjacentClusterLeaflet,
   toggleStickyQuickDropMode,
+  updateStickyLeafletText,
 } from '../../plugins/sticky-clusters';
 import { resetStickyUiState } from '../../plugins/sticky-clusters/stickyUiStore';
 
@@ -271,7 +272,10 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
 
     const dataAfter = getStickyDocData(editor.store.state.doc);
     expect(dataAfter.notes[n2]!.anchorNodeId).toBe(branchEastId);
-    expect(dataAfter.notes[cloneId]!.text).toBe('OAuth2 провайдер');
+    expect(dataAfter.notes[cloneId]!.content).toEqual({
+      type: 'text',
+      text: 'OAuth2 провайдер',
+    });
     expect(dataAfter.notes[cloneId]!.anchorNodeId).toBe(branchSouthId);
   });
 
@@ -294,10 +298,7 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
     });
     const lMid = spawnAdjacentClusterLeaflet(editor, lTop)!;
     // Задаём текст второму листку
-    editor.applyDocMutation('Текст второго листка', (draft) => {
-      const st = draft.pluginData?.['sticky-clusters'] as { notes: Record<string, { text: string }> };
-      st.notes[lMid]!.text = 'Telegram посевы';
-    });
+    updateStickyLeafletText(editor, lMid, 'Telegram посевы');
 
     let scene = resolveStickyScene(editor.store.state.doc);
     expect(scene.clusters).toHaveLength(1);
@@ -610,7 +611,10 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
     const stickyScene = resolveStickyScene(editor.store.state.doc);
     expect(stickyScene.leaflets).toHaveLength(1);
     const createdLeaflet = stickyScene.leaflets[0]!;
-    expect(createdLeaflet.note.text).toBe('🚀 Тест лендинга');
+    expect(createdLeaflet.content).toEqual({
+      type: 'text',
+      text: '🚀 Тест лендинга',
+    });
     expect(createdLeaflet.note.colorTone).toBe('sky');
     expect(createdLeaflet.x).toBeCloseTo(dropEmptyWorld.x, 1);
     expect(createdLeaflet.y).toBeCloseTo(dropEmptyWorld.y, 1);

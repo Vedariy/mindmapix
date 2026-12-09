@@ -1,16 +1,41 @@
 import {
+  getNodeContent,
+  resolveContentDisplaySummary,
+  resolveTextMirror,
+} from './content';
+import {
+  type EntityIdHint,
+  type IdGeneratorFn,
+  generateEntityId,
+  getActiveIdGenerator,
+  registerIdGenerator,
+  resetIdGenerator,
+} from './idGenerator';
+import {
   CLEAN_V4_PALETTE,
   DEFAULT_BRANCH_THICKNESS,
   DEFAULT_LEVEL_FONT_SIZES,
   lightenHex,
 } from './palettes';
-import type { BoxShape, MapDocument, MindNode, NodeKind } from './types';
+import type {
+  BoxShape,
+  ContentPayload,
+  FallbackRepresentation,
+  MapDocument,
+  MindNode,
+  NodeKind,
+} from './types';
 
-export function createId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return 'id-' + Math.random().toString(36).slice(2, 11) + '-' + Date.now().toString(36);
+export {
+  getActiveIdGenerator,
+  registerIdGenerator,
+  resetIdGenerator,
+  type EntityIdHint,
+  type IdGeneratorFn,
+};
+
+export function createId(hint?: EntityIdHint): string {
+  return generateEntityId(hint);
 }
 
 export function getNodeDepth(doc: MapDocument, nodeId: string): number {
@@ -41,6 +66,9 @@ export function getNextPaletteColor(doc: MapDocument, centralNodeId: string): st
 export function createCentralNode(params: {
   id?: string;
   text?: string;
+  content?: ContentPayload;
+  fallbackRepresentation?: FallbackRepresentation;
+  idHint?: EntityIdHint;
   x?: number;
   y?: number;
   width?: number;
@@ -48,12 +76,29 @@ export function createCentralNode(params: {
   branchColor?: string;
 }): MindNode {
   const color = params.branchColor ?? CLEAN_V4_PALETTE[0]!;
+  const resolvedText = params.content
+    ? resolveTextMirror(params.content, params.fallbackRepresentation)
+    : (params.text ?? 'Центральная идея');
+  const contentType = params.content?.type ?? 'text';
+
   return {
-    id: params.id ?? createId(),
+    id:
+      params.id ??
+      createId({
+        entity: 'node',
+        origin: 'manual',
+        contentType,
+        traits: ['central'],
+        ...params.idHint,
+      }),
     parentId: null,
     childrenIds: [],
     kind: 'central',
-    text: params.text ?? 'Центральная идея',
+    text: resolvedText,
+    ...(params.content ? { content: params.content } : {}),
+    ...(params.fallbackRepresentation
+      ? { fallbackRepresentation: params.fallbackRepresentation }
+      : {}),
     collapsed: false,
     pinned: false,
     geometry: {
@@ -83,6 +128,9 @@ export function createChildNode(params: {
   parentId: string;
   kind: Exclude<NodeKind, 'central'>;
   text?: string;
+  content?: ContentPayload;
+  fallbackRepresentation?: FallbackRepresentation;
+  idHint?: EntityIdHint;
   x: number;
   y: number;
   branchColor?: string;
@@ -98,13 +146,27 @@ export function createChildNode(params: {
       : (parent?.style.branchColor ?? CLEAN_V4_PALETTE[0]!));
 
   const fontSize = getFontSizeForDepth(doc.settings.levelFontSizes, depth);
+  const resolvedText = params.content
+    ? resolveTextMirror(params.content, params.fallbackRepresentation)
+    : (params.text ?? (kind === 'box' ? 'Новый блок' : 'Новая ветка'));
+  const contentType = params.content?.type ?? 'text';
 
   return {
-    id: createId(),
+    id: createId({
+      entity: 'node',
+      origin: 'manual',
+      contentType,
+      traits: [kind],
+      ...params.idHint,
+    }),
     parentId,
     childrenIds: [],
     kind,
-    text: params.text ?? (kind === 'box' ? 'Новый блок' : 'Новая ветка'),
+    text: resolvedText,
+    ...(params.content ? { content: params.content } : {}),
+    ...(params.fallbackRepresentation
+      ? { fallbackRepresentation: params.fallbackRepresentation }
+      : {}),
     collapsed: false,
     pinned: false,
     geometry:
@@ -148,7 +210,10 @@ export function getFirstCentralNodeTitle(
   if (!firstRootId) return null;
   const firstRoot = doc.nodes[firstRootId];
   if (!firstRoot) return null;
-  const cleaned = normalizeSingleLineTitle(firstRoot.text);
+  const rawTitle = firstRoot.content
+    ? resolveContentDisplaySummary(getNodeContent(firstRoot), firstRoot.fallbackRepresentation)
+    : firstRoot.text;
+  const cleaned = normalizeSingleLineTitle(rawTitle);
   return cleaned.length > 0 ? cleaned : null;
 }
 
@@ -165,17 +230,21 @@ export function resolveEffectiveMapTitle(
   return firstCentralTitle || currentMetaTitle || 'Без названия';
 }
 
-export function createEmptyMapDocument(title = 'Новая интеллект-карта'): MapDocument {
+export function createEmptyMapDocument(
+  title = 'Новая интеллект-карта',
+  idHint?: EntityIdHint,
+): MapDocument {
   const now = new Date().toISOString();
   const root = createCentralNode({
     text: title,
+    idHint: idHint ? { ...idHint, entity: 'node', traits: ['central'] } : undefined,
     x: 0,
     y: 0,
   });
 
   return {
     schemaVersion: 1,
-    id: createId(),
+    id: createId({ entity: 'map', origin: 'manual', ...idHint }),
     meta: {
       title,
       createdAt: now,

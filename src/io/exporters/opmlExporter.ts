@@ -1,3 +1,4 @@
+import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
 import type { MapDocument } from '../../core/model/types';
 
 function escapeXmlAttr(raw: string): string {
@@ -22,7 +23,10 @@ export function exportDocumentToOpml(doc: MapDocument): string {
     const node = doc.nodes[nodeId];
     if (!node) return '';
 
-    const attrs: string[] = [`text="${escapeXmlAttr(node.text || '(без текста)')}"`];
+    const displayLabel =
+      resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation).trim() ||
+      '(без текста)';
+    const attrs: string[] = [`text="${escapeXmlAttr(displayLabel)}"`];
     if (node.attachments.notesHtml) {
       const plainNote = stripHtmlTags(node.attachments.notesHtml);
       if (plainNote) {

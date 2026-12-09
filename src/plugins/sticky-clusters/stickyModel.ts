@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { computeBranchCurve, evalCubic } from '../../core/geometry/bezier';
+import { measureNonTextContentUnit } from '../../core/geometry/fallbackVisuals';
 import {
   computeBoxDimensions,
   computeCentralDimensions,
   estimateTextWidth,
   wrapTextToLines,
 } from '../../core/geometry/textLayout';
+import {
+  type ContentPayload,
+  type FallbackRepresentation,
+  isNonTextContent,
+  resolveContentDisplaySummary,
+  resolveTextMirror,
+} from '../../core/model/content';
 import { getVisibleNodeIds } from '../../core/model/document';
 import type { MapDocument, MindNode, Point } from '../../core/model/types';
 
@@ -18,7 +26,12 @@ export type StickyTone = 'amber' | 'mint' | 'sky' | 'rose' | 'lavender' | 'auto'
 
 export interface StickyLeaflet {
   id: string;
-  text: string;
+  /** Полиморфная единица контента заметки-листка (text, image, audio, video, link, plugin:*) */
+  content: ContentPayload;
+  /** Визуальный и текстовый фолбэк (иконка, эмодзи или превью-ассет + опциональная подпись) */
+  fallbackRepresentation?: FallbackRepresentation;
+  /** @deprecated Поле обратной совместимости со старыми текстовыми листками */
+  text?: string;
   colorTone?: StickyTone;
   /** ID узла карты, к которому координатно привязан листок (единый для всего кластера) */
   anchorNodeId: string;
@@ -132,6 +145,7 @@ export interface LeafletDimensions {
 
 export interface ResolvedLeaflet {
   note: StickyLeaflet;
+  content: ContentPayload;
   x: number;
   y: number;
   width: number;
@@ -181,6 +195,27 @@ export interface ResolvedStickyScene {
   totalNotesCount: number;
 }
 
+export function getStickyLeafletContent(
+  note: Pick<StickyLeaflet, 'content' | 'text'>,
+): ContentPayload {
+  if (note.content) {
+    return note.content;
+  }
+  return { type: 'text', text: note.text ?? '' };
+}
+
+export function getStickyLeafletPlainText(
+  note: Pick<StickyLeaflet, 'content' | 'fallbackRepresentation' | 'text'>,
+): string {
+  return resolveTextMirror(getStickyLeafletContent(note), note.fallbackRepresentation);
+}
+
+export function getStickyLeafletSummary(
+  note: Pick<StickyLeaflet, 'content' | 'fallbackRepresentation' | 'text'>,
+): string {
+  return resolveContentDisplaySummary(getStickyLeafletContent(note), note.fallbackRepresentation);
+}
+
 export function getStickyDocData(doc: MapDocument): StickyClustersDocData {
   const raw = doc.pluginData?.[STICKY_CLUSTERS_NAMESPACE] as
     | Partial<StickyClustersDocData>
@@ -202,11 +237,11 @@ export function computeDeterministicTilt(id: string): number {
     hash ^= id.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  const normalized = ((hash >>> 0) % 1000) / 1000; // 0..1
+  const normalized = ((hash >>> 0) % 1000) / 1000;
   return Math.round((normalized * 3.6 - 1.8) * 10) / 10;
 }
 
-export function computeLeafletDimensions(rawText: string): LeafletDimensions {
+export function computeLeafletDimensionsForText(rawText: string): LeafletDimensions {
   const fontSize = 13;
   const lineHeight = 17.5;
   const fontFamily = 'Inter';
@@ -236,6 +271,55 @@ export function computeLeafletDimensions(rawText: string): LeafletDimensions {
     fontSize,
     lineHeight,
     lines,
+  };
+}
+
+export function computeLeafletDimensions(
+  noteOrText: string | Pick<StickyLeaflet, 'content' | 'fallbackRepresentation' | 'text'>,
+  doc?: MapDocument,
+): LeafletDimensions {
+  if (typeof noteOrText === 'string') {
+    return computeLeafletDimensionsForText(noteOrText);
+  }
+  const content = getStickyLeafletContent(noteOrText);
+  if (!isNonTextContent(content)) {
+    return computeLeafletDimensionsForText(content.type === 'text' ? content.text : '');
+  }
+
+  const fallbackDoc =
+    doc ??
+    ({
+      schemaVersion: 1,
+      id: '',
+      meta: { title: '', createdAt: '', updatedAt: '' },
+      settings: {
+        backgroundColor: '#ffffff',
+        palette: [],
+        branchThickness: [16, 9, 5],
+        levelFontSizes: [28, 20, 16, 14],
+        gridVisible: true,
+        controlPointsVisible: false,
+        organicness: 0,
+      },
+      viewport: { x: 0, y: 0, zoom: 1 },
+      rootIds: [],
+      nodes: {},
+      assets: {},
+    } as MapDocument);
+
+  const unit = measureNonTextContentUnit({
+    doc: fallbackDoc,
+    content,
+    explicitFallback: noteOrText.fallbackRepresentation,
+    surface: 'sticky-leaflet',
+  });
+
+  return {
+    width: Math.max(122, Math.min(224, unit.width + 20)),
+    height: Math.max(58, Math.min(180, unit.height + 18)),
+    fontSize: 13,
+    lineHeight: 17.5,
+    lines: [],
   };
 }
 
@@ -269,16 +353,23 @@ export function distancePointToMapNode(
   let best = Number.POSITIVE_INFINITY;
 
   if (node.kind === 'box') {
-    const dims = computeBoxDimensions(node);
+    const dims = computeBoxDimensions(node, doc);
     best = Math.min(
       best,
       distancePointToRect(pt.x, pt.y, node.geometry.x, node.geometry.y, dims.width, dims.height),
     );
   } else {
-    // Область текста и кончика органической ветки
     const approxTextW = Math.min(
       200,
-      Math.max(54, estimateTextWidth(node.text || ' ', node.style.fontSize, node.style.fontFamily, node.style.bold)),
+      Math.max(
+        54,
+        estimateTextWidth(
+          node.text || ' ',
+          node.style.fontSize,
+          node.style.fontFamily,
+          node.style.bold,
+        ),
+      ),
     );
     const dir =
       node.parentId && doc.nodes[node.parentId] && node.geometry.x < doc.nodes[node.parentId]!.geometry.x
@@ -302,8 +393,12 @@ export function distancePointToMapNode(
   if (node.parentId && visibleSet.has(node.parentId)) {
     const parent = doc.nodes[node.parentId];
     if (parent) {
-      const curve = computeBranchCurve(node, parent, doc.settings.organicness);
-      // Сэмплируем вдоль кривой ветки (от t=0.18, чтобы не конкурировать с центром родителя)
+      const curve = computeBranchCurve(
+        node,
+        parent,
+        doc.settings.organicness,
+        doc.settings.branchSteepness,
+      );
       const samples = [0.18, 0.32, 0.46, 0.6, 0.74, 0.88, 1.0];
       for (const t of samples) {
         const p = evalCubic(curve, t);
@@ -382,7 +477,6 @@ export function findDropTargetMapNodeId(
     if (!node || node.locked) continue;
     const dist = distancePointToMapNode(doc, node, dropPoint, visibleSet);
     if (dist <= winnerDist) {
-      // Если точка прямо внутри центральной идеи (dist === 0), она имеет приоритет над выходящими из неё кривыми
       if (dist < winnerDist || (dist === 0 && node.kind === 'central')) {
         winnerDist = dist;
         winnerId = id;
@@ -416,9 +510,6 @@ export function resolveLeafletRawWorldPoint(doc: MapDocument, note: StickyLeafle
   };
 }
 
-/**
- * Если якорный узел скрыт внутри свёрнутой ветки, возвращает ближайшего видимого свёрнутого предка.
- */
 function findCollapsedVisibleAncestorId(
   doc: MapDocument,
   nodeId: string,
@@ -522,9 +613,6 @@ function matchExistingClusterMeta(
   return bestOverlap >= 1 ? best : null;
 }
 
-/**
- * Собирает полное вычисленное состояние листков и органических кластеров для рендера (включая live-драг).
- */
 export function resolveStickyScene(
   doc: MapDocument,
   dragPreview?: StickyDragPreview | null,
@@ -563,7 +651,8 @@ export function resolveStickyScene(
     }
 
     const rawPos = resolveLeafletRawWorldPoint(doc, note);
-    const dims = computeLeafletDimensions(note.text);
+    const content = getStickyLeafletContent(note);
+    const dims = computeLeafletDimensions(note, doc);
     const effectiveAnchorId =
       doc.nodes[note.anchorNodeId] && visibleSet.has(note.anchorNodeId)
         ? note.anchorNodeId
@@ -573,9 +662,9 @@ export function resolveStickyScene(
 
     if (isDragged && dragPreview) {
       if (isShiftClone) {
-        // Оригинал остаётся на месте в своём кластере, а клон летит под курсором
         activeLeaflets.push({
           note,
+          content,
           x: rawPos.x,
           y: rawPos.y,
           ...dims,
@@ -583,6 +672,7 @@ export function resolveStickyScene(
         });
         floatingClones.push({
           note,
+          content,
           x: rawPos.x + dragPreview.deltaX,
           y: rawPos.y + dragPreview.deltaY,
           ...dims,
@@ -592,6 +682,7 @@ export function resolveStickyScene(
       } else {
         activeLeaflets.push({
           note,
+          content,
           x: rawPos.x + dragPreview.deltaX,
           y: rawPos.y + dragPreview.deltaY,
           ...dims,
@@ -601,6 +692,7 @@ export function resolveStickyScene(
     } else {
       activeLeaflets.push({
         note,
+        content,
         x: rawPos.x,
         y: rawPos.y,
         ...dims,
@@ -609,8 +701,6 @@ export function resolveStickyScene(
     }
   }
 
-  // Для расчёта контуров кластеров: если листок(и) уже наведены на узел карты для превращения в ветку
-  // (и это не Shift-клон), исключаем их из кластеризации, чтобы показать живой пересчёт оставшегося кластера!
   const clusterCandidates = activeLeaflets.filter(
     (lf) => !(draggedSet.has(lf.note.id) && !isShiftClone && isDroppingOnNode),
   );
@@ -637,8 +727,6 @@ export function resolveStickyScene(
       y: points.reduce((s, p) => s + p.y, 0) / points.length,
     };
 
-    // Если весь кластер сейчас не перетаскивается и его сохранённый якорь жив/видим — используем его,
-    // иначе динамически показываем ближайший узел
     const isClusterMoving = members.some((m) => draggedSet.has(m.note.id));
     const storedAnchorId = matchedMeta?.anchorNodeId ?? members[0]!.note.anchorNodeId;
     const anchorNodeId =
@@ -687,10 +775,6 @@ export function resolveStickyScene(
   };
 }
 
-/**
- * Пересчитывает кластеры и синхронизирует единый `anchorNodeId` + относительные `(offsetX, offsetY)`
- * внутри мутации документа `draft` после любых изменений листков.
- */
 export function reconcileStickyClustersInDraft(draft: MapDocument): void {
   const raw = draft.pluginData?.[STICKY_CLUSTERS_NAMESPACE] as StickyClustersDocData | undefined;
   if (!raw || !raw.notes) return;
@@ -709,13 +793,14 @@ export function reconcileStickyClustersInDraft(draft: MapDocument): void {
   for (const note of noteList) {
     const collapsedHost = findCollapsedVisibleAncestorId(draft, note.anchorNodeId, visibleSet);
     if (collapsedHost) {
-      // Скрытые за свёрнутой веткой заметки сохраняют свою привязку к этой ветке
       continue;
     }
     const pos = resolveLeafletRawWorldPoint(draft, note);
-    const dims = computeLeafletDimensions(note.text);
+    const content = getStickyLeafletContent(note);
+    const dims = computeLeafletDimensions(note, draft);
     activeItems.push({
       note,
+      content,
       x: pos.x,
       y: pos.y,
       ...dims,
@@ -728,7 +813,6 @@ export function reconcileStickyClustersInDraft(draft: MapDocument): void {
   const claimedMetaIds = new Set<string>();
   const nextMeta: Record<string, StickyClusterMeta> = {};
 
-  // Сохраняем метаданные кластеров, которые сейчас скрыты под свёрнутой веткой
   const activeNoteIdSet = new Set(activeItems.map((it) => it.note.id));
   for (const [cid, meta] of Object.entries(prevMeta)) {
     const existingHiddenMembers = (meta.memberIds ?? []).filter(

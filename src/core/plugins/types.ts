@@ -161,11 +161,16 @@ export interface PluginEditorContext {
   onOpenInspectorTab?: (tab: 'style' | 'content') => void;
 }
 
+export type ToolbarControlPlacement = 'header-lens' | 'creation-dock';
+
 /**
- * Порт расширения кнопок/переключателей верхней панели редактора.
+ * Порт расширения кнопок/переключателей панелей редактора:
+ * - `'header-lens'` (по умолчанию) — переключатель режима/линзы документа в правой части шапки.
+ * - `'creation-dock'` — инструмент создания сущностей на холсте в основном доке созидания.
  */
 export interface ToolbarControlContribution {
   id: string;
+  placement?: ToolbarControlPlacement;
   render: (ctx: PluginEditorContext) => React.ReactNode;
 }
 

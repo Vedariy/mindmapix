@@ -56,6 +56,7 @@ import {
   workspacesListQueryOptions,
 } from '../../io/queries/mapQueries';
 import { mapRepository } from '../../io/storage/mapRepository';
+import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
 import { AppSettingsModal } from '../settings/AppSettingsModal';
 
 const ACTIVE_WORKSPACE_STORAGE_KEY = 'mindmapix-active-workspace-v1';
@@ -496,9 +497,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         <aside className="dashboard-sidebar" aria-label="Навигация и пространства">
           <div className="dash-sidebar-header">
             <div className="dash-brand">
-              <div className="brand-mark">
-                <Network size={19} />
-              </div>
+              <MindMapixBrandMark size={34} />
               <div style={{ minWidth: 0 }}>
                 <h1 className="brand-title">mindmapix</h1>
                 <div className="brand-tag">Local-first · P2P</div>

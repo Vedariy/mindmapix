@@ -611,15 +611,22 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(container.querySelector('.topbar-center')).not.toBeNull();
     expect(container.querySelector('.topbar-right')).not.toBeNull();
     const mapTitleInput = container.querySelector('.map-title-input') as HTMLInputElement;
-    expect(Number.parseInt(mapTitleInput.style.width, 10)).toBeGreaterThan(310);
+    expect(Number.parseInt(mapTitleInput.style.width, 10)).toBeGreaterThan(300);
 
-    // Переключаем глобальную тёмную тему кнопкой в тулбаре: холст адаптируется в тёмный сланец без мутации doc
-    const darkToggleBtn = container.querySelector(
-      'button[aria-label="Переключить тёмную тему"]',
+    // Переключаем глобальную тёмную тему через единое меню «Вид и оформление»: холст адаптируется в тёмный сланец без мутации doc
+    const viewAppearanceBtn = container.querySelector(
+      'button[aria-label="Вид и оформление"]',
     ) as HTMLButtonElement;
-    expect(darkToggleBtn).not.toBeNull();
+    expect(viewAppearanceBtn).not.toBeNull();
     await act(async () => {
-      darkToggleBtn.click();
+      viewAppearanceBtn.click();
+    });
+    const darkPillBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.appearance-mode-pill'),
+    ).find((b) => b.textContent?.includes('Тёмная'))!;
+    expect(darkPillBtn).toBeDefined();
+    await act(async () => {
+      darkPillBtn.click();
     });
 
     expect(document.documentElement.dataset.theme).toBe('dark');
@@ -782,6 +789,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     const Wrapper: React.FC = () => {
       const [inspectorOpen, setInspectorOpen] = React.useState(false);
       const [outlineOpen, setOutlineOpen] = React.useState(false);
+      const [historyOpen, setHistoryOpen] = React.useState(false);
       return (
         <div className="editor-map-pane">
           <EditorToolbars
@@ -789,8 +797,10 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
             contextStrip={<div className="floating-panel editor-context-strip">Workspace</div>}
             inspectorOpen={inspectorOpen}
             outlineOpen={outlineOpen}
+            historyOpen={historyOpen}
             onToggleInspector={() => setInspectorOpen((v) => !v)}
             onToggleOutline={() => setOutlineOpen((v) => !v)}
+            onToggleHistory={() => setHistoryOpen((v) => !v)}
             onStartPresentation={() => {}}
             onNavigateDashboard={() => {}}
             onCreateNewMap={() => {}}
@@ -809,22 +819,33 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
       root.render(<Wrapper />);
     });
 
-    // 1. Fast-панель рендерится снизу со стандартным набором кнопок и создаёт ветку кликом
+    // 1. В верхней шапке нет дублей кнопок создания/Undo, а «Структура» и «История» стоят рядом в левом блоке
+    expect(
+      container.querySelector('.topbar-left button[aria-label="История изменений"]'),
+    ).not.toBeNull();
+    expect(
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.editor-top-rail button')).some(
+        (b) => b.title.includes('Добавить органическую ветку'),
+      ),
+    ).toBe(false);
+
+    // Нижний док объединяет базовое ядро создания и пользовательские Fast-кнопки без дубликатов
     const fastAnchor = container.querySelector('.fast-toolbar-anchor') as HTMLDivElement;
     expect(fastAnchor).not.toBeNull();
     expect(fastAnchor.classList.contains('dock-bottom')).toBe(true);
+    const branchButtonsInBottomDock = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.fast-toolbar-btn'),
+    ).filter((b) => b.title.includes('Добавить органическую ветку'));
+    expect(branchButtonsInBottomDock).toHaveLength(1);
 
     const nodesBefore = Object.keys(editor.store.state.doc.nodes).length;
-    const addBranchFastBtn = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.fast-toolbar-btn'),
-    ).find((b) => b.title.includes('Ветка'))!;
-    expect(addBranchFastBtn).toBeDefined();
+    const addBranchFastBtn = branchButtonsInBottomDock[0]!;
     await act(async () => {
       addBranchFastBtn.click();
     });
     expect(Object.keys(editor.store.state.doc.nodes).length).toBe(nodesBefore + 1);
 
-    // 2. Кастомайзер Fast-панели открывается, переключает док (Слева / Сверху), включает подписи и добавляет действие
+    // 2. Кастомайзер Fast-панели открывается, отстёгивает Fast-панель влево (оставляя ядро снизу), включает подписи и добавляет действие
     const customizeBtn = container.querySelector(
       '.fast-toolbar-customize-trigger',
     ) as HTMLButtonElement;
@@ -847,6 +868,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
       labelsChip.click();
     });
     expect(fastAnchor.classList.contains('dock-left')).toBe(true);
+    expect(container.querySelector('.canvas-core-dock-anchor')).not.toBeNull();
     expect(container.querySelectorAll('.fast-toolbar-btn-label').length).toBeGreaterThan(3);
 
     // Добавляем кнопку режима «Speed» из каталога в Fast-панель
@@ -868,32 +890,44 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
     expect(editor.store.state.doc.settings.viewMode).toBe('speed');
 
-    // 3. Автоскрытие основного тулбара кликом по правому логотипу + показ при наведении на правый логотип
+    // 3. Режим Дзен (автоскрытие верхней шапки) через меню «Вид и оформление» + показ при наведении на угловой логотип слева
     const topRail = container.querySelector('.editor-top-rail') as HTMLDivElement;
     expect(topRail.classList.contains('is-visible')).toBe(true);
     expect(container.querySelector('.brand-autohide-trigger')).toBeNull();
+    // Фирменный логотип стоит слева как кнопка «Мои карты» в 1 клик (без дублирующего второго логотипа справа)
+    expect(topRail.querySelector('.topbar-left .brand-home-btn')).not.toBeNull();
+    expect(topRail.querySelector('.topbar-right .brand-logo-btn')).toBeNull();
 
-    const rightLogoBtn = topRail.querySelector('.brand-logo-btn') as HTMLButtonElement;
-    expect(rightLogoBtn).not.toBeNull();
+    const viewMenuBtn = topRail.querySelector(
+      'button[aria-label="Вид и оформление"]',
+    ) as HTMLButtonElement;
+    expect(viewMenuBtn).not.toBeNull();
     await act(async () => {
-      rightLogoBtn.click();
+      viewMenuBtn.click();
+    });
+    const zenItem = container.querySelector(
+      '.zen-autohide-toggle-item',
+    ) as HTMLButtonElement;
+    expect(zenItem).not.toBeNull();
+    await act(async () => {
+      zenItem.click();
     });
 
-    // Основной тулбар скрыт, а угловой триггер логотипа справа виден
+    // Шапка скрыта, а компактный угловой триггер логотипа слева виден
     expect(topRail.classList.contains('is-autohidden')).toBe(true);
     const hoverTrigger = container.querySelector('.brand-autohide-trigger') as HTMLDivElement;
     expect(hoverTrigger).not.toBeNull();
 
-    // Наведение курсора (pointerover/pointerenter или focus) на правый логотип мгновенно раскрывает основной тулбар
+    // Наведение / фокус на угловой логотип мгновенно раскрывает шапку
+    const triggerBtn = hoverTrigger.querySelector('.brand-logo-btn') as HTMLButtonElement;
     await act(async () => {
-      const triggerBtn = hoverTrigger.querySelector('.brand-logo-btn') as HTMLButtonElement;
       triggerBtn.focus();
     });
     expect(topRail.classList.contains('is-visible')).toBe(true);
 
-    // Повторный клик по логотипу закрепляет основной тулбар обратно
+    // Выход из Дзен-режима снова закрепляет шапку постоянно
     await act(async () => {
-      rightLogoBtn.click();
+      updateAppSettings({ mainToolbarAutoHide: false });
     });
     expect(topRail.classList.contains('is-visible')).toBe(true);
     expect(container.querySelector('.brand-autohide-trigger')).toBeNull();
@@ -1182,16 +1216,16 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(editor.store.state.doc.nodes[lvl1Id]!.collapsed).toBe(false);
     expect(editor.store.state.doc.nodes[lvl2Id]!.collapsed).toBe(true);
 
-    // 3. Меню уровней дерева в основном тулбаре: «Развернуть всю карту» -> затем «Уровень 1 (главные ветви)»
+    // 3. Меню уровней дерева в нижней правой капсуле камеры (.zoom-bar): «Развернуть всю карту» -> затем «Уровень 1»
     const foldMenuBtn = container.querySelector(
-      'button[aria-label="Сворачивание и уровни дерева"]',
+      '.zoom-bar button[aria-label="Сворачивание и уровни дерева"]',
     ) as HTMLButtonElement;
     expect(foldMenuBtn).not.toBeNull();
     await act(async () => {
       foldMenuBtn.click();
     });
     const expandAllItem = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.topbar-center .dropdown-item'),
+      container.querySelectorAll<HTMLButtonElement>('.zoom-bar .dropdown-item'),
     ).find((b) => b.textContent?.includes('Развернуть всю карту'))!;
     await act(async () => {
       expandAllItem.click();

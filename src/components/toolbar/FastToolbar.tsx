@@ -3,7 +3,6 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
-  ArrowUp,
   ChevronsDownUp,
   ChevronsUpDown,
   CircleDot,
@@ -36,9 +35,12 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
-import { useRegisteredQuickActions } from '../../core/plugins/registry';
+import { isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
+import {
+  useRegisteredQuickActions,
+  useRegisteredToolbarControls,
+} from '../../core/plugins/registry';
 import {
   DEFAULT_FAST_TOOLBAR_ACTIONS,
   type FastToolbarDock,
@@ -60,13 +62,26 @@ export interface FastActionItem {
   onRun: () => void;
 }
 
+/**
+ * Действия, которые уже постоянно присутствуют в базовом ядре нижнего дока созидания,
+ * поэтому в режиме объединённого нижнего дока (`dock === 'bottom'`) не дублируются повторно.
+ */
+const CORE_BOTTOM_DOCK_ACTION_IDS = new Set<string>([
+  'undo',
+  'redo',
+  'add-organic',
+  'add-box',
+  'add-central',
+  'clean-up',
+  'sticky-mode-toggle',
+  'sticky-drop-leaflet',
+]);
+
 interface FastToolbarProps {
   editor: EditorController;
   inspectorOpen: boolean;
   outlineOpen: boolean;
   historyOpen?: boolean;
-  mainToolbarVisible: boolean;
-  hasContextStrip: boolean;
   onToggleInspector: () => void;
   onToggleOutline: () => void;
   onToggleHistory?: () => void;
@@ -80,8 +95,6 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
   inspectorOpen,
   outlineOpen,
   historyOpen = false,
-  mainToolbarVisible,
-  hasContextStrip,
   onToggleInspector,
   onToggleOutline,
   onToggleHistory,
@@ -102,6 +115,12 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
   );
 
   const pluginQuickActions = useRegisteredQuickActions();
+  const toolbarControls = useRegisteredToolbarControls();
+  const creationPluginControls = useMemo(
+    () => toolbarControls.filter((c) => c.placement === 'creation-dock'),
+    [toolbarControls],
+  );
+
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
@@ -476,8 +495,6 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
     viewMode,
   ]);
 
-  if (!settings.fastToolbarVisible) return null;
-
   const byId = new Map(catalog.map((item) => [item.id, item]));
   const pinnedItems = settings.fastToolbarActions
     .map((id) => byId.get(id))
@@ -503,157 +520,201 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
   };
 
   const dock: FastToolbarDock = settings.fastToolbarDock;
-  const isVertical = dock === 'left';
+  const isLeftDetached = dock === 'left';
+  const showCoreStudioDock = viewMode !== 'capture';
 
-  // Подстраиваем отступ, чтобы Fast-панель не пересекалась с нижним пультом Fast Capture или верхним тулбаром
-  const topOffset =
-    dock === 'top'
-      ? mainToolbarVisible
-        ? hasContextStrip
-          ? 106
-          : 68
-        : hasContextStrip
-          ? 52
-          : 14
-      : undefined;
-  const bottomOffset = dock === 'bottom' ? (viewMode === 'capture' ? 116 : 14) : undefined;
+  // В режиме объединённого нижнего дока не дублируем кнопки, уже стоящие левее в ядре дока
+  const inlineBottomFastItems = useMemo(
+    () =>
+      settings.fastToolbarVisible
+        ? pinnedItems.filter((item) =>
+            showCoreStudioDock ? !CORE_BOTTOM_DOCK_ACTION_IDS.has(item.id) : true,
+          )
+        : [],
+    [pinnedItems, settings.fastToolbarVisible, showCoreStudioDock],
+  );
 
   const categories = Array.from(new Set(catalog.map((c) => c.category)));
 
-  return (
-    <div
-      ref={rootRef}
-      className={`fast-toolbar-anchor dock-${dock} ${isVertical ? 'vertical' : 'horizontal'}`}
-      style={{
-        top: topOffset !== undefined ? `${topOffset}px` : undefined,
-        bottom: bottomOffset !== undefined ? `${bottomOffset}px` : undefined,
-      }}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <div
-        className={`floating-panel fast-toolbar-bar ${isVertical ? 'vertical' : 'horizontal'}`}
-        role="toolbar"
-        aria-label="Быстрая панель инструментов (Fast Toolbar)"
-      >
-        {pinnedItems.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`icon-btn fast-toolbar-btn ${item.active ? 'active' : ''}`}
-            disabled={item.disabled}
-            onClick={item.onRun}
-            title={item.shortcut ? `${item.label} (${item.shortcut})` : item.label}
-          >
-            {item.icon}
-            {settings.fastToolbarShowLabels && (
-              <span className="fast-toolbar-btn-label">{item.label}</span>
-            )}
-          </button>
-        ))}
+  const renderCoreCreationButtons = () => {
+    if (!showCoreStudioDock) return null;
+    return (
+      <>
+        <button
+          type="button"
+          className="icon-btn fast-toolbar-btn"
+          disabled={!canUndo}
+          onClick={() => editor.undo()}
+          title="Отменить (Cmd/Ctrl + Z)"
+        >
+          <Undo2 size={16} />
+        </button>
+        <button
+          type="button"
+          className="icon-btn fast-toolbar-btn"
+          disabled={!canRedo}
+          onClick={() => editor.redo()}
+          title="Повторить (Cmd/Ctrl + Shift + Z)"
+        >
+          <Redo2 size={16} />
+        </button>
 
-        {pinnedItems.length > 0 && (
-          <div className={isVertical ? 'toolbar-divider-h' : 'toolbar-divider'} />
-        )}
+        <div className="toolbar-divider" />
 
         <button
           type="button"
-          className={`icon-btn fast-toolbar-customize-trigger ${customizerOpen ? 'active' : ''}`}
-          onClick={() => setCustomizerOpen((v) => !v)}
-          title="Настроить быструю панель инструментов (добавить / убрать / переместить кнопки)"
-          aria-label="Настроить Fast-панель"
-          aria-expanded={customizerOpen}
+          className="icon-btn fast-toolbar-btn"
+          disabled={!targetParentId}
+          onClick={() => {
+            if (targetParentId) editor.addChildNode(targetParentId, 'organic');
+          }}
+          title="Добавить органическую ветку (Tab)"
         >
-          <SlidersHorizontal size={15} />
-          {pinnedItems.length === 0 && <span style={{ fontSize: 12 }}>Fast-панель</span>}
+          <GitBranchPlus size={16} />
+          <span className="dock-tool-label">Ветка</span>
         </button>
-      </div>
 
-      {customizerOpen && (
-        <div
-          className={`floating-panel fast-toolbar-customizer-popover dock-${dock}`}
-          role="dialog"
-          aria-label="Настройка Fast-панели инструментов"
-        >
-          <div className="fast-customizer-header">
-            <div>
-              <div style={{ fontSize: 13.5, fontWeight: 750 }}>Fast-панель инструментов</div>
-              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                Соберите свои частые действия под рукой
-              </div>
-            </div>
+        {viewMode !== 'radial' && (
+          <>
             <button
               type="button"
-              className="icon-btn"
-              style={{ width: 28, height: 28, minWidth: 28, padding: 0 }}
-              onClick={() => setCustomizerOpen(false)}
-              title="Закрыть"
+              className="icon-btn fast-toolbar-btn"
+              disabled={!targetParentId}
+              onClick={() => {
+                if (targetParentId) editor.addChildNode(targetParentId, 'box');
+              }}
+              title="Добавить ветку-блок (Cmd/Ctrl + Shift + Enter)"
             >
-              <X size={15} />
+              <SquarePlus size={16} />
+              <span className="dock-tool-label">Блок</span>
             </button>
+
+            <button
+              type="button"
+              className="icon-btn fast-toolbar-btn"
+              onClick={() => editor.addCentralIdea()}
+              title="Добавить ещё одну Центральную идею на холст (MultiMaps)"
+            >
+              <CircleDot size={16} />
+            </button>
+
+            {creationPluginControls.map((ctrl) => {
+              const rendered = ctrl.render({
+                doc,
+                editor,
+                isDark: effectiveDark,
+              });
+              if (!rendered) return null;
+              return <React.Fragment key={ctrl.id}>{rendered}</React.Fragment>;
+            })}
+
+            <div className="toolbar-divider" />
+
+            <button
+              type="button"
+              className="icon-btn fast-toolbar-btn"
+              onClick={() => editor.cleanUpLayout()}
+              title="Авто-выравнивание раскладки (SmartLayout / Clean Up)"
+            >
+              <WandSparkles size={16} />
+            </button>
+          </>
+        )}
+      </>
+    );
+  };
+
+  const renderCustomizerPopover = (popoverDock: FastToolbarDock) => {
+    if (!customizerOpen) return null;
+    return (
+      <div
+        className={`floating-panel fast-toolbar-customizer-popover dock-${popoverDock}`}
+        role="dialog"
+        aria-label="Настройка Fast-панели инструментов"
+      >
+        <div className="fast-customizer-header">
+          <div>
+            <div style={{ fontSize: 13.5, fontWeight: 750 }}>Fast-панель инструментов</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              Персональные ускорители: встроены в нижний док без дублей или вынесены влево
+            </div>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 28, height: 28, minWidth: 28, padding: 0 }}
+            onClick={() => setCustomizerOpen(false)}
+            title="Закрыть"
+          >
+            <X size={15} />
+          </button>
+        </div>
+
+        {/* Позиция панели, подписи и сброс */}
+        <div className="fast-customizer-controls-row">
+          <div style={{ display: 'inline-flex', gap: 4 }}>
+            {(
+              [
+                { id: 'bottom', label: 'В нижнем доке', Icon: ArrowDown },
+                { id: 'left', label: 'Слева отдельно', Icon: ArrowLeft },
+              ] as Array<{ id: FastToolbarDock; label: string; Icon: typeof ArrowDown }>
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className={`popup-chip ${dock === id && settings.fastToolbarVisible ? 'active' : ''}`}
+                style={{ fontSize: 11.5 }}
+                onClick={() =>
+                  updateAppSettings({ fastToolbarDock: id, fastToolbarVisible: true })
+                }
+              >
+                <Icon size={11} style={{ marginRight: 3 }} />
+                {label}
+              </button>
+            ))}
           </div>
 
-          {/* Позиция панели, подписи и сброс */}
-          <div className="fast-customizer-controls-row">
-            <div style={{ display: 'inline-flex', gap: 4 }}>
-              {(
-                [
-                  { id: 'bottom', label: 'Снизу', Icon: ArrowDown },
-                  { id: 'left', label: 'Слева', Icon: ArrowLeft },
-                  { id: 'top', label: 'Сверху', Icon: ArrowUp },
-                ] as Array<{ id: FastToolbarDock; label: string; Icon: typeof ArrowDown }>
-              ).map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`popup-chip ${dock === id ? 'active' : ''}`}
-                  style={{ fontSize: 11.5 }}
-                  onClick={() => updateAppSettings({ fastToolbarDock: id })}
-                >
-                  <Icon size={11} style={{ marginRight: 3 }} />
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <div style={{ display: 'inline-flex', gap: 4, marginLeft: 'auto' }}>
-              <button
-                type="button"
-                className={`popup-chip ${settings.mainToolbarAutoHide ? 'active' : ''}`}
-                style={{ fontSize: 11.5 }}
-                onClick={() =>
-                  updateAppSettings({ mainToolbarAutoHide: !settings.mainToolbarAutoHide })
-                }
-                title="Дзен-режим: скрыть верхний основной тулбар (показывается при наведении на логотип справа)"
-              >
-                Дзен
-              </button>
-              <button
-                type="button"
-                className={`popup-chip ${settings.fastToolbarShowLabels ? 'active' : ''}`}
-                style={{ fontSize: 11.5 }}
-                onClick={() =>
-                  updateAppSettings({ fastToolbarShowLabels: !settings.fastToolbarShowLabels })
-                }
-                title="Показывать текстовые подписи рядом с иконками"
-              >
-                Подписи
-              </button>
-              <button
-                type="button"
-                className="popup-chip"
-                style={{ fontSize: 11.5 }}
-                onClick={() =>
-                  updateAppSettings({
-                    fastToolbarActions: [...DEFAULT_FAST_TOOLBAR_ACTIONS],
-                    fastToolbarDock: 'bottom',
-                    fastToolbarShowLabels: false,
-                  })
-                }
-                title="Вернуть стандартный набор кнопок"
-              >
-                <RotateCcw size={11} style={{ marginRight: 3 }} />
-                Сброс
-              </button>
+          <div style={{ display: 'inline-flex', gap: 4, marginLeft: 'auto' }}>
+            <button
+              type="button"
+              className={`popup-chip ${settings.mainToolbarAutoHide ? 'active' : ''}`}
+              style={{ fontSize: 11.5 }}
+              onClick={() =>
+                updateAppSettings({ mainToolbarAutoHide: !settings.mainToolbarAutoHide })
+              }
+              title="Дзен-режим: скрыть верхнюю шапку документа (показывается при наведении на угловой логотип)"
+            >
+              Дзен
+            </button>
+            <button
+              type="button"
+              className={`popup-chip ${settings.fastToolbarShowLabels ? 'active' : ''}`}
+              style={{ fontSize: 11.5 }}
+              onClick={() =>
+                updateAppSettings({ fastToolbarShowLabels: !settings.fastToolbarShowLabels })
+              }
+              title="Показывать текстовые подписи у быстрых действий"
+            >
+              Подписи
+            </button>
+            <button
+              type="button"
+              className="popup-chip"
+              style={{ fontSize: 11.5 }}
+              onClick={() =>
+                updateAppSettings({
+                  fastToolbarActions: [...DEFAULT_FAST_TOOLBAR_ACTIONS],
+                  fastToolbarDock: 'bottom',
+                  fastToolbarVisible: true,
+                  fastToolbarShowLabels: false,
+                })
+              }
+              title="Вернуть стандартный набор быстрых действий"
+            >
+              <RotateCcw size={11} style={{ marginRight: 3 }} />
+              Сброс
+            </button>
+            {settings.fastToolbarVisible && (
               <button
                 type="button"
                 className="popup-chip"
@@ -662,88 +723,208 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                   setCustomizerOpen(false);
                   updateAppSettings({ fastToolbarVisible: false });
                 }}
-                title="Скрыть Fast-панель (можно снова включить в Настройках или у правого логотипа)"
+                title="Скрыть пользовательские Fast-кнопки (основные инструменты создания останутся в доке)"
               >
                 <EyeOff size={11} style={{ marginRight: 3 }} />
                 Скрыть
               </button>
-            </div>
+            )}
           </div>
+        </div>
 
-          {/* Текущий порядок закреплённых кнопок */}
-          {pinnedItems.length > 0 && (
-            <div className="fast-customizer-order-box">
-              <div className="fast-customizer-cat-title">
-                Закреплено ({pinnedItems.length}) — порядок кнопок
-              </div>
-              <div className="fast-customizer-pinned-strip">
-                {pinnedItems.map((item, idx) => (
-                  <div key={item.id} className="fast-pinned-pill">
-                    <button
-                      type="button"
-                      className="fast-order-arrow"
-                      disabled={idx === 0}
-                      onClick={() => movePinnedAction(item.id, -1)}
-                      title="Сдвинуть раньше"
-                    >
-                      <ArrowLeft size={11} />
-                    </button>
-                    <span className="fast-pinned-pill-label">
-                      {item.icon}
-                      <span>{item.label}</span>
-                    </span>
-                    <button
-                      type="button"
-                      className="fast-order-arrow"
-                      disabled={idx === pinnedItems.length - 1}
-                      onClick={() => movePinnedAction(item.id, 1)}
-                      title="Сдвинуть позже"
-                    >
-                      <ArrowRight size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      className="fast-order-remove"
-                      onClick={() => togglePinnedAction(item.id)}
-                      title="Убрать с панели"
-                    >
-                      <X size={11} />
-                    </button>
-                  </div>
-                ))}
-              </div>
+        {/* Текущий порядок закреплённых кнопок */}
+        {pinnedItems.length > 0 && (
+          <div className="fast-customizer-order-box">
+            <div className="fast-customizer-cat-title">
+              Закреплено в Fast-панели ({pinnedItems.length}) — порядок кнопок
             </div>
-          )}
-
-          {/* Каталог всех доступных действий по категориям */}
-          <div className="fast-customizer-catalog">
-            {categories.map((cat) => (
-              <div key={cat} style={{ marginBottom: 10 }}>
-                <div className="fast-customizer-cat-title">{cat}</div>
-                <div className="fast-customizer-grid">
-                  {catalog
-                    .filter((item) => item.category === cat)
-                    .map((item) => {
-                      const isPinned = pinnedSet.has(item.id);
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          className={`fast-catalog-item ${isPinned ? 'pinned' : ''}`}
-                          onClick={() => togglePinnedAction(item.id)}
-                        >
-                          <span className="fast-catalog-icon">{item.icon}</span>
-                          <span className="fast-catalog-text">{item.label}</span>
-                          {item.shortcut && (
-                            <span className="fast-catalog-shortcut">{item.shortcut}</span>
-                          )}
-                        </button>
-                      );
-                    })}
+            <div className="fast-customizer-pinned-strip">
+              {pinnedItems.map((item, idx) => (
+                <div key={item.id} className="fast-pinned-pill">
+                  <button
+                    type="button"
+                    className="fast-order-arrow"
+                    disabled={idx === 0}
+                    onClick={() => movePinnedAction(item.id, -1)}
+                    title="Сдвинуть раньше"
+                  >
+                    <ArrowLeft size={11} />
+                  </button>
+                  <span className="fast-pinned-pill-label">
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="fast-order-arrow"
+                    disabled={idx === pinnedItems.length - 1}
+                    onClick={() => movePinnedAction(item.id, 1)}
+                    title="Сдвинуть позже"
+                  >
+                    <ArrowRight size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="fast-order-remove"
+                    onClick={() => togglePinnedAction(item.id)}
+                    title="Убрать с панели"
+                  >
+                    <X size={11} />
+                  </button>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
+        )}
+
+        {/* Каталог всех доступных действий по категориям */}
+        <div className="fast-customizer-catalog">
+          {categories.map((cat) => (
+            <div key={cat} style={{ marginBottom: 10 }}>
+              <div className="fast-customizer-cat-title">{cat}</div>
+              <div className="fast-customizer-grid">
+                {catalog
+                  .filter((item) => item.category === cat)
+                  .map((item) => {
+                    const isPinned = pinnedSet.has(item.id);
+                    const inCoreDock = !isLeftDetached && CORE_BOTTOM_DOCK_ACTION_IDS.has(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`fast-catalog-item ${isPinned ? 'pinned' : ''}`}
+                        onClick={() => togglePinnedAction(item.id)}
+                        title={
+                          inCoreDock
+                            ? `${item.label} — уже есть в основном нижнем доке (отобразится отдельно при выносе Fast-панели влево)`
+                            : item.label
+                        }
+                      >
+                        <span className="fast-catalog-icon">{item.icon}</span>
+                        <span className="fast-catalog-text">{item.label}</span>
+                        {item.shortcut && (
+                          <span className="fast-catalog-shortcut">{item.shortcut}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  const showFastAnchor =
+    isLeftDetached
+      ? settings.fastToolbarVisible
+      : showCoreStudioDock ||
+        (settings.fastToolbarVisible && inlineBottomFastItems.length > 0) ||
+        customizerOpen;
+
+  const bottomOffset = viewMode === 'capture' ? 116 : 14;
+
+  return (
+    <div ref={rootRef} className="canvas-dock-system">
+      {/* Когда пользовательская Fast-панель отстёгнута влево, базовое ядро создания остаётся снизу по центру */}
+      {isLeftDetached && showCoreStudioDock && (
+        <div
+          className="canvas-core-dock-anchor"
+          style={{ bottom: '14px' }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div
+            className="floating-panel fast-toolbar-bar horizontal"
+            role="toolbar"
+            aria-label="Основные инструменты создания на холсте"
+          >
+            {renderCoreCreationButtons()}
+            {!settings.fastToolbarVisible && (
+              <>
+                <div className="toolbar-divider" />
+                <button
+                  type="button"
+                  className={`icon-btn fast-toolbar-customize-trigger ${customizerOpen ? 'active' : ''}`}
+                  onClick={() => {
+                    updateAppSettings({ fastToolbarVisible: true });
+                    setCustomizerOpen(true);
+                  }}
+                  title="Показать и настроить пользовательскую Fast-панель инструментов"
+                  aria-label="Настроить Fast-панель"
+                >
+                  <SlidersHorizontal size={15} />
+                </button>
+              </>
+            )}
+          </div>
+          {!settings.fastToolbarVisible && renderCustomizerPopover('bottom')}
+        </div>
+      )}
+
+      {/* Постоянный DOM-узел fast-toolbar-anchor (бесшовно переключается между dock-bottom и dock-left) */}
+      {showFastAnchor && (
+        <div
+          className={`fast-toolbar-anchor dock-${dock} ${isLeftDetached ? 'vertical' : 'horizontal'}`}
+          style={{
+            bottom: !isLeftDetached ? `${bottomOffset}px` : undefined,
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div
+            className={`floating-panel fast-toolbar-bar ${isLeftDetached ? 'vertical' : 'horizontal'}`}
+            role="toolbar"
+            aria-label="Быстрая панель инструментов (Fast Toolbar)"
+          >
+            {!isLeftDetached && renderCoreCreationButtons()}
+
+            {!isLeftDetached && showCoreStudioDock && inlineBottomFastItems.length > 0 && (
+              <div
+                className="toolbar-divider fast-section-divider"
+                title="Ваши закреплённые Fast-инструменты"
+              />
+            )}
+
+            {(isLeftDetached ? pinnedItems : inlineBottomFastItems).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`icon-btn fast-toolbar-btn ${item.active ? 'active' : ''}`}
+                disabled={item.disabled}
+                onClick={item.onRun}
+                title={item.shortcut ? `${item.label} (${item.shortcut})` : item.label}
+              >
+                {item.icon}
+                {settings.fastToolbarShowLabels && (
+                  <span className="fast-toolbar-btn-label">{item.label}</span>
+                )}
+              </button>
+            ))}
+
+            {(isLeftDetached
+              ? pinnedItems.length > 0
+              : showCoreStudioDock || inlineBottomFastItems.length > 0) && (
+              <div className={isLeftDetached ? 'toolbar-divider-h' : 'toolbar-divider'} />
+            )}
+
+            <button
+              type="button"
+              className={`icon-btn fast-toolbar-customize-trigger ${customizerOpen ? 'active' : ''}`}
+              onClick={() => setCustomizerOpen((v) => !v)}
+              title="Настроить Fast-панель инструментов (закрепить ускорители или вынести влево)"
+              aria-label="Настроить Fast-панель"
+              aria-expanded={customizerOpen}
+            >
+              <SlidersHorizontal size={15} />
+              {(isLeftDetached
+                ? pinnedItems.length === 0
+                : !showCoreStudioDock && inlineBottomFastItems.length === 0) && (
+                <span style={{ fontSize: 12 }}>Fast-панель</span>
+              )}
+            </button>
+          </div>
+
+          {renderCustomizerPopover(dock)}
         </div>
       )}
     </div>

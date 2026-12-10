@@ -149,7 +149,7 @@ export const AqalBalanceRadarHud: React.FC<AqalBalanceRadarHudProps> = ({
         className="floating-panel aqal-balance-radar-hud"
         style={{
           position: 'absolute',
-          left: 16,
+          left: 'var(--editor-left-hud-offset, 16px)',
           bottom: 16,
           zIndex: 16,
           width: minimized ? 'auto' : 292,
@@ -158,6 +158,7 @@ export const AqalBalanceRadarHud: React.FC<AqalBalanceRadarHudProps> = ({
           flexDirection: 'column',
           gap: 9,
           pointerEvents: 'auto',
+          transition: 'left 0.16s ease',
         }}
         onPointerDown={(e) => e.stopPropagation()}
       >

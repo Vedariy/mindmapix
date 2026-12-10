@@ -1270,11 +1270,10 @@ textarea {
 
 .editor-top-rail {
   width: 100%;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 10px;
+  gap: 10px;
   pointer-events: none;
   transition:
     opacity 0.18s ease,
@@ -1297,7 +1296,7 @@ textarea {
 .brand-autohide-trigger {
   position: absolute;
   top: 12px;
-  right: 14px;
+  left: 14px;
   z-index: 27;
   display: inline-flex;
   align-items: center;
@@ -1313,13 +1312,14 @@ textarea {
   transform: translateY(1px);
 }
 
+.brand-home-btn,
 .brand-logo-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: calc(32px * var(--ui-control-scale, 1.15));
-  padding: 0 7px;
+  height: calc(30px * var(--ui-control-scale, 1.15));
+  padding: 0 4px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1332,9 +1332,11 @@ textarea {
     transform 0.12s ease;
 }
 
+.brand-home-btn:hover,
 .brand-logo-btn:hover {
   background: var(--surface-muted);
   border-color: var(--border-subtle);
+  transform: scale(1.03);
 }
 
 .brand-logo-btn.autohide-active {
@@ -1343,19 +1345,50 @@ textarea {
 }
 
 .topbar-left {
-  flex: 0 1 auto;
+  justify-self: start;
   min-width: 0;
   max-width: 100%;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 6px 9px;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 5px 8px;
+}
+
+.inline-parent-crumb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: calc(28px * var(--ui-control-scale, 1.15));
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 128px;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.inline-parent-crumb-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text-primary);
+}
+
+.inline-parent-crumb-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .map-title-wrap {
-  flex: 1 1 88px;
-  min-width: 72px;
-  max-width: 340px;
+  flex: 1 1 76px;
+  min-width: 64px;
+  max-width: 330px;
   display: flex;
   align-items: center;
   overflow: hidden;
@@ -1365,10 +1398,10 @@ textarea {
   box-sizing: border-box;
   border: 1px solid transparent;
   background: transparent;
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 650;
   color: var(--text-primary);
-  padding: 5px 8px;
+  padding: 4px 7px;
   border-radius: var(--radius-sm);
   min-width: 0;
   max-width: 100%;
@@ -1406,29 +1439,54 @@ textarea {
 }
 
 .topbar-center {
-  flex: 0 1 auto;
+  justify-self: center;
   min-width: 0;
-  max-width: 100%;
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 3px;
-  padding: 6px 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  padding: 5px 6px;
+  flex-shrink: 0;
 }
 
-.topbar-center::-webkit-scrollbar {
+.view-switcher-compact-wrap {
+  position: relative;
   display: none;
+  align-items: center;
+}
+
+.view-switcher-compact-btn {
+  background: var(--surface-muted);
+  font-weight: 650;
 }
 
 .topbar-right {
-  flex: 0 0 auto;
+  justify-self: end;
+  min-width: 0;
   max-width: 100%;
-  margin-left: auto;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 8px;
+  flex-wrap: nowrap;
+  gap: 3px;
+  padding: 5px 8px;
+  flex-shrink: 0;
+}
+
+/* В верхней шапке кнопки компактнее и воздушнее, чтобы шапка всегда оставалась ~44px в 1 строку */
+.editor-top-rail .icon-btn {
+  height: calc(30px * var(--ui-control-scale, 1.15));
+  min-width: calc(30px * var(--ui-control-scale, 1.15));
+  padding: 0 calc(7px * var(--ui-control-scale, 1.15));
+  font-size: calc(12px * var(--ui-control-scale, 1.15));
+}
+
+.editor-top-rail .icon-btn > svg {
+  width: calc(16px * var(--ui-control-scale, 1.15));
+  height: calc(16px * var(--ui-control-scale, 1.15));
+}
+
+.file-menu-compact-icon {
+  display: none;
 }
 
 .icon-btn {
@@ -1457,20 +1515,47 @@ textarea {
   flex-shrink: 0;
 }
 
+/* Priority+ каскад адаптивности шапки (никогда не переносит шапку на 2-й и 3-й ряд) */
 @media (max-width: 1640px) {
   .toolbar-label-wide {
     display: none;
   }
 }
 
-@media (max-width: 1480px) {
+@media (max-width: 1380px) {
   .toolbar-plugin-label {
     display: none;
   }
 }
 
-@media (max-width: 1340px) {
+@media (max-width: 1260px) {
   .toolbar-btn-label {
+    display: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  .view-switcher-pills {
+    display: none;
+  }
+  .view-switcher-compact-wrap {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 940px) {
+  .file-menu-label,
+  .hide-on-narrow-pane {
+    display: none;
+  }
+  .file-menu-compact-icon {
+    display: inline-block;
+  }
+}
+
+@media (max-width: 780px) {
+  .hide-on-ultra-narrow,
+  .inline-parent-crumb-text {
     display: none;
   }
 }
@@ -1481,14 +1566,40 @@ textarea {
   }
 }
 
-@container map-pane (max-width: 1460px) {
+@container map-pane (max-width: 1360px) {
   .toolbar-plugin-label {
     display: none;
   }
 }
 
-@container map-pane (max-width: 1320px) {
+@container map-pane (max-width: 1240px) {
   .toolbar-btn-label {
+    display: none;
+  }
+}
+
+@container map-pane (max-width: 1080px) {
+  .view-switcher-pills {
+    display: none;
+  }
+  .view-switcher-compact-wrap {
+    display: inline-flex;
+  }
+}
+
+@container map-pane (max-width: 920px) {
+  .file-menu-label,
+  .hide-on-narrow-pane {
+    display: none;
+  }
+  .file-menu-compact-icon {
+    display: inline-block;
+  }
+}
+
+@container map-pane (max-width: 760px) {
+  .hide-on-ultra-narrow,
+  .inline-parent-crumb-text {
     display: none;
   }
 }
@@ -1537,6 +1648,74 @@ textarea {
   z-index: 50;
 }
 
+.dropdown-menu.dropdown-align-right {
+  left: auto;
+  right: 0;
+}
+
+.dropdown-menu.dropdown-upward {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+.dropdown-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 5px 0;
+}
+
+.popover-section-caption {
+  padding: 4px 10px 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.appearance-mode-pills {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  margin: 2px 6px 4px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+}
+
+.appearance-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.appearance-mode-pill:hover {
+  color: var(--text-primary);
+}
+
+.appearance-mode-pill.active {
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.map-presets-compact-list {
+  max-height: 196px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
 .dropdown-item {
   width: 100%;
   display: flex;
@@ -1553,11 +1732,17 @@ textarea {
   cursor: pointer;
 }
 
-.dropdown-item:hover {
+.dropdown-item:hover:not(:disabled) {
   background: var(--surface-muted);
 }
 
-.dropdown-shortcut {
+.dropdown-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.dropdown-shortcut,
+.shortcut-hint {
   font-size: 11.5px;
   color: var(--text-muted);
 }
@@ -1565,12 +1750,18 @@ textarea {
 .zoom-bar {
   position: absolute;
   right: 16px;
-  bottom: 16px;
+  bottom: 14px;
   z-index: 20;
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 4px 6px;
+}
+
+.zoom-bar .icon-btn {
+  height: calc(30px * var(--ui-control-scale, 1.15));
+  min-width: calc(30px * var(--ui-control-scale, 1.15));
+  padding: 0 calc(6px * var(--ui-control-scale, 1.15));
 }
 
 .inspector-toggle-floating {
@@ -3880,26 +4071,60 @@ textarea {
    Customizable Fast Toolbar & Action Catalog Popover
    ========================================================= */
 
-.fast-toolbar-anchor {
+.fast-toolbar-anchor,
+.canvas-core-dock-anchor {
   position: absolute;
   z-index: 25;
   pointer-events: none;
 }
 
-.fast-toolbar-anchor.dock-bottom {
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.fast-toolbar-anchor.dock-top {
+.fast-toolbar-anchor.dock-bottom,
+.canvas-core-dock-anchor {
   left: 50%;
   transform: translateX(-50%);
 }
 
 .fast-toolbar-anchor.dock-left {
-  left: 14px;
+  left: var(--editor-left-hud-offset, 14px);
   top: 50%;
   transform: translateY(-50%);
+  transition: left 0.16s ease;
+}
+
+.sticky-dock-split-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  border-radius: var(--radius-sm);
+  background: rgba(148, 163, 184, 0.08);
+  padding: 0 1px;
+}
+
+.sticky-dock-add-btn {
+  min-width: calc(26px * var(--ui-control-scale, 1.15));
+  padding: 0 5px;
+}
+
+.dock-tool-label {
+  font-size: 12px;
+  font-weight: 550;
+}
+
+@media (max-width: 1180px) {
+  .dock-tool-label {
+    display: none;
+  }
+}
+
+@container map-pane (max-width: 1160px) {
+  .dock-tool-label {
+    display: none;
+  }
+}
+
+.fast-section-divider {
+  background: var(--border-strong);
+  margin: 0 5px;
 }
 
 .fast-toolbar-bar {

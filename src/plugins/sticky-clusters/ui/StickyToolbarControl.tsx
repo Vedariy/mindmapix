@@ -76,10 +76,10 @@ export const StickyToolbarControl: React.FC<{
   const notesCount = Object.keys(data.notes).length;
 
   return (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+    <div className="sticky-dock-split-pill">
       <button
         type="button"
-        className={`icon-btn ${active ? 'active' : ''}`}
+        className={`icon-btn fast-toolbar-btn ${active ? 'active' : ''}`}
         onClick={() => toggleStickyQuickDropMode(editor)}
         aria-pressed={active}
         title={
@@ -89,15 +89,14 @@ export const StickyToolbarControl: React.FC<{
         }
       >
         <StickyNote size={16} color={active ? '#eab308' : undefined} />
-        <span className="toolbar-plugin-label">
+        <span className="dock-tool-label">
           Листки{notesCount > 0 ? ` (${notesCount})` : ''}
         </span>
       </button>
 
       <button
         type="button"
-        className="icon-btn"
-        style={{ padding: '0 6px' }}
+        className="icon-btn fast-toolbar-btn sticky-dock-add-btn"
         onClick={() => {
           const pos = pickSmartStickyDropSpot(doc, editor.store.state.selectedNodeId);
           createStickyLeaflet(editor, { worldPos: pos, startEdit: true });

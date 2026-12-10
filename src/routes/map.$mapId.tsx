@@ -1002,40 +1002,11 @@ function MapEditorRoutePage(): React.ReactElement {
             <EditorToolbars
               editor={editor}
               collabToolbarSlot={collabSession?.renderToolbarControl()}
+              breadcrumbs={breadcrumbs}
               currentWorkspace={currentWorkspace ?? null}
               workspaceMaps={workspaceSiblingMaps}
               currentMapId={mapId}
               onSwitchWorkspaceMap={(targetId) => void handleOpenLinkedMap(targetId)}
-              contextStrip={
-                breadcrumbs.length > 1 ? (
-                  <div
-                    className="floating-panel editor-context-strip"
-                    aria-label="Хлебные крошки вложенных подкарт"
-                  >
-                    <nav className="editor-breadcrumbs" aria-label="Хлебные крошки подкарт">
-                      {breadcrumbs.map((crumb, idx) => {
-                        const isLast = idx === breadcrumbs.length - 1;
-                        return (
-                          <React.Fragment key={crumb.id}>
-                            {idx > 0 && <span className="breadcrumb-sep">/</span>}
-                            {isLast ? (
-                              <span className="breadcrumb-current">{crumb.title}</span>
-                            ) : (
-                              <button
-                                type="button"
-                                className="breadcrumb-btn"
-                                onClick={() => void handleOpenLinkedMap(crumb.id)}
-                              >
-                                {crumb.title}
-                              </button>
-                            )}
-                          </React.Fragment>
-                        );
-                      })}
-                    </nav>
-                  </div>
-                ) : undefined
-              }
               pluginExporters={pluginExporters}
               onRunPluginExporter={(exporter) => void handleRunPluginExporter(exporter)}
               inspectorOpen={inspectorOpen}

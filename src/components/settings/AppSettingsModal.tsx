@@ -373,11 +373,11 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             <label className="app-settings-toggle-row">
               <div>
                 <div className="app-settings-toggle-title">
-                  Автоскрытие основного тулбара (показ при наведении на логотип справа)
+                  Режим Дзен — автоскрытие верхней шапки документа
                 </div>
                 <div className="app-settings-toggle-desc">
-                  Освобождает максимум места на холсте — верхняя панель плавно выезжает при наведении
-                  на логотип MindMapix в правом верхнем углу
+                  Освобождает максимум места на холсте: шапка скрыта и плавно выезжает при наведении
+                  на компактный логотип в левом верхнем углу
                 </div>
               </div>
               <input
@@ -390,10 +390,11 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             <label className="app-settings-toggle-row">
               <div>
                 <div className="app-settings-toggle-title">
-                  Быстрая кастомизируемая Fast-панель инструментов
+                  Пользовательская Fast-панель быстрых действий
                 </div>
                 <div className="app-settings-toggle-desc">
-                  Плавающая панель с вашими любимыми действиями (внизу, слева или сверху холста)
+                  Ваши закреплённые ускорители (встроены без дублей в нижний док создания или
+                  вынесены отдельной вертикальной рейкой слева)
                 </div>
               </div>
               <input

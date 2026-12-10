@@ -5,18 +5,14 @@ import type { WorkspaceViewMode } from '../model/types';
 
 export type GridPatternStyle = 'dots' | 'lines' | 'none';
 export type UiAppearanceMode = 'light' | 'dark' | 'system';
-export type FastToolbarDock = 'bottom' | 'left' | 'top';
+export type FastToolbarDock = 'bottom' | 'left';
 
 export const DEFAULT_FAST_TOOLBAR_ACTIONS: string[] = [
-  'undo',
-  'redo',
-  'add-organic',
-  'add-box',
-  'clean-up',
   'number-nodes',
-  'toggle-outline',
-  'aqal-toggle',
-  'sticky-drop-leaflet',
+  'toggle-boundary',
+  'toggle-pin',
+  'toggle-lock',
+  'aqal-hotspot',
 ];
 
 export interface AppSettings {
@@ -153,9 +149,7 @@ function sanitizeSettings(raw: Partial<AppSettings> | null | undefined): AppSett
         ? s.fastToolbarVisible
         : DEFAULT_APP_SETTINGS.fastToolbarVisible,
     fastToolbarDock:
-      s.fastToolbarDock === 'bottom' ||
-      s.fastToolbarDock === 'left' ||
-      s.fastToolbarDock === 'top'
+      s.fastToolbarDock === 'bottom' || s.fastToolbarDock === 'left'
         ? s.fastToolbarDock
         : DEFAULT_APP_SETTINGS.fastToolbarDock,
     fastToolbarShowLabels:

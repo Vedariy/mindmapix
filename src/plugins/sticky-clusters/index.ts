@@ -100,6 +100,7 @@ export const stickyClustersPlugin: MindMapixPlugin = {
   toolbarControls: [
     {
       id: 'sticky-clusters-toolbar',
+      placement: 'creation-dock',
       render: ({ doc, editor }) => React.createElement(StickyToolbarControl, { doc, editor }),
     },
   ],

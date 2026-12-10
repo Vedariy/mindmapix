@@ -14,6 +14,7 @@ import { PresentationOverlay } from '../../components/presentation/PresentationO
 import { EditorToolbars } from '../../components/toolbar/EditorToolbars';
 import { FastCaptureView } from '../../components/views/FastCaptureView';
 import { RadialMapView } from '../../components/views/RadialMapView';
+import { measureVisibleSubtreeBoundsY } from '../../core/layout/smartLayout';
 import { createEmptyMapDocument } from '../../core/model/document';
 import { resetAppSettings, updateAppSettings } from '../../core/store/appSettingsStore';
 import { createEditorStore } from '../../core/store/editorStore';
@@ -1374,5 +1375,113 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     // Удаление карты очищает и её снимки
     await mapRepository.deleteMap(doc.id);
     expect(await mapRepository.listSnapshots(doc.id)).toHaveLength(0);
+  });
+
+  it('выделяет весь текст «Новая ветка» при создании дочерней ветки по Tab и автоматически раздвигает поддеревья без наложений', async () => {
+    resetAppSettings();
+    const doc = createEmptyMapDocument('План на 10 декабря');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+
+    await act(async () => {
+      root.render(
+        <MindMapCanvas
+          editor={editor}
+          spacePressed={false}
+          onOpenInspectorTab={() => {}}
+        />,
+      );
+    });
+
+    // Воспроизводим сценарий со скриншота:
+    // Правое полушарие: «Работа» (СтримДонаты, Геккард -> Старбридж, Проверки) + «Дом-дача» (Помыть полы, Цветы -> Tab)
+    let workId = '';
+    let streamId = '';
+    let gekkardId = '';
+    let starbridgeId = '';
+    let checksId = '';
+    let dachaId = '';
+    let floorsId = '';
+    let flowersId = '';
+
+    await act(async () => {
+      workId = editor.addChildNode(rootId, 'organic', { text: 'Работа', startEdit: false })!;
+      editor.addChildNode(rootId, 'organic', { text: 'Дом-Квартира', startEdit: false });
+      dachaId = editor.addChildNode(rootId, 'organic', { text: 'Дом-дача', startEdit: false })!;
+
+      streamId = editor.addChildNode(workId, 'organic', { text: 'СтримДонаты', startEdit: false })!;
+      gekkardId = editor.addChildNode(workId, 'organic', { text: 'Геккард', startEdit: false })!;
+      starbridgeId = editor.addChildNode(gekkardId, 'organic', { text: 'Старбридж', startEdit: false })!;
+      checksId = editor.addChildNode(gekkardId, 'organic', { text: 'Проверки', startEdit: false })!;
+
+      floorsId = editor.addChildNode(dachaId, 'organic', { text: 'Помыть полы', startEdit: false })!;
+      flowersId = editor.addChildNode(dachaId, 'organic', { text: 'Цветы', startEdit: true })!;
+    });
+
+    // 1. Находясь внутри InlineEditor ветки «Цветы», нажимаем Tab -> создаётся «Новая ветка»
+    //    и её текст-заглушка ДОЛЖЕН быть полностью выделен (selectionStart === 0, selectionEnd === length)!
+    const flowersTextarea = container.querySelector(
+      '.inline-editor-textarea',
+    ) as HTMLTextAreaElement;
+    expect(flowersTextarea).not.toBeNull();
+    expect(flowersTextarea.value).toBe('Цветы');
+
+    await act(async () => {
+      flowersTextarea.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+
+    const newChildTextarea = container.querySelector(
+      '.inline-editor-textarea',
+    ) as HTMLTextAreaElement;
+    expect(newChildTextarea).not.toBeNull();
+    expect(newChildTextarea.value).toBe('Новая ветка');
+    expect(newChildTextarea.selectionStart).toBe(0);
+    expect(newChildTextarea.selectionEnd).toBe('Новая ветка'.length);
+
+    // 2. Проверяем отсутствие наложений между всеми соседними поддеревьями (и на уровне корня, и внутри веток)
+    const curDoc = editor.store.state.doc;
+    const workBounds = measureVisibleSubtreeBoundsY(curDoc, workId);
+    const dachaBounds = measureVisibleSubtreeBoundsY(curDoc, dachaId);
+    // Оба в правом полушарии: одно поддерево строго выше другого без пересечения!
+    const upperRoot = workBounds.minY <= dachaBounds.minY ? workBounds : dachaBounds;
+    const lowerRoot = workBounds.minY <= dachaBounds.minY ? dachaBounds : workBounds;
+    expect(upperRoot.maxY + 18).toBeLessThanOrEqual(lowerRoot.minY);
+
+    const streamBounds = measureVisibleSubtreeBoundsY(curDoc, streamId);
+    const gekkardBounds = measureVisibleSubtreeBoundsY(curDoc, gekkardId);
+    const upperWork = streamBounds.minY <= gekkardBounds.minY ? streamBounds : gekkardBounds;
+    const lowerWork = streamBounds.minY <= gekkardBounds.minY ? gekkardBounds : streamBounds;
+    expect(upperWork.maxY + 12).toBeLessThanOrEqual(lowerWork.minY);
+
+    const floorsBounds = measureVisibleSubtreeBoundsY(curDoc, floorsId);
+    const flowersBounds = measureVisibleSubtreeBoundsY(curDoc, flowersId);
+    const upperDacha = floorsBounds.minY <= flowersBounds.minY ? floorsBounds : flowersBounds;
+    const lowerDacha = floorsBounds.minY <= flowersBounds.minY ? flowersBounds : floorsBounds;
+    expect(upperDacha.maxY + 12).toBeLessThanOrEqual(lowerDacha.minY);
+
+    const starBounds = measureVisibleSubtreeBoundsY(curDoc, starbridgeId);
+    const checksBounds = measureVisibleSubtreeBoundsY(curDoc, checksId);
+    const upperGek = starBounds.minY <= checksBounds.minY ? starBounds : checksBounds;
+    const lowerGek = starBounds.minY <= checksBounds.minY ? checksBounds : starBounds;
+    expect(upperGek.maxY + 12).toBeLessThanOrEqual(lowerGek.minY);
+
+    // 3. Добавление соседа (Enter) к ветке «Геккард» с дочерними узлами тоже не допускает наложений
+    let newSiblingId = '';
+    await act(async () => {
+      editor.stopEditing();
+      newSiblingId = editor.addSiblingNode(gekkardId, false)!;
+    });
+    const afterSiblingDoc = editor.store.state.doc;
+    const gekAfter = measureVisibleSubtreeBoundsY(afterSiblingDoc, gekkardId);
+    const sibBounds = measureVisibleSubtreeBoundsY(afterSiblingDoc, newSiblingId);
+    expect(gekAfter.maxY + 12).toBeLessThanOrEqual(sibBounds.minY);
+
+    const workAfter = measureVisibleSubtreeBoundsY(afterSiblingDoc, workId);
+    const dachaAfter = measureVisibleSubtreeBoundsY(afterSiblingDoc, dachaId);
+    const upperAfter = workAfter.minY <= dachaAfter.minY ? workAfter : dachaAfter;
+    const lowerAfter = workAfter.minY <= dachaAfter.minY ? dachaAfter : workAfter;
+    expect(upperAfter.maxY + 18).toBeLessThanOrEqual(lowerAfter.minY);
   });
 });

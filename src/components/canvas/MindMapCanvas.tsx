@@ -3447,6 +3447,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
       {editingNode && (
         <InlineEditor
+          key={editingNode.id}
           doc={doc}
           node={editingNode}
           onCommit={(nodeId, text) => {

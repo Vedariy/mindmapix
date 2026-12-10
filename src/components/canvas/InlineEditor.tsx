@@ -21,19 +21,35 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
   const [draft, setDraft] = useState(node.text);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const handledRef = useRef(false);
+  const prevNodeIdRef = useRef(node.id);
+  const pendingSelectNodeIdRef = useRef<string | null>(node.id);
+
+  // Если компонент переиспользован для другого узла без размонтирования — синхронно сбрасываем draft до коммита DOM
+  if (prevNodeIdRef.current !== node.id) {
+    prevNodeIdRef.current = node.id;
+    handledRef.current = false;
+    pendingSelectNodeIdRef.current = node.id;
+    setDraft(node.text);
+  }
 
   useEffect(() => {
     handledRef.current = false;
     setDraft(node.text);
   }, [node.id, node.text]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = textareaRef.current;
-    if (el) {
-      el.focus();
-      el.select();
+    if (!el || pendingSelectNodeIdRef.current !== node.id) return;
+    if (el.value !== node.text) return;
+    pendingSelectNodeIdRef.current = null;
+    el.focus();
+    el.select();
+    try {
+      el.setSelectionRange(0, el.value.length);
+    } catch {
+      // Безопасно игнорируем ограничения старых/тестовых окружений
     }
-  }, [node.id]);
+  }, [node.id, node.text, draft]);
 
   // Для органической ветки ставим поле редактирования над серединой кривой
   let worldX = node.geometry.x;

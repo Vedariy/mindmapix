@@ -4,7 +4,10 @@ import {
   adjustOrganicBranchLengthForText,
   computeBoxDimensions,
 } from '../../core/geometry/textLayout';
-import { computeNewChildPlacement } from '../../core/layout/smartLayout';
+import {
+  computeNewChildPlacement,
+  resolveTreeOverlapsFromNode,
+} from '../../core/layout/smartLayout';
 import {
   type ContentPayload,
   type FallbackRepresentation,
@@ -452,6 +455,7 @@ function appendPolymorphicChildInDraft(params: {
     child.geometry.width = dims.width;
     child.geometry.height = dims.height;
   }
+  resolveTreeOverlapsFromNode(draft, parentId, { anchorChildId: child.id });
   return child.id;
 }
 

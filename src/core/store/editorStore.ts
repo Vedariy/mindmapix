@@ -19,9 +19,11 @@ import {
   alignSubtreeToExitDirection,
   applySmartLayoutInPlace,
   computeNewChildPlacement,
+  measureVisibleSubtreeBoundsY,
   rebalanceSimpleLeafSiblingsFan,
   reorderSiblingNodesInPlace,
   resolveCartesianQuadrant,
+  resolveTreeOverlapsFromNode,
 } from '../layout/smartLayout';
 import { appSettingsStore } from './appSettingsStore';
 import {
@@ -1077,6 +1079,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
           child.geometry.width = dims.width;
           child.geometry.height = dims.height;
         }
+        if (!options?.position) {
+          resolveTreeOverlapsFromNode(draft, parentId, { anchorChildId: child.id });
+        }
       });
 
       if (createdId) {
@@ -1109,16 +1114,26 @@ export function createEditorStore(initialDoc?: MapDocument) {
         if (!parent) return;
 
         const kind = kindOverride ?? (ref.kind === 'box' ? 'box' : 'organic');
-        const offsetY = placeAbove ? -64 : 64;
+        const refBounds = measureVisibleSubtreeBoundsY(draft, ref.id);
+        const gap = parent.kind === 'central' ? 22 : 14;
+        const newTopPad = kind === 'box' ? 32 : 34;
+        const newBottomPad = kind === 'box' ? 32 : 20;
+        const nextY = placeAbove
+          ? Math.round(refBounds.minY - gap - newBottomPad)
+          : Math.round(refBounds.maxY + gap + newTopPad);
+
         const child = createChildNode({
           doc: draft,
           parentId: parent.id,
           kind,
           x: ref.geometry.x,
-          y: ref.geometry.y + offsetY,
+          y: nextY,
           branchColor: parent.kind === 'central' ? undefined : ref.style.branchColor,
           boxShape: kind === 'box' && ref.kind === 'box' ? ref.style.boxShape : undefined,
         });
+        if (parent.kind === 'central' && ref.geometry.quadrantSlot !== undefined) {
+          child.geometry.quadrantSlot = ref.geometry.quadrantSlot;
+        }
         createdId = child.id;
         draft.nodes[child.id] = child;
 
@@ -1131,13 +1146,14 @@ export function createEditorStore(initialDoc?: MapDocument) {
         rebalanceSimpleLeafSiblingsFan(draft, parent.id);
         if (child.kind === 'organic') {
           adjustOrganicBranchLengthForText(draft, child.id);
-        } else if (child.kind === 'box' && child.style.boxShape) {
+        } else if (child.kind === 'box') {
           child.geometry.width = undefined;
           child.geometry.height = undefined;
-          const dims = computeBoxDimensions(child);
+          const dims = computeBoxDimensions(child, draft);
           child.geometry.width = dims.width;
           child.geometry.height = dims.height;
         }
+        resolveTreeOverlapsFromNode(draft, parent.id, { anchorChildId: child.id });
       });
 
       if (createdId) {
@@ -1181,9 +1197,13 @@ export function createEditorStore(initialDoc?: MapDocument) {
         if (node.kind === 'organic') {
           adjustOrganicBranchLengthForText(draft, nodeId, { shrinkToFit: true });
         } else if (node.kind === 'box' && !node.geometry.userSized) {
+          const prevH = node.geometry.height ?? 48;
           const dims = computeBoxDimensions(node, draft);
           node.geometry.width = dims.width;
           node.geometry.height = dims.height;
+          if (dims.height > prevH + 2 && node.parentId) {
+            resolveTreeOverlapsFromNode(draft, node.parentId, { anchorChildId: node.id });
+          }
         }
       });
     },
@@ -2001,6 +2021,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
             alignSubtreeToExitDirection(draft, nodeId);
             if (targetNode.kind === 'organic') {
               adjustOrganicBranchLengthForText(draft, nodeId);
+            }
+            if (options?.arrangeOnCanvas) {
+              resolveTreeOverlapsFromNode(draft, newParentId, { anchorChildId: nodeId });
             }
           }
         },

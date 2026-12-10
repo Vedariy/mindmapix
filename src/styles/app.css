@@ -1269,6 +1269,7 @@ textarea {
 }
 
 .editor-top-rail {
+  position: relative;
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -1281,6 +1282,35 @@ textarea {
 }
 
 .editor-top-rail.is-visible > .floating-panel {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+}
+
+/* Непрерывный hover-мост во всю ширину экрана в режиме автоскрытия:
+   позволяет свободно вести курсор между левым, центральным и правым островом без схлопывания */
+.editor-top-rail.is-visible.is-autohide-corridor {
+  pointer-events: auto;
+}
+
+.editor-top-rail.is-visible.is-autohide-corridor::before {
+  content: '';
+  position: absolute;
+  top: -12px;
+  left: -14px;
+  right: -14px;
+  bottom: -22px;
+  z-index: 0;
+  pointer-events: auto;
+}
+
+.top-edge-autohide-sensor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 7px;
+  z-index: 26;
   pointer-events: auto;
 }
 

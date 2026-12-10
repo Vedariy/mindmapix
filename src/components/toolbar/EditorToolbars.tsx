@@ -21,6 +21,7 @@ import {
   Palette,
   PanelRight,
   Pin,
+  PinOff,
   Play,
   Plus,
   Settings,
@@ -189,9 +190,26 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
       return;
     }
     hideTimerRef.current = window.setTimeout(() => {
-      setHoverRevealed(false);
       hideTimerRef.current = null;
-    }, 280);
+      // Не скрываем шапку, если внутри неё открыт любой поповер (включая плагин Live P2P) или активен фокус ввода
+      const stackEl = hudStackRef.current;
+      if (stackEl) {
+        const hasOpenPopover = Boolean(
+          stackEl.querySelector('.dropdown-menu, .collab-popover-card'),
+        );
+        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+        const hasInputFocus =
+          activeEl instanceof HTMLElement &&
+          stackEl.contains(activeEl) &&
+          (activeEl.tagName === 'INPUT' ||
+            activeEl.tagName === 'TEXTAREA' ||
+            activeEl.tagName === 'SELECT');
+        if (hasOpenPopover || hasInputFocus) {
+          return;
+        }
+      }
+      setHoverRevealed(false);
+    }, 420);
   }, [clearHideTimer]);
 
   useEffect(() => clearHideTimer, [clearHideTimer]);
@@ -324,51 +342,77 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
   return (
     <>
-      {/* Угловой триггер Дзен-режима слева вверху (на месте логотипа), когда шапка скрыта */}
+      {/* Полоса-сенсор у верхнего края экрана и угловой триггер Дзен-режима, когда шапка свёрнута */}
       {autoHideEnabled && !mainToolbarVisible && (
-        <div
-          className="floating-panel brand-autohide-trigger"
-          onPointerEnter={revealMainToolbar}
-          onFocus={revealMainToolbar}
-        >
-          <button
-            type="button"
-            className="brand-logo-btn"
-            onClick={() => updateAppSettings({ mainToolbarAutoHide: false })}
-            title="Наведите, чтобы показать шапку · Кликните, чтобы выйти из Дзен-режима и закрепить шапку"
-            aria-label="Показать или закрепить основной тулбар"
+        <>
+          <div
+            className="top-edge-autohide-sensor"
+            onPointerEnter={revealMainToolbar}
+            aria-hidden="true"
+          />
+          <div
+            className="floating-panel brand-autohide-trigger"
+            onPointerEnter={revealMainToolbar}
+            onFocus={revealMainToolbar}
           >
-            <MindMapixBrandMark size={23} />
-            <Pin size={12} style={{ opacity: 0.72 }} />
-          </button>
-          <span
-            className={`save-status-badge ${saveStatus}`}
-            title={diskSaveFeedback ?? saveTooltip}
-          >
-            {saveStatus === 'saved' ? <Check size={12} strokeWidth={2.6} /> : '●'}
-          </span>
-          {!appSettings.fastToolbarVisible && (
             <button
               type="button"
-              className="icon-btn"
-              style={{ height: 28, minWidth: 28, padding: '0 6px' }}
-              onClick={() => updateAppSettings({ fastToolbarVisible: true })}
-              title="Показать Fast-панель инструментов"
+              className="brand-logo-btn"
+              onClick={() => updateAppSettings({ mainToolbarAutoHide: false })}
+              title="Наведите, чтобы показать шапку · Кликните, чтобы закрепить шапку постоянно"
+              aria-label="Показать или закрепить основной тулбар"
             >
-              <SlidersHorizontal size={14} />
+              <Pin size={13} style={{ color: 'var(--accent)' }} />
+              <MindMapixBrandMark size={23} />
             </button>
-          )}
-        </div>
+            <span
+              className={`save-status-badge ${saveStatus}`}
+              title={diskSaveFeedback ?? saveTooltip}
+            >
+              {saveStatus === 'saved' ? <Check size={12} strokeWidth={2.6} /> : '●'}
+            </span>
+            {!appSettings.fastToolbarVisible && (
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ height: 28, minWidth: 28, padding: '0 6px' }}
+                onClick={() => updateAppSettings({ fastToolbarVisible: true })}
+                title="Показать Fast-панель инструментов"
+              >
+                <SlidersHorizontal size={14} />
+              </button>
+            )}
+          </div>
+        </>
       )}
 
       <div ref={hudStackRef} className="editor-top-hud-stack">
         <div
-          className={`editor-top-rail ${mainToolbarVisible ? 'is-visible' : 'is-autohidden'}`}
+          className={`editor-top-rail ${mainToolbarVisible ? 'is-visible' : 'is-autohidden'} ${
+            autoHideEnabled ? 'is-autohide-corridor' : ''
+          }`}
           onPointerEnter={autoHideEnabled ? revealMainToolbar : undefined}
+          onPointerMove={autoHideEnabled ? revealMainToolbar : undefined}
           onPointerLeave={autoHideEnabled ? scheduleHideMainToolbar : undefined}
         >
-          {/* ЗОНА 1 (ЛЕВАЯ): Логотип Домой (1 клик) + Левые панели (Структура, История) + Документ и Файл */}
+          {/* ЗОНА 1 (ЛЕВАЯ): Кнопка Pin (при автоскрытии) + Логотип Домой (1 клик) + Левые панели + Документ и Файл */}
           <div className="floating-panel topbar-left">
+            {autoHideEnabled && (
+              <>
+                <button
+                  type="button"
+                  className="icon-btn active header-pin-restore-btn"
+                  onClick={() => updateAppSettings({ mainToolbarAutoHide: false })}
+                  title="Закрепить верхнюю панель постоянно (выйти из режима автоскрытия)"
+                  aria-label="Закрепить верхнюю панель"
+                >
+                  <Pin size={15} />
+                  <span className="toolbar-btn-label">Закрепить</span>
+                </button>
+                <div className="toolbar-divider" />
+              </>
+            )}
+
             <button
               type="button"
               className="brand-home-btn"
@@ -978,6 +1022,35 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               aria-label="Инспектор свойств"
             >
               <PanelRight size={17} />
+            </button>
+
+            <button
+              type="button"
+              className={`icon-btn header-pin-toggle-btn ${autoHideEnabled ? 'active' : ''}`}
+              onClick={() => {
+                const next = !autoHideEnabled;
+                updateAppSettings({ mainToolbarAutoHide: next });
+                if (next) {
+                  setHoverRevealed(false);
+                }
+              }}
+              title={
+                autoHideEnabled
+                  ? 'Верхняя панель в режиме автоскрытия — кликните, чтобы закрепить постоянно'
+                  : 'Свернуть верхнюю панель в режим автоскрытия (Дзен)'
+              }
+              aria-label={
+                autoHideEnabled
+                  ? 'Закрепить верхнюю панель постоянно'
+                  : 'Включить автоскрытие верхней панели'
+              }
+              aria-pressed={!autoHideEnabled}
+            >
+              {autoHideEnabled ? (
+                <Pin size={15} />
+              ) : (
+                <PinOff size={15} style={{ opacity: 0.68 }} />
+              )}
             </button>
           </div>
         </div>

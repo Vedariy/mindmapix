@@ -898,38 +898,42 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(topRail.querySelector('.topbar-left .brand-home-btn')).not.toBeNull();
     expect(topRail.querySelector('.topbar-right .brand-logo-btn')).toBeNull();
 
-    const viewMenuBtn = topRail.querySelector(
-      'button[aria-label="Вид и оформление"]',
+    const rightPinToggleBtn = topRail.querySelector(
+      '.topbar-right .header-pin-toggle-btn',
     ) as HTMLButtonElement;
-    expect(viewMenuBtn).not.toBeNull();
+    expect(rightPinToggleBtn).not.toBeNull();
     await act(async () => {
-      viewMenuBtn.click();
-    });
-    const zenItem = container.querySelector(
-      '.zen-autohide-toggle-item',
-    ) as HTMLButtonElement;
-    expect(zenItem).not.toBeNull();
-    await act(async () => {
-      zenItem.click();
+      rightPinToggleBtn.click();
     });
 
-    // Шапка скрыта, а компактный угловой триггер логотипа слева виден
+    // Шапка скрыта, а компактный угловой триггер слева и верхняя полоса-сенсор видны
     expect(topRail.classList.contains('is-autohidden')).toBe(true);
+    expect(container.querySelector('.top-edge-autohide-sensor')).not.toBeNull();
     const hoverTrigger = container.querySelector('.brand-autohide-trigger') as HTMLDivElement;
     expect(hoverTrigger).not.toBeNull();
 
-    // Наведение / фокус на угловой логотип мгновенно раскрывает шапку
+    // Наведение / фокус на угловой триггер раскрывает шапку со сплошным hover-коридором и явной кнопкой Pin («Закрепить»)
     const triggerBtn = hoverTrigger.querySelector('.brand-logo-btn') as HTMLButtonElement;
     await act(async () => {
       triggerBtn.focus();
     });
     expect(topRail.classList.contains('is-visible')).toBe(true);
+    expect(topRail.classList.contains('is-autohide-corridor')).toBe(true);
 
-    // Выход из Дзен-режима снова закрепляет шапку постоянно
+    const leftPinRestoreBtn = topRail.querySelector(
+      '.topbar-left .header-pin-restore-btn',
+    ) as HTMLButtonElement;
+    expect(leftPinRestoreBtn).not.toBeNull();
+    expect(
+      topRail.querySelector('.topbar-right .header-pin-toggle-btn.active'),
+    ).not.toBeNull();
+
+    // Клик по кнопке Pin («Закрепить») в раскрытом хедере фиксирует шапку постоянно
     await act(async () => {
-      updateAppSettings({ mainToolbarAutoHide: false });
+      leftPinRestoreBtn.click();
     });
     expect(topRail.classList.contains('is-visible')).toBe(true);
+    expect(topRail.classList.contains('is-autohide-corridor')).toBe(false);
     expect(container.querySelector('.brand-autohide-trigger')).toBeNull();
 
     await act(async () => {

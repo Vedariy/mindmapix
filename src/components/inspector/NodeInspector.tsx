@@ -30,12 +30,19 @@ import {
   resolveBoxShape,
   resolveCentralShape,
 } from '../../core/geometry/boxShapes';
-import { createId } from '../../core/model/document';
+import { isNonTextContent } from '../../core/model/content';
+import {
+  FREE_NOTE_TONE_PALETTE,
+  type FreeNoteTone,
+  createId,
+  isCentralRootNode,
+  isFramelessPresentationNode,
+  isFreeRootNode,
+} from '../../core/model/document';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
 import {
   AVAILABLE_FONT_FAMILIES,
   CLEAN_V4_PALETTE,
-  MAP_THEME_PRESETS,
   isDarkBackgroundColor,
   isDarkThemeId,
   lightenHex,
@@ -43,11 +50,7 @@ import {
 } from '../../core/model/palettes';
 import type { AttachedFile, MapSummary } from '../../core/model/types';
 import { useRegisteredInspectorSections } from '../../core/plugins/registry';
-import {
-  updateAppSettings,
-  useAppSettings,
-  useResolvedUiDark,
-} from '../../core/store/appSettingsStore';
+import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
 import {
@@ -88,7 +91,6 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onExtractSubmap,
 }) => {
   const doc = useStore(editor.store, (s) => s.doc);
-  const appSettings = useAppSettings();
   const uiDark = useResolvedUiDark();
   const resolvedCanvasBg = resolveCanvasBackground(
     doc.settings.backgroundColor,
@@ -247,39 +249,31 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     triggerFileDownload(blob, item.name || 'attachment');
   };
 
-  const isEmptySelection = !selectedNode && !primaryRel;
-  const effectiveSteepness = doc.settings.branchSteepness ?? appSettings.branchSteepness;
-  const activePreset = MAP_THEME_PRESETS.find((p) => p.id === (doc.settings.themeId ?? 'clean-v4'));
-  const defaultPresetBg = activePreset?.backgroundColor ?? '#ffffff';
+  // Когда ни один узел и ни одна связь не выделены — не загромождаем холст постоянной панелью.
+  // Настройки фона, крутизны и органичности холста находятся в «Настройки» (⌘,).
+  if (!selectedNode && !primaryRel) {
+    return null;
+  }
 
   return (
-    <aside
-      className={`floating-panel inspector-drawer ${isEmptySelection ? 'is-empty' : ''}`}
-      aria-label={isEmptySelection ? 'Настройки холста карты' : 'Инспектор узла'}
-    >
+    <aside className="floating-panel inspector-drawer" aria-label="Инспектор узла">
       <div className="inspector-header">
-        {isEmptySelection ? (
-          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>
-            Холст и стиль карты
-          </div>
-        ) : (
-          <div className="inspector-tabs">
-            <button
-              type="button"
-              className={`inspector-tab ${activeTab === 'style' ? 'active' : ''}`}
-              onClick={() => onTabChange('style')}
-            >
-              Стиль
-            </button>
-            <button
-              type="button"
-              className={`inspector-tab ${activeTab === 'content' ? 'active' : ''}`}
-              onClick={() => onTabChange('content')}
-            >
-              Контент
-            </button>
-          </div>
-        )}
+        <div className="inspector-tabs">
+          <button
+            type="button"
+            className={`inspector-tab ${activeTab === 'style' ? 'active' : ''}`}
+            onClick={() => onTabChange('style')}
+          >
+            Стиль
+          </button>
+          <button
+            type="button"
+            className={`inspector-tab ${activeTab === 'content' ? 'active' : ''}`}
+            onClick={() => onTabChange('content')}
+          >
+            Контент
+          </button>
+        </div>
         <button type="button" className="icon-btn" onClick={onClose} title="Скрыть инспектор">
           <X size={16} />
         </button>
@@ -287,122 +281,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
       <div className="inspector-body">
         {!selectedNode ? (
-          !primaryRel ? (
-            <>
-              <div className="field-group">
-                <span className="field-label">Фон холста</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <input
-                    type="color"
-                    aria-label="Цвет фона холста"
-                    value={resolvedCanvasBg}
-                    onChange={(e) => editor.updateSettings({ backgroundColor: e.target.value })}
-                  />
-                  <button
-                    type="button"
-                    className={`popup-chip ${
-                      doc.settings.backgroundColor.toLowerCase() === defaultPresetBg.toLowerCase()
-                        ? 'active'
-                        : ''
-                    }`}
-                    style={{ fontSize: 11.5 }}
-                    onClick={() => editor.updateSettings({ backgroundColor: defaultPresetBg })}
-                    title="Адаптировать фон автоматически под выбранную светлую/тёмную тему"
-                  >
-                    Авто (по теме)
-                  </button>
-                  <div style={{ display: 'inline-flex', gap: 5, marginLeft: 'auto' }}>
-                    {(
-                      [
-                        { hex: '#111622', label: 'Тёмный сланец' },
-                        { hex: '#ffffff', label: 'Чистый белый' },
-                        { hex: '#fdfaf3', label: 'Тёплая бумага' },
-                      ] as const
-                    ).map((sw) => (
-                      <button
-                        key={sw.hex}
-                        type="button"
-                        className={`color-swatch ${
-                          resolvedCanvasBg.toLowerCase() === sw.hex ? 'selected' : ''
-                        }`}
-                        style={{ width: 22, height: 22, backgroundColor: sw.hex }}
-                        title={sw.label}
-                        onClick={() => editor.updateSettings({ backgroundColor: sw.hex })}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="field-group">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="field-label">
-                    Крутизна изгиба веток ({Math.round(effectiveSteepness * 100)}%)
-                  </span>
-                  <div style={{ display: 'inline-flex', gap: 4 }}>
-                    {(
-                      [
-                        { label: 'Пологий', val: 0.15 },
-                        { label: 'Баланс', val: 0.45 },
-                        { label: 'Крутой', val: 0.85 },
-                      ] as const
-                    ).map((p) => (
-                      <button
-                        key={p.label}
-                        type="button"
-                        className={`popup-chip ${
-                          Math.abs(effectiveSteepness - p.val) < 0.06 ? 'active' : ''
-                        }`}
-                        style={{ fontSize: 10.5, padding: '2px 6px' }}
-                        onClick={() => {
-                          editor.updateSettings({ branchSteepness: p.val });
-                          updateAppSettings({ branchSteepness: p.val });
-                        }}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Крутизна изгиба веток"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={effectiveSteepness}
-                  onChange={(e) => {
-                    const next = Number.parseFloat(e.target.value);
-                    editor.updateSettings({ branchSteepness: next });
-                    updateAppSettings({ branchSteepness: next });
-                  }}
-                />
-              </div>
-
-              <div className="field-group">
-                <span className="field-label">
-                  Органичность изгибов ({doc.settings.organicness})
-                </span>
-                <input
-                  type="range"
-                  min={-2}
-                  max={2}
-                  step={0.5}
-                  value={doc.settings.organicness}
-                  onChange={(e) =>
-                    editor.updateSettings({ organicness: Number.parseFloat(e.target.value) })
-                  }
-                />
-              </div>
-
-              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                Кликните по любой ветке или соединительной линии на холсте для настройки её формы,
-                текста и вложений.
-              </div>
-            </>
-          ) : (
           /* ======================== ИНСПЕКТОР СОЕДИНИТЕЛЬНОЙ ЛИНИИ (RELATIONSHIP) ======================== */
           (() => {
+            if (!primaryRel) return null;
             const srcTitle = doc.nodes[primaryRel.sourceNodeId]?.text || 'Узел';
             const tgtTitle = doc.nodes[primaryRel.targetNodeId]?.text || 'Узел';
             const relColor = primaryRel.color || '#65a30d';
@@ -1040,7 +921,6 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               </>
             );
           })()
-          )
         ) : (
           <>
             {selectedNode &&
@@ -1185,16 +1065,122 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 )}
               </div>
             ) : (
-              <div className="field-group">
-                <span className="field-label">Текст узла</span>
-                <textarea
-                  className="textarea-control"
-                  style={{ minHeight: 62 }}
-                  disabled={isSingleLocked}
-                  value={selectedNode.text}
-                  onChange={(e) => editor.updateNodeText(selectedNode.id, e.target.value)}
-                />
-              </div>
+              <>
+                {isFreeRootNode(doc, selectedNode.id) && (
+                  <div
+                    className="multi-select-inspector-card"
+                    data-testid="free-node-inspector-card"
+                    style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: 12.5, fontWeight: 700 }}>Свободный узел</div>
+                        {selectedNode.projection?.anchorNodeId &&
+                          doc.nodes[selectedNode.projection.anchorNodeId] && (
+                            <div
+                              style={{
+                                fontSize: 11,
+                                color: 'var(--text-secondary)',
+                                marginTop: 2,
+                              }}
+                            >
+                              Проекция к: «
+                              {doc.nodes[selectedNode.projection.anchorNodeId]!.text ||
+                                'Центральная идея'}
+                              »
+                            </div>
+                          )}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        data-testid="promote-free-to-central-btn"
+                        disabled={isSingleLocked}
+                        style={{ height: 28, padding: '0 10px', fontSize: 11.5, flexShrink: 0 }}
+                        onClick={() => editor.promoteFreeNodeToCentralIdea(selectedNode.id)}
+                        title="Превратить свободный узел в самостоятельную центральную идею карты"
+                      >
+                        ⭐ Сделать центральной идеей
+                      </button>
+                    </div>
+
+                    {selectedNode.presentation === 'sticky-note' && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginRight: 2 }}>
+                          Оттенок стикера:
+                        </span>
+                        {(
+                          ['amber', 'mint', 'sky', 'rose', 'lavender', 'slate', 'auto'] as FreeNoteTone[]
+                        ).map((tone) => {
+                          const swatchHex =
+                            tone === 'auto'
+                              ? (selectedNode.projection?.anchorNodeId
+                                  ? doc.nodes[selectedNode.projection.anchorNodeId]?.style.branchColor
+                                  : undefined) ?? '#0284c7'
+                              : FREE_NOTE_TONE_PALETTE[tone].stroke;
+                          return (
+                            <button
+                              key={tone}
+                              type="button"
+                              disabled={isSingleLocked}
+                              onClick={() => editor.setFreeNodesTone([selectedNode.id], tone)}
+                              title={tone === 'auto' ? 'В цвет ближайшей ветки' : `Оттенок: ${tone}`}
+                              style={{
+                                width: 18,
+                                height: 18,
+                                borderRadius: '50%',
+                                border: '1.5px solid rgba(148,163,184,0.55)',
+                                background: swatchHex,
+                                cursor: 'pointer',
+                                padding: 0,
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {isCentralRootNode(doc, selectedNode.id) && doc.rootIds.length > 1 && (
+                  <div className="field-group">
+                    <button
+                      type="button"
+                      className="btn"
+                      data-testid="demote-central-to-free-btn"
+                      disabled={isSingleLocked}
+                      style={{ height: 30, fontSize: 12 }}
+                      onClick={() => editor.demoteCentralIdeaToFreeNode(selectedNode.id)}
+                      title="Открепить эту центральную идею обратно в свободный узел на холсте"
+                    >
+                      🗒 Сделать свободным узлом
+                    </button>
+                  </div>
+                )}
+
+                <div className="field-group">
+                  <span className="field-label">
+                    {isNonTextContent(selectedNode.content) ? 'Подпись / имя узла' : 'Текст узла'}
+                  </span>
+                  <textarea
+                    className="textarea-control"
+                    style={{ minHeight: 62 }}
+                    disabled={isSingleLocked}
+                    placeholder={
+                      isNonTextContent(selectedNode.content) ? 'Подпись (опционально)…' : undefined
+                    }
+                    value={selectedNode.text}
+                    onChange={(e) => editor.updateNodeText(selectedNode.id, e.target.value)}
+                  />
+                </div>
+              </>
             )}
 
             {hasCentral && (() => {
@@ -1267,7 +1253,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               );
             })()}
 
-            {hasNonCentral && (
+            {hasNonCentral && selectedNodes.some((n) => !isFreeRootNode(doc, n.id)) && (
               <div className="field-group">
                 <span className="field-label">Форма ветки</span>
                 <div className="segmented-row">
@@ -1282,12 +1268,46 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   </button>
                   <button
                     type="button"
-                    className={`btn ${selectedNodes.every((n) => n.kind === 'box') ? 'btn-primary' : ''}`}
+                    className={`btn ${selectedNodes.every((n) => n.kind === 'box' && !isFramelessPresentationNode(n)) ? 'btn-primary' : ''}`}
                     style={{ height: 34 }}
                     disabled={allLocked}
                     onClick={() => editor.setNodesKind(targetIds, 'box')}
                   >
                     Блок (Box)
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {hasBox && selectedNodes.some((n) => isNonTextContent(n.content)) && (
+              <div className="field-group">
+                <span className="field-label">Оформление медиа / файла</span>
+                <div className="segmented-row">
+                  <button
+                    type="button"
+                    className={`btn ${selectedNodes.every((n) => isFramelessPresentationNode(n)) ? 'btn-primary' : ''}`}
+                    style={{ height: 32, fontSize: 12 }}
+                    disabled={allLocked}
+                    onClick={() => {
+                      const nextPres =
+                        selectedNode.content?.type === 'image' ||
+                        (selectedNode.content?.type === 'video' &&
+                          Boolean(selectedNode.content.posterAssetId))
+                          ? 'frameless-media'
+                          : 'glyph';
+                      editor.setNodesPresentation(targetIds, nextPres);
+                    }}
+                  >
+                    Как есть / Глиф
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${selectedNodes.every((n) => !isFramelessPresentationNode(n)) ? 'btn-primary' : ''}`}
+                    style={{ height: 32, fontSize: 12 }}
+                    disabled={allLocked}
+                    onClick={() => editor.setNodesPresentation(targetIds, 'box')}
+                  >
+                    В рамке блока
                   </button>
                 </div>
               </div>
@@ -1611,7 +1631,80 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     <span>Сбросить изгиб</span>
                   </button>
                 )}
+
+                {!allLocked &&
+                  selectedNodes.some(
+                    (n) => Boolean(n.geometry.userSized) || Boolean(n.geometry.rotation),
+                  ) && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ height: 32, fontSize: 12.5 }}
+                      onClick={() => editor.resetNodeSizeAndRotation(targetIds)}
+                      title="Сбросить ручной масштаб и угол поворота узла"
+                    >
+                      <RotateCcw size={14} />
+                      <span>Сбросить размер и угол</span>
+                    </button>
+                  )}
+
+                {!allLocked &&
+                  selectedNodes.some((n) => n.kind !== 'central' && n.parentId !== null) && (
+                    <button
+                      type="button"
+                      className="btn"
+                      data-testid="detach-branch-to-free-btn"
+                      style={{ height: 32, fontSize: 12.5 }}
+                      onClick={() =>
+                        editor.detachNodesToFreeSpace(targetIds, {
+                          preferStickyNoteForPlainText: true,
+                        })
+                      }
+                      title="Отсоединить ветку от родителя в свободный узел с сохранением ID, поддерева и связей (или Alt+Drag)"
+                    >
+                      <span>🗒 В свободный узел</span>
+                    </button>
+                  )}
               </div>
+
+              {hasBox && (
+                <div style={{ marginTop: 10 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginBottom: 4,
+                    }}
+                  >
+                    <span className="field-label" style={{ marginBottom: 0 }}>
+                      Поворот ({Math.round(selectedNode.geometry.rotation ?? 0)}°)
+                    </span>
+                    {Boolean(selectedNode.geometry.rotation) && !allLocked && (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                        onClick={() => editor.setNodesRotation(targetIds, 0)}
+                      >
+                        0°
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Угол поворота узла"
+                    min={-180}
+                    max={180}
+                    step={1}
+                    disabled={allLocked}
+                    value={Math.round(selectedNode.geometry.rotation ?? 0)}
+                    onChange={(e) =>
+                      editor.setNodesRotation(targetIds, Number.parseFloat(e.target.value))
+                    }
+                  />
+                </div>
+              )}
             </div>
 
             {canDeleteSelected && (
@@ -1665,6 +1758,76 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               disabled={isSingleLocked}
               onChange={(html) => editor.setNotesHtml(selectedNode!.id, html)}
             />
+
+            {selectedNode.content?.type === 'image' &&
+              (() => {
+                const primaryAssetId = selectedNode.content.assetId;
+                const primaryMeta = doc.assets[primaryAssetId];
+                const primaryUrl = getCachedAssetObjectUrl(doc.id, primaryAssetId);
+                if (!primaryUrl && !primaryMeta) return null;
+                const natW = primaryMeta?.width ?? selectedNode.content.width;
+                const natH = primaryMeta?.height ?? selectedNode.content.height;
+                const origName = primaryMeta?.originalName || selectedNode.text || 'image.png';
+
+                return (
+                  <div className="field-group" data-testid="inspector-primary-image-card">
+                    <span className="field-label">Полноразмерное изображение узла</span>
+                    <div
+                      className="link-item"
+                      style={{ alignItems: 'center', gap: 10, padding: '8px 10px' }}
+                    >
+                      {primaryUrl && (
+                        <img
+                          src={primaryUrl}
+                          alt={origName}
+                          style={{
+                            width: 56,
+                            height: 42,
+                            objectFit: 'contain',
+                            borderRadius: 6,
+                            background: 'rgba(15, 23, 42, 0.08)',
+                          }}
+                        />
+                      )}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={origName}
+                        >
+                          {origName}
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                          {natW && natH ? `${natW} × ${natH} px` : 'Оригинал'}
+                          {primaryMeta?.byteSize ? ` · ${formatByteSize(primaryMeta.byteSize)}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ height: 28, minWidth: 28, padding: 0 }}
+                        title="Скачать полноразмерный оригинал"
+                        onClick={() =>
+                          void handleDownloadAttachedFile({
+                            id: `primary-${primaryAssetId}`,
+                            assetId: primaryAssetId,
+                            name: origName,
+                            mimeType: primaryMeta?.mimeType || 'image/png',
+                            byteSize: primaryMeta?.byteSize ?? 0,
+                          })
+                        }
+                      >
+                        <Download size={14} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
             {/* Вложенная карта (Sub-map / Drill-down) */}
             {onOpenLinkedMap && (

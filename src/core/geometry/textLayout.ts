@@ -1,5 +1,13 @@
-import { isNonTextContent } from '../model/content';
-import { getSubtreeIds, getVisibleNodeIds } from '../model/document';
+import {
+  getNodeContent,
+  isNonTextContent,
+  resolveContentDisplaySummary,
+} from '../model/content';
+import {
+  getSubtreeIds,
+  getVisibleNodeIds,
+  isFramelessPresentationNode,
+} from '../model/document';
 import type { MapDocument, MindNode, Point } from '../model/types';
 import { getRegisteredCanvasOverlays } from '../plugins/registry';
 import { measureNonTextContentUnit } from './fallbackVisuals';
@@ -313,10 +321,24 @@ export function computeBoxDimensions(
   node: MindNode,
   doc?: MapDocument,
 ): { width: number; height: number } {
+  const frameless = isFramelessPresentationNode(node);
   if (node.geometry.userSized && node.geometry.width && node.geometry.height) {
     return {
-      width: Math.max(80, node.geometry.width),
+      width: Math.max(frameless ? 36 : 72, node.geometry.width),
       height: Math.max(36, node.geometry.height),
+    };
+  }
+
+  if (frameless && isNonTextContent(node.content)) {
+    const unit = measureNonTextContentUnit({
+      doc: doc ?? EMPTY_MEASURE_DOC,
+      content: node.content!,
+      explicitFallback: node.fallbackRepresentation,
+      surface: 'sticky-leaflet',
+    });
+    return {
+      width: Math.max(44, Math.min(260, unit.width)),
+      height: Math.max(38, Math.min(206, unit.height)),
     };
   }
 
@@ -335,6 +357,37 @@ export function computeBoxDimensions(
       height: Math.max(54, unit.height + padH),
     };
   }
+
+  if (node.presentation === 'sticky-note') {
+    const cleaned = node.text.trim() || 'Заметка…';
+    const paragraphs = cleaned.split(/\r?\n/);
+    const maxSingleLine = paragraphs.reduce(
+      (acc, line) =>
+        Math.max(
+          acc,
+          estimateTextWidth(
+            line || ' ',
+            node.style.fontSize,
+            node.style.fontFamily,
+            node.style.bold,
+          ),
+        ),
+      0,
+    );
+    const width = Math.max(116, Math.min(198, Math.ceil(maxSingleLine + 38)));
+    const innerWidth = Math.max(60, width - 34);
+    const lines = wrapTextToLines(
+      cleaned,
+      innerWidth,
+      node.style.fontSize,
+      node.style.fontFamily,
+      node.style.bold,
+    );
+    const lineHeight = Math.round(node.style.fontSize * 1.34);
+    const height = Math.max(44, Math.ceil(lines.length * lineHeight + 20));
+    return { width, height };
+  }
+
   const baseWidth = node.geometry.width ?? 180;
   const singleLineWidth = estimateTextWidth(
     node.text,
@@ -473,6 +526,75 @@ export function computeCentralDimensions(node: MindNode): { width: number; heigh
   };
 }
 
+export interface SpeedPillMetrics {
+  pillW: number;
+  pillH: number;
+  pillX: number;
+  pillY: number;
+  centerX: number;
+  innerAnchorX: number;
+  outerAnchorX: number;
+  exitDir: 1 | -1;
+  fontSize: number;
+  displayLabel: string;
+  clippedLabel: string;
+}
+
+export function computeSpeedPillMetrics(
+  doc: Pick<MapDocument, 'nodes' | 'settings'>,
+  node: MindNode,
+  exitDirOverride?: 1 | -1,
+): SpeedPillMetrics {
+  const iconPrefix = node.attachments.icons?.length ? node.attachments.icons.join('') + ' ' : '';
+  const displayLabel = isNonTextContent(node.content)
+    ? `${iconPrefix}${resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation)}`
+    : `${iconPrefix}${node.text}`;
+  const clippedLabel = displayLabel.length > 34 ? `${displayLabel.slice(0, 33)}…` : displayLabel;
+  const fontSize = Math.min(18, Math.max(13, node.style.fontSize - 2));
+  const textW = estimateTextWidth(
+    clippedLabel || '…',
+    fontSize,
+    node.style.fontFamily,
+    node.style.bold,
+  );
+  const pillW = Math.max(76, Math.min(280, textW + 28));
+  const pillH = Math.max(32, fontSize + 16);
+  const exitDir = exitDirOverride ?? getNodeExitDirection(doc, node.id);
+  const pillX = exitDir === -1 ? node.geometry.x : node.geometry.x - pillW;
+  const pillY = node.geometry.y - pillH / 2;
+
+  return {
+    pillW,
+    pillH,
+    pillX,
+    pillY,
+    centerX: pillX + pillW / 2,
+    innerAnchorX: node.geometry.x - exitDir * pillW,
+    outerAnchorX: node.geometry.x,
+    exitDir,
+    fontSize,
+    displayLabel,
+    clippedLabel,
+  };
+}
+
+export function computeDisplayBranchCurve(
+  doc: Pick<MapDocument, 'nodes' | 'settings'>,
+  node: MindNode,
+  parent: MindNode,
+  branchSteepness?: number,
+): CubicBezier {
+  const steep = branchSteepness ?? doc.settings.branchSteepness;
+  if (doc.settings.viewMode === 'speed' && node.kind === 'organic') {
+    const pill = computeSpeedPillMetrics(doc, node);
+    return computeBranchCurve(node, parent, doc.settings.organicness, steep, {
+      width: pill.pillW,
+      exitDir: pill.exitDir,
+    });
+  }
+  return computeBranchCurve(node, parent, doc.settings.organicness, steep);
+}
+
 export function adjustOrganicBranchLengthForText(
   doc: MapDocument,
   nodeId: string,
@@ -518,6 +640,15 @@ export function adjustOrganicBranchLengthForText(
     // чтобы длинные подписи на ветках с большим dy никогда не зажимались в вертикальный спуск
     const elbowReserveX = Math.min(82, dy * 0.36 + 18);
     requiredDx = Math.max(92, elbowReserveX + textWidth + 28);
+  }
+
+  if (doc.settings.viewMode === 'speed') {
+    const pill = computeSpeedPillMetrics(doc, node);
+    const stemReserve =
+      parent.kind === 'central'
+        ? (parent.geometry.width ?? 220) * 0.5 + 50
+        : Math.max(46, Math.min(82, dy * 0.34 + 34));
+    requiredDx = Math.max(requiredDx, stemReserve + pill.pillW);
   }
 
   // На ветках с кастомными контрольными точками проверяем и общую дуговую длину
@@ -600,8 +731,16 @@ export function computeMapBoundingBox(doc: MapDocument, padding = 80): BoundingB
       const cDims = computeCentralDimensions(node);
       includeRect(node.geometry.x, node.geometry.y, cDims.width, cDims.height);
     } else if (node.kind === 'box') {
-      const dims = computeBoxDimensions(node);
-      includeRect(node.geometry.x, node.geometry.y, dims.width, dims.height);
+      const dims = computeBoxDimensions(node, doc);
+      const rad = ((node.geometry.rotation ?? 0) * Math.PI) / 180;
+      const cos = Math.abs(Math.cos(rad));
+      const sin = Math.abs(Math.sin(rad));
+      const rotW = dims.width * cos + dims.height * sin;
+      const rotH = dims.width * sin + dims.height * cos;
+      includeRect(node.geometry.x, node.geometry.y, rotW, rotH);
+    } else if (doc.settings.viewMode === 'speed') {
+      const pill = computeSpeedPillMetrics(doc, node);
+      includeRect(pill.centerX, node.geometry.y, pill.pillW, pill.pillH);
     } else {
       includeRect(node.geometry.x, node.geometry.y, 40, Math.max(36, node.style.fontSize * 2));
     }

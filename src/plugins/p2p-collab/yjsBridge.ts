@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as Y from 'yjs';
+import { migrateLegacyStickyLeafletsInDocument } from '../../core/model/document';
 import { CLEAN_V4_PALETTE, DEFAULT_BRANCH_THICKNESS, DEFAULT_LEVEL_FONT_SIZES } from '../../core/model/palettes';
 import type {
   AssetMeta,
@@ -18,6 +19,8 @@ const NODE_FIELDS: Array<keyof MindNode> = [
   'parentId',
   'childrenIds',
   'kind',
+  'presentation',
+  'projection',
   'text',
   'content',
   'fallbackRepresentation',
@@ -182,6 +185,12 @@ export function materializeMapDocumentFromYDoc(
       parentId: (yNode.get('parentId') as string | null) ?? null,
       childrenIds: structuredClone((yNode.get('childrenIds') as string[]) ?? []),
       kind: (yNode.get('kind') as MindNode['kind']) ?? 'organic',
+      presentation: yNode.get('presentation')
+        ? (yNode.get('presentation') as MindNode['presentation'])
+        : undefined,
+      projection: yNode.get('projection')
+        ? structuredClone(yNode.get('projection') as MindNode['projection'])
+        : undefined,
       text: (yNode.get('text') as string) ?? '',
       content: yNode.get('content')
         ? structuredClone(yNode.get('content') as MindNode['content'])
@@ -240,7 +249,7 @@ export function materializeMapDocumentFromYDoc(
   });
 
   const now = new Date().toISOString();
-  return {
+  return migrateLegacyStickyLeafletsInDocument({
     schemaVersion: 1,
     id: (yMeta.get('docId') as string) || fallbackId,
     meta: {
@@ -272,7 +281,7 @@ export function materializeMapDocumentFromYDoc(
     boundaries,
     assets,
     pluginData: Object.keys(pluginData).length > 0 ? pluginData : undefined,
-  };
+  });
 }
 
 export interface YjsEditorBinding {

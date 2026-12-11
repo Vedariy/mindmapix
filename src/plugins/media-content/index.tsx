@@ -4,26 +4,37 @@ import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
 import { Film, ImageIcon, Link2, Type, Volume2, X } from 'lucide-react';
 import React, { useRef, useState } from 'react';
-import { estimateTextWidth } from '../../core/geometry/textLayout';
+import { BUILTIN_FALLBACK_ICON_SPECS } from '../../core/geometry/fallbackVisuals';
 import {
+  computeBoxDimensions,
+  estimateTextWidth,
+} from '../../core/geometry/textLayout';
+import {
+  type BuiltinFallbackIcon,
   type ContentPayload,
   type FallbackRepresentation,
   formatMediaDuration,
   getNodeContent,
+  inferFileGlyphIcon,
+  isGenericClipboardAutoName,
   resolveFallbackRepresentation,
 } from '../../core/model/content';
-import { createId } from '../../core/model/document';
-import type { AssetMeta, MapDocument, MindNode, Point } from '../../core/model/types';
+import {
+  createId,
+  getFreeRootIds,
+  inferFreeNodePresentation,
+  isFreeRootNode,
+} from '../../core/model/document';
+import type { AssetMeta, AttachedFile, MapDocument, MindNode, Point } from '../../core/model/types';
 import type { MindMapixPlugin } from '../../core/plugins/types';
 import type { EditorController } from '../../core/store/editorStore';
 import {
   getCachedAssetObjectUrl,
   mapRepository,
 } from '../../io/storage/mapRepository';
-import { createStickyLeaflet } from '../sticky-clusters';
 
 export const MEDIA_CONTENT_PLUGIN_ID = 'media-content';
-const MAX_MEDIA_ASSET_BYTES = 10 * 1024 * 1024; // 10 МБ
+const MAX_MEDIA_ASSET_BYTES = 25 * 1024 * 1024; // 25 МБ
 
 interface MediaPlaybackState {
   playingAudioOwnerId: string | null;
@@ -86,36 +97,208 @@ function escapeXml(raw: string): string {
 }
 
 function stripFileExtension(name: string): string {
-  return name.replace(/\.[a-z0-9]{2,5}$/i, '').trim();
+  return name.replace(/\.[a-z0-9]{1,6}$/i, '').trim();
+}
+
+/**
+ * Компактно сокращает длинное имя файла по середине, сохраняя расширение (`.zip`, `.pdf`, `.mp3`).
+ */
+function formatCompactFileName(rawName: string, maxChars = 22): string {
+  const trimmed = rawName.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  const dotIdx = trimmed.lastIndexOf('.');
+  if (dotIdx > 0 && trimmed.length - dotIdx <= 7) {
+    const ext = trimmed.slice(dotIdx); // например ".zip"
+    const stem = trimmed.slice(0, dotIdx);
+    const budget = Math.max(6, maxChars - ext.length - 1);
+    const head = Math.ceil(budget * 0.65);
+    const tail = Math.max(2, budget - head);
+    return `${stem.slice(0, head)}…${stem.slice(-tail)}${ext}`;
+  }
+  return `${trimmed.slice(0, maxChars - 1)}…`;
+}
+
+function isRealBrowserMediaDecoderAvailable(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  if (typeof navigator !== 'undefined' && /jsdom|happy-dom/i.test(navigator.userAgent || '')) {
+    return false;
+  }
+  return true;
+}
+
+function dataUrlToBytes(dataUrl: string): Uint8Array | null {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) return null;
+  try {
+    const b64 = dataUrl.slice(commaIdx + 1);
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      out[i] = bin.charCodeAt(i);
+    }
+    return out.byteLength > 64 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readBlobBytes(blob: Blob): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === 'function') {
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  return await new Promise<Uint8Array>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error ?? new Error('Не удалось прочитать файл'));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+/**
+ * Пытается извлечь реальный кадр (poster) и длительность из видеофайла в браузере.
+ * Если кодек не содержит видеодорожки, недоступен или среда headless — безопасно возвращает `null` («видео без кадра»).
+ */
+async function tryExtractVideoPosterFrame(objectUrl: string): Promise<{
+  posterBytes: Uint8Array | null;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+}> {
+  if (!objectUrl || typeof document === 'undefined') {
+    return { posterBytes: null };
+  }
+
+  return await new Promise((resolve) => {
+    let settled = false;
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+
+    const finish = (res: {
+      posterBytes: Uint8Array | null;
+      width?: number;
+      height?: number;
+      durationSec?: number;
+    }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      video.onloadedmetadata = null;
+      video.onloadeddata = null;
+      video.onseeked = null;
+      video.onerror = null;
+      try {
+        video.removeAttribute('src');
+        video.load();
+      } catch {
+        // ignore cleanup errors in headless DOM
+      }
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => finish({ posterBytes: null }), 750);
+
+    const captureCurrentFrame = () => {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const dur =
+        Number.isFinite(video.duration) && video.duration > 0 ? video.duration : undefined;
+      if (!vw || !vh) {
+        finish({ posterBytes: null, durationSec: dur });
+        return;
+      }
+      try {
+        const scale = Math.min(1, 480 / vw, 360 / vh);
+        const cw = Math.max(2, Math.round(vw * scale));
+        const ch = Math.max(2, Math.round(vh * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          finish({ posterBytes: null, width: vw, height: vh, durationSec: dur });
+          return;
+        }
+        ctx.drawImage(video, 0, 0, cw, ch);
+        const bytes = dataUrlToBytes(canvas.toDataURL('image/jpeg', 0.86));
+        finish({
+          posterBytes: bytes,
+          width: vw,
+          height: vh,
+          durationSec: dur,
+        });
+      } catch {
+        finish({ posterBytes: null, width: vw, height: vh, durationSec: dur });
+      }
+    };
+
+    video.onerror = () => finish({ posterBytes: null });
+    video.onloadeddata = () => {
+      const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+      const seekTarget = dur > 0.2 ? Math.min(0.15, dur * 0.1) : 0;
+      if (seekTarget > 0) {
+        video.onseeked = captureCurrentFrame;
+        try {
+          video.currentTime = seekTarget;
+          return;
+        } catch {
+          // fallback to immediate frame capture
+        }
+      }
+      captureCurrentFrame();
+    };
+
+    try {
+      video.src = objectUrl;
+      video.load();
+    } catch {
+      finish({ posterBytes: null });
+    }
+  });
+}
+
+function triggerAssetDownload(mapId: string, assetId: string, fallbackName: string): void {
+  if (typeof document === 'undefined') return;
+  const url = getCachedAssetObjectUrl(mapId, assetId);
+  if (!url) return;
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fallbackName || 'download';
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+export interface IngestedContentUnit {
+  content: ContentPayload;
+  fallbackRepresentation: FallbackRepresentation;
+  assetMeta: AssetMeta;
+  extraAssetMetas?: AssetMeta[];
 }
 
 export async function ingestFileToContentUnit(
   mapId: string,
   file: File,
-): Promise<{
-  content: ContentPayload;
-  fallbackRepresentation: FallbackRepresentation;
-  assetMeta: AssetMeta;
-} | null> {
+  options?: { forFreeNode?: boolean },
+): Promise<IngestedContentUnit | null> {
   if (file.size <= 0 || file.size > MAX_MEDIA_ASSET_BYTES) {
     return null;
   }
 
+  const forFreeNode = Boolean(options?.forFreeNode);
   const mime = (file.type || '').toLowerCase();
-  const lowerName = file.name.toLowerCase();
+  const lowerName = (file.name || '').toLowerCase();
   const isImg =
-    mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|avif)$/.test(lowerName);
+    mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/.test(lowerName);
   const isAud =
-    mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|flac)$/.test(lowerName);
+    mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|flac|opus)$/.test(lowerName);
   const isVid =
-    mime.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/.test(lowerName);
+    mime.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|avi)$/.test(lowerName);
 
-  if (!isImg && !isAud && !isVid) {
-    return null;
-  }
-
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const contentType = isImg ? 'image' : isAud ? 'audio' : 'video';
+  const bytes = await readBlobBytes(file);
+  const contentType = isImg ? 'image' : isAud ? 'audio' : isVid ? 'video' : 'file';
   const assetId = createId({
     entity: 'asset',
     pluginId: MEDIA_CONTENT_PLUGIN_ID,
@@ -123,7 +306,14 @@ export async function ingestFileToContentUnit(
     contentType,
   });
   const effectiveMime =
-    mime || (isImg ? 'image/png' : isAud ? 'audio/mpeg' : 'video/mp4');
+    mime ||
+    (isImg
+      ? 'image/png'
+      : isAud
+        ? 'audio/mpeg'
+        : isVid
+          ? 'video/mp4'
+          : 'application/octet-stream');
   const objectUrl = await mapRepository.saveSingleAsset(
     mapId,
     assetId,
@@ -131,12 +321,32 @@ export async function ingestFileToContentUnit(
     effectiveMime,
   );
 
-  const cleanCaption = stripFileExtension(file.name) || undefined;
+  const strippedName = stripFileExtension(file.name);
+  const hasMeaningfulFileName = Boolean(file.name?.trim()) && !isGenericClipboardAutoName(file.name);
+  const branchCaption = hasMeaningfulFileName && strippedName ? strippedName : undefined;
+  // Если вставляется реальный именованный файл (а не сырой буферный `image.png` / `blob`), показываем его имя файла
+  const freeFileNameLabel =
+    forFreeNode && hasMeaningfulFileName ? file.name.trim() : undefined;
 
   if (isImg) {
     let width = 160;
     let height = 108;
-    if (objectUrl && typeof Image !== 'undefined') {
+    // Быстрое чтение реальных размеров PNG из заголовка IHDR (0 мс без ожидания декодера)
+    if (
+      bytes.byteLength >= 24 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47
+    ) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const pw = dv.getUint32(16, false);
+      const ph = dv.getUint32(20, false);
+      if (pw > 0 && ph > 0 && pw <= 16384 && ph <= 16384) {
+        width = pw;
+        height = ph;
+      }
+    } else if (objectUrl && typeof Image !== 'undefined' && isRealBrowserMediaDecoderAvailable()) {
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, 350);
         const img = new Image();
@@ -160,13 +370,14 @@ export async function ingestFileToContentUnit(
       byteSize: bytes.byteLength,
       width,
       height,
-      originalName: file.name,
+      originalName: file.name || undefined,
     };
+    const imageText = forFreeNode ? freeFileNameLabel : branchCaption;
     return {
       content: { type: 'image', assetId, width, height, mimeType: effectiveMime },
       fallbackRepresentation: {
         visual: { kind: 'asset', assetId },
-        text: cleanCaption,
+        ...(imageText ? { text: imageText } : {}),
       },
       assetMeta,
     };
@@ -176,29 +387,393 @@ export async function ingestFileToContentUnit(
     id: assetId,
     mimeType: effectiveMime,
     byteSize: bytes.byteLength,
-    originalName: file.name,
+    originalName: file.name || undefined,
   };
 
   if (isAud) {
+    const audioText = forFreeNode ? freeFileNameLabel : branchCaption;
     return {
       content: { type: 'audio', assetId, mimeType: effectiveMime },
       fallbackRepresentation: {
         visual: { kind: 'icon', icon: 'speaker' },
-        text: cleanCaption,
+        ...(audioText ? { text: audioText } : {}),
       },
       assetMeta,
     };
   }
 
+  if (isVid) {
+    const extracted =
+      objectUrl && isRealBrowserMediaDecoderAvailable()
+        ? await tryExtractVideoPosterFrame(objectUrl)
+        : { posterBytes: null };
+    const videoText = forFreeNode ? freeFileNameLabel : branchCaption;
+
+    if (extracted.posterBytes) {
+      const posterAssetId = createId({
+        entity: 'asset',
+        pluginId: MEDIA_CONTENT_PLUGIN_ID,
+        origin: 'manual',
+        contentType: 'image',
+      });
+      await mapRepository.saveSingleAsset(
+        mapId,
+        posterAssetId,
+        extracted.posterBytes,
+        'image/jpeg',
+      );
+      const posterMeta: AssetMeta = {
+        id: posterAssetId,
+        mimeType: 'image/jpeg',
+        byteSize: extracted.posterBytes.byteLength,
+        width: extracted.width,
+        height: extracted.height,
+      };
+      return {
+        content: {
+          type: 'video',
+          assetId,
+          posterAssetId,
+          width: extracted.width,
+          height: extracted.height,
+          durationSec: extracted.durationSec,
+          mimeType: effectiveMime,
+        },
+        fallbackRepresentation: {
+          visual: { kind: 'asset', assetId: posterAssetId },
+          ...(videoText ? { text: videoText } : {}),
+        },
+        assetMeta,
+        extraAssetMetas: [posterMeta],
+      };
+    }
+
+    return {
+      content: {
+        type: 'video',
+        assetId,
+        width: extracted.width,
+        height: extracted.height,
+        durationSec: extracted.durationSec,
+        mimeType: effectiveMime,
+      },
+      fallbackRepresentation: {
+        visual: { kind: 'icon', icon: forFreeNode ? 'video' : 'play' },
+        ...(videoText ? { text: videoText } : {}),
+      },
+      assetMeta,
+    };
+  }
+
+  // Произвольный нетекстовый файл (zip-архив, PDF, таблица, код, бинарный пакет и т.п.)
+  const glyphIcon = inferFileGlyphIcon(file.name, effectiveMime);
+  const fileLabel = hasMeaningfulFileName ? file.name.trim() : undefined;
   return {
-    content: { type: 'video', assetId, mimeType: effectiveMime },
+    content: {
+      type: 'file',
+      assetId,
+      fileName: file.name || undefined,
+      mimeType: effectiveMime,
+      byteSize: bytes.byteLength,
+    },
     fallbackRepresentation: {
-      visual: { kind: 'icon', icon: 'play' },
-      text: cleanCaption,
+      visual: { kind: 'icon', icon: glyphIcon },
+      ...(fileLabel ? { text: fileLabel } : {}),
     },
     assetMeta,
   };
 }
+
+/**
+ * Компактный медальон векторного глифа (с опциональным именем файла под иконкой, без внешней рамки в покое)
+ * для нетекстового «Свободного узла», не представимого в виде картинки (динамик, видео без кадра, zip-архив, файл, таблица, код).
+ */
+function measureFreeGlyphDimensions(rawLabel?: string): { width: number; height: number } {
+  const clean = rawLabel?.trim() ?? '';
+  if (!clean) {
+    return { width: 56, height: 56 };
+  }
+  const shortLabel = formatCompactFileName(clean, 24);
+  const lw = estimateTextWidth(shortLabel, 11.5, 'Inter', true);
+  return {
+    width: Math.max(68, Math.min(184, Math.ceil(lw + 16))),
+    height: 74,
+  };
+}
+
+const FreeNodeGlyphMedallionSvg: React.FC<{
+  widgetKind: 'audio' | 'video' | 'file';
+  icon: BuiltinFallbackIcon;
+  width: number;
+  height: number;
+  label?: string;
+  accentColor: string;
+  textColor: string;
+  isDark: boolean;
+  isActive?: boolean;
+  onActivate?: () => void;
+}> = ({
+  widgetKind,
+  icon,
+  height,
+  label,
+  accentColor,
+  textColor,
+  isDark,
+  isActive = false,
+  onActivate,
+}) => {
+  const downRef = useRef<{ x: number; y: number } | null>(null);
+  const spec = BUILTIN_FALLBACK_ICON_SPECS[icon] ?? BUILTIN_FALLBACK_ICON_SPECS.file;
+  const cleanLabel = label?.trim() ?? '';
+  const hasLabel = cleanLabel.length > 0;
+  const shortLabel = hasLabel ? formatCompactFileName(cleanLabel, 24) : '';
+
+  const badgeSize = hasLabel ? 46 : 52;
+  const badgeCy = hasLabel ? -height / 2 + badgeSize / 2 + 2 : 0;
+  const iconScale = hasLabel ? 1.04 : 1.16;
+  const fillBg = isActive
+    ? accentColor
+    : isDark
+      ? '#172133'
+      : '#ffffff';
+  const glyphColor = isActive ? (isDark ? '#0f172a' : '#ffffff') : accentColor;
+
+  return (
+    <g
+      className={`free-node-glyph-medallion media-${widgetKind}-widget`}
+      data-media-widget={widgetKind}
+      data-free-node-glyph={icon}
+      style={{ cursor: onActivate ? 'pointer' : undefined }}
+      onPointerDown={(e) => {
+        downRef.current = { x: e.clientX, y: e.clientY };
+      }}
+      onClick={(e) => {
+        if (!onActivate) return;
+        const down = downRef.current;
+        if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 4) {
+          return;
+        }
+        e.stopPropagation();
+        onActivate();
+      }}
+    >
+      <rect
+        x={-badgeSize / 2 + 1}
+        y={badgeCy - badgeSize / 2 + 2.5}
+        width={badgeSize}
+        height={badgeSize}
+        rx={14}
+        fill="#0f172a"
+        fillOpacity={isDark ? 0.42 : 0.11}
+        pointerEvents="none"
+      />
+      <rect
+        x={-badgeSize / 2}
+        y={badgeCy - badgeSize / 2}
+        width={badgeSize}
+        height={badgeSize}
+        rx={14}
+        fill={fillBg}
+        stroke={accentColor}
+        strokeWidth={isActive ? 2.2 : 1.6}
+      />
+      <g transform={`translate(0, ${badgeCy.toFixed(1)}) scale(${iconScale})`} pointerEvents="none">
+        {(spec.fillPaths ?? []).map((d, idx) => (
+          <path key={`f-${idx}`} d={d} fill={glyphColor} />
+        ))}
+        {(spec.strokePaths ?? []).map((d, idx) => (
+          <path
+            key={`s-${idx}`}
+            d={d}
+            fill="none"
+            stroke={glyphColor}
+            strokeWidth={1.9}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ))}
+      </g>
+      {hasLabel && (
+        <text
+          x={0}
+          y={height / 2 - 5}
+          textAnchor="middle"
+          fontFamily="Inter, sans-serif"
+          fontSize={11.5}
+          fontWeight={600}
+          fill={textColor}
+          pointerEvents="none"
+        >
+          {shortLabel}
+        </text>
+      )}
+    </g>
+  );
+};
+
+const FreeNodeAudioGlyphSvg: React.FC<{
+  doc: MapDocument;
+  ownerId: string;
+  assetId: string;
+  label?: string;
+  width: number;
+  height: number;
+  accentColor: string;
+  textColor: string;
+  isDark: boolean;
+}> = ({ doc, ownerId, assetId, label, width, height, accentColor, textColor, isDark }) => {
+  const playingOwnerId = useStore(mediaPlaybackStore, (s) => s.playingAudioOwnerId);
+  const isPlaying = playingOwnerId === ownerId;
+  const hasLocalBlob = Boolean(getCachedAssetObjectUrl(doc.id, assetId));
+
+  return (
+    <FreeNodeGlyphMedallionSvg
+      widgetKind="audio"
+      icon="speaker"
+      width={width}
+      height={height}
+      label={label}
+      accentColor={accentColor}
+      textColor={textColor}
+      isDark={isDark}
+      isActive={isPlaying}
+      onActivate={
+        hasLocalBlob ? () => toggleInlineAudioPlayback(doc.id, ownerId, assetId) : undefined
+      }
+    />
+  );
+};
+
+const FreeNodeVideoFrameSvg: React.FC<{
+  doc: MapDocument;
+  ownerId: string;
+  assetId: string;
+  posterUrl: string;
+  durationSec?: number;
+  label?: string;
+  width: number;
+  height: number;
+  textColor: string;
+  isDark: boolean;
+}> = ({
+  doc,
+  ownerId,
+  assetId,
+  posterUrl,
+  durationSec,
+  label,
+  width,
+  height,
+  textColor,
+  isDark,
+}) => {
+  const downRef = useRef<{ x: number; y: number } | null>(null);
+  const hasVideoBlob = Boolean(getCachedAssetObjectUrl(doc.id, assetId));
+  const durBadge = formatMediaDuration(durationSec);
+  const cleanLabel = label?.trim() ?? '';
+  const hasCaption = cleanLabel.length > 0;
+  const frameW = width;
+  const frameH = Math.max(40, height - (hasCaption ? 20 : 0));
+  const frameY = -height / 2;
+  const clipId = `free-vid-clip-${ownerId}`;
+
+  return (
+    <g className="media-video-widget free-node-video-frame" data-media-widget="video">
+      <defs>
+        <clipPath id={clipId}>
+          <rect x={-frameW / 2} y={frameY} width={frameW} height={frameH} rx={8} />
+        </clipPath>
+      </defs>
+      <rect
+        x={-frameW / 2 + 1}
+        y={frameY + 3}
+        width={frameW}
+        height={frameH}
+        rx={8}
+        fill="#0f172a"
+        fillOpacity={isDark ? 0.45 : 0.16}
+        pointerEvents="none"
+      />
+      <image
+        href={posterUrl}
+        x={-frameW / 2}
+        y={frameY}
+        width={frameW}
+        height={frameH}
+        preserveAspectRatio="xMidYMid slice"
+        clipPath={`url(#${clipId})`}
+        pointerEvents="none"
+      />
+      <g
+        transform={`translate(0, ${(frameY + frameH / 2).toFixed(1)})`}
+        style={{ cursor: hasVideoBlob ? 'pointer' : undefined }}
+        onPointerDown={(e) => {
+          downRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onClick={(e) => {
+          if (!hasVideoBlob) return;
+          const down = downRef.current;
+          if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 4) {
+            return;
+          }
+          e.stopPropagation();
+          mediaPlaybackStore.setState((prev) => ({
+            ...prev,
+            activeVideoModal: {
+              ownerId,
+              assetId,
+              title: cleanLabel || doc.assets[assetId]?.originalName,
+            },
+          }));
+        }}
+      >
+        <circle
+          cx={0}
+          cy={0}
+          r={15}
+          fill="rgba(15, 23, 42, 0.72)"
+          stroke="#ffffff"
+          strokeWidth={1.6}
+        />
+        <path d="M -3.5 -5.8 L 6.8 0 L -3.5 5.8 Z" fill="#ffffff" />
+      </g>
+      {durBadge && (
+        <g
+          transform={`translate(${(frameW / 2 - 22).toFixed(1)}, ${(frameY + frameH - 11).toFixed(1)})`}
+          pointerEvents="none"
+        >
+          <rect x={-18} y={-7.5} width={36} height={15} rx={5} fill="rgba(15,23,42,0.82)" />
+          <text
+            x={0}
+            y={3.5}
+            textAnchor="middle"
+            fontFamily="Inter, sans-serif"
+            fontSize={9.5}
+            fontWeight={700}
+            fill="#ffffff"
+          >
+            {durBadge}
+          </text>
+        </g>
+      )}
+      {hasCaption && (
+        <text
+          x={0}
+          y={height / 2 - 4}
+          textAnchor="middle"
+          fontFamily="Inter, sans-serif"
+          fontSize={11}
+          fontWeight={600}
+          fill={textColor}
+          pointerEvents="none"
+        >
+          {formatCompactFileName(cleanLabel, 26)}
+        </text>
+      )}
+    </g>
+  );
+};
 
 const AudioWidgetWorldSvg: React.FC<{
   doc: MapDocument;
@@ -543,7 +1118,7 @@ const MediaNodeInspectorSection: React.FC<{
           if (!unit) return;
           editor.setNodeContent(node.id, unit.content, {
             fallbackRepresentation: unit.fallbackRepresentation,
-            assetMetas: [unit.assetMeta],
+            assetMetas: [unit.assetMeta, ...(unit.extraAssetMetas ?? [])],
           });
         }}
       />
@@ -631,31 +1206,78 @@ const MediaNodeInspectorSection: React.FC<{
   );
 };
 
+function buildStandaloneFreeNodeGlyphSvg(params: {
+  cssClass: string;
+  icon: BuiltinFallbackIcon;
+  width: number;
+  height: number;
+  label?: string;
+  accentColor: string;
+  textColor: string;
+  isDark: boolean;
+}): string {
+  const { cssClass, icon, height, label, accentColor, textColor, isDark } = params;
+  const spec = BUILTIN_FALLBACK_ICON_SPECS[icon] ?? BUILTIN_FALLBACK_ICON_SPECS.file;
+  const cleanLabel = label?.trim() ?? '';
+  const hasLabel = cleanLabel.length > 0;
+  const shortLabel = hasLabel ? formatCompactFileName(cleanLabel, 24) : '';
+  const badgeSize = hasLabel ? 46 : 52;
+  const badgeCy = hasLabel ? -height / 2 + badgeSize / 2 + 2 : 0;
+  const iconScale = hasLabel ? 1.04 : 1.16;
+  const bg = isDark ? '#172133' : '#ffffff';
+
+  const iconParts: string[] = [];
+  for (const d of spec.fillPaths ?? []) {
+    iconParts.push(`<path d="${d}" fill="${escapeXml(accentColor)}" />`);
+  }
+  for (const d of spec.strokePaths ?? []) {
+    iconParts.push(
+      `<path d="${d}" fill="none" stroke="${escapeXml(accentColor)}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />`,
+    );
+  }
+  const labelSvg = hasLabel
+    ? `<text x="0" y="${(height / 2 - 5).toFixed(1)}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="${escapeXml(textColor)}">${escapeXml(shortLabel)}</text>`
+    : '';
+  return `<g class="${cssClass}" data-free-node-glyph="${icon}"><rect x="${(-badgeSize / 2).toFixed(1)}" y="${(badgeCy - badgeSize / 2).toFixed(1)}" width="${badgeSize}" height="${badgeSize}" rx="14" fill="${bg}" stroke="${escapeXml(accentColor)}" stroke-width="1.6" /><g transform="translate(0, ${badgeCy.toFixed(1)}) scale(${iconScale})">${iconParts.join('')}</g>${labelSvg}</g>`;
+}
+
 export const mediaContentPlugin: MindMapixPlugin = {
   id: MEDIA_CONTENT_PLUGIN_ID,
-  name: 'Polymorphic Media Content (Image, Audio, Video & Links)',
-  version: '1.0.0',
+  name: 'Polymorphic Media Content (Image, Audio, Video, Archives & Files)',
+  version: '1.1.0',
   license: 'Apache-2.0',
   description:
-    'Обработчики мультимедийного контента для узлов карты и заметок-листков: превью картинок, инлайн-аудиоплеер, видеокарточки с плеером, ссылки и Drag&Drop / Paste файлов на холст.',
+    'Обработчики мультимедийного и файлового контента для узлов карты и свободных узлов холста: вставка изображений и видеокадров как есть без рамок, векторные глифы для звука, видео без кадра, zip-архивов и файлов.',
   enabledByDefault: true,
   contentHandlers: [
     {
       id: 'builtin-media-content-handler',
-      contentTypes: ['image', 'audio', 'video', 'link'],
+      contentTypes: ['image', 'audio', 'video', 'file', 'link'],
       measure: ({ doc, content, fallback, surface }) => {
+        const isFreeSurface = surface === 'sticky-leaflet';
         const caption = fallback.text?.trim() ?? '';
         const captionW = caption ? estimateTextWidth(caption, 11.5, 'Inter', true) : 0;
 
         if (content.type === 'image') {
+          if (isFreeSurface && !getCachedAssetObjectUrl(doc.id, content.assetId)) {
+            return measureFreeGlyphDimensions(caption);
+          }
           const meta = doc.assets[content.assetId];
-          const rawW = content.width ?? meta?.width ?? 156;
-          const rawH = content.height ?? meta?.height ?? 104;
-          const maxW = surface === 'node-organic' ? 136 : 176;
-          const maxH = surface === 'node-organic' ? 92 : 122;
+          const rawW = content.width ?? meta?.width ?? 160;
+          const rawH = content.height ?? meta?.height ?? 108;
+          const maxW = surface === 'node-organic' ? 136 : isFreeSurface ? 236 : 176;
+          const maxH = surface === 'node-organic' ? 92 : isFreeSurface ? 176 : 122;
           const scale = Math.min(1, maxW / Math.max(1, rawW), maxH / Math.max(1, rawH));
-          const imgW = Math.max(68, Math.round(rawW * scale));
-          const imgH = Math.max(46, Math.round(rawH * scale));
+          const imgW = Math.max(56, Math.round(rawW * scale));
+          const imgH = Math.max(44, Math.round(rawH * scale));
+          if (isFreeSurface) {
+            const shortCap = caption ? formatCompactFileName(caption, 26) : '';
+            const shortCapW = shortCap ? estimateTextWidth(shortCap, 11, 'Inter', true) : 0;
+            return {
+              width: shortCap ? Math.max(imgW, Math.min(228, Math.ceil(shortCapW + 16))) : imgW,
+              height: imgH + (shortCap ? 20 : 0),
+            };
+          }
           return {
             width: Math.max(imgW + 10, Math.min(196, Math.ceil(captionW + 22))),
             height: imgH + (caption ? 24 : 8),
@@ -663,6 +1285,9 @@ export const mediaContentPlugin: MindMapixPlugin = {
         }
 
         if (content.type === 'audio') {
+          if (isFreeSurface) {
+            return measureFreeGlyphDimensions(caption);
+          }
           const dur = formatMediaDuration(content.durationSec);
           const display = caption || dur || 'Аудио';
           const textW = estimateTextWidth(display, 11.5, 'Inter', true);
@@ -673,6 +1298,26 @@ export const mediaContentPlugin: MindMapixPlugin = {
         }
 
         if (content.type === 'video') {
+          if (isFreeSurface) {
+            const hasPoster = Boolean(
+              content.posterAssetId && getCachedAssetObjectUrl(doc.id, content.posterAssetId),
+            );
+            if (!hasPoster) {
+              return measureFreeGlyphDimensions(caption);
+            }
+            const pMeta = content.posterAssetId ? doc.assets[content.posterAssetId] : undefined;
+            const rawW = content.width ?? pMeta?.width ?? 176;
+            const rawH = content.height ?? pMeta?.height ?? 104;
+            const scale = Math.min(1, 236 / Math.max(1, rawW), 176 / Math.max(1, rawH));
+            const frameW = Math.max(88, Math.round(rawW * scale));
+            const frameH = Math.max(56, Math.round(rawH * scale));
+            const shortCap = caption ? formatCompactFileName(caption, 26) : '';
+            const shortCapW = shortCap ? estimateTextWidth(shortCap, 11, 'Inter', true) : 0;
+            return {
+              width: shortCap ? Math.max(frameW, Math.min(228, Math.ceil(shortCapW + 16))) : frameW,
+              height: frameH + (shortCap ? 20 : 0),
+            };
+          }
           const baseW = surface === 'node-organic' ? 132 : 154;
           const baseH = surface === 'node-organic' ? 76 : 88;
           return {
@@ -681,12 +1326,24 @@ export const mediaContentPlugin: MindMapixPlugin = {
           };
         }
 
+        if (content.type === 'file') {
+          if (isFreeSurface) {
+            return measureFreeGlyphDimensions(caption);
+          }
+          const label = caption || content.fileName || 'Файл';
+          const lw = estimateTextWidth(label.slice(0, 26), 12, 'Inter', true);
+          return {
+            width: Math.max(116, Math.min(210, Math.ceil(lw + 52))),
+            height: 38,
+          };
+        }
+
         if (content.type === 'link') {
           const label = caption || content.previewTitle || content.url;
           const lw = estimateTextWidth(label.slice(0, 28), 12, 'Inter', true);
           return {
             width: Math.max(122, Math.min(210, Math.ceil(lw + 52))),
-            height: 38,
+            height: isFreeSurface ? 44 : 38,
           };
         }
 
@@ -702,12 +1359,68 @@ export const mediaContentPlugin: MindMapixPlugin = {
         accentColor,
         textColor,
         isDark,
+        surface,
+        onOpenAttachedFiles,
       }) => {
+        const isFreeSurface = surface === 'sticky-leaflet';
+
         if (content.type === 'image') {
           const url = getCachedAssetObjectUrl(doc.id, content.assetId);
-          // Если блоб ещё не докачался по P2P — возвращаем null, чтобы ядро показало FallbackRepresentation!
+          // Если блоб недоступен — возвращаем null, чтобы нарисовался глиф FallbackRepresentation!
           if (!url) return null;
           const caption = fallback.text?.trim();
+
+          if (isFreeSurface) {
+            const imgW = width;
+            const imgH = Math.max(32, height - (caption ? 20 : 0));
+            const imgY = -height / 2;
+            const clipId = `free-img-clip-${ownerId}`;
+
+            return (
+              <g className="media-image-widget free-node-image-asis" data-media-widget="image">
+                <defs>
+                  <clipPath id={clipId}>
+                    <rect x={-imgW / 2} y={imgY} width={imgW} height={imgH} rx={8} />
+                  </clipPath>
+                </defs>
+                <rect
+                  x={-imgW / 2 + 1}
+                  y={imgY + 3}
+                  width={imgW}
+                  height={imgH}
+                  rx={8}
+                  fill="#0f172a"
+                  fillOpacity={isDark ? 0.42 : 0.14}
+                  pointerEvents="none"
+                />
+                <image
+                  href={url}
+                  x={-imgW / 2}
+                  y={imgY}
+                  width={imgW}
+                  height={imgH}
+                  preserveAspectRatio="xMidYMid meet"
+                  clipPath={`url(#${clipId})`}
+                  pointerEvents="none"
+                />
+                {caption && (
+                  <text
+                    x={0}
+                    y={height / 2 - 4}
+                    textAnchor="middle"
+                    fontFamily="Inter, sans-serif"
+                    fontSize={11}
+                    fontWeight={600}
+                    fill={textColor}
+                    pointerEvents="none"
+                  >
+                    {formatCompactFileName(caption, 26)}
+                  </text>
+                )}
+              </g>
+            );
+          }
+
           const imgW = Math.max(44, width - 8);
           const imgH = Math.max(32, height - (caption ? 24 : 6));
           const imgY = caption ? -height / 2 + 3 : -imgH / 2;
@@ -742,6 +1455,21 @@ export const mediaContentPlugin: MindMapixPlugin = {
         }
 
         if (content.type === 'audio') {
+          if (isFreeSurface) {
+            return (
+              <FreeNodeAudioGlyphSvg
+                doc={doc}
+                ownerId={ownerId}
+                assetId={content.assetId}
+                label={fallback.text}
+                width={width}
+                height={height}
+                accentColor={accentColor}
+                textColor={textColor}
+                isDark={isDark}
+              />
+            );
+          }
           return (
             <AudioWidgetWorldSvg
               doc={doc}
@@ -758,6 +1486,56 @@ export const mediaContentPlugin: MindMapixPlugin = {
         }
 
         if (content.type === 'video') {
+          if (isFreeSurface) {
+            const posterUrl = content.posterAssetId
+              ? getCachedAssetObjectUrl(doc.id, content.posterAssetId)
+              : null;
+            if (posterUrl) {
+              return (
+                <FreeNodeVideoFrameSvg
+                  doc={doc}
+                  ownerId={ownerId}
+                  assetId={content.assetId}
+                  posterUrl={posterUrl}
+                  durationSec={content.durationSec}
+                  label={fallback.text}
+                  width={width}
+                  height={height}
+                  textColor={textColor}
+                  isDark={isDark}
+                />
+              );
+            }
+            const hasVideoBlob = Boolean(getCachedAssetObjectUrl(doc.id, content.assetId));
+            return (
+              <FreeNodeGlyphMedallionSvg
+                widgetKind="video"
+                icon="video"
+                width={width}
+                height={height}
+                label={fallback.text}
+                accentColor={accentColor}
+                textColor={textColor}
+                isDark={isDark}
+                onActivate={
+                  hasVideoBlob
+                    ? () =>
+                        mediaPlaybackStore.setState((prev) => ({
+                          ...prev,
+                          activeVideoModal: {
+                            ownerId,
+                            assetId: content.assetId,
+                            title:
+                              fallback.text ||
+                              doc.assets[content.assetId]?.originalName,
+                          },
+                        }))
+                    : undefined
+                }
+              />
+            );
+          }
+
           return (
             <VideoWidgetWorldSvg
               doc={doc}
@@ -772,6 +1550,101 @@ export const mediaContentPlugin: MindMapixPlugin = {
               textColor={textColor}
               isDark={isDark}
             />
+          );
+        }
+
+        if (content.type === 'file') {
+          const icon =
+            fallback.visual.kind === 'icon'
+              ? fallback.visual.icon
+              : inferFileGlyphIcon(content.fileName, content.mimeType);
+          const hasBlob = Boolean(getCachedAssetObjectUrl(doc.id, content.assetId));
+          const downloadName =
+            content.fileName || doc.assets[content.assetId]?.originalName || 'file';
+          const ownerNode = doc.nodes[ownerId];
+          const ownerFiles = ownerNode?.attachments.attachedFiles ?? [];
+          const handleActivateFile = () => {
+            if (onOpenAttachedFiles && ownerFiles.length > 0) {
+              onOpenAttachedFiles(ownerFiles, 0, ownerNode?.text || downloadName);
+              return;
+            }
+            if (hasBlob) {
+              triggerAssetDownload(doc.id, content.assetId, downloadName);
+            }
+          };
+          const canActivate = Boolean(
+            hasBlob || (onOpenAttachedFiles && ownerFiles.length > 0),
+          );
+
+          if (isFreeSurface) {
+            return (
+              <FreeNodeGlyphMedallionSvg
+                widgetKind="file"
+                icon={icon}
+                width={width}
+                height={height}
+                label={fallback.text}
+                accentColor={accentColor}
+                textColor={textColor}
+                isDark={isDark}
+                onActivate={canActivate ? handleActivateFile : undefined}
+              />
+            );
+          }
+
+          const spec = BUILTIN_FALLBACK_ICON_SPECS[icon] ?? BUILTIN_FALLBACK_ICON_SPECS.file;
+          const label = fallback.text || content.fileName || 'Файл';
+          const clipped = label.length > 24 ? `${label.slice(0, 23)}…` : label;
+          const iconCx = -width / 2 + 18;
+          return (
+            <g
+              className="media-file-widget"
+              data-media-widget="file"
+              data-free-node-glyph={icon}
+              style={{ cursor: canActivate ? 'pointer' : undefined }}
+              onDoubleClick={(e) => {
+                if (!canActivate) return;
+                e.stopPropagation();
+                handleActivateFile();
+              }}
+            >
+              <circle
+                cx={iconCx}
+                cy={0}
+                r={12.5}
+                fill={isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)'}
+                stroke={accentColor}
+                strokeWidth={1.4}
+              />
+              <g transform={`translate(${iconCx}, 0) scale(0.76)`} pointerEvents="none">
+                {(spec.fillPaths ?? []).map((d, idx) => (
+                  <path key={`f-${idx}`} d={d} fill={accentColor} />
+                ))}
+                {(spec.strokePaths ?? []).map((d, idx) => (
+                  <path
+                    key={`s-${idx}`}
+                    d={d}
+                    fill="none"
+                    stroke={accentColor}
+                    strokeWidth={1.9}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                ))}
+              </g>
+              <text
+                x={iconCx + 19}
+                y={4}
+                textAnchor="start"
+                fontFamily="Inter, sans-serif"
+                fontSize={11.8}
+                fontWeight={600}
+                fill={textColor}
+                pointerEvents="none"
+              >
+                {clipped}
+              </text>
+            </g>
           );
         }
 
@@ -792,6 +1665,18 @@ export const mediaContentPlugin: MindMapixPlugin = {
                 }
               }}
             >
+              {isFreeSurface && (
+                <rect
+                  x={-width / 2}
+                  y={-height / 2}
+                  width={width}
+                  height={height}
+                  rx={14}
+                  fill={isDark ? '#172133' : '#ffffff'}
+                  stroke={accentColor}
+                  strokeWidth={1.5}
+                />
+              )}
               <circle
                 cx={iconCx}
                 cy={0}
@@ -829,22 +1714,40 @@ export const mediaContentPlugin: MindMapixPlugin = {
         height,
         accentColor,
         textColor,
+        isDark,
+        surface,
         resolveAssetDataUrl,
       }) => {
+        const isFreeSurface = surface === 'sticky-leaflet';
+
         if (content.type === 'image') {
           const href = resolveAssetDataUrl(content.assetId);
           if (!href) return null;
           const caption = fallback.text?.trim();
-          const imgW = Math.max(44, width - 8);
-          const imgH = Math.max(32, height - (caption ? 24 : 6));
-          const imgY = caption ? -height / 2 + 3 : -imgH / 2;
+          const imgW = isFreeSurface ? width : Math.max(44, width - 8);
+          const imgH = isFreeSurface
+            ? Math.max(32, height - (caption ? 22 : 0))
+            : Math.max(32, height - (caption ? 24 : 6));
+          const imgY = isFreeSurface ? -height / 2 : caption ? -height / 2 + 3 : -imgH / 2;
           const capSvg = caption
-            ? `<text x="0" y="${(height / 2 - 5).toFixed(1)}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="${escapeXml(textColor)}">${escapeXml(caption.slice(0, 24))}</text>`
+            ? `<text x="0" y="${(height / 2 - (isFreeSurface ? 4 : 5)).toFixed(1)}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="${escapeXml(textColor)}">${escapeXml(caption.slice(0, 24))}</text>`
             : '';
           return `<g class="exp-media-image"><image href="${href}" x="${(-imgW / 2).toFixed(1)}" y="${imgY.toFixed(1)}" width="${imgW.toFixed(1)}" height="${imgH.toFixed(1)}" preserveAspectRatio="xMidYMid meet" />${capSvg}</g>`;
         }
 
         if (content.type === 'audio') {
+          if (isFreeSurface) {
+            return buildStandaloneFreeNodeGlyphSvg({
+              cssClass: 'exp-media-audio',
+              icon: 'speaker',
+              width,
+              height,
+              label: fallback.text,
+              accentColor,
+              textColor,
+              isDark,
+            });
+          }
           const btnCx = -width / 2 + 18;
           const barsStart = btnCx + 20;
           const barHeights = [7, 13, 18, 10, 16, 11, 6];
@@ -861,17 +1764,50 @@ export const mediaContentPlugin: MindMapixPlugin = {
 
         if (content.type === 'video') {
           const caption = fallback.text?.trim();
-          const frameW = Math.max(64, width - 8);
-          const frameH = Math.max(40, height - (caption ? 22 : 6));
-          const frameY = caption ? -height / 2 + 3 : -frameH / 2;
           const posterHref = resolveAssetDataUrl(content.posterAssetId);
+          if (isFreeSurface && !posterHref) {
+            return buildStandaloneFreeNodeGlyphSvg({
+              cssClass: 'exp-media-video',
+              icon: 'video',
+              width,
+              height,
+              label: caption,
+              accentColor,
+              textColor,
+              isDark,
+            });
+          }
+          const frameW = isFreeSurface ? width : Math.max(64, width - 8);
+          const frameH = isFreeSurface
+            ? Math.max(40, height - (caption ? 22 : 0))
+            : Math.max(40, height - (caption ? 22 : 6));
+          const frameY = isFreeSurface ? -height / 2 : caption ? -height / 2 + 3 : -frameH / 2;
           const posterSvg = posterHref
-            ? `<image href="${posterHref}" x="${(-frameW / 2 + 1).toFixed(1)}" y="${(frameY + 1).toFixed(1)}" width="${(frameW - 2).toFixed(1)}" height="${(frameH - 2).toFixed(1)}" preserveAspectRatio="xMidYMid slice" />`
-            : '';
+            ? `<image href="${posterHref}" x="${(-frameW / 2 + (isFreeSurface ? 0 : 1)).toFixed(1)}" y="${(frameY + (isFreeSurface ? 0 : 1)).toFixed(1)}" width="${(frameW - (isFreeSurface ? 0 : 2)).toFixed(1)}" height="${(frameH - (isFreeSurface ? 0 : 2)).toFixed(1)}" preserveAspectRatio="xMidYMid slice" />`
+            : `<rect x="${(-frameW / 2).toFixed(1)}" y="${frameY.toFixed(1)}" width="${frameW.toFixed(1)}" height="${frameH.toFixed(1)}" rx="8" fill="#1e293b" />`;
           const capSvg = caption
             ? `<text x="0" y="${(height / 2 - 4).toFixed(1)}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="${escapeXml(textColor)}">${escapeXml(caption.slice(0, 22))}</text>`
             : '';
-          return `<g class="exp-media-video"><rect x="${(-frameW / 2).toFixed(1)}" y="${frameY.toFixed(1)}" width="${frameW.toFixed(1)}" height="${frameH.toFixed(1)}" rx="8" fill="#1e293b" />${posterSvg}<g transform="translate(0, ${(frameY + frameH / 2).toFixed(1)})"><circle cx="0" cy="0" r="14" fill="rgba(15,23,42,0.78)" stroke="#ffffff" stroke-width="1.5" /><path d="M -3.2 -5.4 L 6.4 0 L -3.2 5.4 Z" fill="#ffffff" /></g>${capSvg}</g>`;
+          return `<g class="exp-media-video">${posterSvg}<g transform="translate(0, ${(frameY + frameH / 2).toFixed(1)})"><circle cx="0" cy="0" r="14" fill="rgba(15,23,42,0.78)" stroke="#ffffff" stroke-width="1.5" /><path d="M -3.2 -5.4 L 6.4 0 L -3.2 5.4 Z" fill="#ffffff" /></g>${capSvg}</g>`;
+        }
+
+        if (content.type === 'file') {
+          const icon =
+            fallback.visual.kind === 'icon'
+              ? fallback.visual.icon
+              : inferFileGlyphIcon(content.fileName, content.mimeType);
+          if (isFreeSurface) {
+            return buildStandaloneFreeNodeGlyphSvg({
+              cssClass: 'exp-media-file',
+              icon,
+              width,
+              height,
+              label: fallback.text,
+              accentColor,
+              textColor,
+              isDark,
+            });
+          }
         }
 
         return null;
@@ -892,45 +1828,188 @@ export const mediaContentPlugin: MindMapixPlugin = {
         source,
       }) => {
         let handledCount = 0;
+        const canAttachToTargetTreeNode = Boolean(
+          targetNodeId &&
+            doc.nodes[targetNodeId] &&
+            !doc.nodes[targetNodeId]!.locked &&
+            !isFreeRootNode(doc, targetNodeId),
+        );
+        // Если на момент Paste выбран свободный узел — размещаем новые свободные узлы рядом с ним в кластер
+        let lastCreatedFreeId: string | null =
+          source === 'paste' && targetNodeId && isFreeRootNode(doc, targetNodeId)
+            ? targetNodeId
+            : null;
+
         for (let idx = 0; idx < files.length; idx++) {
           const file = files[idx]!;
-          const unit = await ingestFileToContentUnit(doc.id, file);
+          const unit = await ingestFileToContentUnit(doc.id, file, {
+            forFreeNode: true,
+          });
           if (!unit) continue;
-          handledCount += 1;
 
-          // Если файл брошен прямо на узел карты — создаём дочерний медиа-узел;
-          // если на свободное место холста (или вставлен через Paste) — бросаем как медиа-листок!
-          if (source === 'drop' && targetNodeId && doc.nodes[targetNodeId] && !doc.nodes[targetNodeId]!.locked) {
+          handledCount += 1;
+          const allAssetMetas = [unit.assetMeta, ...(unit.extraAssetMetas ?? [])];
+          const hasMeaningfulName =
+            Boolean(file.name?.trim()) && !isGenericClipboardAutoName(file.name);
+          const shouldAttachFileRecord = unit.content.type === 'file' || hasMeaningfulName;
+          const attachedFiles: AttachedFile[] | undefined = shouldAttachFileRecord
+            ? [
+                {
+                  id: createId({
+                    entity: 'attachment',
+                    pluginId: MEDIA_CONTENT_PLUGIN_ID,
+                    origin: 'manual',
+                  }),
+                  assetId: unit.assetMeta.id,
+                  name: file.name?.trim() || unit.assetMeta.originalName || 'file',
+                  mimeType: unit.assetMeta.mimeType,
+                  byteSize: unit.assetMeta.byteSize,
+                },
+              ]
+            : undefined;
+          const idContentType =
+            unit.content.type === 'file' &&
+            inferFileGlyphIcon(file.name, unit.assetMeta.mimeType) === 'archive'
+              ? 'archive'
+              : unit.content.type;
+          const presentation = inferFreeNodePresentation(
+            unit.content,
+            unit.fallbackRepresentation,
+            false,
+          );
+
+          if (canAttachToTargetTreeNode && targetNodeId) {
             editor.addChildNode(targetNodeId, 'box', {
               content: unit.content,
               fallbackRepresentation: unit.fallbackRepresentation,
-              assetMetas: [unit.assetMeta],
+              presentation,
+              assetMetas: allAssetMetas,
+              attachedFiles,
               idHint: {
                 entity: 'node',
                 pluginId: MEDIA_CONTENT_PLUGIN_ID,
                 origin: 'manual',
-                contentType: unit.content.type,
+                contentType: idContentType,
               },
               startEdit: false,
             });
           } else {
-            const offsetPos: Point = {
+            const liveDoc = editor.store.state.doc;
+            let targetPos: Point = {
               x: worldPoint.x + (idx % 3) * 168,
-              y: worldPoint.y + Math.floor(idx / 3) * 118,
+              y: worldPoint.y + Math.floor(idx / 3) * 124,
             };
-            createStickyLeaflet(editor, {
-              worldPos: offsetPos,
+
+            if (lastCreatedFreeId && liveDoc.nodes[lastCreatedFreeId]) {
+              const refNode = liveDoc.nodes[lastCreatedFreeId]!;
+              const newDims = computeBoxDimensions(
+                {
+                  ...refNode,
+                  text: unit.fallbackRepresentation.text ?? '',
+                  content: unit.content,
+                  fallbackRepresentation: unit.fallbackRepresentation,
+                  presentation,
+                  geometry: {
+                    ...refNode.geometry,
+                    width: undefined,
+                    height: undefined,
+                    userSized: false,
+                  },
+                },
+                liveDoc,
+              );
+              const existingBoxes = getFreeRootIds(liveDoc)
+                .map((fid) => {
+                  const n = liveDoc.nodes[fid];
+                  if (!n) return null;
+                  const d = computeBoxDimensions(n, liveDoc);
+                  return { id: fid, x: n.geometry.x, y: n.geometry.y, width: d.width, height: d.height };
+                })
+                .filter(
+                  (b): b is { id: string; x: number; y: number; width: number; height: number } =>
+                    Boolean(b),
+                );
+              const boxEdgeGap = (
+                a: { x: number; y: number; width: number; height: number },
+                b: { x: number; y: number; width: number; height: number },
+              ) =>
+                Math.hypot(
+                  Math.max(0, Math.abs(a.x - b.x) - (a.width + b.width) * 0.5),
+                  Math.max(0, Math.abs(a.y - b.y) - (a.height + b.height) * 0.5),
+                );
+
+              // Собираем связную компоненту кластера вокруг refNode, чтобы уложить элемент вплотную без перекрытий
+              const clusterBoxes = existingBoxes.filter((b) => b.id === lastCreatedFreeId);
+              const visitedIds = new Set<string>([lastCreatedFreeId]);
+              const queue = [...clusterBoxes];
+              while (queue.length > 0) {
+                const cur = queue.shift()!;
+                for (const other of existingBoxes) {
+                  if (!visitedIds.has(other.id) && boxEdgeGap(cur, other) <= 92) {
+                    visitedIds.add(other.id);
+                    clusterBoxes.push(other);
+                    queue.push(other);
+                  }
+                }
+              }
+
+              const candidates: Point[] = [];
+              for (const member of clusterBoxes) {
+                const stepX = (member.width + newDims.width) * 0.5 + 16;
+                const stepY = (member.height + newDims.height) * 0.5 + 16;
+                candidates.push(
+                  { x: member.x + stepX, y: member.y },
+                  { x: member.x, y: member.y + stepY },
+                  { x: member.x - stepX, y: member.y },
+                  { x: member.x, y: member.y - stepY },
+                  { x: member.x + stepX, y: member.y + stepY * 0.6 },
+                  { x: member.x - stepX, y: member.y + stepY * 0.6 },
+                );
+              }
+              const validCandidate = candidates.find((pt) => {
+                const cand = { x: pt.x, y: pt.y, width: newDims.width, height: newDims.height };
+                const noOverlap = existingBoxes.every((ex) => boxEdgeGap(cand, ex) >= 12);
+                const linksToCluster = clusterBoxes.some((mb) => boxEdgeGap(cand, mb) <= 82);
+                return noOverlap && linksToCluster;
+              });
+              if (validCandidate) {
+                targetPos = {
+                  x: Math.round(validCandidate.x * 10) / 10,
+                  y: Math.round(validCandidate.y * 10) / 10,
+                };
+              } else {
+                const lastMb = clusterBoxes[clusterBoxes.length - 1] ?? {
+                  x: refNode.geometry.x,
+                  y: refNode.geometry.y,
+                  width: 140,
+                  height: 60,
+                };
+                targetPos = {
+                  x: Math.round((lastMb.x + (lastMb.width + newDims.width) * 0.5 + 16) * 10) / 10,
+                  y: Math.round(lastMb.y * 10) / 10,
+                };
+              }
+            }
+
+            const createdId = editor.addFreeNode({
+              position: targetPos,
               content: unit.content,
               fallbackRepresentation: unit.fallbackRepresentation,
-              assetMetas: [unit.assetMeta],
-              startEdit: false,
+              presentation,
+              assetMetas: allAssetMetas,
+              attachedFiles,
               idHint: {
-                entity: 'note',
+                entity: 'node',
                 pluginId: MEDIA_CONTENT_PLUGIN_ID,
                 origin: 'manual',
-                contentType: unit.content.type,
+                traits: ['free'],
+                contentType: idContentType,
               },
+              startEdit: false,
             });
+            if (createdId) {
+              lastCreatedFreeId = createdId;
+            }
           }
         }
         return handledCount > 0;

@@ -15,7 +15,11 @@ import {
   type FilePreviewRequest,
   FilePreviewSplitPane,
 } from '../components/viewer/FilePreviewSplitPane';
-import { createId, resolveEffectiveMapTitle } from '../core/model/document';
+import {
+  createId,
+  isFreeRootNode,
+  resolveEffectiveMapTitle,
+} from '../core/model/document';
 import { isDarkBackgroundColor, isDarkThemeId } from '../core/model/palettes';
 import { buildMapBreadcrumbs } from '../core/model/submap';
 import {
@@ -24,6 +28,7 @@ import {
   type MapSnapshot,
 } from '../core/model/types';
 import {
+  getRegisteredCanvasOverlays,
   isSupportedImportFileName,
   useActiveCollabProvider,
   useRegisteredExporters,
@@ -35,7 +40,10 @@ import type {
   ExporterContribution,
 } from '../core/plugins/types';
 import { useAppSettings, useResolvedUiDark } from '../core/store/appSettingsStore';
-import { createEditorStore } from '../core/store/editorStore';
+import {
+  createEditorStore,
+  resolveVisibleCanvasLocalCenter,
+} from '../core/store/editorStore';
 import { exportDocumentToOpml } from '../io/exporters/opmlExporter';
 import { printVectorMapToPdf, renderMapPdfBlob } from '../io/exporters/pdfExporter';
 import { renderHiDpiPngBlob, triggerFileDownload } from '../io/exporters/pngExporter';
@@ -179,6 +187,80 @@ function MapEditorRoutePage(): React.ReactElement {
       setFilePreview({ files, activeIndex, sourceLabel });
     },
     [],
+  );
+
+  const handleExtractFileToCanvas = useCallback(
+    async (entryFile: File) => {
+      const curDoc = editor.store.state.doc;
+      const localCenter = resolveVisibleCanvasLocalCenter();
+      const worldPoint = {
+        x: (localCenter.x - curDoc.viewport.x) / curDoc.viewport.zoom,
+        y: (localCenter.y - curDoc.viewport.y) / curDoc.viewport.zoom,
+      };
+      const isDark =
+        isDarkThemeId(curDoc.settings.themeId) ||
+        isDarkBackgroundColor(curDoc.settings.backgroundColor);
+
+      for (const ov of getRegisteredCanvasOverlays()) {
+        if (ov.onCanvasExternalFiles) {
+          const handled = await ov.onCanvasExternalFiles({
+            doc: curDoc,
+            editor,
+            isDark,
+            files: [entryFile],
+            worldPoint,
+            targetNodeId: null,
+            source: 'drop',
+            onOpenAttachedFiles: handleOpenAttachedFiles,
+            onOpenInspectorTab: (tab) => {
+              setFilePreview(null);
+              setInspectorOpen(true);
+              setInspectorTab(tab);
+            },
+          });
+          if (handled) {
+            flashDiskFeedback(`На холсте: ${entryFile.name}`);
+            return;
+          }
+        }
+      }
+
+      const bytes = new Uint8Array(await entryFile.arrayBuffer());
+      const assetId = createId({ entity: 'asset', origin: 'manual', contentType: 'file' });
+      const mimeType = entryFile.type || 'application/octet-stream';
+      await mapRepository.saveSingleAsset(curDoc.id, assetId, bytes, mimeType);
+      editor.addFreeNode({
+        position: worldPoint,
+        text: entryFile.name,
+        content: {
+          type: 'file',
+          assetId,
+          fileName: entryFile.name,
+          mimeType,
+          byteSize: bytes.byteLength,
+        },
+        presentation: 'glyph',
+        assetMetas: [
+          {
+            id: assetId,
+            mimeType,
+            byteSize: bytes.byteLength,
+            originalName: entryFile.name,
+          },
+        ],
+        attachedFiles: [
+          {
+            id: createId({ entity: 'attachment', origin: 'manual' }),
+            assetId,
+            name: entryFile.name,
+            mimeType,
+            byteSize: bytes.byteLength,
+          },
+        ],
+      });
+      flashDiskFeedback(`На холсте: ${entryFile.name}`);
+    },
+    [editor, flashDiskFeedback, handleOpenAttachedFiles],
   );
 
   // Закрытие сплит-просмотра файла по Esc (когда не редактируется текст)
@@ -641,7 +723,20 @@ function MapEditorRoutePage(): React.ReactElement {
       }
 
       if (e.code === 'Space') {
+        e.preventDefault();
         setSpacePressed(true);
+        return;
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyA') {
+        e.preventDefault();
+        editor.selectAllVisible();
+        return;
+      }
+
+      if (!mod && e.altKey && !e.shiftKey && e.code === 'KeyV') {
+        e.preventDefault();
+        editor.setCanvasTool('select');
         return;
       }
 
@@ -731,6 +826,18 @@ function MapEditorRoutePage(): React.ReactElement {
       }
 
       if (!selectedId) {
+        if (selectedRelIds.length === 0 && !mod && !e.altKey) {
+          if (e.code === 'KeyV') {
+            e.preventDefault();
+            editor.setCanvasTool('select');
+            return;
+          }
+          if (e.code === 'KeyH') {
+            e.preventDefault();
+            editor.setCanvasTool('pan');
+            return;
+          }
+        }
         if (selectedRelIds.length > 0) {
           const primaryRel = editor.store.state.doc.relationships?.find(
             (r) => r.id === selectedRelIds[selectedRelIds.length - 1],
@@ -801,7 +908,15 @@ function MapEditorRoutePage(): React.ReactElement {
 
       if (e.key === 'Tab' || e.key === 'Insert') {
         e.preventDefault();
-        editor.addChildNode(selectedId, 'organic');
+        if (
+          e.key === 'Tab' &&
+          isFreeRootNode(editor.store.state.doc, selectedId) &&
+          selectedNode.presentation === 'sticky-note'
+        ) {
+          editor.addSiblingNode(selectedId);
+        } else {
+          editor.addChildNode(selectedId, 'organic');
+        }
         return;
       }
 
@@ -895,11 +1010,17 @@ function MapEditorRoutePage(): React.ReactElement {
       }
     };
 
+    const onWindowBlur = () => {
+      setSpacePressed(false);
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, [collabSession, editor, handleSaveOmx, presenting]);
 
@@ -1131,6 +1252,7 @@ function MapEditorRoutePage(): React.ReactElement {
                 setFilePreview((prev) => (prev ? { ...prev, activeIndex: idx } : null))
               }
               onClose={() => setFilePreview(null)}
+              onExtractFileToCanvas={handleExtractFileToCanvas}
             />
           </>
         )}

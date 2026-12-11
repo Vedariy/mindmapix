@@ -6,7 +6,12 @@ import {
   getNodeContent,
   resolveContentDisplaySummary,
 } from './content';
-import { createCentralNode, createEmptyMapDocument, createId } from './document';
+import {
+  createCentralNode,
+  createEmptyMapDocument,
+  createId,
+  getFreeRootIds,
+} from './document';
 import {
   DEFAULT_WORKSPACE_ID,
   type MapDocument,
@@ -140,6 +145,109 @@ export function createSubmapFromNode(params: {
   };
 
   cloneChildren(sourceNode.id, central.id);
+
+  // Переносим свободные узлы (и их мини-поддеревья), проекционно привязанные к выносимому поддереву
+  const cloneFreeSubtree = (oldFreeId: string, newParentId: string | null): string | null => {
+    const oldNode = sourceDoc.nodes[oldFreeId];
+    if (!oldNode) return null;
+    const newFreeId = createId({
+      entity: 'node',
+      origin: 'submap',
+      contentType: oldNode.content?.type ?? 'text',
+      traits: newParentId === null ? ['free'] : [oldNode.kind],
+    });
+    oldToNewId.set(oldFreeId, newFreeId);
+
+    const cloned: MindNode = structuredClone(oldNode);
+    cloned.id = newFreeId;
+    cloned.parentId = newParentId;
+    cloned.childrenIds = [];
+    cloned.geometry.x = Math.round((oldNode.geometry.x - originX) * 10) / 10;
+    cloned.geometry.y = Math.round((oldNode.geometry.y - originY) * 10) / 10;
+
+    if (newParentId === null && oldNode.projection?.anchorNodeId) {
+      const mappedAnchorId = oldToNewId.get(oldNode.projection.anchorNodeId) ?? central.id;
+      const mappedAnchor = subDoc.nodes[mappedAnchorId];
+      cloned.projection = {
+        anchorNodeId: mappedAnchorId,
+        offsetX: mappedAnchor
+          ? Math.round((cloned.geometry.x - mappedAnchor.geometry.x) * 10) / 10
+          : oldNode.projection.offsetX,
+        offsetY: mappedAnchor
+          ? Math.round((cloned.geometry.y - mappedAnchor.geometry.y) * 10) / 10
+          : oldNode.projection.offsetY,
+      };
+    } else {
+      cloned.projection = undefined;
+    }
+
+    copyAssetIfPresent(cloned.attachments.centralImageAssetId);
+    for (const img of cloned.attachments.branchImages) copyAssetIfPresent(img.assetId);
+    for (const f of cloned.attachments.attachedFiles ?? []) copyAssetIfPresent(f.assetId);
+    for (const aid of collectContentAssetIds(cloned.content, cloned.fallbackRepresentation)) {
+      copyAssetIfPresent(aid);
+    }
+
+    subDoc.nodes[newFreeId] = cloned;
+    if (newParentId && subDoc.nodes[newParentId]) {
+      subDoc.nodes[newParentId]!.childrenIds.push(newFreeId);
+    }
+
+    for (const oldChildId of oldNode.childrenIds) {
+      cloneFreeSubtree(oldChildId, newFreeId);
+    }
+    return newFreeId;
+  };
+
+  for (const freeRootId of getFreeRootIds(sourceDoc)) {
+    const freeRoot = sourceDoc.nodes[freeRootId];
+    if (!freeRoot) continue;
+    const anchorId = freeRoot.projection?.anchorNodeId;
+    if (anchorId && oldToNewId.has(anchorId)) {
+      cloneFreeSubtree(freeRootId, null);
+    }
+  }
+
+  // Переносим метаданные именованных кластеров, попавших в подкарту
+  const srcStickyMeta = sourceDoc.pluginData?.['sticky-clusters'] as
+    | {
+        quickDropMode?: boolean;
+        clusterGapThreshold?: number;
+        clustersMeta?: Record<
+          string,
+          { id: string; title?: string; anchorNodeId: string; memberIds: string[] }
+        >;
+      }
+    | undefined;
+  if (srcStickyMeta?.clustersMeta) {
+    const subClustersMeta: Record<
+      string,
+      { id: string; title?: string; anchorNodeId: string; memberIds: string[] }
+    > = {};
+    for (const meta of Object.values(srcStickyMeta.clustersMeta)) {
+      const mappedMembers = (meta.memberIds ?? [])
+        .map((mid) => oldToNewId.get(mid))
+        .filter((mid): mid is string => Boolean(mid));
+      if (mappedMembers.length >= 2) {
+        const newCid = `cluster-${mappedMembers[0]}`;
+        subClustersMeta[newCid] = {
+          id: newCid,
+          title: meta.title,
+          anchorNodeId: oldToNewId.get(meta.anchorNodeId) ?? central.id,
+          memberIds: mappedMembers,
+        };
+      }
+    }
+    if (Object.keys(subClustersMeta).length > 0) {
+      subDoc.pluginData = {
+        ...(subDoc.pluginData ?? {}),
+        'sticky-clusters': {
+          clusterGapThreshold: srcStickyMeta.clusterGapThreshold,
+          clustersMeta: subClustersMeta,
+        },
+      };
+    }
+  }
 
   // Переносим внутренние перекрёстные связи, оба конца которых попали в подкарту
   for (const rel of sourceDoc.relationships ?? []) {

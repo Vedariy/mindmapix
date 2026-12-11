@@ -20,6 +20,22 @@ export type {
 
 export type NodeKind = 'central' | 'organic' | 'box';
 
+export type NodePresentation =
+  | 'auto'
+  | 'frameless-media'
+  | 'glyph'
+  | 'sticky-note'
+  | 'box'
+  | 'organic';
+
+export interface NodeProjection {
+  /** ID узла дерева, к которому проекционно (по расстоянию) привязан свободный узел */
+  anchorNodeId: string;
+  /** Смещение центра свободного узла относительно anchorNode.geometry.{x, y} */
+  offsetX: number;
+  offsetY: number;
+}
+
 export type BoxShape =
   | 'rounded'
   | 'rect'
@@ -132,6 +148,10 @@ export interface MindNode {
   parentId: string | null;
   childrenIds: string[];
   kind: NodeKind;
+  /** Способ визуальной подачи узла на холсте (одинаково работает и для свободных узлов, и для прикреплённых к веткам) */
+  presentation?: NodePresentation;
+  /** Координатно-проекционная привязка для свободных узлов (parentId === null && id ∉ rootIds) */
+  projection?: NodeProjection;
 
   text: string;
   /** Полиморфная единица контента узла (text, image, audio, video, link, plugin:*) */
@@ -147,6 +167,8 @@ export interface MindNode {
     y: number;
     width?: number;
     height?: number;
+    /** Угол поворота узла в градусах (-180..180) */
+    rotation?: number;
     userSized?: boolean;
     controlPoints?: [ControlPointRel, ControlPointRel];
     capturePos?: Point;

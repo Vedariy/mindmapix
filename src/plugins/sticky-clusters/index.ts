@@ -10,10 +10,13 @@ import {
 } from './organicContour';
 import {
   canDemoteBranchesToStickyLeaflets,
+  createFreeCanvasNode,
   createStickyLeaflet,
   crystallizeStickyLeafletsToBranch,
   deleteStickyLeaflets,
   demoteLeafBranchesToStickyLeaflets,
+  findNearestClusterAdjacentSpot,
+  getActiveSelectedStickyNoteIds,
   inferStickyToneFromBranchColor,
   moveOrCloneStickyLeaflets,
   setStickyClusterTitle,
@@ -26,6 +29,7 @@ import {
 import {
   DEFAULT_CLUSTER_GAP_THRESHOLD,
   DROP_TARGET_CAPTURE_RADIUS,
+  type FreeCanvasItemVariant,
   STICKY_CLUSTERS_NAMESPACE,
   type ComputedStickyCluster,
   type ResolvedLeaflet,
@@ -39,17 +43,29 @@ import {
   getStickyLeafletContent,
   getStickyLeafletPlainText,
   getStickyLeafletSummary,
+  isFreeCanvasNode,
   reconcileStickyClustersInDraft,
+  rectGapBetweenLeaflets,
   resolveLeafletRawWorldPoint,
   resolveStickyScene,
 } from './stickyModel';
+import {
+  selectStickyNote,
+  stickyUiStore,
+} from './stickyUiStore';
 import {
   StickyClustersUnderlay,
   StickyHudOverlay,
   StickyLeafletsOverlay,
   buildStickyStandaloneSvgLayer,
 } from './ui/StickyCanvasLayers';
-import { StickyToolbarControl, pickSmartStickyDropSpot } from './ui/StickyToolbarControl';
+import {
+  StickyToolbarControl,
+  type VisibleCanvasViewportHint,
+  getStickyCreationMenuItems,
+  pickSmartStickyDropSpot,
+  resolveStickyDockContextShelf,
+} from './ui/StickyToolbarControl';
 
 export {
   DEFAULT_CLUSTER_GAP_THRESHOLD,
@@ -58,20 +74,25 @@ export {
   canDemoteBranchesToStickyLeaflets,
   computeAnchorTetherSvgPath,
   computeOrganicClusterContour,
+  createFreeCanvasNode,
   createStickyLeaflet,
   crystallizeStickyLeafletsToBranch,
   deleteStickyLeaflets,
   demoteLeafBranchesToStickyLeaflets,
   findDropTargetMapNodeId,
+  findNearestClusterAdjacentSpot,
   findNearestMapNodeId,
+  getActiveSelectedStickyNoteIds,
   getStickyDocData,
   getStickyLeafletContent,
   getStickyLeafletPlainText,
   getStickyLeafletSummary,
   inferStickyToneFromBranchColor,
+  isFreeCanvasNode,
   moveOrCloneStickyLeaflets,
   pickSmartStickyDropSpot,
   reconcileStickyClustersInDraft,
+  rectGapBetweenLeaflets,
   resolveLeafletRawWorldPoint,
   resolveStickyScene,
   setStickyClusterTitle,
@@ -81,12 +102,14 @@ export {
   updateStickyLeafletContent,
   updateStickyLeafletText,
   type ComputedStickyCluster,
+  type FreeCanvasItemVariant,
   type OrganicClusterContour,
   type ResolvedLeaflet,
   type ResolvedStickyScene,
   type StickyClustersDocData,
   type StickyLeaflet,
   type StickyTone,
+  type VisibleCanvasViewportHint,
 };
 
 export const stickyClustersPlugin: MindMapixPlugin = {
@@ -102,6 +125,9 @@ export const stickyClustersPlugin: MindMapixPlugin = {
       id: 'sticky-clusters-toolbar',
       placement: 'creation-dock',
       render: ({ doc, editor }) => React.createElement(StickyToolbarControl, { doc, editor }),
+      getCreationMenuItems: (ctx) => getStickyCreationMenuItems(ctx),
+      subscribeContextShelf: (listener) => stickyUiStore.subscribe(listener),
+      resolveContextShelf: (ctx) => resolveStickyDockContextShelf(ctx),
     },
   ],
   canvasOverlays: [
@@ -134,12 +160,35 @@ export const stickyClustersPlugin: MindMapixPlugin = {
         createStickyLeaflet(editor, { worldPos: worldPoint, startEdit: true });
         return true;
       },
-      canConvertDetachedLeafToNote: ({ doc, nodeIds }) =>
-        canDemoteBranchesToStickyLeaflets(doc, nodeIds),
-      onConvertDetachedLeafToNote: ({ editor, items, inTransaction }) =>
-        demoteLeafBranchesToStickyLeaflets(editor, { items, inTransaction }).length > 0,
-      renderStandaloneSvgLayer: ({ doc, isDarkTheme, resolveAssetDataUrl }) =>
-        buildStickyStandaloneSvgLayer(doc, isDarkTheme, resolveAssetDataUrl),
+      onCanvasBackgroundClearSelection: () => {
+        selectStickyNote(null);
+      },
+      onCanvasPasteContent: ({ doc, editor, content, fallbackRepresentation, worldPoint }) => {
+        const activeSticky = getActiveSelectedStickyNoteIds(
+          doc,
+          editor.store.state.selectedNodeId,
+          editor.store.state.selectedNodeIds,
+        );
+        const adjacentSpot = activeSticky
+          ? findNearestClusterAdjacentSpot(
+              doc,
+              activeSticky.primaryNoteId,
+              { content, fallbackRepresentation },
+              activeSticky.selectedNoteIds,
+            )
+          : null;
+
+        createStickyLeaflet(editor, {
+          worldPos: adjacentSpot ? adjacentSpot.worldPos : worldPoint,
+          colorTone: adjacentSpot?.colorTone,
+          content,
+          fallbackRepresentation,
+          startEdit: false,
+        });
+        return true;
+      },
+      renderStandaloneSvgLayer: ({ doc, isDarkTheme }) =>
+        buildStickyStandaloneSvgLayer(doc, isDarkTheme),
     },
   ],
   outlineFilters: [
@@ -168,6 +217,8 @@ export const stickyClustersPlugin: MindMapixPlugin = {
       category: 'Плагины и методологии',
       renderIcon: () => React.createElement(StickyNote, { size: 16, color: '#eab308' }),
       isActive: (doc) => Boolean(getStickyDocData(doc).quickDropMode),
+      isApplicable: (doc) =>
+        doc.settings.viewMode !== 'radial' && doc.settings.viewMode !== 'capture',
       run: ({ editor }) => {
         toggleStickyQuickDropMode(editor);
       },
@@ -177,9 +228,12 @@ export const stickyClustersPlugin: MindMapixPlugin = {
       label: 'Бросить листок 🗒',
       category: 'Плагины и методологии',
       renderIcon: () => React.createElement(StickyNote, { size: 16, color: '#16a34a' }),
+      isApplicable: (doc) =>
+        doc.settings.viewMode !== 'radial' && doc.settings.viewMode !== 'capture',
       run: ({ doc, editor, selectedNodeIds }) => {
         const pos = pickSmartStickyDropSpot(doc, selectedNodeIds[0] ?? null);
         createStickyLeaflet(editor, { worldPos: pos, startEdit: true });
+        editor.centerOnWorldPoint(pos);
       },
     },
   ],

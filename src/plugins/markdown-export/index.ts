@@ -6,6 +6,7 @@ import {
   getNodeContent,
   resolveContentDisplaySummary,
 } from '../../core/model/content';
+import { getFreeRootIds } from '../../core/model/document';
 import type { MapDocument, MindNode } from '../../core/model/types';
 import type { MindMapixPlugin } from '../../core/plugins/types';
 
@@ -77,11 +78,24 @@ function renderNodeLines(
     out.push(`${subIndent}- 📎 \`${file.name}\` (${Math.max(1, Math.round(file.byteSize / 1024))} KB)`);
   }
 
+  const anchoredSummaries: string[] = [];
+  const seenFreeIds = new Set<string>();
+  for (const fid of getFreeRootIds(doc)) {
+    const fn = doc.nodes[fid];
+    if (!fn || fn.projection?.anchorNodeId !== node.id) continue;
+    seenFreeIds.add(fid);
+    const summary = resolveContentDisplaySummary(getNodeContent(fn), fn.fallbackRepresentation)
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (summary) anchoredSummaries.push(summary);
+  }
+
   const stickyRaw = doc.pluginData?.['sticky-clusters'] as
     | {
         notes?: Record<
           string,
           {
+            id?: string;
             text?: string;
             content?: ContentPayload;
             fallbackRepresentation?: FallbackRepresentation;
@@ -91,21 +105,23 @@ function renderNodeLines(
       }
     | undefined;
   if (stickyRaw?.notes) {
-    const anchoredStickies = Object.values(stickyRaw.notes)
-      .filter((sn) => sn.anchorNodeId === node.id)
-      .map((sn) =>
-        resolveContentDisplaySummary(
-          sn.content ?? { type: 'text', text: sn.text ?? '' },
-          sn.fallbackRepresentation,
-        )
-          .replace(/\s+/g, ' ')
-          .trim(),
+    for (const [sid, sn] of Object.entries(stickyRaw.notes)) {
+      if (seenFreeIds.has(sid) || sn.anchorNodeId !== node.id) continue;
+      const summary = resolveContentDisplaySummary(
+        sn.content ?? { type: 'text', text: sn.text ?? '' },
+        sn.fallbackRepresentation,
       )
-      .filter(Boolean);
-    if (anchoredStickies.length > 0) {
-      out.push(`${subIndent}> 🗒 **Наброски рядом (${anchoredStickies.length}):** ${anchoredStickies.join(' · ')}`);
-      if (depth <= 1) out.push('');
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (summary) anchoredSummaries.push(summary);
     }
+  }
+
+  if (anchoredSummaries.length > 0) {
+    out.push(
+      `${subIndent}> 🗒 **Наброски рядом (${anchoredSummaries.length}):** ${anchoredSummaries.join(' · ')}`,
+    );
+    if (depth <= 1) out.push('');
   }
 
   for (const childId of node.childrenIds) {

@@ -7,7 +7,11 @@ import {
   resolveBoxShape,
   resolveCentralShape,
 } from '../../core/geometry/boxShapes';
-import { getDescendantCount } from '../../core/model/document';
+import {
+  getDescendantCount,
+  isFramelessPresentationNode,
+  isFreeRootNode,
+} from '../../core/model/document';
 import { CLEAN_V4_PALETTE, isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
 import type { AttachedFile, MapDocument, MindNode } from '../../core/model/types';
 import { useRegisteredInspectorSections } from '../../core/plugins/registry';
@@ -45,6 +49,8 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
     uiDark || isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(doc.settings.backgroundColor);
 
   const isCentral = node.kind === 'central';
+  const isFreeRoot = isFreeRootNode(doc, node.id);
+  const isFrameless = isFramelessPresentationNode(node);
   const isLocked = Boolean(node.locked);
   const canDelete = !isLocked && (!isCentral || doc.rootIds.length > 1);
   const hasBoundary = Boolean(doc.boundaries?.some((b) => b.nodeId === node.id));
@@ -64,21 +70,25 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div className="popup-grid-3x3">
-        {/* (1,1) Жёлтая: Конвертация Органическая ветка <-> Блок Box */}
+        {/* (1,1) Жёлтая: Конвертация Органическая ветка <-> Блок Box (для центра/свободного узла — дочерний блок или рамка) */}
         <button
           type="button"
           className="popup-tile tile-yellow"
           onMouseEnter={() =>
             setHoverHint(
-              isCentral
-                ? 'Добавить дочерний блок (Box)'
+              isCentral || isFreeRoot
+                ? isFreeRoot && isFrameless
+                  ? 'Обернуть в рамку блока (Box)'
+                  : 'Добавить дочерний блок (Box)'
                 : node.kind === 'box'
                   ? 'Преобразовать в органическую ветку'
                   : 'Преобразовать в ветку-блок (Box)',
             )
           }
           onClick={() => {
-            if (isCentral) {
+            if (isFreeRoot && isFrameless) {
+              editor.setNodesPresentation([node.id], 'box');
+            } else if (isCentral || isFreeRoot) {
               editor.addChildNode(node.id, 'box');
             } else {
               editor.setNodeKind(node.id, node.kind === 'box' ? 'organic' : 'box');
@@ -197,7 +207,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
           </svg>
         </button>
 
-        {/* (2,2) Изумрудно-зелёная: Вставить родительскую ветку (или выровнять от центра) */}
+        {/* (2,2) Изумрудно-зелёная: Вставить родительскую ветку / Clean Up / Сделать центральной идеей */}
         <button
           type="button"
           className="popup-tile tile-green"
@@ -205,12 +215,16 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
             setHoverHint(
               isCentral
                 ? 'Авто-выравнивание веток карты (Clean Up)'
-                : 'Вставить промежуточную родительскую ветку',
+                : isFreeRoot
+                  ? 'Сделать новой центральной идеей карты'
+                  : 'Вставить промежуточную родительскую ветку',
             )
           }
           onClick={() => {
             if (isCentral) {
               editor.cleanUpLayout();
+            } else if (isFreeRoot) {
+              editor.promoteFreeNodeToCentralIdea(node.id);
             } else {
               editor.insertParentNode(node.id);
             }
@@ -508,6 +522,43 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
           </div>
         );
       })}
+
+      {!isLocked && (isFreeRoot || (isCentral && doc.rootIds.length > 1)) && (
+        <div className="popup-subpanel" style={{ padding: '6px 8px' }}>
+          <div className="popup-mini-actions">
+            {isFreeRoot && (
+              <button
+                type="button"
+                className="popup-chip"
+                onMouseEnter={() =>
+                  setHoverHint('Превратить свободный узел в самостоятельную центральную идею')
+                }
+                onClick={() => {
+                  editor.promoteFreeNodeToCentralIdea(node.id);
+                  onClose();
+                }}
+              >
+                ⭐ Сделать центральной идеей
+              </button>
+            )}
+            {isCentral && doc.rootIds.length > 1 && (
+              <button
+                type="button"
+                className="popup-chip"
+                onMouseEnter={() =>
+                  setHoverHint('Сделать эту центральную идею свободным узлом на холсте')
+                }
+                onClick={() => {
+                  editor.demoteCentralIdeaToFreeNode(node.id);
+                  onClose();
+                }}
+              >
+                🗒 Сделать свободным узлом
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="popup-hint-bar">{hoverHint}</div>
     </div>

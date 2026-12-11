@@ -229,10 +229,20 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
       id: 'aqal-hotspot',
       label: 'Hot Spot 🔥',
       category: 'Плагины и методологии',
+      whenHint: 'Появляется в режиме AQAL при выборе ветви (или на уже помеченном узле)',
       renderIcon: () => React.createElement(Flame, { size: 16, color: '#dc2626' }),
-      isActive: (doc) => {
-        const first = Object.values(doc.nodes).find((n) => isNodeHotSpot(n));
-        return Boolean(first);
+      isActive: (doc, selectedNodeIds = []) =>
+        selectedNodeIds.length > 0 &&
+        selectedNodeIds.every((id) => isNodeHotSpot(doc.nodes[id])),
+      isApplicable: (doc, selectedNodeIds) => {
+        if (selectedNodeIds.length === 0) return false;
+        const anyAlreadyHot = selectedNodeIds.some((id) => isNodeHotSpot(doc.nodes[id]));
+        if (anyAlreadyHot) return true;
+        if (!getAqalDocMeta(doc).enabled) return false;
+        return selectedNodeIds.some((id) => {
+          const n = doc.nodes[id];
+          return Boolean(n && n.kind !== 'central' && !n.locked);
+        });
       },
       isDisabled: (_doc, selectedNodeIds) => selectedNodeIds.length === 0,
       run: ({ doc, editor, selectedNodeIds }) => {

@@ -119,6 +119,8 @@ export interface FileViewerRenderContext {
   isDark: boolean;
   onDownload: () => void;
   onClose: () => void;
+  /** Извлечь вложенный файл (например, из ZIP-архива) прямо на холст активной карты как Свободный узел */
+  onExtractFileToCanvas?: (entryFile: File) => Promise<void> | void;
 }
 
 /**
@@ -164,6 +166,47 @@ export interface PluginEditorContext {
 export type ToolbarControlPlacement = 'header-lens' | 'creation-dock';
 
 /**
+ * Описание контекстной панели инструмента в нижнем доке:
+ * визуально вырастает непосредственно над иконкой активного инструмента (`anchorToolId`)
+ * и сливается с ней единым силуэтом.
+ */
+export interface DockContextShelfDescriptor {
+  id: string;
+  /** Значение `data-dock-tool-id` кнопки-источника в доке, с которой сливается панель */
+  anchorToolId: string;
+  /** Акцентный цвет подсветки и контура перетекания (например, '#38bdf8' или '#eab308') */
+  accentColor?: string;
+  /** Приоритет отображения при нескольких активных контекстах (выше — важнее) */
+  priority?: number;
+  /** Дополнительные CSS-классы контейнера панели */
+  className?: string;
+  /** ARIA-метка контекстной панели */
+  ariaLabel: string;
+  /** Обработчики удержания hover-моста для раскрывающихся при наведении дочерних панелей */
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
+  /** Содержимое контекстной панели */
+  content: React.ReactNode;
+}
+
+/**
+ * Элемент объединённого меню создания («+») в нижнем доке, предоставляемый плагином
+ * (например, «Заметка» из плагина заметок-листков).
+ */
+export interface CreationMenuItemDescriptor {
+  id: string;
+  label: string;
+  title?: string;
+  shortcut?: string;
+  badge?: string | number;
+  accentColor?: string;
+  disabled?: boolean;
+  icon: React.ReactNode;
+  /** Создаёт сущность на холсте и возвращает её мировые координаты для центрирования камеры */
+  onCreate: () => Point | null | void;
+}
+
+/**
  * Порт расширения кнопок/переключателей панелей редактора:
  * - `'header-lens'` (по умолчанию) — переключатель режима/линзы документа в правой части шапки.
  * - `'creation-dock'` — инструмент создания сущностей на холсте в основном доке созидания.
@@ -172,6 +215,12 @@ export interface ToolbarControlContribution {
   id: string;
   placement?: ToolbarControlPlacement;
   render: (ctx: PluginEditorContext) => React.ReactNode;
+  /** Элементы создания для объединённой брендированной кнопки «+» в нижнем доке */
+  getCreationMenuItems?: (ctx: PluginEditorContext) => CreationMenuItemDescriptor[];
+  /** Подписка на внешнее UI-состояние плагина для реактивного обновления контекстной полки */
+  subscribeContextShelf?: (listener: () => void) => () => void;
+  /** Возвращает описание контекстной панели над кнопкой инструмента, если контекст активен */
+  resolveContextShelf?: (ctx: PluginEditorContext) => DockContextShelfDescriptor | null;
 }
 
 export interface StandaloneSvgOverlayLayer {
@@ -199,6 +248,20 @@ export interface CanvasOverlayContribution {
     },
   ) => boolean | void;
   /**
+   * Сброс плагинного выделения объектов на холсте при клике на пустой фон или выборе ветки.
+   */
+  onCanvasBackgroundClearSelection?: () => void;
+  /**
+   * Обработка выделения прямоугольной рамкой (marquee) на холсте для объектов плагина.
+   */
+  onCanvasMarqueeSelect?: (ctx: {
+    doc: MapDocument;
+    editor: EditorController;
+    worldRect: { minX: number; minY: number; maxX: number; maxY: number };
+    mode: 'replace' | 'add' | 'toggle';
+    phase: 'start' | 'move' | 'end';
+  }) => void;
+  /**
    * Перехват брошенных (Drag & Drop) или вставленных из буфера (Paste) медиа/файлов на холст.
    */
   onCanvasExternalFiles?: (
@@ -209,6 +272,17 @@ export interface CanvasOverlayContribution {
       source: 'drop' | 'paste';
     },
   ) => Promise<boolean> | boolean;
+  /**
+   * Вставка текстового или ссылочного контента из буфера обмена на свободное место холста
+   * (когда в дереве карты не выделен целевой узел).
+   */
+  onCanvasPasteContent?: (
+    ctx: PluginEditorContext & {
+      content: ContentPayload;
+      fallbackRepresentation?: FallbackRepresentation;
+      worldPoint: Point;
+    },
+  ) => boolean;
   /**
    * Проверяет, может ли плагин превратить отсоединённые крайние листья дерева в свободные заметки на холсте.
    */
@@ -287,8 +361,12 @@ export interface QuickActionContribution {
   label: string;
   category: string;
   shortcut?: string;
+  /** Краткое пояснение в каталоге настройки: при каком условии контекстный инструмент появляется на панели */
+  whenHint?: string;
   renderIcon: () => React.ReactNode;
-  isActive?: (doc: MapDocument) => boolean;
+  isActive?: (doc: MapDocument, selectedNodeIds?: string[]) => boolean;
+  /** Определяет, имеет ли инструмент бизнес-смысл в текущем состоянии карты и выделения (если false — скрывается с панели) */
+  isApplicable?: (doc: MapDocument, selectedNodeIds: string[]) => boolean;
   isDisabled?: (doc: MapDocument, selectedNodeIds: string[]) => boolean;
   run: (ctx: PluginEditorContext & { selectedNodeIds: string[] }) => void;
 }
@@ -323,6 +401,11 @@ export interface ContentHandlerContribution {
     textColor: string;
     isDark: boolean;
     surface: ContentRenderSurface;
+    onOpenAttachedFiles?: (
+      files: AttachedFile[],
+      activeIndex: number,
+      sourceLabel?: string,
+    ) => void;
   }) => React.ReactNode;
   renderStandaloneSvg?: (ctx: {
     doc: MapDocument;

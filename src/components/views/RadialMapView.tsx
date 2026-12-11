@@ -241,11 +241,15 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
 
       <svg
         ref={svgRef}
-        className={`canvas-stage ${panning ? 'panning' : ''}`}
+        className={`canvas-stage pan-ready ${panning ? 'panning' : ''}`}
         style={{ backgroundColor: effectiveBg }}
+        onAuxClick={(e) => {
+          if (e.button === 1) e.preventDefault();
+        }}
         onPointerDown={(e) => {
-          if (e.target === svgRef.current) {
-            editor.selectNode(null);
+          if (e.button === 1 || e.target === svgRef.current) {
+            if (e.button === 1) e.preventDefault();
+            else editor.selectNode(null);
             setPanning({ lastX: e.clientX, lastY: e.clientY });
           }
         }}

@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useStore } from '@tanstack/react-store';
-import { CopyPlus, GitBranchPlus, Plus, Trash2 } from 'lucide-react';
+import { CopyPlus, GitBranchPlus, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ContentUnitWorldSvg } from '../../../components/canvas/FallbackRepresentationSvg';
-import { getNodeExitDirection } from '../../../core/geometry/bezier';
-import { buildStandaloneNonTextContentSvg } from '../../../core/geometry/fallbackVisuals';
 import {
   computeBoxDimensions,
   computeCentralDimensions,
   estimateTextWidth,
 } from '../../../core/geometry/textLayout';
 import { isNonTextContent } from '../../../core/model/content';
+import { isFreeRootNode } from '../../../core/model/document';
 import {
   adaptBranchColorForDark,
   lightenHex,
@@ -31,7 +30,6 @@ import {
   setStickyClusterTitle,
   setStickyLeafletTone,
   spawnAdjacentClusterLeaflet,
-  updateStickyLeafletText,
 } from '../stickyActions';
 import {
   STICKY_TONES_ORDER,
@@ -41,16 +39,14 @@ import {
   type StickyLeaflet,
   type StickyTone,
   findDropTargetMapNodeId,
-  getStickyLeafletPlainText,
+  isFreeCanvasNode,
+  reconcileStickyClustersInDraft,
   resolveStickyScene,
 } from '../stickyModel';
 import {
-  selectStickyNote,
   setActiveStickyDrag,
   setHoveredStickyCluster,
-  setHoveredStickyNote,
   startEditingStickyClusterTitle,
-  startEditingStickyNote,
   stickyUiStore,
   stopEditingSticky,
 } from '../stickyUiStore';
@@ -109,7 +105,12 @@ function escapeXml(raw: string): string {
     .replace(/'/g, '&apos;');
 }
 
-function buildDogEarCardPaths(w: number, h: number, fold = 13, r = 10): {
+function buildDogEarCardPaths(
+  w: number,
+  h: number,
+  fold = 13,
+  r = 10,
+): {
   bodyPath: string;
   foldPath: string;
 } {
@@ -146,15 +147,15 @@ function buildDogEarCardPaths(w: number, h: number, fold = 13, r = 10): {
 }
 
 /**
- * Автономная генерация SVG-слоёв и габаритов для экспорта в SVG / PNG / PDF и Fit-to-Screen.
+ * Автономная генерация SVG-подложки органических контуров кластеров для экспорта в SVG / PNG / PDF и Fit-to-Screen.
+ * (Сами свободные узлы рендерятся напрямую ядром из `doc.nodes`).
  */
 export function buildStickyStandaloneSvgLayer(
   doc: MapDocument,
   isDarkTheme: boolean,
-  resolveAssetDataUrl?: (assetId?: string) => string | null,
 ): StandaloneSvgOverlayLayer | null {
   const scene = resolveStickyScene(doc, null);
-  if (scene.leaflets.length === 0 && scene.collapsedBadges.length === 0) {
+  if (scene.clusters.length === 0) {
     return null;
   }
 
@@ -171,7 +172,6 @@ export function buildStickyStandaloneSvgLayer(
   };
 
   const underlayParts: string[] = [];
-  const overlayParts: string[] = [];
 
   for (const cluster of scene.clusters) {
     const anchorPos = doc.nodes[cluster.anchorNodeId]?.geometry;
@@ -197,56 +197,9 @@ export function buildStickyStandaloneSvgLayer(
     }
   }
 
-  const safeDataUrl = resolveAssetDataUrl ?? (() => null);
-
-  for (const lf of scene.leaflets) {
-    includeBounds({
-      minX: lf.x - lf.width / 2 - 8,
-      minY: lf.y - lf.height / 2 - 8,
-      maxX: lf.x + lf.width / 2 + 8,
-      maxY: lf.y + lf.height / 2 + 8,
-    });
-    const anchorColor = doc.nodes[lf.effectiveAnchorId]?.style.branchColor ?? '#eab308';
-    const pal = resolveLeafletCardPalette(lf.note, anchorColor, isDarkTheme);
-    const { bodyPath, foldPath } = buildDogEarCardPaths(lf.width, lf.height);
-    const tilt = lf.note.tiltDeg ?? 0;
-
-    let innerContentSvg: string;
-    if (isNonTextContent(lf.content)) {
-      innerContentSvg = buildStandaloneNonTextContentSvg({
-        doc,
-        content: lf.content,
-        explicitFallback: lf.note.fallbackRepresentation,
-        width: Math.max(72, lf.width - 18),
-        height: Math.max(36, lf.height - 14),
-        accentColor: pal.stroke,
-        textColor: pal.text,
-        isDark: isDarkTheme,
-        surface: 'sticky-leaflet',
-        resolveAssetDataUrl: safeDataUrl,
-      });
-    } else {
-      const totalTextH = lf.lines.length * lf.lineHeight;
-      const startY = -totalTextH / 2 + lf.fontSize * 0.85;
-      const textX = -lf.width / 2 + 13;
-      const tspans = lf.lines
-        .map(
-          (ln, i) =>
-            `<tspan x="${textX.toFixed(1)}" y="${(startY + i * lf.lineHeight).toFixed(1)}">${escapeXml(ln)}</tspan>`,
-        )
-        .join('');
-      innerContentSvg = `<text text-anchor="start" font-family="Inter, sans-serif" font-size="${lf.fontSize}" font-weight="500" fill="${escapeXml(pal.text)}">${tspans}</text>`;
-    }
-
-    overlayParts.push(
-      `<g transform="translate(${lf.x.toFixed(1)}, ${lf.y.toFixed(1)}) rotate(${tilt.toFixed(1)})"><path d="${bodyPath}" fill="${escapeXml(pal.fill)}" stroke="${escapeXml(pal.stroke)}" stroke-width="1.6" /><path d="${foldPath}" fill="${escapeXml(pal.fold)}" stroke="${escapeXml(pal.stroke)}" stroke-width="1.1" />${innerContentSvg}</g>`,
-    );
-  }
-
   const hasValidBounds = Number.isFinite(minX) && Number.isFinite(maxX);
   return {
     underlaySvg: underlayParts.length > 0 ? underlayParts.join('') : undefined,
-    overlaySvg: overlayParts.length > 0 ? overlayParts.join('') : undefined,
     bounds: hasValidBounds ? { minX, minY, maxX, maxY } : null,
   };
 }
@@ -267,14 +220,21 @@ function clientToWorldFromSvg(
   };
 }
 
-function useLiveDragPreview(): StickyDragPreview | null {
+function useLiveClusterDragPreview(): StickyDragPreview | null {
   const activeDrag = useStore(stickyUiStore, (s) => s.activeDrag);
   return useMemo(() => {
     if (!activeDrag || !activeDrag.moved) return null;
+    // При обычном перетаскивании без Shift сами узлы в `doc.nodes` уже двигаются транзакцией в реальном времени
+    const deltaX = activeDrag.shiftClone
+      ? activeDrag.currentWorld.x - activeDrag.startWorld.x
+      : 0;
+    const deltaY = activeDrag.shiftClone
+      ? activeDrag.currentWorld.y - activeDrag.startWorld.y
+      : 0;
     return {
       noteIds: activeDrag.noteIds,
-      deltaX: activeDrag.currentWorld.x - activeDrag.startWorld.x,
-      deltaY: activeDrag.currentWorld.y - activeDrag.startWorld.y,
+      deltaX,
+      deltaY,
       shiftClone: activeDrag.shiftClone,
       dropTargetNodeId: activeDrag.dropTargetNodeId,
     };
@@ -288,16 +248,31 @@ export const StickyClustersUnderlay: React.FC<{
   zoom: number;
   spacePressed?: boolean;
 }> = ({ doc, editor, isDark, zoom, spacePressed }) => {
-  const dragPreview = useLiveDragPreview();
+  const dragPreview = useLiveClusterDragPreview();
   const activeDrag = useStore(stickyUiStore, (s) => s.activeDrag);
   const hoveredClusterId = useStore(stickyUiStore, (s) => s.hoveredClusterId);
-  const hoveredNoteId = useStore(stickyUiStore, (s) => s.hoveredNoteId);
-  const selectedNoteId = useStore(stickyUiStore, (s) => s.selectedNoteId);
+  const mapSelectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
+  const mapSelectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
+  const mapHoveredNodeId = useStore(editor.store, (s) => s.hoveredNodeId);
+
+  const selectedFreeSet = useMemo(
+    () => new Set(mapSelectedNodeIds.filter((id) => isFreeRootNode(doc, id))),
+    [doc, mapSelectedNodeIds],
+  );
+  const activeFreeHoverId =
+    mapHoveredNodeId && isFreeRootNode(doc, mapHoveredNodeId) ? mapHoveredNodeId : null;
+  const activeFreeSelectId =
+    mapSelectedNodeId && isFreeRootNode(doc, mapSelectedNodeId) ? mapSelectedNodeId : null;
 
   const scene = useMemo(() => resolveStickyScene(doc, dragPreview), [doc, dragPreview]);
   const invZoom = 1 / Math.max(0.25, zoom);
 
-  if (scene.clusters.length === 0 && !activeDrag && !hoveredNoteId && !selectedNoteId) {
+  if (
+    scene.clusters.length === 0 &&
+    !activeDrag &&
+    !activeFreeHoverId &&
+    selectedFreeSet.size === 0
+  ) {
     return null;
   }
 
@@ -313,9 +288,10 @@ export const StickyClustersUnderlay: React.FC<{
   const activeStandalone = scene.leaflets.find(
     (lf) =>
       !clusterMemberSet.has(lf.note.id) &&
-      (lf.note.id === hoveredNoteId ||
-        lf.note.id === selectedNoteId ||
-        activeDrag?.noteIds.includes(lf.note.id)),
+      (lf.note.id === activeFreeHoverId ||
+        lf.note.id === activeFreeSelectId ||
+        selectedFreeSet.has(lf.note.id) ||
+        Boolean(activeDrag?.noteIds.includes(lf.note.id))),
   );
 
   return (
@@ -333,8 +309,8 @@ export const StickyClustersUnderlay: React.FC<{
           hoveredClusterId === cluster.id ||
           cluster.memberIds.some(
             (id) =>
-              id === hoveredNoteId ||
-              id === selectedNoteId ||
+              id === activeFreeHoverId ||
+              selectedFreeSet.has(id) ||
               Boolean(activeDrag?.noteIds.includes(id)),
           );
 
@@ -359,6 +335,7 @@ export const StickyClustersUnderlay: React.FC<{
           e.stopPropagation();
           editor.stopEditing();
           stopEditingSticky();
+          editor.setSelectedNodes([...cluster.memberIds], cluster.memberIds[0]);
           const svgEl = e.currentTarget.ownerSVGElement;
           const startWorld = clientToWorldFromSvg(svgEl, doc, e.clientX, e.clientY);
           setActiveStickyDrag({
@@ -426,7 +403,7 @@ export const StickyClustersUnderlay: React.FC<{
               }}
             >
               <title>
-                Органический кластер ({cluster.members.length} листков) · Потяните контур для
+                Органический кластер ({cluster.members.length} узлов) · Потяните контур для
                 перемещения кластера (Shift — клон, на узел — в ветку, двойной клик — имя)
               </title>
             </path>
@@ -530,9 +507,9 @@ export const StickyClustersUnderlay: React.FC<{
             }
             const targetTitle = dropTargetNode.text || 'узел';
             const label = activeDrag.shiftClone
-              ? `+ Клон → в ветку «${targetTitle.slice(0, 22)}»`
-              : `🌿 В ветку «${targetTitle.slice(0, 24)}»`;
-            const badgeW = Math.max(136, estimateTextWidth(label, 11.5, 'Inter', true) + 24);
+              ? `+ Клон кластера → в «${targetTitle.slice(0, 20)}»`
+              : `🌿 Кластер в ветку «${targetTitle.slice(0, 20)}»`;
+            const badgeW = Math.max(142, estimateTextWidth(label, 11.5, 'Inter', true) + 24);
 
             return (
               <>
@@ -579,235 +556,126 @@ export const StickyLeafletsOverlay: React.FC<{
   isDark: boolean;
   zoom: number;
   spacePressed?: boolean;
-}> = ({ doc, editor, isDark, spacePressed }) => {
-  const dragPreview = useLiveDragPreview();
-  const activeDrag = useStore(stickyUiStore, (s) => s.activeDrag);
-  const selectedNoteId = useStore(stickyUiStore, (s) => s.selectedNoteId);
-  const editingNoteId = useStore(stickyUiStore, (s) => s.editingNoteId);
-  const hoveredNoteId = useStore(stickyUiStore, (s) => s.hoveredNoteId);
-
+}> = ({ doc, editor, isDark }) => {
+  const dragPreview = useLiveClusterDragPreview();
   const scene = useMemo(() => resolveStickyScene(doc, dragPreview), [doc, dragPreview]);
 
-  if (
-    scene.leaflets.length === 0 &&
-    scene.floatingClones.length === 0 &&
-    scene.collapsedBadges.length === 0
-  ) {
+  if (scene.floatingClones.length === 0) {
     return null;
   }
 
-  const draggedSet = new Set(activeDrag?.moved ? activeDrag.noteIds : []);
-
-  const renderCard = (lf: ResolvedLeaflet, isCloneGhost = false) => {
+  const renderCloneGhost = (lf: ResolvedLeaflet) => {
     const { note } = lf;
     const isRich = isNonTextContent(lf.content);
-    const isEditing = !isCloneGhost && editingNoteId === note.id;
-    const isSelected = !isCloneGhost && selectedNoteId === note.id;
-    const isHovered = !isCloneGhost && hoveredNoteId === note.id;
-    const isMovingThis =
-      isCloneGhost || (!activeDrag?.shiftClone && draggedSet.has(note.id));
-    const isConvertingPreview = isMovingThis && Boolean(activeDrag?.dropTargetNodeId);
-
-    const anchorColor = doc.nodes[lf.effectiveAnchorId]?.style.branchColor ?? '#eab308';
+    const isFreeNode = isFreeCanvasNode(note);
+    const anchorColor = doc.nodes[lf.effectiveAnchorId]?.style.branchColor ?? '#0284c7';
     const pal = resolveLeafletCardPalette(note, anchorColor, isDark);
     const { bodyPath, foldPath } = buildDogEarCardPaths(lf.width, lf.height);
-    const tilt = isMovingThis ? 0 : (note.tiltDeg ?? 0);
-    const scale = isConvertingPreview ? 0.92 : isMovingThis ? 1.03 : 1;
-
     const totalTextH = lf.lines.length * lf.lineHeight;
     const startY = -totalTextH / 2 + lf.fontSize * 0.85;
     const textX = -lf.width / 2 + 13;
 
     return (
       <g
-        key={isCloneGhost ? `clone-${note.id}` : note.id}
-        data-sticky-id={isCloneGhost ? undefined : note.id}
-        data-sticky-clone={isCloneGhost ? note.id : undefined}
-        data-sticky-content-type={lf.content.type}
-        className="sticky-leaflet-card"
-        transform={`translate(${lf.x.toFixed(1)}, ${lf.y.toFixed(1)}) rotate(${tilt.toFixed(1)}) scale(${scale})`}
-        opacity={isEditing && !isRich ? 0.25 : isConvertingPreview ? 0.84 : 1}
-        style={{
-          cursor: isCloneGhost ? 'copy' : isMovingThis ? 'grabbing' : 'grab',
-          pointerEvents: isCloneGhost || spacePressed ? 'none' : undefined,
-        }}
-        onPointerEnter={() => {
-          if (!isCloneGhost) setHoveredStickyNote(note.id);
-        }}
-        onPointerLeave={() => {
-          if (!isCloneGhost && stickyUiStore.state.hoveredNoteId === note.id) {
-            setHoveredStickyNote(null);
-          }
-        }}
-        onPointerDown={(e) => {
-          if (isCloneGhost || e.button !== 0 || spacePressed) return;
-          e.stopPropagation();
-          editor.stopEditing();
-          editor.selectNode(null);
-          selectStickyNote(note.id);
-
-          const svgEl = e.currentTarget.ownerSVGElement;
-          const startWorld = clientToWorldFromSvg(svgEl, doc, e.clientX, e.clientY);
-          setActiveStickyDrag({
-            kind: 'leaflet',
-            primaryId: note.id,
-            noteIds: [note.id],
-            startClientX: e.clientX,
-            startClientY: e.clientY,
-            startWorld,
-            currentWorld: startWorld,
-            shiftClone: e.shiftKey,
-            dropTargetNodeId: null,
-            moved: false,
-          });
-        }}
-        onDoubleClick={(e) => {
-          if (isCloneGhost) return;
-          e.stopPropagation();
-          editor.stopEditing();
-          startEditingStickyNote(note.id, false);
-        }}
+        key={`clone-${note.id}`}
+        data-sticky-clone={note.id}
+        transform={`translate(${lf.x.toFixed(1)}, ${lf.y.toFixed(1)}) scale(1.02)`}
+        opacity={0.86}
+        pointerEvents="none"
       >
-        <path
-          d={bodyPath}
-          transform={isMovingThis ? 'translate(3, 6)' : 'translate(1.5, 3)'}
-          fill="#0f172a"
-          fillOpacity={isDark ? 0.42 : isMovingThis ? 0.18 : 0.1}
-          pointerEvents="none"
-        />
-
-        {(isSelected || isHovered) && !isMovingThis && (
-          <path
-            d={bodyPath}
-            fill="none"
-            stroke={isSelected ? '#38bdf8' : pal.stroke}
-            strokeWidth={isSelected ? 4.5 : 3}
-            opacity={isSelected ? 0.45 : 0.24}
-            pointerEvents="none"
-          />
-        )}
-
-        <path
-          d={bodyPath}
-          fill={pal.fill}
-          stroke={isConvertingPreview ? '#10b981' : isSelected ? '#0284c7' : pal.stroke}
-          strokeWidth={isSelected || isConvertingPreview ? 2.1 : 1.5}
-          strokeLinejoin="round"
-        />
-        <path
-          d={foldPath}
-          fill={pal.fold}
-          stroke={isSelected ? '#0284c7' : pal.stroke}
-          strokeWidth={1.1}
-          strokeLinejoin="round"
-          pointerEvents="none"
-        />
-
-        {isRich ? (
-          <ContentUnitWorldSvg
-            doc={doc}
-            editor={editor}
-            ownerId={note.id}
-            ownerKind="leaflet"
-            content={lf.content}
-            explicitFallback={note.fallbackRepresentation}
-            width={Math.max(72, lf.width - 18)}
-            height={Math.max(36, lf.height - 14)}
-            accentColor={pal.stroke}
-            textColor={pal.text}
-            isDark={isDark}
-            surface="sticky-leaflet"
-          />
+        {isFreeNode ? (
+          <>
+            <rect
+              x={-lf.width / 2 - 5}
+              y={-lf.height / 2 - 5}
+              width={lf.width + 10}
+              height={lf.height + 10}
+              rx={12}
+              fill="rgba(124, 58, 237, 0.1)"
+              stroke="#8b5cf6"
+              strokeWidth={2}
+              strokeDasharray="6 3"
+            />
+            <ContentUnitWorldSvg
+              doc={doc}
+              editor={editor}
+              ownerId={note.id}
+              ownerKind="node"
+              content={lf.content}
+              explicitFallback={note.fallbackRepresentation}
+              width={lf.width}
+              height={lf.height}
+              accentColor="#8b5cf6"
+              textColor={isDark ? '#e6edf7' : '#0f172a'}
+              isDark={isDark}
+              surface="sticky-leaflet"
+            />
+          </>
         ) : (
+          <>
+            <path
+              d={bodyPath}
+              fill={pal.fill}
+              stroke="#8b5cf6"
+              strokeWidth={2}
+              strokeDasharray="6 3"
+            />
+            <path d={foldPath} fill={pal.fold} stroke="#8b5cf6" strokeWidth={1.1} />
+            {isRich ? (
+              <ContentUnitWorldSvg
+                doc={doc}
+                editor={editor}
+                ownerId={note.id}
+                ownerKind="node"
+                content={lf.content}
+                explicitFallback={note.fallbackRepresentation}
+                width={Math.max(72, lf.width - 18)}
+                height={Math.max(36, lf.height - 14)}
+                accentColor={pal.stroke}
+                textColor={pal.text}
+                isDark={isDark}
+                surface="sticky-leaflet"
+              />
+            ) : (
+              <text
+                textAnchor="start"
+                fontFamily="Inter, sans-serif"
+                fontSize={lf.fontSize}
+                fontWeight={500}
+                fill={pal.text}
+              >
+                {lf.lines.map((line, idx) => (
+                  <tspan key={idx} x={textX} y={startY + idx * lf.lineHeight}>
+                    {line || '\u00A0'}
+                  </tspan>
+                ))}
+              </text>
+            )}
+          </>
+        )}
+        <g
+          transform={`translate(${(lf.width / 2 - 26).toFixed(1)}, ${(-lf.height / 2 - 10).toFixed(1)})`}
+        >
+          <rect x={-28} y={-9} width={56} height={18} rx={9} fill="#7c3aed" />
           <text
-            textAnchor="start"
+            x={0}
+            y={3.5}
+            textAnchor="middle"
             fontFamily="Inter, sans-serif"
-            fontSize={lf.fontSize}
-            fontWeight={500}
-            fill={pal.text}
-            style={{ userSelect: 'none' }}
-            pointerEvents="none"
+            fontSize={10}
+            fontWeight={700}
+            fill="#ffffff"
           >
-            {lf.lines.map((line, idx) => (
-              <tspan key={idx} x={textX} y={startY + idx * lf.lineHeight}>
-                {line || '\u00A0'}
-              </tspan>
-            ))}
+            + КЛОН
           </text>
-        )}
-
-        {isCloneGhost && (
-          <g transform={`translate(${(lf.width / 2 - 26).toFixed(1)}, ${(-lf.height / 2 - 10).toFixed(1)})`}>
-            <rect x={-28} y={-9} width={56} height={18} rx={9} fill="#7c3aed" />
-            <text
-              x={0}
-              y={3.5}
-              textAnchor="middle"
-              fontFamily="Inter, sans-serif"
-              fontSize={10}
-              fontWeight={700}
-              fill="#ffffff"
-            >
-              + КЛОН
-            </text>
-          </g>
-        )}
+        </g>
       </g>
     );
   };
 
   return (
     <g className="sticky-leaflets-overlay">
-      {scene.collapsedBadges.map(({ hostNodeId, hiddenCount }) => {
-        const host = doc.nodes[hostNodeId];
-        if (!host) return null;
-        const dir = getNodeExitDirection(doc, hostNodeId);
-        const bx = host.geometry.x + dir * 42;
-        const by = host.geometry.y;
-        const stroke = adaptBranchColorForDark(host.style.branchColor, isDark);
-
-        return (
-          <g
-            key={`collapsed-sticky-${hostNodeId}`}
-            data-collapsed-sticky-host={hostNodeId}
-            transform={`translate(${bx.toFixed(1)}, ${by.toFixed(1)})`}
-            style={{ cursor: 'pointer' }}
-            onClick={(e) => {
-              e.stopPropagation();
-              editor.toggleCollapse(hostNodeId);
-            }}
-          >
-            <rect
-              x={-21}
-              y={-11}
-              width={42}
-              height={22}
-              rx={11}
-              fill={isDark ? '#3b2f13' : '#fef9c3'}
-              stroke={stroke}
-              strokeWidth={1.8}
-            />
-            <text
-              x={0}
-              y={4}
-              textAnchor="middle"
-              fontFamily="Inter, sans-serif"
-              fontSize={10.5}
-              fontWeight={700}
-              fill={isDark ? '#fef08a' : '#713f12'}
-            >
-              🗒 {hiddenCount}
-            </text>
-            <title>
-              Рядом со свёрнутой веткой скрыто заметок-листков: {hiddenCount} (нажмите, чтобы
-              развернуть)
-            </title>
-          </g>
-        );
-      })}
-
-      {scene.leaflets.map((lf) => renderCard(lf, false))}
-      {scene.floatingClones.map((cloneLf) => renderCard(cloneLf, true))}
+      {scene.floatingClones.map((cloneLf) => renderCloneGhost(cloneLf))}
     </g>
   );
 };
@@ -818,27 +686,18 @@ export const StickyHudOverlay: React.FC<{
   isDark: boolean;
 }> = ({ doc, editor, isDark }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const clusterInputRef = useRef<HTMLInputElement | null>(null);
+  const clusterTxRef = useRef<{ active: boolean; lastWorld: Point } | null>(null);
 
   const activeDrag = useStore(stickyUiStore, (s) => s.activeDrag);
-  const selectedNoteId = useStore(stickyUiStore, (s) => s.selectedNoteId);
-  const editingNoteId = useStore(stickyUiStore, (s) => s.editingNoteId);
-  const editingNoteFresh = useStore(stickyUiStore, (s) => s.editingNoteFresh);
   const editingClusterId = useStore(stickyUiStore, (s) => s.editingClusterId);
+  const mapSelectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
+  const mapSelectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
+  const mapEditingNodeId = useStore(editor.store, (s) => s.editingNodeId);
 
-  const [draftText, setDraftText] = useState('');
   const [draftClusterTitle, setDraftClusterTitle] = useState('');
 
   const scene = useMemo(() => resolveStickyScene(doc, null), [doc]);
-
-  const mapSelectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
-  const mapEditingNodeId = useStore(editor.store, (s) => s.editingNodeId);
-  useEffect(() => {
-    if ((mapSelectedNodeId || mapEditingNodeId) && stickyUiStore.state.selectedNoteId) {
-      selectStickyNote(null);
-    }
-  }, [mapSelectedNodeId, mapEditingNodeId]);
 
   useEffect(() => {
     if (!activeDrag) return;
@@ -849,13 +708,15 @@ export const StickyHudOverlay: React.FC<{
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      const latest = stickyUiStore.state.activeDrag;
+      if (!latest) return;
       const distScreen = Math.hypot(
-        e.clientX - activeDrag.startClientX,
-        e.clientY - activeDrag.startClientY,
+        e.clientX - latest.startClientX,
+        e.clientY - latest.startClientY,
       );
-      if (!activeDrag.moved && distScreen < 3.5) {
-        if (e.shiftKey !== activeDrag.shiftClone) {
-          setActiveStickyDrag({ ...activeDrag, shiftClone: e.shiftKey });
+      if (!latest.moved && distScreen < 3.5) {
+        if (e.shiftKey !== latest.shiftClone) {
+          setActiveStickyDrag({ ...latest, shiftClone: e.shiftKey });
         }
         return;
       }
@@ -863,10 +724,28 @@ export const StickyHudOverlay: React.FC<{
       const curDoc = editor.store.state.doc;
       const svgEl = getCanvasSvg();
       const currentWorld = clientToWorldFromSvg(svgEl, curDoc, e.clientX, e.clientY);
-      const dropTargetNodeId = findDropTargetMapNodeId(curDoc, currentWorld);
+
+      if (e.shiftKey) {
+        if (clusterTxRef.current?.active) {
+          editor.cancelTransaction();
+          clusterTxRef.current = null;
+        }
+      } else {
+        if (!clusterTxRef.current?.active) {
+          editor.beginTransaction('Перемещение кластера заметок');
+          clusterTxRef.current = { active: true, lastWorld: latest.startWorld };
+        }
+        const dx = currentWorld.x - clusterTxRef.current.lastWorld.x;
+        const dy = currentWorld.y - clusterTxRef.current.lastWorld.y;
+        editor.moveNodesBy(latest.noteIds, dx, dy, true);
+        clusterTxRef.current.lastWorld = currentWorld;
+      }
+
+      const updatedDoc = editor.store.state.doc;
+      const dropTargetNodeId = findDropTargetMapNodeId(updatedDoc, currentWorld);
 
       setActiveStickyDrag({
-        ...activeDrag,
+        ...latest,
         currentWorld,
         shiftClone: e.shiftKey,
         dropTargetNodeId,
@@ -876,8 +755,13 @@ export const StickyHudOverlay: React.FC<{
 
     const onPointerUp = (e: PointerEvent) => {
       const latest = stickyUiStore.state.activeDrag;
+      const hadTx = Boolean(clusterTxRef.current?.active);
+      clusterTxRef.current = null;
       setActiveStickyDrag(null);
-      if (!latest || !latest.moved) return;
+      if (!latest || !latest.moved) {
+        if (hadTx) editor.cancelTransaction();
+        return;
+      }
 
       const curDoc = editor.store.state.doc;
       const svgEl = getCanvasSvg();
@@ -885,19 +769,68 @@ export const StickyHudOverlay: React.FC<{
       const finalShift = e.shiftKey;
       const dropTarget = findDropTargetMapNodeId(curDoc, endWorld);
 
+      if (finalShift) {
+        if (hadTx) {
+          editor.cancelTransaction();
+        }
+        if (dropTarget) {
+          crystallizeStickyLeafletsToBranch(editor, {
+            noteIds: latest.noteIds,
+            targetNodeId: dropTarget,
+            clone: true,
+            clusterTitle: latest.clusterTitle,
+          });
+        } else {
+          moveOrCloneStickyLeaflets(editor, {
+            noteIds: latest.noteIds,
+            deltaX: endWorld.x - latest.startWorld.x,
+            deltaY: endWorld.y - latest.startWorld.y,
+            clone: true,
+          });
+        }
+        return;
+      }
+
       if (dropTarget) {
-        crystallizeStickyLeafletsToBranch(editor, {
-          noteIds: latest.noteIds,
-          targetNodeId: dropTarget,
-          clone: finalShift,
-          clusterTitle: latest.clusterTitle,
-        });
+        if (hadTx) {
+          editor.attachFreeNodesToParent(latest.noteIds, dropTarget, {
+            clone: false,
+            groupTitle: latest.clusterTitle,
+            keepWorldPosition: false,
+            pluginId: 'sticky-clusters',
+            inTransaction: true,
+          });
+          editor.applyDocMutation(
+            'Присоединение кластера заметок к ветке',
+            (draft) => {
+              reconcileStickyClustersInDraft(draft);
+            },
+            { inTransaction: true },
+          );
+          editor.commitTransaction('Присоединение кластера заметок к ветке');
+        } else {
+          crystallizeStickyLeafletsToBranch(editor, {
+            noteIds: latest.noteIds,
+            targetNodeId: dropTarget,
+            clone: false,
+            clusterTitle: latest.clusterTitle,
+          });
+        }
+      } else if (hadTx) {
+        editor.applyDocMutation(
+          'Перемещение кластера заметок',
+          (draft) => {
+            reconcileStickyClustersInDraft(draft);
+          },
+          { inTransaction: true },
+        );
+        editor.commitTransaction('Перемещение кластера заметок');
       } else {
         moveOrCloneStickyLeaflets(editor, {
           noteIds: latest.noteIds,
           deltaX: endWorld.x - latest.startWorld.x,
           deltaY: endWorld.y - latest.startWorld.y,
-          clone: finalShift,
+          clone: false,
         });
       }
     };
@@ -905,6 +838,10 @@ export const StickyHudOverlay: React.FC<{
     const onKeyChange = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        if (clusterTxRef.current?.active) {
+          editor.cancelTransaction();
+          clusterTxRef.current = null;
+        }
         setActiveStickyDrag(null);
         return;
       }
@@ -929,266 +866,179 @@ export const StickyHudOverlay: React.FC<{
   }, [activeDrag, editor]);
 
   useEffect(() => {
-    if (!selectedNoteId || editingNoteId || editingClusterId) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement | null)?.isContentEditable) {
-        return;
-      }
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        e.preventDefault();
-        deleteStickyLeaflets(editor, [selectedNoteId]);
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        startEditingStickyNote(selectedNoteId, false);
-      } else if (e.key === 'Tab') {
-        e.preventDefault();
-        spawnAdjacentClusterLeaflet(editor, selectedNoteId);
-      } else if (e.key === 'Escape') {
-        selectStickyNote(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedNoteId, editingNoteId, editingClusterId, editor]);
-
-  useEffect(() => {
-    if (!editingNoteId) return;
-    const target = scene.leaflets.find((l) => l.note.id === editingNoteId);
-    setDraftText(target ? getStickyLeafletPlainText(target.note) : '');
-    const t = window.setTimeout(() => {
-      textareaRef.current?.focus();
-      textareaRef.current?.select();
-    }, 0);
-    return () => window.clearTimeout(t);
-  }, [editingNoteId]);
-
-  useEffect(() => {
     if (!editingClusterId) return;
     const cluster = scene.clusters.find((c) => c.id === editingClusterId);
     setDraftClusterTitle(cluster?.title ?? '');
     const t = window.setTimeout(() => {
-      clusterInputRef.current?.focus();
+      clusterInputRef.current?.focus({ preventScroll: true });
       clusterInputRef.current?.select();
     }, 0);
     return () => window.clearTimeout(t);
   }, [editingClusterId]);
 
   const zoom = doc.viewport.zoom;
-  const editingLeaflet = editingNoteId
-    ? scene.leaflets.find((l) => l.note.id === editingNoteId)
+  const singleSelectedFreeId =
+    mapSelectedNodeId &&
+    mapSelectedNodeIds.length === 1 &&
+    isFreeRootNode(doc, mapSelectedNodeId) &&
+    !mapEditingNodeId &&
+    !editingClusterId &&
+    !activeDrag
+      ? mapSelectedNodeId
+      : null;
+
+  const selectedLeaflet = singleSelectedFreeId
+    ? scene.leaflets.find((l) => l.note.id === singleSelectedFreeId)
     : undefined;
-  const selectedLeaflet =
-    selectedNoteId && !editingNoteId && !activeDrag
-      ? scene.leaflets.find((l) => l.note.id === selectedNoteId)
-      : undefined;
   const editingCluster = editingClusterId
     ? scene.clusters.find((c) => c.id === editingClusterId)
     : undefined;
 
-  const commitLeafletEdit = (andSpawnNext = false) => {
-    if (!editingNoteId) return;
-    const targetId = editingNoteId;
-    const isFresh = editingNoteFresh;
-    const trimmed = draftText.trim();
-    const isRich = Boolean(editingLeaflet && isNonTextContent(editingLeaflet.content));
-    if (!trimmed && isFresh && !andSpawnNext && !isRich) {
-      deleteStickyLeaflets(editor, [targetId]);
-      return;
-    }
-    updateStickyLeafletText(editor, targetId, isRich ? trimmed : trimmed || 'Заметка', {
-      deleteIfEmpty: isFresh && !andSpawnNext && !isRich,
-    });
-    stopEditingSticky();
-    if (andSpawnNext) {
-      spawnAdjacentClusterLeaflet(editor, targetId);
-    }
-  };
-
   return (
-    <div ref={hostRef} style={{ pointerEvents: 'none' }}>
-      {selectedLeaflet && (
-        <div
-          className="floating-panel sticky-leaflet-mini-bar"
-          style={{
-            position: 'absolute',
-            left: selectedLeaflet.x * zoom + doc.viewport.x,
-            top: (selectedLeaflet.y - selectedLeaflet.height / 2) * zoom + doc.viewport.y - 14,
-            transform: 'translate(-50%, -100%)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 5,
-            padding: '5px 8px',
-            borderRadius: 12,
-            pointerEvents: 'auto',
-            zIndex: 34,
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {STICKY_TONES_ORDER.map((tone) => {
-            const active = (selectedLeaflet.note.colorTone ?? 'amber') === tone;
-            const swatchColor =
-              tone === 'auto'
-                ? (doc.nodes[selectedLeaflet.effectiveAnchorId]?.style.branchColor ?? '#0284c7')
-                : STICKY_TONE_SWATCHES[tone].strokeLight;
-            return (
-              <button
-                key={tone}
-                type="button"
-                aria-label={`Оттенок листка: ${tone}`}
-                title={tone === 'auto' ? 'В цвет ближайшей ветки' : `Стикер: ${tone}`}
-                onClick={() => setStickyLeafletTone(editor, [selectedLeaflet.note.id], tone)}
-                style={{
-                  width: 15,
-                  height: 15,
-                  borderRadius: '50%',
-                  border: active
-                    ? `2px solid ${isDark ? '#ffffff' : '#0f172a'}`
-                    : '1px solid rgba(148,163,184,0.45)',
-                  background: swatchColor,
-                  cursor: 'pointer',
-                  padding: 0,
-                }}
-              />
-            );
-          })}
-          <div className="toolbar-divider" style={{ height: 15, margin: '0 2px' }} />
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ width: 24, height: 24, padding: 0 }}
-            title="Следующий листок рядом в кластер (Tab)"
-            onClick={() => spawnAdjacentClusterLeaflet(editor, selectedLeaflet.note.id)}
-          >
-            <Plus size={13} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ width: 24, height: 24, padding: 0 }}
-            title="Клонировать листок рядом (или перетащите с Shift)"
-            onClick={() =>
-              moveOrCloneStickyLeaflets(editor, {
-                noteIds: [selectedLeaflet.note.id],
-                deltaX: 28,
-                deltaY: 28,
-                clone: true,
-              })
-            }
-          >
-            <CopyPlus size={13} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ width: 24, height: 24, padding: 0 }}
-            title="Превратить в ветку ближайшего узла (Shift+клик — оставить оригинал в кластере)"
-            onClick={(e) =>
-              crystallizeStickyLeafletsToBranch(editor, {
-                noteIds: [selectedLeaflet.note.id],
-                targetNodeId: selectedLeaflet.effectiveAnchorId,
-                clone: e.shiftKey,
-              })
-            }
-          >
-            <GitBranchPlus size={13} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ width: 24, height: 24, padding: 0, color: '#ef4444' }}
-            title="Удалить листок (Delete)"
-            onClick={() => deleteStickyLeaflets(editor, [selectedLeaflet.note.id])}
-          >
-            <Trash2 size={13} />
-          </button>
-        </div>
-      )}
-
-      {editingLeaflet &&
+    <div
+      ref={hostRef}
+      style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }}
+    >
+      {selectedLeaflet &&
         (() => {
-          const anchorColor =
-            doc.nodes[editingLeaflet.effectiveAnchorId]?.style.branchColor ?? '#eab308';
-          const pal = resolveLeafletCardPalette(editingLeaflet.note, anchorColor, isDark);
-          const screenX = editingLeaflet.x * zoom + doc.viewport.x;
-          const screenY = editingLeaflet.y * zoom + doc.viewport.y;
-          const boxW = Math.max(
-            176,
-            Math.round(editingLeaflet.width * Math.max(0.95, Math.min(1.35, zoom))),
-          );
-          const isRich = isNonTextContent(editingLeaflet.content);
-
+          const isFreeNode = isFreeCanvasNode(selectedLeaflet.note);
           return (
             <div
-              className="sticky-inline-editor-overlay"
+              className="floating-panel sticky-leaflet-mini-bar"
               style={{
                 position: 'absolute',
-                left: screenX,
-                top: screenY,
-                transform: 'translate(-50%, -50%)',
+                left: selectedLeaflet.x * zoom + doc.viewport.x,
+                top: (selectedLeaflet.y - selectedLeaflet.height / 2) * zoom + doc.viewport.y - 42,
+                transform: 'translate(-50%, -100%)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 5,
+                padding: '5px 8px',
+                borderRadius: 12,
                 pointerEvents: 'auto',
-                zIndex: 42,
+                zIndex: 34,
               }}
               onPointerDown={(e) => e.stopPropagation()}
             >
-              <textarea
-                ref={textareaRef}
-                aria-label={isRich ? 'Подпись медиа-листка' : 'Текст заметки-листка'}
-                value={draftText}
-                placeholder={isRich ? 'Подпись к медиа (опционально)…' : 'Короткая мысль…'}
-                rows={Math.min(5, Math.max(2, draftText.split('\n').length))}
-                onChange={(e) => setDraftText(e.target.value)}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    commitLeafletEdit(false);
-                  } else if (e.key === 'Tab') {
-                    e.preventDefault();
-                    commitLeafletEdit(true);
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    if (editingNoteFresh && !draftText.trim() && !isRich) {
-                      deleteStickyLeaflets(editor, [editingLeaflet.note.id]);
-                    } else {
-                      stopEditingSticky();
-                    }
-                  }
-                }}
-                onBlur={() => commitLeafletEdit(false)}
-                style={{
-                  width: boxW,
-                  padding: '9px 12px',
-                  borderRadius: 11,
-                  border: `2px solid ${pal.stroke}`,
-                  background: pal.fill,
-                  color: pal.text,
-                  fontFamily: 'Inter, sans-serif',
-                  fontSize: 13.5,
-                  fontWeight: 500,
-                  lineHeight: 1.35,
-                  boxShadow: isDark
-                    ? '0 14px 30px rgba(0, 0, 0, 0.52)'
-                    : '0 10px 26px rgba(15, 23, 42, 0.18)',
-                  outline: 'none',
-                  resize: 'none',
-                }}
-              />
-              <div
-                style={{
-                  marginTop: 4,
-                  fontSize: 10.5,
-                  fontWeight: 600,
-                  textAlign: 'center',
-                  color: isDark ? '#cbd5e1' : '#475569',
-                  background: isDark ? 'rgba(15,23,42,0.82)' : 'rgba(255,255,255,0.88)',
-                  padding: '2px 8px',
-                  borderRadius: 8,
-                  whiteSpace: 'nowrap',
-                }}
+              {isFreeNode ? (
+                <>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 650,
+                      padding: '0 4px',
+                      color: isDark ? '#cbd5e1' : '#334155',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    Свободный узел
+                  </span>
+                  <div className="toolbar-divider" style={{ height: 15, margin: '0 2px' }} />
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 24, height: 24, padding: 0 }}
+                    title="Добавить или изменить подпись (F2)"
+                    onClick={() => editor.startEditing(selectedLeaflet.note.id)}
+                  >
+                    <Pencil size={13} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  {STICKY_TONES_ORDER.map((tone) => {
+                    const active = (selectedLeaflet.note.colorTone ?? 'amber') === tone;
+                    const swatchColor =
+                      tone === 'auto'
+                        ? (doc.nodes[selectedLeaflet.effectiveAnchorId]?.style.branchColor ??
+                          '#0284c7')
+                        : STICKY_TONE_SWATCHES[tone].strokeLight;
+                    return (
+                      <button
+                        key={tone}
+                        type="button"
+                        aria-label={`Оттенок листка: ${tone}`}
+                        title={tone === 'auto' ? 'В цвет ближайшей ветки' : `Стикер: ${tone}`}
+                        onClick={() => setStickyLeafletTone(editor, [selectedLeaflet.note.id], tone)}
+                        style={{
+                          width: 15,
+                          height: 15,
+                          borderRadius: '50%',
+                          border: active
+                            ? `2px solid ${isDark ? '#ffffff' : '#0f172a'}`
+                            : '1px solid rgba(148,163,184,0.45)',
+                          background: swatchColor,
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                      />
+                    );
+                  })}
+                  <div className="toolbar-divider" style={{ height: 15, margin: '0 2px' }} />
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 24, height: 24, padding: 0 }}
+                    title="Следующий листок рядом в кластер (Tab)"
+                    onClick={() => spawnAdjacentClusterLeaflet(editor, selectedLeaflet.note.id)}
+                  >
+                    <Plus size={13} />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 24, height: 24, padding: 0 }}
+                title="Сделать новой центральной идеей карты"
+                onClick={() => editor.promoteFreeNodeToCentralIdea(selectedLeaflet.note.id)}
               >
-                Enter — готово · Tab — ещё листок рядом
-              </div>
+                <Sparkles size={13} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 24, height: 24, padding: 0 }}
+                title={
+                  isFreeNode
+                    ? 'Клонировать свободный узел (или перетащите с Shift)'
+                    : 'Клонировать листок рядом (или перетащите с Shift)'
+                }
+                onClick={() =>
+                  moveOrCloneStickyLeaflets(editor, {
+                    noteIds: [selectedLeaflet.note.id],
+                    deltaX: 28,
+                    deltaY: 28,
+                    clone: true,
+                  })
+                }
+              >
+                <CopyPlus size={13} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 24, height: 24, padding: 0 }}
+                title="Присоединить к ближайшему узлу (Shift+клик — оставить оригинал)"
+                onClick={(e) =>
+                  crystallizeStickyLeafletsToBranch(editor, {
+                    noteIds: [selectedLeaflet.note.id],
+                    targetNodeId: selectedLeaflet.effectiveAnchorId,
+                    clone: e.shiftKey,
+                  })
+                }
+              >
+                <GitBranchPlus size={13} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 24, height: 24, padding: 0, color: '#ef4444' }}
+                title={isFreeNode ? 'Удалить свободный узел (Delete)' : 'Удалить листок (Delete)'}
+                onClick={() => deleteStickyLeaflets(editor, [selectedLeaflet.note.id])}
+              >
+                <Trash2 size={13} />
+              </button>
             </div>
           );
         })()}

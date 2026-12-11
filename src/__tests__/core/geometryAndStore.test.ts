@@ -18,10 +18,13 @@ import {
 import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import {
   computeCentralDimensions,
+  computeDisplayBranchCurve,
   computeOrganicTextGuide,
+  computeSpeedPillMetrics,
   computeTextPathD,
   isLeftHemisphere,
 } from '../../core/geometry/textLayout';
+import { measureVisibleTreeBounds2D } from '../../core/layout/smartLayout';
 import { createEmptyMapDocument } from '../../core/model/document';
 import {
   DEFAULT_APP_SETTINGS,
@@ -904,5 +907,168 @@ describe('Geometry Kernel & Editor Store (Undo/Redo + Transactions + SmartLayout
     expect(afterUndo.nodes[qSE]!.geometry.x).toBeGreaterThan(0);
     expect(afterUndo.nodes[seSub]!.geometry.x).toBeGreaterThan(afterUndo.nodes[qSE]!.geometry.x);
     expect(afterUndo.nodes[cRoot]!.childrenIds).toEqual([qNE, qSE, qSW, qNW]);
+  });
+
+  it('разделяет входной и выходной якоря капсул Speed-режима и не инвертирует поддерево при высокой вертикальной дуге C2', () => {
+    const editor = createEditorStore(createEmptyMapDocument('План на 10 декабря'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+
+    const workId = editor.addChildNode(rootId, 'organic', {
+      position: { x: -460, y: -240 },
+      text: 'Работа',
+      startEdit: false,
+    })!;
+    const streamId = editor.addChildNode(workId, 'organic', {
+      position: { x: -640, y: -290 },
+      text: 'СтримДонаты',
+      startEdit: false,
+    })!;
+    const dachaId = editor.addChildNode(rootId, 'organic', {
+      position: { x: -340, y: 120 },
+      text: 'Дом-дача',
+      startEdit: false,
+    })!;
+
+    editor.setViewMode('speed');
+
+    // 1. В Speed-режиме подводящая ветка заканчивается на ВНУТРЕННЕМ торце капсулы,
+    // а внешняя развилка (node.geometry.x) служит источником дочерних веток и пульта
+    const doc0 = editor.store.state.doc;
+    const dachaNode = doc0.nodes[dachaId]!;
+    const rootNode = doc0.nodes[rootId]!;
+    const dachaPill = computeSpeedPillMetrics(doc0, dachaNode);
+    const dachaCurve = computeDisplayBranchCurve(doc0, dachaNode, rootNode);
+
+    expect(dachaPill.exitDir).toBe(-1);
+    expect(dachaPill.outerAnchorX).toBe(dachaNode.geometry.x);
+    expect(dachaPill.innerAnchorX).toBeCloseTo(dachaNode.geometry.x + dachaPill.pillW, 4);
+    expect(dachaCurve.p3.x).toBeCloseTo(dachaPill.innerAnchorX, 4);
+
+    // 2. Вытягивание ручки C2 высоко вверх с небольшим отклонением влево от P3 (крутая вертикальная дуга)
+    // НЕ переворачивает направление выхода ветки «Работа» и её поддерево обратно к центру
+    const workBeforeCurve = computeDisplayBranchCurve(
+      editor.store.state.doc,
+      editor.store.state.doc.nodes[workId]!,
+      rootNode,
+    );
+    const tallArchC2 = {
+      x: workBeforeCurve.p3.x - 24,
+      y: workBeforeCurve.p3.y - 410,
+    };
+    editor.updateControlPoint(workId, 1, tallArchC2);
+
+    const docAfterArch = editor.store.state.doc;
+    expect(getNodeExitDirection(docAfterArch, workId)).toBe(-1);
+    expect(docAfterArch.nodes[streamId]!.geometry.x).toBeLessThan(
+      docAfterArch.nodes[workId]!.geometry.x,
+    );
+
+    // При этом в Speed-режиме позиция перетаскиваемой ручки C2 следует за курсором 1:1 без скачка
+    const workAfterArchCurve = computeDisplayBranchCurve(
+      docAfterArch,
+      docAfterArch.nodes[workId]!,
+      docAfterArch.nodes[rootId]!,
+    );
+    expect(workAfterArchCurve.c2.x).toBeCloseTo(tallArchC2.x, 2);
+    expect(workAfterArchCurve.c2.y).toBeCloseTo(tallArchC2.y, 2);
+
+    const workPillArch = computeSpeedPillMetrics(docAfterArch, docAfterArch.nodes[workId]!);
+    expect(workAfterArchCurve.p3.x).toBeCloseTo(workPillArch.innerAnchorX, 4);
+
+    // И у дочерней капсулы «СтримДонаты» ветка выходит из внешнего торца «Работа» и входит во внутренний торец «СтримДонаты»
+    const streamPill = computeSpeedPillMetrics(docAfterArch, docAfterArch.nodes[streamId]!);
+    const streamCurve = computeDisplayBranchCurve(
+      docAfterArch,
+      docAfterArch.nodes[streamId]!,
+      docAfterArch.nodes[workId]!,
+    );
+    expect(streamCurve.p0.x).toBeCloseTo(workPillArch.outerAnchorX, 4);
+    expect(streamCurve.p3.x).toBeCloseTo(streamPill.innerAnchorX, 4);
+    expect(streamCurve.p3.x).toBeGreaterThan(streamPill.outerAnchorX);
+
+    // 3. Явный горизонтальный крюк на 180° всё так же разворачивает exitDir,
+    // и капсула синхронно переходит на противоположную от пульта сторону без наложения
+    const deliberateHookC2 = {
+      x: docAfterArch.nodes[workId]!.geometry.x - 190,
+      y: docAfterArch.nodes[workId]!.geometry.y,
+    };
+    editor.updateControlPoint(workId, 1, deliberateHookC2);
+    const docHooked = editor.store.state.doc;
+    expect(getNodeExitDirection(docHooked, workId)).toBe(1);
+    const hookedPill = computeSpeedPillMetrics(docHooked, docHooked.nodes[workId]!);
+    expect(hookedPill.exitDir).toBe(1);
+    // При exitDir = +1 капсула лежит СЛЕВА от outerAnchorX, а пульт и дети раскрываются ВПРАВО от outerAnchorX
+    expect(hookedPill.pillX + hookedPill.pillW).toBeCloseTo(hookedPill.outerAnchorX, 4);
+    expect(docHooked.nodes[streamId]!.geometry.x).toBeGreaterThan(hookedPill.outerAnchorX);
+  });
+
+  it('разводит 2D-территории нескольких деревьев MultiMaps при Clean Up (MagicWand) без наезда ветвей на соседние Центральные идеи и сохраняет органическую дугу одиночных веток', () => {
+    const editor = createEditorStore(createEmptyMapDocument('MultiMap SmartLayout'));
+    const mainRootId = editor.store.state.doc.rootIds[0]!;
+    editor.addChildNode(mainRootId, 'box', {
+      text: 'Правый блок главного дерева',
+      position: { x: 260, y: 40 },
+      startEdit: false,
+    });
+
+    // Вторая Центральная идея — увеличенный круг 420x420 со свёрнутым блоком (+3), уходящим вниз-вправо
+    const greenRootId = editor.addCentralIdea({ x: 600, y: 0 }, 'Новая идея')!;
+    editor.stopEditing();
+    editor.resizeBoxNode(greenRootId, 420, 420);
+    const greenBoxId = editor.addChildNode(greenRootId, 'box', {
+      text: 'Новый блок',
+      position: { x: 1030, y: 210 },
+      startEdit: false,
+    })!;
+    const foldedChild1 = editor.addChildNode(greenBoxId, 'organic', {
+      text: 'Скрытая 1',
+      startEdit: false,
+    })!;
+    editor.addChildNode(greenBoxId, 'organic', { text: 'Скрытая 2', startEdit: false });
+    editor.addChildNode(greenBoxId, 'organic', { text: 'Скрытая 3', startEdit: false });
+    editor.toggleCollapse(greenBoxId);
+
+    // Третья Центральная идея расположена справа слишком близко к зелёному кругу (x = 1180), с веткой вверх-вправо
+    const orangeRootId = editor.addCentralIdea({ x: 1180, y: 10 }, 'Новая идея')!;
+    editor.stopEditing();
+    const orangeBranchId = editor.addChildNode(orangeRootId, 'organic', {
+      text: 'Новая ветка',
+      position: { x: 1490, y: -140 },
+      startEdit: false,
+    })!;
+
+    editor.cleanUpLayout();
+    const after = editor.store.state.doc;
+
+    // 1. Главный корень остаётся заякоренным в (0, 0), а соседние подкарты сохраняют порядок слева направо
+    expect(after.nodes[mainRootId]!.geometry.x).toBe(0);
+    expect(after.nodes[mainRootId]!.geometry.y).toBe(0);
+    expect(after.nodes[greenRootId]!.geometry.x).toBeGreaterThan(
+      after.nodes[mainRootId]!.geometry.x,
+    );
+    expect(after.nodes[orangeRootId]!.geometry.x).toBeGreaterThan(
+      after.nodes[greenRootId]!.geometry.x,
+    );
+
+    // 2. Полные 2D-границы всех трёх деревьев (включая бейдж «+3» у свёрнутого блока) не пересекаются и имеют чистый зазор >= 100px
+    const bMain = measureVisibleTreeBounds2D(after, mainRootId);
+    const bGreen = measureVisibleTreeBounds2D(after, greenRootId);
+    const bOrange = measureVisibleTreeBounds2D(after, orangeRootId);
+
+    expect(bGreen.minX).toBeGreaterThanOrEqual(bMain.maxX + 100);
+    expect(bOrange.minX).toBeGreaterThanOrEqual(bGreen.maxX + 100);
+
+    // 3. Одиночные ветки сохраняют живую органическую дугу (вниз у зелёного блока, вверх у оранжевой ветки), а не превращаются в плоское горизонтальное копьё
+    expect(after.nodes[greenBoxId]!.geometry.y).toBeGreaterThan(
+      after.nodes[greenRootId]!.geometry.y + 25,
+    );
+    expect(after.nodes[orangeBranchId]!.geometry.y).toBeLessThan(
+      after.nodes[orangeRootId]!.geometry.y - 25,
+    );
+
+    // 4. Скрытые дети свёрнутого блока (+3) переехали синхронно вместе со своим родителем
+    expect(after.nodes[foldedChild1]!.geometry.x).toBeGreaterThan(
+      after.nodes[greenBoxId]!.geometry.x,
+    );
   });
 });

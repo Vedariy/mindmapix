@@ -9,7 +9,7 @@ import {
   type FallbackRepresentation,
   resolveFallbackRepresentation,
 } from '../../core/model/content';
-import type { MapDocument } from '../../core/model/types';
+import type { AttachedFile, MapDocument } from '../../core/model/types';
 import { useRegisteredContentHandlers } from '../../core/plugins/registry';
 import type { ContentRenderSurface } from '../../core/plugins/types';
 import type { EditorController } from '../../core/store/editorStore';
@@ -23,15 +23,19 @@ export const FallbackRepresentationWorldSvg: React.FC<{
   accentColor: string;
   textColor: string;
   isDark: boolean;
-}> = ({ doc, fallback, width, height, accentColor, textColor, isDark }) => {
+  surface?: ContentRenderSurface;
+}> = ({ doc, fallback, width, height, accentColor, textColor, isDark, surface }) => {
   const label = fallback.text?.trim() ?? '';
+  const isFreeNodeSurface = surface === 'sticky-leaflet';
 
   if (fallback.visual.kind === 'asset') {
     const objectUrl = getCachedAssetObjectUrl(doc.id, fallback.visual.assetId);
     if (objectUrl) {
-      const imgW = Math.max(40, width - 16);
-      const imgH = Math.max(32, height - (label ? 30 : 14));
-      const imgY = label ? -height / 2 + 8 : -imgH / 2;
+      const imgW = isFreeNodeSurface ? width : Math.max(40, width - 16);
+      const imgH = isFreeNodeSurface
+        ? Math.max(32, height - (label ? 22 : 0))
+        : Math.max(32, height - (label ? 30 : 14));
+      const imgY = label ? -height / 2 + (isFreeNodeSurface ? 0 : 8) : -imgH / 2;
       const clipped = label.length > 26 ? `${label.slice(0, 25)}…` : label;
 
       return (
@@ -48,7 +52,7 @@ export const FallbackRepresentationWorldSvg: React.FC<{
           {label && (
             <text
               x={0}
-              y={height / 2 - 9}
+              y={height / 2 - (isFreeNodeSurface ? 5 : 9)}
               textAnchor="middle"
               fontFamily="Inter, sans-serif"
               fontSize={11.5}
@@ -71,10 +75,11 @@ export const FallbackRepresentationWorldSvg: React.FC<{
         ? 'image'
         : 'plugin';
   const spec = BUILTIN_FALLBACK_ICON_SPECS[iconName];
-  const badgeR = 14;
   const hasLabel = label.length > 0;
+  const badgeR = isFreeNodeSurface && !hasLabel ? 18 : 14;
   const badgeCx = hasLabel ? -width / 2 + 24 : 0;
   const badgeFill = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)';
+  const iconScale = isFreeNodeSurface && !hasLabel ? 1.12 : 0.78;
 
   const availW = Math.max(44, width - 52);
   const lines = hasLabel ? wrapTextToLines(label, availW, 12.5, 'Inter', true).slice(0, 2) : [];
@@ -88,27 +93,53 @@ export const FallbackRepresentationWorldSvg: React.FC<{
       data-fallback-kind={fallback.visual.kind}
       data-fallback-icon={fallback.visual.kind === 'emoji' ? undefined : iconName}
     >
-      <circle
-        cx={badgeCx}
-        cy={0}
-        r={badgeR}
-        fill={badgeFill}
-        stroke={accentColor}
-        strokeWidth={1.5}
-        pointerEvents="none"
-      />
+      {isFreeNodeSurface && (
+        <>
+          <rect
+            x={-width / 2 + 1}
+            y={-height / 2 + 3}
+            width={width}
+            height={height}
+            rx={16}
+            fill="#0f172a"
+            fillOpacity={isDark ? 0.38 : 0.1}
+            pointerEvents="none"
+          />
+          <rect
+            x={-width / 2}
+            y={-height / 2}
+            width={width}
+            height={height}
+            rx={16}
+            fill={isDark ? '#172133' : '#ffffff'}
+            stroke={accentColor}
+            strokeWidth={1.6}
+          />
+        </>
+      )}
+      {(!isFreeNodeSurface || hasLabel) && (
+        <circle
+          cx={badgeCx}
+          cy={0}
+          r={badgeR}
+          fill={badgeFill}
+          stroke={accentColor}
+          strokeWidth={1.5}
+          pointerEvents="none"
+        />
+      )}
       {fallback.visual.kind === 'emoji' ? (
         <text
           x={badgeCx}
-          y={5}
+          y={isFreeNodeSurface && !hasLabel ? 7 : 5}
           textAnchor="middle"
-          fontSize={15}
+          fontSize={isFreeNodeSurface && !hasLabel ? 20 : 15}
           pointerEvents="none"
         >
           {fallback.visual.emoji}
         </text>
       ) : (
-        <g transform={`translate(${badgeCx}, 0) scale(0.78)`} pointerEvents="none">
+        <g transform={`translate(${badgeCx}, 0) scale(${iconScale})`} pointerEvents="none">
           {(spec.fillPaths ?? []).map((d, idx) => (
             <path key={`f-${idx}`} d={d} fill={accentColor} />
           ))}
@@ -163,6 +194,11 @@ export const ContentUnitWorldSvg: React.FC<{
   textColor: string;
   isDark: boolean;
   surface: ContentRenderSurface;
+  onOpenAttachedFiles?: (
+    files: AttachedFile[],
+    activeIndex: number,
+    sourceLabel?: string,
+  ) => void;
 }> = ({
   doc,
   editor,
@@ -176,6 +212,7 @@ export const ContentUnitWorldSvg: React.FC<{
   textColor,
   isDark,
   surface,
+  onOpenAttachedFiles,
 }) => {
   const handlers = useRegisteredContentHandlers();
   const fallback = resolveFallbackRepresentation(content, explicitFallback);
@@ -197,6 +234,7 @@ export const ContentUnitWorldSvg: React.FC<{
       textColor,
       isDark,
       surface,
+      onOpenAttachedFiles,
     });
     if (rendered !== null && rendered !== undefined) {
       return <>{rendered}</>;
@@ -212,6 +250,7 @@ export const ContentUnitWorldSvg: React.FC<{
       accentColor={accentColor}
       textColor={textColor}
       isDark={isDark}
+      surface={surface}
     />
   );
 };

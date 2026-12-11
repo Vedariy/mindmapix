@@ -1,14 +1,92 @@
 import { useStore } from '@tanstack/react-store';
 import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus, Search, X } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
-import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
-import { getDescendantCount } from '../../core/model/document';
+import {
+  getNodeContent,
+  inferFileGlyphIcon,
+  resolveContentDisplaySummary,
+} from '../../core/model/content';
+import {
+  getDescendantCount,
+  getFreeRootIds,
+  isFreeRootNode,
+} from '../../core/model/document';
+import type { MapDocument, MindNode } from '../../core/model/types';
 import { useRegisteredOutlineFilters } from '../../core/plugins/registry';
 import type { EditorController } from '../../core/store/editorStore';
 
 interface OutlineDrawerProps {
   editor: EditorController;
   onClose: () => void;
+}
+
+function extractFileExtToken(name?: string): string {
+  if (!name) return '';
+  const idx = name.lastIndexOf('.');
+  return idx >= 0 ? name.slice(idx + 1).toLowerCase() : '';
+}
+
+function buildNodeSemanticSearchTokens(doc: MapDocument, node: MindNode): string {
+  const parts: string[] = [];
+  const content = getNodeContent(node);
+  parts.push(content.type);
+
+  if (isFreeRootNode(doc, node.id)) {
+    parts.push('free', 'note', 'sticky', 'свободный', 'заметка', 'листок');
+  }
+  if (node.presentation === 'sticky-note') {
+    parts.push('sticky', 'note', 'стикер', 'заметка');
+  }
+
+  if (content.type === 'image') {
+    parts.push('image', 'photo', 'picture', 'изображение', 'картинка', 'фото');
+    const meta = doc.assets[content.assetId];
+    if (meta?.mimeType) parts.push(meta.mimeType);
+    if (meta?.originalName) {
+      parts.push(meta.originalName, extractFileExtToken(meta.originalName));
+    }
+  } else if (content.type === 'audio') {
+    parts.push('audio', 'sound', 'voice', 'аудио', 'звук');
+    const meta = doc.assets[content.assetId];
+    if (meta?.mimeType) parts.push(meta.mimeType);
+    if (meta?.originalName) {
+      parts.push(meta.originalName, extractFileExtToken(meta.originalName));
+    }
+  } else if (content.type === 'video') {
+    parts.push('video', 'movie', 'clip', 'видео');
+    const meta = doc.assets[content.assetId];
+    if (meta?.mimeType) parts.push(meta.mimeType);
+    if (meta?.originalName) {
+      parts.push(meta.originalName, extractFileExtToken(meta.originalName));
+    }
+  } else if (content.type === 'file') {
+    const meta = doc.assets[content.assetId];
+    const fname = content.fileName || meta?.originalName || '';
+    const mime = content.mimeType || meta?.mimeType || '';
+    const ext = extractFileExtToken(fname);
+    const glyph = inferFileGlyphIcon(fname, mime);
+    parts.push('file', 'document', 'файл', 'документ', fname, mime, ext, glyph);
+    if (glyph === 'archive' || ext === 'zip') {
+      parts.push('zip', 'archive', 'архив');
+    } else if (ext === 'pdf') {
+      parts.push('pdf');
+    } else if (glyph === 'table') {
+      parts.push('table', 'spreadsheet', 'таблица');
+    } else if (glyph === 'code') {
+      parts.push('code', 'код');
+    }
+  } else if (content.type === 'link') {
+    parts.push('link', 'url', 'ссылка', content.url, content.previewTitle ?? '');
+  }
+
+  for (const af of node.attachments.attachedFiles ?? []) {
+    const ext = extractFileExtToken(af.name);
+    parts.push(af.name, af.mimeType, ext);
+    if (ext === 'pdf' || af.mimeType === 'application/pdf') parts.push('pdf');
+    if (ext === 'zip' || af.mimeType.includes('zip')) parts.push('zip', 'archive', 'архив');
+  }
+
+  return parts.filter(Boolean).join(' ');
 }
 
 export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose }) => {
@@ -43,8 +121,9 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
         getNodeContent(node),
         node.fallbackRepresentation,
       );
+      const semanticTokens = buildNodeSemanticSearchTokens(doc, node);
       const hay =
-        `${node.text} ${displaySummary} ${node.attachments.notesHtml ?? ''} ${filesHay}`.toLowerCase();
+        `${node.text} ${displaySummary} ${node.attachments.notesHtml ?? ''} ${filesHay} ${semanticTokens}`.toLowerCase();
       if (!q || hay.includes(q)) {
         matched.add(node.id);
         // Подсвечиваем цепочку предков, чтобы сохранить контекст дерева
@@ -79,6 +158,12 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
     });
   }, [doc, query, activeChip]);
 
+  const freeRootIds = useMemo(() => {
+    const allFree = getFreeRootIds(doc);
+    if (!matchingIds) return allFree;
+    return allFree.filter((fid) => matchingIds.has(fid));
+  }, [doc, matchingIds]);
+
   const renderTreeItem = (nodeId: string, depth: number): React.ReactNode => {
     if (matchingIds && !matchingIds.has(nodeId)) return null;
     const node = doc.nodes[nodeId];
@@ -92,6 +177,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
       <div key={nodeId}>
         <div
           className={`outline-row ${isSelected ? 'selected' : ''}`}
+          data-outline-node-id={nodeId}
           style={{ paddingLeft: `${10 + depth * 16}px` }}
           onMouseDown={(e) => {
             if (e.shiftKey || e.metaKey || e.ctrlKey) {
@@ -282,6 +368,27 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
 
       <div className="outline-tree-scroll">
         {doc.rootIds.map((rid) => renderTreeItem(rid, 0))}
+
+        {freeRootIds.length > 0 && (
+          <div
+            data-testid="outline-free-nodes-section"
+            style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}
+          >
+            <div
+              style={{
+                padding: '4px 12px 6px',
+                fontSize: 11,
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.04em',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              Свободные узлы ({freeRootIds.length})
+            </div>
+            {freeRootIds.map((fid) => renderTreeItem(fid, 0))}
+          </div>
+        )}
 
         {filteredRelationships.length > 0 && (
           <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>

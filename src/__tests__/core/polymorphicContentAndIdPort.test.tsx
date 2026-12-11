@@ -19,17 +19,21 @@ import { setPluginEnabled } from '../../core/plugins/registry';
 import { createEditorStore } from '../../core/store/editorStore';
 import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
 import { decodeOmxArchive, encodeOmxArchive } from '../../io/omx/omxCodec';
+import { mapRepository } from '../../io/storage/mapRepository';
 import { registerBuiltinPlugins } from '../../plugins';
 import { exportDocumentToMarkdown } from '../../plugins/markdown-export';
+import { ingestFileToContentUnit } from '../../plugins/media-content';
 import {
   materializeMapDocumentFromYDoc,
   writeMapDocumentIntoYDoc,
 } from '../../plugins/p2p-collab/yjsBridge';
 import {
+  createFreeCanvasNode,
   createStickyLeaflet,
   crystallizeStickyLeafletsToBranch,
   demoteLeafBranchesToStickyLeaflets,
   getStickyDocData,
+  isFreeCanvasNode,
   resolveStickyScene,
 } from '../../plugins/sticky-clusters';
 import { resetStickyUiState } from '../../plugins/sticky-clusters/stickyUiStore';
@@ -77,22 +81,46 @@ describe('Polymorphic Content (ContentPayload + FallbackRepresentation) & IdGene
       worldPos: { x: 320, y: -80 },
       content: { type: 'audio', assetId: 'asset-audio-1', durationSec: 14 },
     });
-    expect(audioNoteId).toMatch(/^custom-sticky-clusters-note-\d+$/);
+    // Свободный узел теперь является first-class MindNode (`entity: 'node'`, `traits: ['free']`)
+    expect(audioNoteId).toMatch(/^custom-sticky-clusters-node-\d+$/);
 
+    const freeHint = capturedHints.find(
+      (h) => h.entity === 'node' && h.pluginId === 'sticky-clusters' && h.traits?.includes('free'),
+    );
+    expect(freeHint).toMatchObject({
+      entity: 'node',
+      pluginId: 'sticky-clusters',
+      origin: 'manual',
+      contentType: 'audio',
+    });
+
+    // Присоединение без Shift сохраняет ID узла 1-к-1 (инвариантность идентичности и таймтика рождения)
     const crystallizedIds = crystallizeStickyLeafletsToBranch(editor, {
       noteIds: [audioNoteId],
       targetNodeId: branchId,
       clone: false,
     });
-    expect(crystallizedIds[0]).toMatch(/^custom-sticky-clusters-node-\d+$/);
+    expect(crystallizedIds[0]).toBe(audioNoteId);
 
-    const crystalHint = capturedHints.find(
-      (h) => h.entity === 'node' && h.origin === 'crystallized',
+    // А клонирование (Shift) создаёт новый MindNode с `origin: 'clone'`
+    const freeSecondId = createStickyLeaflet(editor, {
+      worldPos: { x: 360, y: -40 },
+      content: { type: 'audio', assetId: 'asset-audio-1', durationSec: 14 },
+    });
+    const clonedCrystalIds = crystallizeStickyLeafletsToBranch(editor, {
+      noteIds: [freeSecondId],
+      targetNodeId: branchId,
+      clone: true,
+    });
+    expect(clonedCrystalIds[0]).not.toBe(freeSecondId);
+    expect(clonedCrystalIds[0]).toMatch(/^custom-sticky-clusters-node-\d+$/);
+    const cloneHint = capturedHints.find(
+      (h) => h.entity === 'node' && h.origin === 'clone',
     );
-    expect(crystalHint).toMatchObject({
+    expect(cloneHint).toMatchObject({
       entity: 'node',
       pluginId: 'sticky-clusters',
-      origin: 'crystallized',
+      origin: 'clone',
       contentType: 'audio',
     });
 
@@ -331,6 +359,175 @@ describe('Polymorphic Content (ContentPayload + FallbackRepresentation) & IdGene
       assetId: 'v-clip',
       durationSec: 33,
     });
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('при вставке из буфера нетекстовых данных создаёт «Свободный узел»: изображения и видео с кадром как есть без рамки и подписи Image, а звук, видео без кадра и zip-архив — как соответствующие глифы', async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const doc = createEmptyMapDocument('Свободные узлы холста');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+    // Снимаем выделение с узлов дерева, чтобы Paste создавал Свободные узлы на холсте
+    editor.selectNode(null);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(MindMapCanvas, {
+          editor,
+          spacePressed: false,
+          onOpenInspectorTab: () => {},
+        }),
+      );
+    });
+
+    // 1. Вставка из буфера скриншота с техническим именем браузера "image.png" и zip-архива "release-bundle.zip"
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4]);
+    const audBytes = new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0]);
+
+    const clipboardImage = new File([pngBytes], 'image.png', { type: 'image/png' });
+    const clipboardZip = new File([zipBytes], 'release-bundle.zip', { type: 'application/zip' });
+    const clipboardAudio = new File([audBytes], 'voice-memo.mp3', { type: 'audio/mpeg' });
+
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        files: [clipboardImage, clipboardZip, clipboardAudio],
+        items: [],
+        getData: () => '',
+      },
+    });
+
+    await act(async () => {
+      window.dispatchEvent(pasteEvent);
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    // Дополнительно проверяем видео БЕЗ кадра и видео С извлечённым кадром (posterAssetId)
+    const posterBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+    await mapRepository.saveSingleAsset(doc.id, 'vid-raw-1', new Uint8Array([1, 2, 3]), 'video/mp4');
+    await mapRepository.saveSingleAsset(doc.id, 'vid-raw-2', new Uint8Array([4, 5, 6]), 'video/mp4');
+    await mapRepository.saveSingleAsset(doc.id, 'vid-poster-2', posterBytes, 'image/jpeg');
+
+    let framelessVideoId = '';
+    let framedVideoId = '';
+    await act(async () => {
+      const framelessUnit = await ingestFileToContentUnit(
+        doc.id,
+        new File([new Uint8Array([9, 8, 7])], 'headless-clip.mp4', { type: 'video/mp4' }),
+        { forFreeNode: true },
+      );
+      expect(framelessUnit).not.toBeNull();
+      // У реального видеофайла сохраняется имя файла под глифом
+      expect(framelessUnit!.fallbackRepresentation.text).toBe('headless-clip.mp4');
+
+      framelessVideoId = createFreeCanvasNode(editor, {
+        worldPos: { x: -260, y: 160 },
+        content: framelessUnit!.content,
+        fallbackRepresentation: framelessUnit!.fallbackRepresentation,
+        assetMetas: [framelessUnit!.assetMeta],
+      });
+
+      framedVideoId = createFreeCanvasNode(editor, {
+        worldPos: { x: -80, y: 160 },
+        content: {
+          type: 'video',
+          assetId: 'vid-raw-2',
+          posterAssetId: 'vid-poster-2',
+          width: 180,
+          height: 102,
+        },
+        fallbackRepresentation: {
+          visual: { kind: 'asset', assetId: 'vid-poster-2' },
+        },
+        assetMetas: [
+          { id: 'vid-raw-2', mimeType: 'video/mp4', byteSize: 3 },
+          { id: 'vid-poster-2', mimeType: 'image/jpeg', byteSize: 7, width: 180, height: 102 },
+        ],
+      });
+    });
+
+    const stickyData = getStickyDocData(editor.store.state.doc);
+    const allItems = Object.values(stickyData.notes);
+    expect(allItems).toHaveLength(5);
+
+    // Все 5 элементов являются «Свободными узлами» без бумажного наклона;
+    // у буферного скриншота "image.png" подписи "Image" НЕТ, а у реальных файлов отображаются их имена!
+    for (const item of allItems) {
+      expect(isFreeCanvasNode(item)).toBe(true);
+      expect(item.variant).toBe('free-node');
+      expect(item.tiltDeg).toBe(0);
+    }
+    const pastedImgItem = allItems.find((it) => it.content.type === 'image')!;
+    const pastedZipItem = allItems.find((it) => it.content.type === 'file')!;
+    const pastedAudItem = allItems.find((it) => it.content.type === 'audio')!;
+    expect(pastedImgItem.fallbackRepresentation?.text).toBeUndefined();
+    expect(pastedZipItem.fallbackRepresentation?.text).toBe('release-bundle.zip');
+    expect(pastedAudItem.fallbackRepresentation?.text).toBe('voice-memo.mp3');
+
+    // 2. Проверяем DOM-рендер на холсте:
+    // - Буферная картинка отрендерена КАК ЕСТЬ (free-node-image-asis), без бумажных <path> стикера и без текста "image"
+    const imgGroup = container.querySelector('.free-node-image-asis');
+    expect(imgGroup).not.toBeNull();
+    expect(imgGroup?.textContent ?? '').toBe('');
+    const imgFreeCard = imgGroup?.closest('[data-free-node="true"]') as SVGGElement;
+    expect(imgFreeCard).not.toBeNull();
+    // В покое (не выделена и без наведения) внешней рамки вокруг картинки нет
+    expect(imgFreeCard.querySelectorAll(':scope > path').length).toBe(0);
+    expect(imgFreeCard.querySelector('[data-free-node-frame]')).toBeNull();
+
+    // При наведении курсора на свободный узел появляется аккуратная hover-рамка, а при уходе — скрывается!
+    await act(async () => {
+      imgFreeCard.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    expect(imgFreeCard.querySelector('[data-free-node-frame="hover"]')).not.toBeNull();
+    await act(async () => {
+      imgFreeCard.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    });
+    expect(imgFreeCard.querySelector('[data-free-node-frame]')).toBeNull();
+
+    // - Видео С кадром отрендерено КАК ЕСТЬ (free-node-video-frame) без бумажной рамки
+    const framedVidCard = container.querySelector(`[data-sticky-id="${framedVideoId}"]`);
+    expect(framedVidCard?.querySelector('.free-node-video-frame')).not.toBeNull();
+    expect(framedVidCard?.querySelectorAll(':scope > path').length).toBe(0);
+
+    // - Видео БЕЗ кадра, звук и zip-архив отрендерены как векторные глифы с именами файлов под ними!
+    const framelessVidCard = container.querySelector(`[data-sticky-id="${framelessVideoId}"]`);
+    expect(framelessVidCard?.querySelector('[data-free-node-glyph="video"]')).not.toBeNull();
+    expect(framelessVidCard?.textContent).toContain('headless-clip.mp4');
+    const speakerGlyph = container.querySelector('[data-free-node-glyph="speaker"]');
+    expect(speakerGlyph).not.toBeNull();
+    expect(speakerGlyph?.textContent).toContain('voice-memo.mp3');
+    const archiveGlyph = container.querySelector('[data-free-node-glyph="archive"]');
+    expect(archiveGlyph).not.toBeNull();
+    expect(archiveGlyph?.textContent).toContain('release-bundle.zip');
+
+    // 3. При выделении Свободного узла его мини-панель подписывает его как «Свободный узел» (без 6 кружков цвета бумажных стикеров)
+    expect(container.textContent).toContain('Свободный узел');
+
+    // 4. Кристаллизация zip-архива на ветку карты переносит файл в дочерний MindNode вместе с вложением
+    const zipItem = allItems.find((it) => it.content.type === 'file')!;
+    let newBranchIds: string[] = [];
+    await act(async () => {
+      newBranchIds = crystallizeStickyLeafletsToBranch(editor, {
+        noteIds: [zipItem.id],
+        targetNodeId: rootId,
+        clone: false,
+        branchKind: 'box',
+      });
+    });
+    expect(newBranchIds).toHaveLength(1);
+    const zipBranch = editor.store.state.doc.nodes[newBranchIds[0]!]!;
+    expect(zipBranch.content?.type).toBe('file');
+    expect(zipBranch.attachments.attachedFiles?.[0]?.name).toBe('release-bundle.zip');
 
     await act(async () => {
       root.unmount();

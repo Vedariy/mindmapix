@@ -4,7 +4,10 @@ export type BuiltinFallbackIcon =
   | 'text'
   | 'speaker'
   | 'play'
+  | 'video'
   | 'image'
+  | 'archive'
+  | 'table'
   | 'file'
   | 'link'
   | 'code'
@@ -41,8 +44,17 @@ export type CoreContentPayload =
       type: 'video';
       assetId: string;
       posterAssetId?: string;
+      width?: number;
+      height?: number;
       durationSec?: number;
       mimeType?: string;
+    }
+  | {
+      type: 'file';
+      assetId: string;
+      fileName?: string;
+      mimeType?: string;
+      byteSize?: number;
     }
   | {
       type: 'link';
@@ -95,6 +107,73 @@ function extractCleanLinkLabel(url: string): string {
 }
 
 /**
+ * Распознаёт технические авто-имена синтетических файлов буфера обмена ОС/браузера
+ * (`image.png`, `clipboard.png`, `blob`, `pasted-image.jpg` и т.п.), которые не должны превращаться в подпись "Image".
+ */
+export function isGenericClipboardAutoName(rawName: string | undefined): boolean {
+  if (!rawName) return true;
+  const base = rawName
+    .trim()
+    .replace(/\.[a-z0-9]{1,6}$/i, '')
+    .trim();
+  if (!base) return true;
+  return /^(image|img|picture|photo|clipboard|pasted[\s_-]*image|pasted[\s_-]*file|blob|unnamed|untitled|file|audio|video)(\s*[-_(]?\d+\)?)?$/i.test(
+    base,
+  );
+}
+
+/**
+ * Определяет семантический векторный глиф для нетекстового файла по его расширению и MIME-типу.
+ */
+export function inferFileGlyphIcon(
+  fileName?: string,
+  mimeType?: string,
+): BuiltinFallbackIcon {
+  const lowerName = (fileName ?? '').trim().toLowerCase();
+  const mime = (mimeType ?? '').trim().toLowerCase();
+
+  if (
+    /\.(zip|rar|7z|tar|gz|tgz|bz2|xz|zst|dmg|iso)$/.test(lowerName) ||
+    /zip|compressed|x-7z|x-rar|x-tar|gzip|bzip/.test(mime)
+  ) {
+    return 'archive';
+  }
+  if (
+    mime.startsWith('audio/') ||
+    /\.(mp3|wav|ogg|m4a|aac|flac|opus|weba|aiff)$/.test(lowerName)
+  ) {
+    return 'speaker';
+  }
+  if (
+    mime.startsWith('video/') ||
+    /\.(mp4|webm|mov|m4v|mkv|avi|ogv|3gp)$/.test(lowerName)
+  ) {
+    return 'video';
+  }
+  if (
+    mime.startsWith('image/') ||
+    /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico|heic|tiff?)$/.test(lowerName)
+  ) {
+    return 'image';
+  }
+  if (
+    /\.(csv|tsv|xlsx?|ods|numbers|parquet)$/.test(lowerName) ||
+    /csv|spreadsheet|ms-excel/.test(mime)
+  ) {
+    return 'table';
+  }
+  if (
+    /\.(json|ya?ml|xml|toml|ini|js|jsx|ts|tsx|mjs|cjs|py|go|rs|java|kt|cs|cpp|c|h|hpp|sql|sh|bash|zsh|html?|css|scss)$/.test(
+      lowerName,
+    ) ||
+    /json|xml|javascript|typescript|x-python|x-sh/.test(mime)
+  ) {
+    return 'code';
+  }
+  return 'file';
+}
+
+/**
  * Возвращает типизированный контент узла с прозрачной обратной совместимостью для legacy-узлов (`node.text`).
  */
 export function getNodeContent(node: { text: string; content?: ContentPayload }): ContentPayload {
@@ -143,6 +222,10 @@ export function resolveFallbackRepresentation(
       return {
         visual: { kind: 'asset', assetId: content.assetId },
       };
+    case 'file':
+      return {
+        visual: { kind: 'icon', icon: inferFileGlyphIcon(content.fileName, content.mimeType) },
+      };
     case 'link':
       return {
         visual: { kind: 'icon', icon: 'link' },
@@ -171,6 +254,9 @@ export function resolveTextMirror(
   if (content.type === 'link') {
     return content.previewTitle?.trim() || extractCleanLinkLabel(content.url);
   }
+  if (content.type === 'file' && content.fileName?.trim() && !isGenericClipboardAutoName(content.fileName)) {
+    return content.fileName.trim();
+  }
   if (content.type === 'audio' && content.transcript?.trim()) {
     return content.transcript.trim();
   }
@@ -189,8 +275,14 @@ export function resolveFallbackGlyphEmoji(visual: FallbackVisual): string {
       return '🔊';
     case 'play':
       return '▶️';
+    case 'video':
+      return '🎬';
     case 'image':
       return '🖼️';
+    case 'archive':
+      return '🗜️';
+    case 'table':
+      return '📊';
     case 'file':
       return '📄';
     case 'link':
@@ -213,6 +305,8 @@ function defaultTypeNoun(content: ContentPayload): string {
       return 'Видео';
     case 'image':
       return 'Изображение';
+    case 'file':
+      return content.fileName?.trim() || 'Файл';
     case 'link':
       return 'Ссылка';
     case 'text':
@@ -249,7 +343,7 @@ export function collectContentAssetIds(
   const ids = new Set<string>();
 
   if (content) {
-    if (content.type === 'image' || content.type === 'audio') {
+    if (content.type === 'image' || content.type === 'audio' || content.type === 'file') {
       if (content.assetId) ids.add(content.assetId);
     } else if (content.type === 'video') {
       if (content.assetId) ids.add(content.assetId);

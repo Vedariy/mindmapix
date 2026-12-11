@@ -2,9 +2,10 @@ import { getNodeExitDirection, mirrorNodeOwnAttachmentsAndCurve } from '../geome
 import {
   computeBoxDimensions,
   computeCentralDimensions,
+  computeSpeedPillMetrics,
   estimateTextWidth,
 } from '../geometry/textLayout';
-import { getSubtreeIds } from '../model/document';
+import { getFreeRootIds, getSubtreeIds, isInFreeSubtree } from '../model/document';
 import type { MapDocument, MindNode, NodeKind, Point, QuadrantSlot } from '../model/types';
 
 export function resolveCartesianQuadrant(nodePos: Point, rootPos: Point): QuadrantSlot {
@@ -58,17 +59,27 @@ export function alignSubtreeToExitDirection(doc: MapDocument, nodeId: string): v
   }
 }
 
-function computeNodeOwnHeight(node: MindNode): number {
+function hasNodeBoundary(doc: MapDocument, nodeId: string): boolean {
+  return Boolean(doc.boundaries?.some((b) => b.nodeId === nodeId));
+}
+
+function computeNodeOwnHeight(doc: MapDocument, node: MindNode): number {
+  const vBounds = computeNodeVerticalBounds(doc, node);
+  const boundaryPad = hasNodeBoundary(doc, node.id) ? 36 : 0;
   if (node.kind === 'box') {
-    return computeBoxDimensions(node).height + 16;
+    return Math.max(computeBoxDimensions(node, doc).height + 16, vBounds.height + 10) + boundaryPad;
   }
-  return Math.max(46, node.style.fontSize * 2.1);
+  if (doc.settings.viewMode === 'speed' && node.kind === 'organic') {
+    const pill = computeSpeedPillMetrics(doc, node);
+    return Math.max(pill.pillH + 14, vBounds.height + 10) + boundaryPad;
+  }
+  return Math.max(46, node.style.fontSize * 2.1, vBounds.height + 8) + boundaryPad;
 }
 
 function computeSubtreeHeight(doc: MapDocument, nodeId: string, verticalGap = 24): number {
   const node = doc.nodes[nodeId];
   if (!node) return 48;
-  const ownHeight = computeNodeOwnHeight(node);
+  const ownHeight = computeNodeOwnHeight(doc, node);
   if (node.collapsed || node.childrenIds.length === 0) {
     return ownHeight;
   }
@@ -78,13 +89,19 @@ function computeSubtreeHeight(doc: MapDocument, nodeId: string, verticalGap = 24
     sum += computeSubtreeHeight(doc, node.childrenIds[i]!, verticalGap);
     if (i > 0) sum += verticalGap;
   }
-  return Math.max(ownHeight, sum);
+  const boundaryWrapPad = hasNodeBoundary(doc, nodeId) ? 32 : 0;
+  return Math.max(ownHeight, sum + boundaryWrapPad);
 }
 
-function computeHorizontalSpan(node: MindNode, depth: number): number {
+function computeHorizontalSpan(doc: MapDocument, node: MindNode, depth: number): number {
   if (node.kind === 'box') {
-    const dims = computeBoxDimensions(node);
-    return (depth === 1 ? 150 : 95) + dims.width * 0.5;
+    const dims = computeBoxDimensions(node, doc);
+    return (depth === 1 ? 145 : 92) + dims.width * 0.5;
+  }
+  if (doc.settings.viewMode === 'speed') {
+    const pill = computeSpeedPillMetrics(doc, node);
+    const stemLen = depth === 1 ? 82 : 56;
+    return stemLen + pill.pillW;
   }
   const textW = estimateTextWidth(
     node.text,
@@ -95,6 +112,22 @@ function computeHorizontalSpan(node: MindNode, depth: number): number {
   );
   const basePadding = depth === 1 ? 110 : 76;
   return Math.max(depth === 1 ? 185 : 132, textW + basePadding);
+}
+
+function sortNodeIdsByVisualY(doc: MapDocument, ids: string[], referenceOrder: string[]): string[] {
+  if (ids.length < 2) return [...ids];
+  const indexMap = new Map(referenceOrder.map((id, idx) => [id, idx]));
+  const ys = ids.map((id) => doc.nodes[id]?.geometry.y ?? 0);
+  const hasDistinctY = Math.max(...ys) - Math.min(...ys) > 2;
+  if (!hasDistinctY) return [...ids];
+
+  return [...ids].sort((a, b) => {
+    const ay = doc.nodes[a]?.geometry.y ?? 0;
+    const by = doc.nodes[b]?.geometry.y ?? 0;
+    const dy = ay - by;
+    if (Math.abs(dy) > 1.5) return dy;
+    return (indexMap.get(a) ?? 0) - (indexMap.get(b) ?? 0);
+  });
 }
 
 function layoutSubtreeSide(
@@ -109,29 +142,36 @@ function layoutSubtreeSide(
   const node = doc.nodes[nodeId];
   if (!node) return;
 
-  const span = computeHorizontalSpan(node, depth);
+  const oldX = node.geometry.x;
+  const oldY = node.geometry.y;
+  const oldDir: 1 | -1 = node.parentId ? getNodeExitDirection(doc, nodeId) : direction;
+
+  const span = computeHorizontalSpan(doc, node, depth);
   let outboundX = anchorX + direction * span;
 
   if (!node.pinned && !node.locked) {
     if (node.kind === 'box') {
-      const dims = computeBoxDimensions(node);
+      const dims = computeBoxDimensions(node, doc);
       const leadLength = depth === 1 ? 145 : 92;
-      const boxCenterX = anchorX + direction * (leadLength + dims.width / 2);
+      const boxCenterX = Math.round(anchorX + direction * (leadLength + dims.width / 2));
       node.geometry.x = boxCenterX;
-      node.geometry.y = centerY;
+      node.geometry.y = Math.round(centerY);
       node.geometry.width = dims.width;
       node.geometry.height = dims.height;
       outboundX = boxCenterX + direction * (dims.width / 2);
     } else {
-      node.geometry.x = anchorX + direction * span;
-      node.geometry.y = centerY;
+      node.geometry.x = Math.round(anchorX + direction * span);
+      node.geometry.y = Math.round(centerY);
       outboundX = node.geometry.x;
     }
     node.geometry.controlPoints = undefined;
+    if (oldDir !== direction) {
+      mirrorNodeOwnAttachmentsAndCurve(node);
+    }
   } else {
     const pinnedDir = getNodeExitDirection(doc, nodeId);
     if (node.kind === 'box') {
-      const dims = computeBoxDimensions(node);
+      const dims = computeBoxDimensions(node, doc);
       outboundX = node.geometry.x + pinnedDir * (dims.width / 2);
     } else {
       outboundX = node.geometry.x;
@@ -140,17 +180,35 @@ function layoutSubtreeSide(
   }
 
   if (node.collapsed || node.childrenIds.length === 0) {
+    // Если поддерево свёрнуто (+N), переносим скрытых потомков синхронно вместе с родителем
+    if (node.collapsed && node.childrenIds.length > 0) {
+      const dx = node.geometry.x - oldX;
+      const dy = node.geometry.y - oldY;
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        for (const descId of getSubtreeIds(doc, nodeId, false)) {
+          const desc = doc.nodes[descId];
+          if (desc && !desc.locked) {
+            desc.geometry.x = Math.round(desc.geometry.x + dx);
+            desc.geometry.y = Math.round(desc.geometry.y + dy);
+          }
+        }
+      }
+      if (oldDir !== direction) {
+        alignSubtreeToExitDirection(doc, nodeId);
+      }
+    }
     return;
   }
 
-  const childHeights = node.childrenIds.map((cid) => computeSubtreeHeight(doc, cid, verticalGap));
+  const orderedChildren = sortNodeIdsByVisualY(doc, node.childrenIds, node.childrenIds);
+  const childHeights = orderedChildren.map((cid) => computeSubtreeHeight(doc, cid, verticalGap));
   const totalChildrenHeight =
     childHeights.reduce((acc, h) => acc + h, 0) +
-    Math.max(0, node.childrenIds.length - 1) * verticalGap;
+    Math.max(0, orderedChildren.length - 1) * verticalGap;
 
   let cursorY = node.geometry.y - totalChildrenHeight / 2;
-  for (let i = 0; i < node.childrenIds.length; i++) {
-    const childId = node.childrenIds[i]!;
+  for (let i = 0; i < orderedChildren.length; i++) {
+    const childId = orderedChildren[i]!;
     const h = childHeights[i]!;
     const childCenterY = cursorY + h / 2;
     layoutSubtreeSide(
@@ -164,14 +222,317 @@ function layoutSubtreeSide(
     );
     cursorY += h + verticalGap;
   }
+
+  if (orderedChildren.some((cid) => Boolean(doc.nodes[cid]?.pinned || doc.nodes[cid]?.locked))) {
+    separateVerticalSiblingGroup(doc, orderedChildren, null, verticalGap);
+  }
+}
+
+export interface WorldBounds2D {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
+
+export function computeNodeWorldBounds2D(doc: MapDocument, node: MindNode): WorldBounds2D {
+  let minX: number;
+  let maxX: number;
+  let minY: number;
+  let maxY: number;
+
+  if (node.kind === 'central') {
+    const dims = computeCentralDimensions(node);
+    minX = node.geometry.x - dims.width * 0.5 - 12;
+    maxX = node.geometry.x + dims.width * 0.5 + 12;
+    minY = node.geometry.y - dims.height * 0.5 - 12;
+    maxY = node.geometry.y + dims.height * 0.5 + 12;
+  } else if (node.kind === 'box') {
+    const dims = computeBoxDimensions(node, doc);
+    const dir = node.parentId ? getNodeExitDirection(doc, node.id) : 1;
+    const foldedPad = node.collapsed && node.childrenIds.length > 0 ? 42 : 0;
+    minX = node.geometry.x - dims.width * 0.5 - 8 - (dir === -1 ? foldedPad : 0);
+    maxX = node.geometry.x + dims.width * 0.5 + 8 + (dir === 1 ? foldedPad : 0);
+    minY = node.geometry.y - dims.height * 0.5 - 8;
+    maxY = node.geometry.y + dims.height * 0.5 + 8;
+  } else {
+    const dir = node.parentId ? getNodeExitDirection(doc, node.id) : 1;
+    const foldedPad = node.collapsed && node.childrenIds.length > 0 ? 42 : 0;
+    const parent = node.parentId ? doc.nodes[node.parentId] : undefined;
+    const anchorX = parent
+      ? parent.kind === 'box'
+        ? parent.geometry.x + dir * (computeBoxDimensions(parent, doc).width * 0.5)
+        : parent.geometry.x
+      : node.geometry.x;
+
+    if (doc.settings.viewMode === 'speed') {
+      const pill = computeSpeedPillMetrics(doc, node);
+      minX = Math.min(anchorX, pill.pillX) - 8 - (dir === -1 ? foldedPad : 0);
+      maxX = Math.max(anchorX, pill.pillX + pill.pillW) + 8 + (dir === 1 ? foldedPad : 0);
+      minY = node.geometry.y - pill.pillH * 0.5 - 8;
+      maxY = node.geometry.y + pill.pillH * 0.5 + 8;
+    } else {
+      const vBounds = computeNodeVerticalBounds(doc, node);
+      minX = Math.min(anchorX, node.geometry.x) - 16 - (dir === -1 ? foldedPad : 0);
+      maxX = Math.max(anchorX, node.geometry.x) + 16 + (dir === 1 ? foldedPad : 0);
+      minY = vBounds.minY;
+      maxY = vBounds.maxY;
+    }
+  }
+
+  for (const img of node.attachments.branchImages) {
+    const rad = ((img.rotation ?? 0) * Math.PI) / 180;
+    const rotW = Math.abs(img.width * Math.cos(rad)) + Math.abs(img.height * Math.sin(rad));
+    const rotH = Math.abs(img.width * Math.sin(rad)) + Math.abs(img.height * Math.cos(rad));
+    const cx = node.geometry.x + img.offsetX;
+    const cy = node.geometry.y + img.offsetY;
+    minX = Math.min(minX, cx - rotW * 0.5 - 6);
+    maxX = Math.max(maxX, cx + rotW * 0.5 + 6);
+    minY = Math.min(minY, cy - rotH * 0.5 - 6);
+    maxY = Math.max(maxY, cy + rotH * 0.5 + 6);
+  }
+
+  return {
+    minX,
+    maxX,
+    minY,
+    maxY,
+    width: Math.max(24, maxX - minX),
+    height: Math.max(24, maxY - minY),
+  };
+}
+
+/**
+ * Измеряет полные 2D-границы видимого дерева/поддерева `rootId` в мировых координатах,
+ * включая реальные размеры центральной фигуры, блоков, капсул Speed Mode, бейджей «+N»,
+ * облаков границ (boundary) и прикреплённых изображений.
+ */
+export function measureVisibleTreeBounds2D(doc: MapDocument, rootId: string): WorldBounds2D {
+  const root = doc.nodes[rootId];
+  if (!root) {
+    return { minX: -110, maxX: 110, minY: -55, maxY: 55, width: 220, height: 110 };
+  }
+
+  const visited = new Set<string>();
+  const measureSubtree = (nid: string): WorldBounds2D => {
+    visited.add(nid);
+    const n = doc.nodes[nid];
+    if (!n) {
+      return {
+        minX: root.geometry.x,
+        maxX: root.geometry.x,
+        minY: root.geometry.y,
+        maxY: root.geometry.y,
+        width: 0,
+        height: 0,
+      };
+    }
+    const own = computeNodeWorldBounds2D(doc, n);
+    let { minX, maxX, minY, maxY } = own;
+
+    if (!n.collapsed) {
+      for (const cid of n.childrenIds) {
+        if (visited.has(cid)) continue;
+        const cb = measureSubtree(cid);
+        if (cb.minX < minX) minX = cb.minX;
+        if (cb.maxX > maxX) maxX = cb.maxX;
+        if (cb.minY < minY) minY = cb.minY;
+        if (cb.maxY > maxY) maxY = cb.maxY;
+      }
+    }
+
+    if (hasNodeBoundary(doc, nid)) {
+      minX -= 28;
+      maxX += 28;
+      minY -= 28;
+      maxY += 28;
+    }
+
+    return {
+      minX,
+      maxX,
+      minY,
+      maxY,
+      width: Math.max(24, maxX - minX),
+      height: Math.max(24, maxY - minY),
+    };
+  };
+
+  return measureSubtree(rootId);
+}
+
+function isRootTreeImmovable(doc: MapDocument, rootId: string): boolean {
+  const root = doc.nodes[rootId];
+  if (!root || root.pinned || root.locked) return true;
+  for (const id of getSubtreeIds(doc, rootId, false)) {
+    if (doc.nodes[id]?.locked) return true;
+  }
+  return false;
+}
+
+function translateRootTreeInPlace(
+  doc: MapDocument,
+  rootId: string,
+  dx: number,
+  dy: number,
+): void {
+  const rdx = Math.round(dx);
+  const rdy = Math.round(dy);
+  if (rdx === 0 && rdy === 0) return;
+
+  for (const id of getSubtreeIds(doc, rootId, true)) {
+    const node = doc.nodes[id];
+    if (!node || node.locked) continue;
+    node.geometry.x = Math.round(node.geometry.x + rdx);
+    node.geometry.y = Math.round(node.geometry.y + rdy);
+  }
+}
+
+function shiftWorldBounds2D(b: WorldBounds2D, dx: number, dy: number): WorldBounds2D {
+  const rdx = Math.round(dx);
+  const rdy = Math.round(dy);
+  return {
+    minX: b.minX + rdx,
+    maxX: b.maxX + rdx,
+    minY: b.minY + rdy,
+    maxY: b.maxY + rdy,
+    width: b.width,
+    height: b.height,
+  };
+}
+
+/**
+ * Раздвигает отдельные деревья MultiMaps (несколько Центральных идей на одном холсте) так,
+ * чтобы их развёрнутые 2D-территории (ветви, блоки, бейджи «+N», облака) никогда не наезжали
+ * друг на друга, сохраняя взаимную пространственную топологию подкарт на холсте.
+ */
+function resolveMultiMapForestCollisionsInPlace(
+  doc: MapDocument,
+  origRootCenters: Map<string, Point>,
+): void {
+  const validRoots = doc.rootIds.filter((id) => Boolean(doc.nodes[id]));
+  if (validRoots.length < 2) return;
+
+  const INTER_TREE_GAP_X = 112;
+  const INTER_TREE_GAP_Y = 92;
+
+  const fixedById = new Map<string, boolean>();
+  const boundsById = new Map<string, WorldBounds2D>();
+  for (const rootId of validRoots) {
+    fixedById.set(rootId, isRootTreeImmovable(doc, rootId));
+    boundsById.set(rootId, measureVisibleTreeBounds2D(doc, rootId));
+  }
+
+  const primaryRootId = validRoots[0]!;
+  const primaryOrig = origRootCenters.get(primaryRootId) ?? { x: 0, y: 0 };
+  const rootOrderIndex = new Map(validRoots.map((id, idx) => [id, idx]));
+
+  // Якорями выступают закреплённые/заблокированные деревья, затем главное дерево карты (rootIds[0]),
+  // затем остальные деревья в порядке удаления от главного центра
+  const orderedRoots = [...validRoots].sort((a, b) => {
+    const fa = fixedById.get(a) ? 0 : a === primaryRootId ? 1 : 2;
+    const fb = fixedById.get(b) ? 0 : b === primaryRootId ? 1 : 2;
+    if (fa !== fb) return fa - fb;
+    const oa = origRootCenters.get(a) ?? { x: 0, y: 0 };
+    const ob = origRootCenters.get(b) ?? { x: 0, y: 0 };
+    const da = Math.hypot(oa.x - primaryOrig.x, oa.y - primaryOrig.y);
+    const db = Math.hypot(ob.x - primaryOrig.x, ob.y - primaryOrig.y);
+    if (Math.abs(da - db) > 1) return da - db;
+    return (rootOrderIndex.get(a) ?? 0) - (rootOrderIndex.get(b) ?? 0);
+  });
+
+  for (let pass = 0; pass < 10; pass++) {
+    let movedInPass = false;
+
+    for (let i = 0; i < orderedRoots.length; i++) {
+      for (let j = i + 1; j < orderedRoots.length; j++) {
+        const idA = orderedRoots[i]!;
+        const idB = orderedRoots[j]!;
+        const fixedA = Boolean(fixedById.get(idA));
+        const fixedB = Boolean(fixedById.get(idB));
+        if (fixedA && fixedB) continue;
+
+        const bA = boundsById.get(idA)!;
+        const bB = boundsById.get(idB)!;
+
+        const sepRight = bA.maxX + INTER_TREE_GAP_X - bB.minX;
+        const sepLeft = bB.maxX + INTER_TREE_GAP_X - bA.minX;
+        const sepDown = bA.maxY + INTER_TREE_GAP_Y - bB.minY;
+        const sepUp = bB.maxY + INTER_TREE_GAP_Y - bA.minY;
+
+        if (!(sepRight > 0.5 && sepLeft > 0.5 && sepDown > 0.5 && sepUp > 0.5)) {
+          continue;
+        }
+
+        const origA = origRootCenters.get(idA) ?? {
+          x: (bA.minX + bA.maxX) * 0.5,
+          y: (bA.minY + bA.maxY) * 0.5,
+        };
+        const origB = origRootCenters.get(idB) ?? {
+          x: (bB.minX + bB.maxX) * 0.5,
+          y: (bB.minY + bB.maxY) * 0.5,
+        };
+        const origDx = origB.x - origA.x;
+        const origDy = origB.y - origA.y;
+        const absDx = Math.abs(origDx);
+        const absDy = Math.abs(origDy);
+
+        const dirX: 1 | -1 = origDx >= -1 ? 1 : -1;
+        const dirY: 1 | -1 = origDy >= -1 ? 1 : -1;
+        const shiftAlongX = dirX === 1 ? sepRight : -sepLeft;
+        const shiftAlongY = dirY === 1 ? sepDown : -sepUp;
+
+        let deltaX = 0;
+        let deltaY = 0;
+        if (absDx > absDy * 1.35 || (absDx < 2 && absDy < 2)) {
+          deltaX = shiftAlongX;
+        } else if (absDy > absDx * 1.35) {
+          deltaY = shiftAlongY;
+        } else if (Math.abs(shiftAlongX) <= Math.abs(shiftAlongY)) {
+          deltaX = shiftAlongX;
+        } else {
+          deltaY = shiftAlongY;
+        }
+
+        if (!fixedB) {
+          translateRootTreeInPlace(doc, idB, deltaX, deltaY);
+          boundsById.set(idB, shiftWorldBounds2D(bB, deltaX, deltaY));
+        } else {
+          translateRootTreeInPlace(doc, idA, -deltaX, -deltaY);
+          boundsById.set(idA, shiftWorldBounds2D(bA, -deltaX, -deltaY));
+        }
+        movedInPass = true;
+      }
+    }
+
+    if (!movedInPass) break;
+  }
 }
 
 export function applySmartLayoutInPlace(doc: MapDocument): void {
   const verticalGap = 24;
+  const prevTreeNodeCoords = new Map<string, Point>();
+  for (const [id, n] of Object.entries(doc.nodes)) {
+    if (!n || isInFreeSubtree(doc, id)) continue;
+    prevTreeNodeCoords.set(id, { x: n.geometry.x, y: n.geometry.y });
+  }
+
+  const origRootCenters = new Map<string, Point>();
+  for (const rootId of doc.rootIds) {
+    const r = doc.nodes[rootId];
+    if (r) {
+      origRootCenters.set(rootId, { x: r.geometry.x, y: r.geometry.y });
+    }
+  }
 
   for (const rootId of doc.rootIds) {
     const root = doc.nodes[rootId];
     if (!root) continue;
+
+    const rootDims = computeCentralDimensions(root);
+    const rootHalfSpanX = Math.max(80, rootDims.width * 0.5 - 8);
 
     const hasQuadrantSlots = root.childrenIds.some(
       (cid) => doc.nodes[cid]?.geometry.quadrantSlot !== undefined,
@@ -195,7 +556,12 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
         buckets[slot].push(childId);
       }
 
-      const quadrantAxisGap = 76;
+      buckets.ne = sortNodeIdsByVisualY(doc, buckets.ne, root.childrenIds);
+      buckets.se = sortNodeIdsByVisualY(doc, buckets.se, root.childrenIds);
+      buckets.nw = sortNodeIdsByVisualY(doc, buckets.nw, root.childrenIds);
+      buckets.sw = sortNodeIdsByVisualY(doc, buckets.sw, root.childrenIds);
+
+      const quadrantAxisGap = Math.max(76, Math.round(rootDims.height * 0.34));
       const siblingGap = verticalGap + 12;
 
       const placeQuadrantColumn = (
@@ -203,6 +569,7 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
         bottomIds: string[],
         direction: 1 | -1,
       ) => {
+        const rootEdgeX = root.geometry.x + direction * rootHalfSpanX;
         if (topIds.length > 0) {
           const topHeights = topIds.map((id) => computeSubtreeHeight(doc, id, verticalGap));
           const totalTopH =
@@ -214,13 +581,18 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
             layoutSubtreeSide(
               doc,
               topIds[i]!,
-              root.geometry.x,
+              rootEdgeX,
               cursorY + h / 2,
               direction,
               1,
               verticalGap,
             );
             cursorY += h + siblingGap;
+          }
+          if (topIds.some((cid) => Boolean(doc.nodes[cid]?.pinned || doc.nodes[cid]?.locked))) {
+            separateVerticalSiblingGroup(doc, topIds, null, siblingGap, {
+              maxBottom: root.geometry.y - 20,
+            });
           }
         }
 
@@ -232,13 +604,18 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
             layoutSubtreeSide(
               doc,
               bottomIds[i]!,
-              root.geometry.x,
+              rootEdgeX,
               cursorY + h / 2,
               direction,
               1,
               verticalGap,
             );
             cursorY += h + siblingGap;
+          }
+          if (bottomIds.some((cid) => Boolean(doc.nodes[cid]?.pinned || doc.nodes[cid]?.locked))) {
+            separateVerticalSiblingGroup(doc, bottomIds, null, siblingGap, {
+              minTop: root.geometry.y + 20,
+            });
           }
         }
       };
@@ -253,39 +630,114 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
     let rightHeight = 0;
     let leftHeight = 0;
 
+    const movableChildren: Array<{ id: string; height: number; curSide: 1 | -1 }> = [];
+    let curRightCount = 0;
+    let curLeftCount = 0;
+    let curRightTotalH = 0;
+    let curLeftTotalH = 0;
+
     for (const childId of root.childrenIds) {
       const child = doc.nodes[childId];
       if (!child) continue;
       const h = computeSubtreeHeight(doc, childId, verticalGap);
 
-      // Если узел закреплён или заблокирован, оставляем его в полушарии его конечной касательной
+      // Закреплённые и заблокированные узлы остаются в полушарии своей конечной касательной
       if (child.pinned || child.locked) {
         if (getNodeExitDirection(doc, childId) === 1) {
           rightIds.push(childId);
           rightHeight += h;
+          curRightCount += 1;
+          curRightTotalH += h;
         } else {
           leftIds.push(childId);
           leftHeight += h;
+          curLeftCount += 1;
+          curLeftTotalH += h;
         }
         continue;
       }
 
-      if (rightHeight <= leftHeight) {
-        rightIds.push(childId);
-        rightHeight += h;
+      const curSide: 1 | -1 = child.geometry.x < root.geometry.x - 12 ? -1 : 1;
+      if (curSide === 1) {
+        curRightCount += 1;
+        curRightTotalH += h;
       } else {
-        leftIds.push(childId);
-        leftHeight += h;
+        curLeftCount += 1;
+        curLeftTotalH += h;
+      }
+      movableChildren.push({ id: childId, height: h, curSide });
+    }
+
+    const totalChildrenCount = curRightCount + curLeftCount;
+    const totalBothH = curRightTotalH + curLeftTotalH;
+    const preserveIntentionalHemispheres =
+      totalChildrenCount === 1 ||
+      (curRightCount > 0 &&
+        curLeftCount > 0 &&
+        totalBothH > 0 &&
+        Math.max(curRightTotalH, curLeftTotalH) / totalBothH <= 0.72);
+
+    if (preserveIntentionalHemispheres) {
+      for (const item of movableChildren) {
+        if (item.curSide === 1) {
+          rightIds.push(item.id);
+          rightHeight += item.height;
+        } else {
+          leftIds.push(item.id);
+          leftHeight += item.height;
+        }
+      }
+    } else {
+      for (const item of movableChildren) {
+        const preferRight =
+          Math.abs(rightHeight - leftHeight) <= 12
+            ? item.curSide === 1 && rightIds.length <= leftIds.length
+            : rightHeight < leftHeight;
+        if (preferRight) {
+          rightIds.push(item.id);
+          rightHeight += item.height;
+        } else {
+          leftIds.push(item.id);
+          leftHeight += item.height;
+        }
       }
     }
 
+    const sortedRightIds = sortNodeIdsByVisualY(doc, rightIds, root.childrenIds);
+    const sortedLeftIds = sortNodeIdsByVisualY(doc, leftIds, root.childrenIds);
+
     const placeHemisphere = (ids: string[], direction: 1 | -1) => {
       if (ids.length === 0) return;
+      const rootEdgeX = root.geometry.x + direction * rootHalfSpanX;
+
+      if (ids.length === 1) {
+        const loneId = ids[0]!;
+        const lone = doc.nodes[loneId];
+        let targetCenterY = root.geometry.y;
+        if (
+          lone &&
+          !lone.pinned &&
+          !lone.locked &&
+          (lone.childrenIds.length === 0 || lone.collapsed) &&
+          doc.settings.viewMode !== 'speed'
+        ) {
+          const origOffsetY = lone.geometry.y - root.geometry.y;
+          if (Math.abs(origOffsetY) >= 36) {
+            // Сохраняем естественную органическую дугу одиночной ветки вместо плоского горизонтального «копья»
+            const archOffset =
+              Math.sign(origOffsetY) *
+              Math.round(Math.min(54, Math.max(36, Math.abs(origOffsetY) * 0.32)));
+            targetCenterY = root.geometry.y + archOffset;
+          }
+        }
+        layoutSubtreeSide(doc, loneId, rootEdgeX, targetCenterY, direction, 1, verticalGap);
+        return;
+      }
+
       const heights = ids.map((id) => computeSubtreeHeight(doc, id, verticalGap));
+      const siblingGap = verticalGap + 12;
       const totalH =
-        heights.reduce((acc, h) => acc + h, 0) + Math.max(0, ids.length - 1) * (verticalGap + 12);
-      const rootEdgeX =
-        root.geometry.x + direction * Math.max(80, (root.geometry.width ?? 220) * 0.5 - 10);
+        heights.reduce((acc, h) => acc + h, 0) + Math.max(0, ids.length - 1) * siblingGap;
       let cursorY = root.geometry.y - totalH / 2;
 
       for (let i = 0; i < ids.length; i++) {
@@ -293,12 +745,39 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
         const h = heights[i]!;
         const centerY = cursorY + h / 2;
         layoutSubtreeSide(doc, id, rootEdgeX, centerY, direction, 1, verticalGap);
-        cursorY += h + verticalGap + 12;
+        cursorY += h + siblingGap;
+      }
+
+      if (ids.some((cid) => Boolean(doc.nodes[cid]?.pinned || doc.nodes[cid]?.locked))) {
+        separateVerticalSiblingGroup(doc, ids, null, siblingGap);
       }
     };
 
-    placeHemisphere(rightIds, 1);
-    placeHemisphere(leftIds, -1);
+    placeHemisphere(sortedRightIds, 1);
+    placeHemisphere(sortedLeftIds, -1);
+  }
+
+  // Фаза 2: разведение независимых деревьев (MultiMaps) на общем холсте без пересечения их 2D-территорий
+  resolveMultiMapForestCollisionsInPlace(doc, origRootCenters);
+
+  // Фаза 3: синхронное следование свободных узлов и кластеров за своими проекционными ветками
+  for (const freeRootId of getFreeRootIds(doc)) {
+    const freeRoot = doc.nodes[freeRootId];
+    if (!freeRoot || freeRoot.locked) continue;
+    const anchorId = freeRoot.projection?.anchorNodeId;
+    if (!anchorId) continue;
+    const prevAnchor = prevTreeNodeCoords.get(anchorId);
+    const nextAnchor = doc.nodes[anchorId];
+    if (!prevAnchor || !nextAnchor) continue;
+    const dx = nextAnchor.geometry.x - prevAnchor.x;
+    const dy = nextAnchor.geometry.y - prevAnchor.y;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+    for (const sid of getSubtreeIds(doc, freeRootId, true)) {
+      const sub = doc.nodes[sid];
+      if (!sub || sub.locked) continue;
+      sub.geometry.x = Math.round((sub.geometry.x + dx) * 10) / 10;
+      sub.geometry.y = Math.round((sub.geometry.y + dy) * 10) / 10;
+    }
   }
 }
 
@@ -326,6 +805,10 @@ export function computeNodeVerticalBounds(doc: MapDocument, node: MindNode): Ver
     const dims = computeBoxDimensions(node, doc);
     minY = y - dims.height * 0.5 - 6;
     maxY = y + dims.height * 0.5 + 6;
+  } else if (doc.settings.viewMode === 'speed') {
+    const pill = computeSpeedPillMetrics(doc, node);
+    minY = y - pill.pillH * 0.5 - 6;
+    maxY = y + pill.pillH * 0.5 + 6;
   } else {
     // Органическая ветка: текст лежит сверху над дугой, снизу — толщина ветки и зазор
     minY = y - Math.max(24, node.style.fontSize * 1.55);
@@ -743,10 +1226,12 @@ export function getReorderableSiblingGroups(
   const uniqueIds = Array.from(new Set(nodeIds));
   const byParent = new Map<string | null, string[]>();
 
+  const rootSet = new Set(doc.rootIds);
   for (const id of uniqueIds) {
     const node = doc.nodes[id];
     if (!node || node.locked) continue;
     const pKey = node.parentId ?? null;
+    if (pKey === null && !rootSet.has(id)) continue;
     if (pKey !== null && !doc.nodes[pKey]) continue;
     const bucket = byParent.get(pKey);
     if (bucket) {
@@ -776,13 +1261,13 @@ function measureVisibleSubtreeExtentY(
   const root = doc.nodes[rootId];
   if (!root) return { topRel: -24, bottomRel: 24, height: 48 };
   const baseY = root.geometry.y;
-  let minY = baseY - computeNodeOwnHeight(root) * 0.5;
-  let maxY = baseY + computeNodeOwnHeight(root) * 0.5;
+  let minY = baseY - computeNodeOwnHeight(doc, root) * 0.5;
+  let maxY = baseY + computeNodeOwnHeight(doc, root) * 0.5;
 
   const walk = (nid: string) => {
     const n = doc.nodes[nid];
     if (!n) return;
-    const halfH = computeNodeOwnHeight(n) * 0.5;
+    const halfH = computeNodeOwnHeight(doc, n) * 0.5;
     minY = Math.min(minY, n.geometry.y - halfH);
     maxY = Math.max(maxY, n.geometry.y + halfH);
     if (n.collapsed) return;

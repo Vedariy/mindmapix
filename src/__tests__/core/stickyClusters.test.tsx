@@ -24,6 +24,7 @@ import {
   getStickyDocData,
   inferStickyToneFromBranchColor,
   moveOrCloneStickyLeaflets,
+  pickSmartStickyDropSpot,
   resolveLeafletRawWorldPoint,
   resolveStickyScene,
   setStickyClusterTitle,
@@ -31,6 +32,7 @@ import {
   toggleStickyQuickDropMode,
   updateStickyLeafletText,
 } from '../../plugins/sticky-clusters';
+import { StickyToolbarControl } from '../../plugins/sticky-clusters/ui/StickyToolbarControl';
 import { resetStickyUiState } from '../../plugins/sticky-clusters/stickyUiStore';
 
 describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
@@ -221,10 +223,11 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
     expect(sceneAfterDrop.clusters[0]!.memberIds.sort()).toEqual([n2, n3].sort());
     expect(sceneAfterDrop.clusters[0]!.anchorNodeId).toBe(branchEastId);
 
-    // Один Undo возвращает листок обратно в кластер и убирает созданную ветку!
+    // Один Undo возвращает узел обратно в свободное состояние (`parentId === null`) в составе кластера (с сохранением его ID)!
     editor.undo();
     const restoredDoc = editor.store.state.doc;
-    expect(restoredDoc.nodes[createdBranchIds[0]!]).toBeUndefined();
+    expect(restoredDoc.nodes[createdBranchIds[0]!]).toBeDefined();
+    expect(restoredDoc.nodes[createdBranchIds[0]!]!.parentId).toBeNull();
     const restoredScene = resolveStickyScene(restoredDoc);
     expect(restoredScene.leaflets).toHaveLength(3);
     expect(restoredScene.clusters[0]!.memberIds).toHaveLength(3);
@@ -440,12 +443,12 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
     editor.setViewport({ x: 500, y: 400, zoom: 1 });
     const toClient = (wx: number, wy: number) => ({ x: 500 + wx, y: 400 + wy });
 
-    // Проверяем подбор оттенка заметки и защиту от недопустимой конвертации не-листьев / центра
+    // Проверяем подбор оттенка заметки и возможность отделения любых не-центральных веток (включая поддеревья), но не корня
     expect(inferStickyToneFromBranchColor('#0ea5e9')).toBe('sky');
     expect(inferStickyToneFromBranchColor('#22c55e')).toBe('mint');
     expect(inferStickyToneFromBranchColor('#9333ea')).toBe('lavender');
     expect(canDemoteBranchesToStickyLeaflets(editor.store.state.doc, [rootId])).toBe(false);
-    expect(canDemoteBranchesToStickyLeaflets(editor.store.state.doc, [branchEastId])).toBe(false);
+    expect(canDemoteBranchesToStickyLeaflets(editor.store.state.doc, [branchEastId])).toBe(true);
     expect(canDemoteBranchesToStickyLeaflets(editor.store.state.doc, [leafChild.id])).toBe(true);
 
     // Защита от перепривязки к заблокированному родителю
@@ -503,8 +506,7 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
         }),
       );
     });
-    expect(container.querySelector('[data-alt-detach-mode="seeking-parent"]')).not.toBeNull();
-    expect(container.querySelector('[data-alt-detach-mode="convert-to-note"]')).toBeNull();
+    expect(container.querySelector('[data-alt-detach-mode="convert-to-note"]')).not.toBeNull();
 
     await act(async () => {
       window.dispatchEvent(
@@ -603,14 +605,16 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
       );
     });
 
-    // Крайний лист удалён из дерева и связей, на его месте создана заметка-листок
-    expect(editor.store.state.doc.nodes[leafChild.id]).toBeUndefined();
+    // Ветка отсоединена от родителя в свободный узел с сохранением своего ID и перекрёстной связи Relationship!
+    expect(editor.store.state.doc.nodes[leafChild.id]).toBeDefined();
+    expect(editor.store.state.doc.nodes[leafChild.id]!.parentId).toBeNull();
     expect(editor.store.state.doc.nodes[branchEastId]!.childrenIds).not.toContain(leafChild.id);
-    expect(editor.store.state.doc.relationships).toHaveLength(0);
+    expect(editor.store.state.doc.relationships).toHaveLength(1);
 
     const stickyScene = resolveStickyScene(editor.store.state.doc);
     expect(stickyScene.leaflets).toHaveLength(1);
     const createdLeaflet = stickyScene.leaflets[0]!;
+    expect(createdLeaflet.note.id).toBe(leafChild.id);
     expect(createdLeaflet.content).toEqual({
       type: 'text',
       text: '🚀 Тест лендинга',
@@ -621,7 +625,7 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
     expect(container.querySelector(`[data-sticky-id="${createdLeaflet.note.id}"]`)).not.toBeNull();
     expect(editor.store.state.past.length).toBe(pastBeforeDemote + 1);
 
-    // 1 шаг Undo возвращает крайний лист на прежнее место со связью и убирает заметку-листок
+    // 1 шаг Undo возвращает крайний лист на прежнее место в дереве
     await act(async () => {
       editor.undo();
     });
@@ -638,12 +642,149 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
     );
     expect(editor.store.state.doc.relationships).toHaveLength(1);
 
-    // Прямой вызов demoteLeafBranchesToStickyLeaflets отклоняет не-листья
+    // Прямой вызов demoteLeafBranchesToStickyLeaflets теперь также поддерживает отделение ветки с дочерним поддеревом (свободный мини-остров), отклоняя только центральную идею
     expect(
       demoteLeafBranchesToStickyLeaflets(editor, {
-        items: [{ nodeId: branchEastId, worldPoint: { x: 400, y: -250 } }],
+        items: [{ nodeId: rootId, worldPoint: { x: 400, y: -250 } }],
       }),
     ).toEqual([]);
+    const detachedSubtreeIds = demoteLeafBranchesToStickyLeaflets(editor, {
+      items: [{ nodeId: branchEastId, worldPoint: { x: 400, y: -250 } }],
+    });
+    expect(detachedSubtreeIds).toEqual([branchEastId]);
+    expect(editor.store.state.doc.nodes[branchEastId]!.parentId).toBeNull();
+    expect(editor.store.state.doc.nodes[branchEastId]!.childrenIds).toContain(leafChild.id);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('создаёт свободную заметку по центру видимой части экрана даже при сильно сдвинутой центральной идее и открытых боковых панелях', async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const { doc, rootId } = createTwoBranchMap();
+    // Добавляем дальнюю левую ветку и уводим камеру так, что центральная идея (0, 0) уехала далеко за правый край экрана
+    const farWest = createChildNode({
+      doc,
+      parentId: rootId,
+      kind: 'organic',
+      text: 'Дальний левый фокус',
+      x: -2200,
+      y: -80,
+    });
+    doc.nodes[farWest.id] = farWest;
+    doc.nodes[rootId]!.childrenIds.push(farWest.id);
+
+    const editor = createEditorStore(doc);
+    editor.setViewport({ x: 2400, y: 500, zoom: 0.75 });
+    // Выделена центральная идея далеко за экраном — заметка всё равно должна появиться в центре видимого окна
+    editor.selectNode(rootId);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    const ToolbarAndCanvas: React.FC = () => {
+      const liveDoc = editor.store.state.doc;
+      return React.createElement(
+        'div',
+        { className: 'editor-map-pane' },
+        React.createElement(MindMapCanvas, {
+          editor,
+          spacePressed: false,
+          onOpenInspectorTab: () => {},
+        }),
+        React.createElement(StickyToolbarControl, { doc: liveDoc, editor }),
+      );
+    };
+
+    await act(async () => {
+      root.render(React.createElement(ToolbarAndCanvas));
+    });
+
+    const svgStage = container.querySelector('svg.canvas-stage') as SVGSVGElement;
+    expect(svgStage).not.toBeNull();
+    svgStage.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        right: 1440,
+        bottom: 900,
+        width: 1440,
+        height: 900,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const addBtn = container.querySelector(
+      'button[aria-label="Добавить заметку-листок"]',
+    ) as HTMLButtonElement;
+    expect(addBtn).not.toBeNull();
+
+    // 1. Первый клик — ровно центр экрана (720, 450) -> world ((-2240), (-66.7))
+    await act(async () => {
+      addBtn.click();
+    });
+
+    let scene = resolveStickyScene(editor.store.state.doc);
+    expect(scene.leaflets).toHaveLength(1);
+    const first = scene.leaflets[0]!;
+    const vp = editor.store.state.doc.viewport;
+    const screenX1 = vp.x + first.x * vp.zoom;
+    const screenY1 = vp.y + first.y * vp.zoom;
+    expect(screenX1).toBeCloseTo(720, 0);
+    expect(screenY1).toBeCloseTo(450, 0);
+    // И координатно она привязалась к ближайшей видимой ветке farWest, а не к уехавшей центральной идее
+    expect(first.effectiveAnchorId).toBe(farWest.id);
+
+    // 2. Второй и третий клики без панорамирования — раскладываются вокруг центра экрана в кластер без наложения
+    await act(async () => {
+      root.render(React.createElement(ToolbarAndCanvas));
+    });
+    await act(async () => {
+      addBtn.click();
+    });
+    await act(async () => {
+      root.render(React.createElement(ToolbarAndCanvas));
+    });
+    await act(async () => {
+      addBtn.click();
+    });
+
+    scene = resolveStickyScene(editor.store.state.doc);
+    expect(scene.leaflets).toHaveLength(3);
+    expect(scene.clusters).toHaveLength(1);
+    expect(scene.clusters[0]!.memberIds).toHaveLength(3);
+
+    // 3. Открываем левую панель структуры (.outline-drawer шириной 320px) — центр смещается в середину открытой части [320..1440] -> X = 880
+    const fakeDrawer = document.createElement('aside');
+    fakeDrawer.className = 'outline-drawer';
+    fakeDrawer.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        right: 320,
+        bottom: 900,
+        width: 320,
+        height: 900,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    container.appendChild(fakeDrawer);
+
+    // Очистим предыдущие листки, чтобы проверить точную базовую точку центра открытой области
+    await act(async () => {
+      deleteStickyLeaflets(
+        editor,
+        scene.leaflets.map((l) => l.note.id),
+      );
+    });
+    const spotWithDrawer = pickSmartStickyDropSpot(editor.store.state.doc, rootId);
+    expect(vp.x + spotWithDrawer.x * vp.zoom).toBeCloseTo((320 + 1440) * 0.5, 0);
+    expect(vp.y + spotWithDrawer.y * vp.zoom).toBeCloseTo(450, 0);
 
     await act(async () => {
       root.unmount();

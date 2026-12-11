@@ -1227,6 +1227,7 @@ textarea {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overflow: clip;
   user-select: none;
 }
 
@@ -1235,6 +1236,10 @@ textarea {
   height: 100%;
   display: block;
   touch-action: none;
+  cursor: default;
+}
+
+.canvas-stage.pan-ready {
   cursor: grab;
 }
 
@@ -1242,6 +1247,7 @@ textarea {
   cursor: grabbing;
 }
 
+.canvas-stage.marquee-selecting,
 .canvas-stage.creating-branch {
   cursor: crosshair;
 }
@@ -2177,6 +2183,14 @@ textarea {
   transform: translate(-50%, -50%);
 }
 
+.inline-editor-overlay.is-in-shape {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  cursor: text;
+}
+
 .inline-editor-textarea {
   min-width: 180px;
   max-width: min(520px, calc(100vw - 48px));
@@ -2190,6 +2204,20 @@ textarea {
   line-height: 1.35;
   color: var(--text-primary);
   display: block;
+}
+
+.inline-editor-textarea.is-in-shape {
+  min-width: 0;
+  max-width: none;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  line-height: 1.32;
+  overflow: hidden;
 }
 
 /* ======================== CONTEXT POPUP MENU (iMindMap 3x3) ======================== */
@@ -2423,7 +2451,7 @@ textarea {
 
 .connecting-banner {
   position: absolute;
-  bottom: 20px;
+  bottom: 72px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
@@ -2437,25 +2465,6 @@ textarea {
   align-items: center;
   gap: 10px;
   box-shadow: 0 8px 24px rgba(21, 128, 61, 0.35);
-}
-
-.multi-select-banner {
-  position: absolute;
-  bottom: 18px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 25;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 7px 12px 7px 14px;
-  font-size: 12.5px;
-  color: var(--text-primary);
-}
-
-.multi-select-hint {
-  font-size: 11.5px;
-  color: var(--text-secondary);
 }
 
 .multi-select-inspector-card {
@@ -3475,6 +3484,7 @@ textarea {
   min-width: 320px;
   height: 100%;
   overflow: hidden;
+  overflow: clip;
   container-type: inline-size;
   container-name: map-pane;
 }
@@ -3893,18 +3903,6 @@ textarea {
   white-space: nowrap;
 }
 
-.multi-select-floating-bar {
-  position: absolute;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  z-index: 32;
-}
-
 /* =========================================================
    Workspaces Bar & Nested Sub-maps (Breadcrumbs & Portals)
    ========================================================= */
@@ -4157,6 +4155,187 @@ textarea {
   margin: 0 5px;
 }
 
+.dock-bar-with-shelf {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+
+/* При активной слитой контекстной полке выносим backdrop-filter и рамку дока на ::before (z-index: 1),
+   чтобы сам flex-контейнер .fast-toolbar-bar не запирал активную кнопку в отдельном stacking context:
+   единый SVG-силуэт полки (z-index: 2) перекрывает верхнюю границу дока, а иконка активной кнопки (z-index: 3)
+   сияет поверх слитого фона! */
+.fast-toolbar-bar.horizontal.has-fused-shelf {
+  position: relative;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.fast-toolbar-bar.horizontal.has-fused-shelf::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--surface-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-floating);
+  pointer-events: none;
+}
+
+.fast-toolbar-bar.horizontal.has-fused-shelf > * {
+  position: relative;
+  z-index: 1;
+}
+
+.fast-toolbar-bar.horizontal.has-fused-shelf .fast-toolbar-btn.is-shelf-origin {
+  position: relative;
+  z-index: 3;
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.fast-toolbar-bar.horizontal.has-fused-shelf
+  .sticky-dock-split-pill:has(.fast-toolbar-btn.is-shelf-origin) {
+  z-index: 3;
+  background: transparent;
+}
+
+.dock-context-shelf {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 2;
+  pointer-events: auto;
+  width: max-content;
+  max-width: min(920px, calc(100vw - 28px));
+  filter: drop-shadow(0 10px 24px rgba(2, 6, 23, 0.34));
+}
+
+/* Невидимый hover-мост через 6px зазор между кнопкой в доке и раскрытой выше дочерней панелью */
+.dock-context-shelf::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 14px;
+  pointer-events: auto;
+}
+
+.branded-create-plus-btn {
+  padding: 0 calc(5px * var(--ui-control-scale, 1.15));
+  transition:
+    transform 0.15s ease,
+    filter 0.15s ease;
+}
+
+.branded-create-plus-btn:hover {
+  transform: translateY(-1px) scale(1.04);
+  filter: drop-shadow(0 4px 12px rgba(56, 189, 248, 0.32));
+}
+
+.dock-create-shelf-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease,
+    transform 0.12s ease;
+}
+
+.dock-create-shelf-item:hover:not(:disabled) {
+  border-color: var(--accent);
+  transform: translateY(-0.5px);
+}
+
+.dock-create-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dock-create-item-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(234, 179, 8, 0.18);
+  color: #eab308;
+}
+
+.dock-context-shelf.fallback-pill {
+  background: var(--surface-solid);
+  border: 1px solid var(--border-glass);
+  border-radius: 12px;
+}
+
+.dock-fused-silhouette-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.dock-context-shelf-content {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px 6px 12px;
+  min-height: calc(36px * var(--ui-control-scale, 1.15));
+  box-sizing: border-box;
+}
+
+.dock-shelf-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  padding-right: 2px;
+}
+
+.dock-shelf-chip {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.dock-shelf-dismiss {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0;
+  margin-left: 2px;
+  border-radius: 50%;
+  opacity: 0.72;
+}
+
+.dock-shelf-dismiss:hover {
+  opacity: 1;
+}
+
 .fast-toolbar-bar {
   pointer-events: auto;
   display: flex;
@@ -4183,6 +4362,12 @@ textarea {
   height: calc(31px * var(--ui-control-scale, 1.15));
   min-width: calc(31px * var(--ui-control-scale, 1.15));
   padding: 0 calc(7px * var(--ui-control-scale, 1.15));
+}
+
+.fast-toolbar-btn.is-context-preview {
+  opacity: 0.48;
+  border-style: dashed;
+  border-color: var(--border-subtle);
 }
 
 .fast-toolbar-btn-label {

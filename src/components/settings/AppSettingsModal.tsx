@@ -1,6 +1,11 @@
+import { useStore } from '@tanstack/react-store';
 import { Blocks, Monitor, Moon, RotateCcw, Settings, Sun, X } from 'lucide-react';
 import React, { useEffect } from 'react';
-import { AVAILABLE_FONT_FAMILIES, MAP_THEME_PRESETS } from '../../core/model/palettes';
+import {
+  AVAILABLE_FONT_FAMILIES,
+  MAP_THEME_PRESETS,
+  resolveCanvasBackground,
+} from '../../core/model/palettes';
 import type { WorkspaceViewMode } from '../../core/model/types';
 import { setPluginEnabled, usePluginCatalog } from '../../core/plugins/registry';
 import {
@@ -9,8 +14,137 @@ import {
   resetAppSettings,
   updateAppSettings,
   useAppSettings,
+  useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
+
+const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ editor }) => {
+  const docSettings = useStore(editor.store, (s) => s.doc.settings);
+  const appSettings = useAppSettings();
+  const uiDark = useResolvedUiDark();
+
+  const resolvedCanvasBg = resolveCanvasBackground(
+    docSettings.backgroundColor,
+    docSettings.themeId,
+    uiDark,
+  );
+  const activePreset = MAP_THEME_PRESETS.find((p) => p.id === (docSettings.themeId ?? 'clean-v4'));
+  const defaultPresetBg = activePreset?.backgroundColor ?? '#ffffff';
+  const effectiveSteepness = docSettings.branchSteepness ?? appSettings.branchSteepness;
+
+  return (
+    <section className="app-settings-section">
+      <h3 className="app-settings-section-title">Холст и стиль текущей карты</h3>
+
+      <div className="field-group">
+        <span className="field-label">Фон холста</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <input
+            type="color"
+            aria-label="Цвет фона холста"
+            value={resolvedCanvasBg}
+            onChange={(e) => editor.updateSettings({ backgroundColor: e.target.value })}
+          />
+          <button
+            type="button"
+            className={`popup-chip ${
+              docSettings.backgroundColor.toLowerCase() === defaultPresetBg.toLowerCase()
+                ? 'active'
+                : ''
+            }`}
+            style={{ fontSize: 11.5 }}
+            onClick={() => editor.updateSettings({ backgroundColor: defaultPresetBg })}
+            title="Адаптировать фон автоматически под выбранную светлую/тёмную тему"
+          >
+            Авто (по теме)
+          </button>
+          <div style={{ display: 'inline-flex', gap: 5, marginLeft: 'auto' }}>
+            {(
+              [
+                { hex: '#111622', label: 'Тёмный сланец' },
+                { hex: '#ffffff', label: 'Чистый белый' },
+                { hex: '#fdfaf3', label: 'Тёплая бумага' },
+              ] as const
+            ).map((sw) => (
+              <button
+                key={sw.hex}
+                type="button"
+                className={`color-swatch ${
+                  resolvedCanvasBg.toLowerCase() === sw.hex ? 'selected' : ''
+                }`}
+                style={{ width: 22, height: 22, backgroundColor: sw.hex }}
+                title={sw.label}
+                onClick={() => editor.updateSettings({ backgroundColor: sw.hex })}
+              />
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="field-group">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span className="field-label">
+            Крутизна изгиба веток ({Math.round(effectiveSteepness * 100)}%)
+          </span>
+          <div style={{ display: 'inline-flex', gap: 4 }}>
+            {(
+              [
+                { label: 'Пологий', val: 0.15 },
+                { label: 'Баланс', val: 0.45 },
+                { label: 'Крутой', val: 0.85 },
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className={`popup-chip ${
+                  Math.abs(effectiveSteepness - p.val) < 0.06 ? 'active' : ''
+                }`}
+                style={{ fontSize: 11, padding: '2px 7px' }}
+                onClick={() => {
+                  editor.updateSettings({ branchSteepness: p.val });
+                  updateAppSettings({ branchSteepness: p.val });
+                }}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <input
+          type="range"
+          aria-label="Крутизна изгиба веток"
+          min={0}
+          max={1}
+          step={0.05}
+          value={effectiveSteepness}
+          onChange={(e) => {
+            const next = Number.parseFloat(e.target.value);
+            editor.updateSettings({ branchSteepness: next });
+            updateAppSettings({ branchSteepness: next });
+          }}
+        />
+      </div>
+
+      <div className="field-group">
+        <span className="field-label">
+          Органичность изгибов ({docSettings.organicness})
+        </span>
+        <input
+          type="range"
+          aria-label="Органичность изгибов"
+          min={-2}
+          max={2}
+          step={0.5}
+          value={docSettings.organicness}
+          onChange={(e) =>
+            editor.updateSettings({ organicness: Number.parseFloat(e.target.value) })
+          }
+        />
+      </div>
+    </section>
+  );
+};
 
 interface AppSettingsModalProps {
   open: boolean;
@@ -166,6 +300,9 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
               </div>
             </div>
           </section>
+
+          {/* Секция 0.5: Холст и стиль текущей открытой карты */}
+          {editor && <CurrentMapCanvasSettings editor={editor} />}
 
           {/* Секция 1: Холст и сетка */}
           <section className="app-settings-section">
@@ -404,30 +541,32 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
               />
             </label>
 
-            <div className="field-group" style={{ marginTop: 4 }}>
-              <span className="field-label">
-                Крутизна изгиба под-веток: {Math.round(settings.branchSteepness * 100)}% (
-                {settings.branchSteepness < 0.3
-                  ? 'Пологий'
-                  : settings.branchSteepness > 0.68
-                    ? 'Крутой'
-                    : 'Сбалансированный'}
-                )
-              </span>
-              <input
-                type="range"
-                aria-label="Крутизна изгиба под-веток"
-                min={0}
-                max={1}
-                step={0.05}
-                value={settings.branchSteepness}
-                onChange={(e) => {
-                  const next = Number.parseFloat(e.target.value);
-                  updateAppSettings({ branchSteepness: next });
-                  editor?.updateSettings({ branchSteepness: next });
-                }}
-              />
-            </div>
+            {!editor && (
+              <div className="field-group" style={{ marginTop: 4 }}>
+                <span className="field-label">
+                  Крутизна изгиба под-веток по умолчанию: {Math.round(settings.branchSteepness * 100)}
+                  % (
+                  {settings.branchSteepness < 0.3
+                    ? 'Пологий'
+                    : settings.branchSteepness > 0.68
+                      ? 'Крутой'
+                      : 'Сбалансированный'}
+                  )
+                </span>
+                <input
+                  type="range"
+                  aria-label="Крутизна изгиба под-веток"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={settings.branchSteepness}
+                  onChange={(e) => {
+                    const next = Number.parseFloat(e.target.value);
+                    updateAppSettings({ branchSteepness: next });
+                  }}
+                />
+              </div>
+            )}
 
             <div className="field-group" style={{ marginTop: 4 }}>
               <span className="field-label">

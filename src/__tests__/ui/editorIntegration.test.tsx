@@ -4,23 +4,38 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useStore } from '@tanstack/react-store';
 import React, { act } from 'react';
 import ReactDOM from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
 import { DashboardView } from '../../components/dashboard/DashboardView';
 import { HistoryDrawer } from '../../components/history/HistoryDrawer';
 import { NodeInspector } from '../../components/inspector/NodeInspector';
 import { OutlineDrawer } from '../../components/outline/OutlineDrawer';
 import { PresentationOverlay } from '../../components/presentation/PresentationOverlay';
+import { AppSettingsModal } from '../../components/settings/AppSettingsModal';
 import { EditorToolbars } from '../../components/toolbar/EditorToolbars';
+import {
+  buildFusedDockShelfPath,
+  computeShelfLeftOffset,
+} from '../../components/toolbar/fusedDockGeometry';
 import { FastCaptureView } from '../../components/views/FastCaptureView';
 import { RadialMapView } from '../../components/views/RadialMapView';
 import { measureVisibleSubtreeBoundsY } from '../../core/layout/smartLayout';
 import { createEmptyMapDocument } from '../../core/model/document';
 import { resetAppSettings, updateAppSettings } from '../../core/store/appSettingsStore';
-import { createEditorStore } from '../../core/store/editorStore';
+import {
+  createEditorStore,
+  resolveNodeVisualCenter,
+  resolveVisibleCanvasLocalCenter,
+} from '../../core/store/editorStore';
 import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
 import { importImxArchive } from '../../io/imx/imxImporter';
 import { mapRepository } from '../../io/storage/mapRepository';
+import { registerBuiltinPlugins } from '../../plugins';
+import {
+  getStickyDocData,
+  rectGapBetweenLeaflets,
+  resolveStickyScene,
+} from '../../plugins/sticky-clusters';
 
 const FIXTURES_DIR = resolve(__dirname, '../../../fixtures/imx');
 
@@ -829,19 +844,25 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
       ),
     ).toBe(false);
 
-    // Нижний док объединяет базовое ядро создания и пользовательские Fast-кнопки без дубликатов
+    // Нижний док объединяет базовое ядро создания (с брендированной кнопкой «+») и пользовательские Fast-кнопки без дубликатов
     const fastAnchor = container.querySelector('.fast-toolbar-anchor') as HTMLDivElement;
     expect(fastAnchor).not.toBeNull();
     expect(fastAnchor.classList.contains('dock-bottom')).toBe(true);
-    const branchButtonsInBottomDock = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.fast-toolbar-btn'),
-    ).filter((b) => b.title.includes('Добавить органическую ветку'));
-    expect(branchButtonsInBottomDock).toHaveLength(1);
+    const createHubButtons = container.querySelectorAll<HTMLButtonElement>(
+      'button[data-dock-tool-id="tool-create"]',
+    );
+    expect(createHubButtons).toHaveLength(1);
 
     const nodesBefore = Object.keys(editor.store.state.doc.nodes).length;
-    const addBranchFastBtn = branchButtonsInBottomDock[0]!;
     await act(async () => {
-      addBranchFastBtn.click();
+      createHubButtons[0]!.click();
+    });
+    const addBranchShelfBtn = container.querySelector(
+      '[data-create-item="create-organic-branch"]',
+    ) as HTMLButtonElement;
+    expect(addBranchShelfBtn).not.toBeNull();
+    await act(async () => {
+      addBranchShelfBtn.click();
     });
     expect(Object.keys(editor.store.state.doc.nodes).length).toBe(nodesBefore + 1);
 
@@ -941,7 +962,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
   });
 
-  it('удаляет новую пустую ветку по Esc в InlineEditor, рендерит компактный Инспектор холста с крутизной веток и встроенный переключатель пространства', async () => {
+  it('удаляет новую пустую ветку по Esc в InlineEditor, скрывает пустой инспектор на холсте и переносит настройки холста в AppSettingsModal', async () => {
     resetAppSettings();
     await act(async () => {
       updateAppSettings({ uiAppearance: 'dark' });
@@ -953,6 +974,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     const Wrapper: React.FC = () => {
       const [inspectorOpen, setInspectorOpen] = React.useState(true);
       const [inspectorTab, setInspectorTab] = React.useState<'style' | 'content'>('style');
+      const [settingsOpen, setSettingsOpen] = React.useState(false);
       return (
         <div className="editor-map-pane">
           <EditorToolbars
@@ -984,6 +1006,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
             onExportPng={() => {}}
             onExportOpml={() => {}}
             onFitScreen={() => {}}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
           <MindMapCanvas
             editor={editor}
@@ -998,6 +1021,11 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
               onClose={() => setInspectorOpen(false)}
             />
           )}
+          <AppSettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            editor={editor}
+          />
         </div>
       );
     };
@@ -1022,29 +1050,45 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
     expect(switchedToMapId).toBe('map-2');
 
-    // 2. Сброс выделения переводит Инспектор в компактную карточку «Холст и стиль карты» (.is-empty)
-    // с реальным тёмным цветом холста (#111622) вместо белого и слайдером крутизны изгиба веток
+    // 2. При сбросе выделения правый инспектор не маячит на холсте — настройки холста перенесены в «Настройки»
     await act(async () => {
       editor.selectNode(null);
     });
-    const inspector = container.querySelector('.inspector-drawer') as HTMLElement;
-    expect(inspector.classList.contains('is-empty')).toBe(true);
-    expect(inspector.textContent).toContain('Холст и стиль карты');
-    expect(inspector.textContent).toContain('Авто (по теме)');
-    expect(inspector.textContent).not.toContain('Белый');
+    expect(container.querySelector('.inspector-drawer')).toBeNull();
 
-    const bgInput = inspector.querySelector(
+    const settingsBtn = container.querySelector(
+      'button[aria-label="Настройки приложения"]',
+    ) as HTMLButtonElement;
+    expect(settingsBtn).not.toBeNull();
+    await act(async () => {
+      settingsBtn.click();
+    });
+
+    const settingsDialog = container.querySelector('.app-settings-dialog') as HTMLElement;
+    expect(settingsDialog).not.toBeNull();
+    expect(settingsDialog.textContent).toContain('Холст и стиль текущей карты');
+    expect(settingsDialog.textContent).toContain('Авто (по теме)');
+
+    const bgInput = settingsDialog.querySelector(
       'input[aria-label="Цвет фона холста"]',
     ) as HTMLInputElement;
     expect(bgInput.value.toLowerCase()).toBe('#111622');
 
-    const gentleChip = Array.from(inspector.querySelectorAll<HTMLButtonElement>('.popup-chip')).find(
-      (b) => b.textContent === 'Пологий',
-    )!;
+    const gentleChip = Array.from(
+      settingsDialog.querySelectorAll<HTMLButtonElement>('.popup-chip'),
+    ).find((b) => b.textContent === 'Пологий')!;
     await act(async () => {
       gentleChip.click();
     });
     expect(editor.store.state.doc.settings.branchSteepness).toBe(0.15);
+
+    // Закрываем модальное окно настроек
+    const doneBtn = Array.from(settingsDialog.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('Готово'),
+    )!;
+    await act(async () => {
+      doneBtn.click();
+    });
 
     // 3. Создание новой ветки и нажатие Escape в InlineEditor удаляет пустую ветку (без ложного onBlur-коммита «Новая ветка»)
     const rootId = editor.store.state.doc.rootIds[0]!;
@@ -1521,5 +1565,1134 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     const upperAfter = workAfter.minY <= dachaAfter.minY ? workAfter : dachaAfter;
     const lowerAfter = workAfter.minY <= dachaAfter.minY ? dachaAfter : workAfter;
     expect(upperAfter.maxY + 18).toBeLessThanOrEqual(lowerAfter.minY);
+  });
+
+  it('в Speed-режиме рендерит капсулы и 5-кнопочный пульт ветки по разные стороны от внешнего торца без перекрытия текста', async () => {
+    const editor = createEditorStore(createEmptyMapDocument('План на 10 декабря'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const workId = editor.addChildNode(rootId, 'organic', {
+      position: { x: -420, y: -180 },
+      text: 'Работа',
+      startEdit: false,
+    })!;
+    editor.addChildNode(workId, 'organic', {
+      position: { x: -600, y: -220 },
+      text: 'СтримДонаты',
+      startEdit: false,
+    });
+
+    editor.setViewMode('speed');
+    // Крутая вертикальная дуга C2 (как на пользовательском скриншоте)
+    editor.updateControlPoint(workId, 1, { x: -350, y: -560 });
+    editor.selectNode(workId);
+
+    await act(async () => {
+      root.render(
+        <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />,
+      );
+    });
+
+    const workX = editor.store.state.doc.nodes[workId]!.geometry.x;
+    const pillRect = container.querySelector(
+      `[data-speed-pill-node="${workId}"] rect`,
+    ) as SVGRectElement;
+    expect(pillRect).not.toBeNull();
+
+    const pillLeft = Number(pillRect.getAttribute('x'));
+    const pillWidth = Number(pillRect.getAttribute('width'));
+    // В левом полушарии капсула лежит СПРАВА от внешнего торца workX ([workX, workX + pillWidth])
+    expect(pillLeft).toBeCloseTo(workX, 2);
+    expect(pillLeft + pillWidth).toBeGreaterThan(workX + 70);
+
+    // А пульт BranchTargetGizmo раскрывается СЛЕВА от workX и не наезжает на текст капсулы «Работа»
+    const gizmoGroup = container.querySelector('.branch-target-gizmo') as SVGGElement;
+    expect(gizmoGroup).not.toBeNull();
+    const hubMatch = gizmoGroup.getAttribute('transform')?.match(/translate\(([-\d.]+),/);
+    expect(hubMatch).not.toBeNull();
+    const hubX = Number(hubMatch![1]);
+    expect(hubX).toBeLessThan(pillLeft);
+
+    const addBranchOrb = gizmoGroup.querySelector('.bt-orb-organic') as SVGGElement;
+    expect(addBranchOrb).not.toBeNull();
+    const orbMatch = addBranchOrb.getAttribute('transform')?.match(/translate\(([-\d.]+),/);
+    expect(orbMatch).not.toBeNull();
+    expect(Number(orbMatch![1])).toBeLessThan(0);
+  });
+
+  it('по умолчанию включает режим выделения рамкой ЛКМ и панорамирует холст зажатым колёсиком мыши, тремя пальцами и Пробел + ЛКМ', async () => {
+    const editor = createEditorStore(createEmptyMapDocument('Режим выделения'));
+    expect(editor.store.state.canvasTool).toBe('select');
+
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const rightA = editor.addChildNode(rootId, 'organic', {
+      position: { x: 240, y: -90 },
+      text: 'Правая А',
+      startEdit: false,
+    })!;
+    const rightBox = editor.addChildNode(rootId, 'box', {
+      position: { x: 260, y: 80 },
+      text: 'Правый Блок',
+      startEdit: false,
+    })!;
+    const leftBranch = editor.addChildNode(rootId, 'organic', {
+      position: { x: -250, y: -40 },
+      text: 'Левая ветка',
+      startEdit: false,
+    })!;
+    const relId = editor.addRelationship(rightA, rightBox, 'Связь А→Б');
+    editor.setViewport({ x: 0, y: 0, zoom: 1 });
+    editor.selectNode(null);
+
+    const Harness: React.FC<{ space?: boolean }> = ({ space = false }) => (
+      <div className="editor-map-pane">
+        <EditorToolbars
+          editor={editor}
+          inspectorOpen={false}
+          outlineOpen={false}
+          onToggleInspector={() => {}}
+          onToggleOutline={() => {}}
+          onStartPresentation={() => {}}
+          onNavigateDashboard={() => {}}
+          onCreateNewMap={() => {}}
+          onOpenFileDialog={() => {}}
+          onSaveOmx={() => {}}
+          onExportSvg={() => {}}
+          onExportPng={() => {}}
+          onExportOpml={() => {}}
+          onFitScreen={() => {}}
+        />
+        <MindMapCanvas editor={editor} spacePressed={space} onOpenInspectorTab={() => {}} />
+      </div>
+    );
+
+    await act(async () => {
+      root.render(<Harness space={false} />);
+    });
+
+    // 1. В нижнем доке по умолчанию активна кнопка «Режим выделения ветвей»
+    const selectToolBtn = container.querySelector(
+      'button[aria-label="Режим выделения ветвей"]',
+    ) as HTMLButtonElement;
+    expect(selectToolBtn).not.toBeNull();
+    expect(selectToolBtn.getAttribute('aria-pressed')).toBe('true');
+
+    const svgEl = container.querySelector('svg.canvas-stage') as SVGSVGElement;
+    expect(svgEl.classList.contains('select-mode')).toBe(true);
+
+    // 2. Протягивание прямоугольника выделения ЛКМ по правой половине выделяет правые ветви и связь, НЕ сдвигая камеру
+    await act(async () => {
+      svgEl.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 120,
+          clientY: -160,
+        }),
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 380,
+          clientY: 160,
+        }),
+      );
+    });
+
+    // Во время протягивания рамка отображается на холсте, а попавшие объекты уже подсвечены
+    expect(container.querySelector('[data-testid="canvas-marquee-rect"]')).not.toBeNull();
+    expect(editor.store.state.doc.viewport.x).toBe(0);
+    expect(editor.store.state.doc.viewport.y).toBe(0);
+    expect(editor.store.state.selectedNodeIds).toContain(rightA);
+    expect(editor.store.state.selectedNodeIds).toContain(rightBox);
+    expect(editor.store.state.selectedNodeIds).not.toContain(leftBranch);
+    expect(editor.store.state.selectedNodeIds).not.toContain(rootId);
+    expect(editor.store.state.selectedRelIds).toEqual([relId]);
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 380,
+          clientY: 160,
+        }),
+      );
+    });
+    expect(container.querySelector('[data-testid="canvas-marquee-rect"]')).toBeNull();
+
+    // Shift + ЛКМ рамка по левой ветке добавляет её к текущему выделению
+    await act(async () => {
+      svgEl.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          shiftKey: true,
+          clientX: -340,
+          clientY: -120,
+        }),
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          shiftKey: true,
+          clientX: -140,
+          clientY: 40,
+        }),
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          shiftKey: true,
+          clientX: -140,
+          clientY: 40,
+        }),
+      );
+    });
+    expect(editor.store.state.selectedNodeIds).toEqual(
+      expect.arrayContaining([rightA, rightBox, leftBranch]),
+    );
+
+    // 3. Панорамирование зажатым колёсиком мыши (button === 1) работает даже поверх узла и не сбрасывает выделение
+    const boxGroup = Array.from(svgEl.querySelectorAll('text')).find((t) =>
+      t.textContent?.includes('Правый Блок'),
+    )!;
+    const savedSelection = [...editor.store.state.selectedNodeIds];
+    await act(async () => {
+      boxGroup.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 1,
+          clientX: 200,
+          clientY: 200,
+        }),
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          cancelable: true,
+          button: 1,
+          clientX: 275,
+          clientY: 245,
+        }),
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 1,
+          clientX: 275,
+          clientY: 245,
+        }),
+      );
+    });
+    expect(editor.store.state.doc.viewport.x).toBe(75);
+    expect(editor.store.state.doc.viewport.y).toBe(45);
+    expect(editor.store.state.selectedNodeIds).toEqual(savedSelection);
+
+    // 4. Панорамирование тремя пальцами (TouchEvent с 3 касаниями)
+    const dispatchThreeTouches = (type: string, touches: Array<{ clientX: number; clientY: number }>) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'touches', { value: touches });
+      svgEl.dispatchEvent(ev);
+    };
+
+    await act(async () => {
+      dispatchThreeTouches('touchstart', [
+        { clientX: 100, clientY: 100 },
+        { clientX: 130, clientY: 100 },
+        { clientX: 160, clientY: 100 },
+      ]);
+      dispatchThreeTouches('touchmove', [
+        { clientX: 140, clientY: 130 },
+        { clientX: 170, clientY: 130 },
+        { clientX: 200, clientY: 130 },
+      ]);
+      dispatchThreeTouches('touchend', []);
+    });
+    expect(editor.store.state.doc.viewport.x).toBe(75 + 40);
+    expect(editor.store.state.doc.viewport.y).toBe(45 + 30);
+    expect(editor.store.state.selectedNodeIds).toEqual(savedSelection);
+
+    // 5. Панорамирование ЛКМ с зажатым Пробелом (spacePressed = true)
+    await act(async () => {
+      root.render(<Harness space={true} />);
+    });
+    expect(svgEl.classList.contains('pan-ready')).toBe(true);
+
+    await act(async () => {
+      boxGroup.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 300,
+          clientY: 300,
+        }),
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 250,
+          clientY: 320,
+        }),
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 250,
+          clientY: 320,
+        }),
+      );
+    });
+    expect(editor.store.state.doc.viewport.x).toBe(115 - 50);
+    expect(editor.store.state.doc.viewport.y).toBe(75 + 20);
+  });
+
+  it('при редактировании текста блока занимает всё его внутреннее пространство без вложенных рамок и внешнего пунктира', async () => {
+    const editor = createEditorStore(createEmptyMapDocument('Блоки'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const boxId = editor.addChildNode(rootId, 'box', {
+      position: { x: 280, y: -40 },
+      text: 'Новый блок',
+      startEdit: false,
+    })!;
+    editor.setViewport({ x: 400, y: 300, zoom: 1.5 });
+    editor.startEditing(boxId);
+
+    await act(async () => {
+      root.render(
+        <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />,
+      );
+    });
+
+    const overlay = container.querySelector('.inline-editor-overlay') as HTMLDivElement;
+    expect(overlay).not.toBeNull();
+    expect(overlay.classList.contains('is-in-shape')).toBe(true);
+    expect(overlay.getAttribute('data-inline-editor-mode')).toBe('in-shape');
+
+    const boxNode = editor.store.state.doc.nodes[boxId]!;
+    const expectedW = ((boxNode.geometry.width ?? 180) - 6) * 1.5;
+    const expectedH = ((boxNode.geometry.height ?? 42) - 6) * 1.5;
+    expect(Number.parseFloat(overlay.style.width)).toBeCloseTo(expectedW, 1);
+    expect(Number.parseFloat(overlay.style.height)).toBeCloseTo(expectedH, 1);
+
+    const textarea = overlay.querySelector('.inline-editor-textarea') as HTMLTextAreaElement;
+    expect(textarea).not.toBeNull();
+    expect(textarea.classList.contains('is-in-shape')).toBe(true);
+    expect(textarea.style.width).toBe('100%');
+
+    // Во время редактирования вокруг самого блока не рисуется внешний пунктирный контур выделения
+    const dashedSelectionPaths = Array.from(
+      container.querySelectorAll<SVGPathElement>('svg.canvas-stage path[stroke="#0284c7"]'),
+    );
+    expect(dashedSelectionPaths).toHaveLength(0);
+  });
+
+  it('сливает контекстную панель с иконкой активного инструмента в доке единым перетекающим SVG-силуэтом', async () => {
+    // 1. Геометрия контура слияния: L-силуэт для крайней левой кнопки (neckLeft = 0) и T-силуэт с двумя вогнутыми галтелями для кнопки внутри дока
+    const lPath = buildFusedDockShelfPath({
+      shelfWidth: 560,
+      shelfHeight: 42,
+      neckLeft: 0,
+      neckWidth: 36,
+      totalHeight: 88,
+    });
+    expect(lPath).toContain('L 0 12'); // прямая непрерывная левая стенка
+    expect(lPath).toContain('0 0 0 36 50'); // правая вогнутая галтель (sweep = 0)
+
+    const tPath = buildFusedDockShelfPath({
+      shelfWidth: 420,
+      shelfHeight: 42,
+      neckLeft: 120,
+      neckWidth: 78,
+      totalHeight: 88,
+    });
+    const concaveArcs = tPath.match(/A [\d.]+ [\d.]+ 0 0 0/g) ?? [];
+    expect(concaveArcs).toHaveLength(2); // две вогнутые галтели слева и справа от кнопки
+
+    expect(
+      computeShelfLeftOffset({
+        btnLeftInBar: 7,
+        btnWidth: 36,
+        shelfWidth: 560,
+        barLeftOnScreen: 320,
+        viewportWidth: 1440,
+      }),
+    ).toBe(7);
+
+    // 2. DOM-интеграция: при выделении 3 узлов контекстная панель вырастает непосредственно над tool-select,
+    // а при включении другого инструмента («Панорама» / «Листки») перетекает над его иконкой
+    const editor = createEditorStore(createEmptyMapDocument('Слияние панелей'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const n1 = editor.addChildNode(rootId, 'organic', {
+      position: { x: 240, y: -60 },
+      text: 'Ветка В',
+      startEdit: false,
+    })!;
+    const n2 = editor.addChildNode(rootId, 'organic', {
+      position: { x: 240, y: 0 },
+      text: 'Ветка А',
+      startEdit: false,
+    })!;
+    const n3 = editor.addChildNode(rootId, 'organic', {
+      position: { x: 240, y: 60 },
+      text: 'Ветка Б',
+      startEdit: false,
+    })!;
+
+    await act(async () => {
+      root.render(
+        <div className="editor-map-pane">
+          <EditorToolbars
+            editor={editor}
+            inspectorOpen={false}
+            outlineOpen={false}
+            onToggleInspector={() => {}}
+            onToggleOutline={() => {}}
+            onStartPresentation={() => {}}
+            onNavigateDashboard={() => {}}
+            onCreateNewMap={() => {}}
+            onOpenFileDialog={() => {}}
+            onSaveOmx={() => {}}
+            onExportSvg={() => {}}
+            onExportPng={() => {}}
+            onExportOpml={() => {}}
+            onFitScreen={() => {}}
+          />
+          <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />
+        </div>,
+      );
+    });
+
+    const barEl = container.querySelector('.fast-toolbar-bar.horizontal') as HTMLDivElement;
+    const selectBtn = barEl.querySelector('[data-dock-tool-id="tool-select"]') as HTMLButtonElement;
+    const panBtn = barEl.querySelector('[data-dock-tool-id="tool-pan"]') as HTMLButtonElement;
+    expect(barEl).not.toBeNull();
+    expect(selectBtn).not.toBeNull();
+    expect(panBtn).not.toBeNull();
+
+    // Мокаем реальные экранные прямоугольники дока и кнопок в jsdom для проверки SVG-силуэта слияния
+    barEl.getBoundingClientRect = () =>
+      ({
+        left: 300,
+        top: 740,
+        right: 920,
+        bottom: 786,
+        width: 620,
+        height: 46,
+        x: 300,
+        y: 740,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    selectBtn.getBoundingClientRect = () =>
+      ({
+        left: 307,
+        top: 745,
+        right: 343,
+        bottom: 781,
+        width: 36,
+        height: 36,
+        x: 307,
+        y: 745,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    panBtn.getBoundingClientRect = () =>
+      ({
+        left: 346,
+        top: 745,
+        right: 382,
+        bottom: 781,
+        width: 36,
+        height: 36,
+        x: 346,
+        y: 745,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const origGetBCR = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.classList?.contains('dock-context-shelf')) {
+        return {
+          left: 307,
+          top: 692,
+          right: 867,
+          bottom: 734,
+          width: 560,
+          height: 42,
+          x: 307,
+          y: 692,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origGetBCR.call(this);
+    };
+
+    try {
+      await act(async () => {
+        editor.setSelectedNodes([n1, n2, n3]);
+      });
+
+      const shelfEl = container.querySelector('.dock-context-shelf') as HTMLDivElement;
+      expect(shelfEl).not.toBeNull();
+      expect(shelfEl.getAttribute('data-anchor-tool-id')).toBe('tool-select');
+      expect(shelfEl.textContent).toContain('Выбрано узлов: 3');
+      expect(shelfEl.textContent).toContain('1. 2. 3. Пронумеровать');
+      expect(selectBtn.classList.contains('is-shelf-origin')).toBe(true);
+      expect(barEl.classList.contains('has-fused-shelf')).toBe(true);
+
+      const svgPath = shelfEl.querySelector('.dock-fused-silhouette-svg path') as SVGPathElement;
+      expect(svgPath).not.toBeNull();
+      expect(shelfEl.style.left).toBe('7px');
+
+      // Переключение в инструмент «Панорама» переносит контекстную полку непосредственно над иконку «Панорама» (T-силуэт)
+      await act(async () => {
+        panBtn.click();
+      });
+      const panShelf = container.querySelector('.dock-context-shelf') as HTMLDivElement;
+      expect(panShelf).not.toBeNull();
+      expect(panShelf.getAttribute('data-anchor-tool-id')).toBe('tool-pan');
+      expect(panShelf.textContent).toContain('Панорама холста');
+      expect(panBtn.classList.contains('is-shelf-origin')).toBe(true);
+      expect(selectBtn.classList.contains('is-shelf-origin')).toBe(false);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origGetBCR;
+    }
+  });
+
+  it('раскрывает при наведении на брендированную кнопку «+» слитую панель (Ветка, Блок, Центральная идея, Заметка) и центрирует холст по созданному объекту', async () => {
+    registerBuiltinPlugins();
+    const editor = createEditorStore(createEmptyMapDocument('Центрирование при создании'));
+    // Смещаем камеру далеко в сторону, чтобы проверить точное центрирование после создания каждого типа объекта
+    editor.setViewport({ x: -900, y: -700, zoom: 1.25 });
+
+    await act(async () => {
+      root.render(
+        <div className="editor-map-pane">
+          <EditorToolbars
+            editor={editor}
+            inspectorOpen={false}
+            outlineOpen={false}
+            onToggleInspector={() => {}}
+            onToggleOutline={() => {}}
+            onStartPresentation={() => {}}
+            onNavigateDashboard={() => {}}
+            onCreateNewMap={() => {}}
+            onOpenFileDialog={() => {}}
+            onSaveOmx={() => {}}
+            onExportSvg={() => {}}
+            onExportPng={() => {}}
+            onExportOpml={() => {}}
+            onFitScreen={() => {}}
+          />
+          <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />
+        </div>,
+      );
+    });
+
+    const createBtn = container.querySelector(
+      'button[data-dock-tool-id="tool-create"]',
+    ) as HTMLButtonElement;
+    expect(createBtn).not.toBeNull();
+    // 4 прежних отдельных кнопки свёрнуты в единый брендированный «+»
+    expect(container.querySelector('.sticky-dock-split-pill')).toBeNull();
+    expect(container.querySelector('[data-dock-context-shelf="create-hub-context"]')).toBeNull();
+
+    // 1. Наведение (pointerover) на «+» раскрывает слитую дочернюю панель прямо над кнопкой «+» со всеми 4 инструментами
+    await act(async () => {
+      createBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    });
+
+    const createShelf = container.querySelector(
+      '[data-dock-context-shelf="create-hub-context"]',
+    ) as HTMLDivElement;
+    expect(createShelf).not.toBeNull();
+    expect(createShelf.getAttribute('data-anchor-tool-id')).toBe('tool-create');
+    expect(createBtn.classList.contains('is-shelf-origin')).toBe(true);
+
+    const organicBtn = createShelf.querySelector(
+      '[data-create-item="create-organic-branch"]',
+    ) as HTMLButtonElement;
+    const boxBtn = createShelf.querySelector(
+      '[data-create-item="create-box-branch"]',
+    ) as HTMLButtonElement;
+    const centralBtn = createShelf.querySelector(
+      '[data-create-item="create-central-idea"]',
+    ) as HTMLButtonElement;
+    const noteBtn = createShelf.querySelector(
+      '[data-create-item="create-sticky-note"]',
+    ) as HTMLButtonElement;
+
+    expect(organicBtn?.textContent).toContain('Ветка');
+    expect(boxBtn?.textContent).toContain('Блок');
+    expect(centralBtn?.textContent).toContain('Центральная идея');
+    expect(noteBtn?.textContent).toContain('Заметка');
+
+    const localCenter = resolveVisibleCanvasLocalCenter();
+
+    // 2. Создание Блока центрирует камеру точно по добавленному блоку
+    await act(async () => {
+      boxBtn.click();
+    });
+    const addedBoxId = editor.store.state.selectedNodeId!;
+    const addedBox = editor.store.state.doc.nodes[addedBoxId]!;
+    expect(addedBox.kind).toBe('box');
+    const boxCenter = resolveNodeVisualCenter(editor.store.state.doc, addedBox);
+    expect(editor.store.state.doc.viewport.x).toBeCloseTo(
+      localCenter.x - boxCenter.x * editor.store.state.doc.viewport.zoom,
+      1,
+    );
+    expect(editor.store.state.doc.viewport.y).toBeCloseTo(
+      localCenter.y - boxCenter.y * editor.store.state.doc.viewport.zoom,
+      1,
+    );
+
+    // Завершаем редактирование блока, открываем «+» и добавляем вторую Центральную идею — камера перелетает к ней
+    await act(async () => {
+      editor.stopEditing();
+    });
+    await act(async () => {
+      createBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    });
+    const centralBtn2 = container.querySelector(
+      '[data-create-item="create-central-idea"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      centralBtn2.click();
+    });
+    const addedCentralId = editor.store.state.selectedNodeId!;
+    const addedCentral = editor.store.state.doc.nodes[addedCentralId]!;
+    expect(addedCentral.kind).toBe('central');
+    expect(editor.store.state.doc.rootIds).toHaveLength(2);
+    expect(editor.store.state.doc.viewport.x).toBeCloseTo(
+      localCenter.x - addedCentral.geometry.x * editor.store.state.doc.viewport.zoom,
+      1,
+    );
+    expect(editor.store.state.doc.viewport.y).toBeCloseTo(
+      localCenter.y - addedCentral.geometry.y * editor.store.state.doc.viewport.zoom,
+      1,
+    );
+
+    // Завершаем редактирование центра, уводим камеру и создаём Заметку из «+» — камера центрируется по заметке
+    await act(async () => {
+      editor.stopEditing();
+      editor.setViewport({ x: 320, y: -440, zoom: 1 });
+    });
+    await act(async () => {
+      createBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    });
+    const noteBtn2 = container.querySelector(
+      '[data-create-item="create-sticky-note"]',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      noteBtn2.click();
+    });
+    const stickyData = getStickyDocData(editor.store.state.doc);
+    expect(Object.keys(stickyData.notes)).toHaveLength(1);
+  });
+
+  it('показывает контекстные инструменты дока (нумерация, облако, pin, lock, hot spot, clean-up) строго по доменной применимости', async () => {
+    registerBuiltinPlugins();
+    const doc = createEmptyMapDocument('Contextual Dock Applicability Test');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+    // На старте снимаем выделение и держим карту только с корнем (без ветвей)
+    editor.selectNode(null);
+
+    await act(async () => {
+      root.render(
+        <div className="editor-map-pane">
+          <EditorToolbars
+            editor={editor}
+            inspectorOpen={false}
+            outlineOpen={false}
+            onToggleInspector={() => {}}
+            onToggleOutline={() => {}}
+            onStartPresentation={() => {}}
+            onNavigateDashboard={() => {}}
+            onCreateNewMap={() => {}}
+            onOpenFileDialog={() => {}}
+            onSaveOmx={() => {}}
+            onExportSvg={() => {}}
+            onExportPng={() => {}}
+            onExportOpml={() => {}}
+            onFitScreen={() => {}}
+          />
+        </div>,
+      );
+    });
+
+    const dockBar = () => container.querySelector('.fast-toolbar-bar') as HTMLElement;
+    const hasTool = (id: string) =>
+      Boolean(dockBar()?.querySelector(`[data-dock-tool-id="${id}"]`));
+
+    // 1. Ничего не выделено, ветвей нет -> ни один контекстный инструмент и clean-up не засоряют док
+    expect(hasTool('number-nodes')).toBe(false);
+    expect(hasTool('toggle-boundary')).toBe(false);
+    expect(hasTool('toggle-pin')).toBe(false);
+    expect(hasTool('toggle-lock')).toBe(false);
+    expect(hasTool('aqal-hotspot')).toBe(false);
+    expect(hasTool('clean-up')).toBe(false);
+    expect(container.querySelector('.fast-section-divider')).toBeNull();
+
+    // При открытии диалога настройки Fast-панели закреплённые инструменты видны в режиме превью (.is-context-preview)
+    const customizerBtn = container.querySelector(
+      '.fast-toolbar-customize-trigger',
+    ) as HTMLButtonElement;
+    await act(async () => {
+      customizerBtn.click();
+    });
+    expect(
+      dockBar()
+        .querySelector('[data-dock-tool-id="number-nodes"]')
+        ?.classList.contains('is-context-preview'),
+    ).toBe(true);
+    await act(async () => {
+      customizerBtn.click();
+    });
+    expect(hasTool('number-nodes')).toBe(false);
+
+    // 2. Выделена только Центральная идея -> доступны Pin и Lock, но нет Нумерации, Облака и Hot Spot
+    await act(async () => {
+      editor.selectNode(rootId);
+    });
+    expect(hasTool('toggle-pin')).toBe(true);
+    expect(hasTool('toggle-lock')).toBe(true);
+    expect(hasTool('number-nodes')).toBe(false);
+    expect(hasTool('toggle-boundary')).toBe(false);
+    expect(hasTool('aqal-hotspot')).toBe(false);
+
+    // 3. Добавляем ветки и выделяем одну ветку -> появляются Clean-Up и Облако, но Нумерация и Hot Spot скрыты
+    let branchA = '';
+    let branchB = '';
+    let childOfA = '';
+    await act(async () => {
+      branchA = editor.addChildNode(rootId, 'organic')!;
+      editor.stopEditing();
+      branchB = editor.addChildNode(rootId, 'organic')!;
+      editor.stopEditing();
+      childOfA = editor.addChildNode(branchA, 'organic')!;
+      editor.stopEditing();
+      editor.selectNode(branchA);
+    });
+
+    expect(hasTool('clean-up')).toBe(true);
+    expect(hasTool('toggle-boundary')).toBe(true);
+    expect(hasTool('toggle-pin')).toBe(true);
+    expect(hasTool('toggle-lock')).toBe(true);
+    expect(hasTool('number-nodes')).toBe(false);
+    expect(hasTool('aqal-hotspot')).toBe(false);
+
+    // Если узел заблокирован (locked), его нельзя Pin-ить или обернуть в Облако — остаётся только Lock (для разблокировки)
+    await act(async () => {
+      editor.toggleLock(branchA);
+    });
+    expect(hasTool('toggle-lock')).toBe(true);
+    expect(hasTool('toggle-pin')).toBe(false);
+    expect(hasTool('toggle-boundary')).toBe(false);
+    await act(async () => {
+      editor.toggleLock(branchA);
+    });
+
+    // 4. Выделены 2 узла РАЗНЫХ рангов (родитель branchA + его потомок childOfA) -> Нумерация скрыта и в доке, и в контекстной полке!
+    await act(async () => {
+      editor.setSelectedNodes([branchA, childOfA]);
+    });
+    expect(hasTool('number-nodes')).toBe(false);
+    const shelfDiffRank = container.querySelector(
+      '[data-dock-context-shelf="multi-select-context"]',
+    ) as HTMLElement;
+    expect(shelfDiffRank.textContent).toContain('Выбрано узлов: 2');
+    expect(shelfDiffRank.textContent).not.toContain('Пронумеровать');
+
+    // 5. Выделены 2 узла ОДНОГО ранга (branchA + branchB) -> Нумерация появляется и в доке, и в слитной контекстной полке!
+    await act(async () => {
+      editor.setSelectedNodes([branchA, branchB]);
+    });
+    expect(hasTool('number-nodes')).toBe(true);
+    const shelfSameRank = container.querySelector(
+      '[data-dock-context-shelf="multi-select-context"]',
+    ) as HTMLElement;
+    expect(shelfSameRank.textContent).toContain('1. 2. 3. Пронумеровать');
+
+    // Применяем нумерацию -> одиночный уже пронумерованный узел тоже показывает кнопку (чтобы снять нумерацию)
+    await act(async () => {
+      (dockBar().querySelector('[data-dock-tool-id="number-nodes"]') as HTMLButtonElement).click();
+    });
+    expect(editor.store.state.doc.nodes[branchA]!.text).toMatch(/^\d+\.\s/);
+    expect(editor.store.state.doc.nodes[branchB]!.text).toMatch(/^\d+\.\s/);
+
+    await act(async () => {
+      editor.selectNode(branchA);
+    });
+    expect(hasTool('number-nodes')).toBe(true);
+
+    // Снимаем нумерацию с одиночного узла -> инструмент нумерации снова скрывается
+    await act(async () => {
+      (dockBar().querySelector('[data-dock-tool-id="number-nodes"]') as HTMLButtonElement).click();
+    });
+    expect(editor.store.state.doc.nodes[branchA]!.text).not.toMatch(/^\d+\.\s/);
+    expect(hasTool('number-nodes')).toBe(false);
+
+    // 6. Включаем AQAL-режим через кнопку верхней панели -> для выделенной ветки появляется инструмент Hot Spot 🔥 (а для корня — нет)
+    const aqalToggleBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('AQAL'),
+    ) as HTMLButtonElement;
+    expect(aqalToggleBtn).toBeDefined();
+    await act(async () => {
+      aqalToggleBtn.click();
+      editor.selectNode(branchA);
+    });
+    expect(hasTool('aqal-hotspot')).toBe(true);
+
+    await act(async () => {
+      editor.selectNode(rootId);
+    });
+    expect(hasTool('aqal-hotspot')).toBe(false);
+  });
+
+  it('удерживает 4-кнопочный пульт узла (BranchTargetGizmo) при переводе курсора с наведённого узла на кнопки пульта', async () => {
+    vi.useFakeTimers();
+    try {
+      const doc = createEmptyMapDocument('Hover Gizmo Persistence Test');
+      const root1 = doc.rootIds[0]!;
+      const editor = createEditorStore(doc);
+      const box1 = editor.addChildNode(root1, 'box')!;
+      editor.stopEditing();
+      const root2 = editor.addCentralIdea()!;
+      editor.stopEditing();
+
+      // Даже когда выделен другой узел (или ничего не выделено), ховер по root2 должен показать пульт именно на root2
+      editor.selectNode(box1);
+
+      await act(async () => {
+        root.render(
+          <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />,
+        );
+      });
+
+      expect(
+        container.querySelector('.branch-target-gizmo')?.getAttribute('data-gizmo-node-id'),
+      ).toBe(box1);
+
+      const root2El = container.querySelector(`[data-node-id="${root2}"]`) as SVGGElement;
+      expect(root2El).not.toBeNull();
+
+      // 1. Наводим курсор на второй узел (root2) — пульт переключается на root2
+      await act(async () => {
+        root2El.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+      });
+
+      const gizmoOnRoot2 = container.querySelector('.branch-target-gizmo') as SVGGElement;
+      expect(gizmoOnRoot2).not.toBeNull();
+      expect(gizmoOnRoot2.getAttribute('data-gizmo-node-id')).toBe(root2);
+      expect(gizmoOnRoot2.querySelector('[data-gizmo-hover-bridge="true"]')).not.toBeNull();
+
+      // 2. Снимаем выделение и проверяем перевод курсора с узла root2 наружу к кнопке пульта
+      await act(async () => {
+        editor.selectNode(null);
+      });
+      expect(
+        container.querySelector('.branch-target-gizmo')?.getAttribute('data-gizmo-node-id'),
+      ).toBe(root2);
+
+      // Курсор покидает контур самого узла root2 (движется по диагонали к кнопкам пульта)
+      await act(async () => {
+        root2El.dispatchEvent(
+          new MouseEvent('pointerout', {
+            bubbles: true,
+            relatedTarget: container.querySelector('#canvas-bg-rect'),
+          }),
+        );
+        vi.advanceTimersByTime(100);
+      });
+      // В течение grace-окна пульт НЕ исчезает!
+      const liveGizmo = container.querySelector('.branch-target-gizmo') as SVGGElement;
+      expect(liveGizmo).not.toBeNull();
+      expect(liveGizmo.getAttribute('data-gizmo-node-id')).toBe(root2);
+
+      // 3. Курсор входит в кнопку пульта (например, красную кнопку «+» создания ветки) и остаётся там долго (> 1 сек)
+      const organicOrb = liveGizmo.querySelector('.bt-orb-organic') as SVGGElement;
+      await act(async () => {
+        organicOrb.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+        vi.advanceTimersByTime(1200);
+      });
+      expect(
+        container.querySelector('.branch-target-gizmo')?.getAttribute('data-gizmo-node-id'),
+      ).toBe(root2);
+
+      // 4. Курсор полностью уходит с пульта в пустое поле холста — после grace-окна пульт аккуратно скрывается
+      await act(async () => {
+        liveGizmo.dispatchEvent(
+          new MouseEvent('pointerout', {
+            bubbles: true,
+            relatedTarget: container.querySelector('#canvas-bg-rect'),
+          }),
+        );
+        vi.advanceTimersByTime(250);
+      });
+      expect(editor.store.state.hoveredNodeId).toBeNull();
+      expect(container.querySelector('.branch-target-gizmo')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('вставляет контент из буфера обмена (Paste): под курсор на видимом холсте, в центр над тулбаром/вне холста, и сразу как блочную ветвь при выбранном узле', async () => {
+    registerBuiltinPlugins();
+    const doc = createEmptyMapDocument('Clipboard Paste Rules Test');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+    editor.setViewport({ x: 500, y: 360, zoom: 1 });
+    editor.selectNode(null);
+
+    await act(async () => {
+      root.render(
+        <div className="editor-map-pane">
+          <EditorToolbars
+            editor={editor}
+            inspectorOpen={false}
+            outlineOpen={false}
+            onToggleInspector={() => {}}
+            onToggleOutline={() => {}}
+            onStartPresentation={() => {}}
+            onNavigateDashboard={() => {}}
+            onCreateNewMap={() => {}}
+            onOpenFileDialog={() => {}}
+            onSaveOmx={() => {}}
+            onExportSvg={() => {}}
+            onExportPng={() => {}}
+            onExportOpml={() => {}}
+            onFitScreen={() => {}}
+          />
+          <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />
+        </div>,
+      );
+    });
+
+    const dispatchPaste = (payload: { text?: string; files?: File[] }) => {
+      const evt = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(evt, 'clipboardData', {
+        value: {
+          files: payload.files ?? [],
+          items: [],
+          getData: (mime: string) => (mime === 'text/plain' ? (payload.text ?? '') : ''),
+        },
+      });
+      window.dispatchEvent(evt);
+    };
+
+    const getStickyNotesList = () => {
+      return Object.values(getStickyDocData(editor.store.state.doc).notes);
+    };
+
+    const bgRect = container.querySelector('#canvas-bg-rect') as SVGRectElement;
+    const dockSelectBtn = container.querySelector(
+      '[data-dock-tool-id="tool-select"]',
+    ) as HTMLButtonElement;
+    expect(bgRect).not.toBeNull();
+    expect(dockSelectBtn).not.toBeNull();
+
+    // 1. Узел не выбран, курсор находится в видимой зоне холста (clientX=920, clientY=150) -> вставка точно под курсор!
+    await act(async () => {
+      bgRect.dispatchEvent(
+        new MouseEvent('mousemove', { bubbles: true, clientX: 920, clientY: 150 }),
+      );
+      dispatchPaste({ text: 'Заметка под курсором' });
+    });
+
+    const notesAfterCursorPaste = getStickyNotesList();
+    expect(notesAfterCursorPaste).toHaveLength(1);
+    const seedNoteId = notesAfterCursorPaste[0]!.id;
+    // worldX = (920 - 500) / 1 = 420; worldY = (150 - 360) / 1 = -210
+    expect(notesAfterCursorPaste[0]!.fallbackWorldX).toBeCloseTo(420, 1);
+    expect(notesAfterCursorPaste[0]!.fallbackWorldY).toBeCloseTo(-210, 1);
+
+    const clearCanvasSelections = async () => {
+      await act(async () => {
+        bgRect.dispatchEvent(
+          new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 40, clientY: 40 }),
+        );
+      });
+      await act(async () => {
+        window.dispatchEvent(
+          new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 40, clientY: 40 }),
+        );
+      });
+    };
+
+    const localCenter = resolveVisibleCanvasLocalCenter();
+    const expectedCenterWorldX = localCenter.x - 500;
+    const expectedCenterWorldY = localCenter.y - 360;
+
+    // 2. Ни узел, ни заметка не выбраны, курсор находится НАД ПАНЕЛЬЮ ИНСТРУМЕНТОВ -> вставка в центр видимого холста!
+    await clearCanvasSelections();
+    await act(async () => {
+      dockSelectBtn.dispatchEvent(
+        new MouseEvent('mousemove', { bubbles: true, clientX: 600, clientY: 760 }),
+      );
+      dispatchPaste({ text: 'Заметка над тулбаром' });
+    });
+
+    const notesAfterToolbarPaste = getStickyNotesList();
+    expect(notesAfterToolbarPaste).toHaveLength(2);
+    const toolbarNote = notesAfterToolbarPaste.find(
+      (n) => n.content?.type === 'text' && n.content.text === 'Заметка над тулбаром',
+    )!;
+    expect(toolbarNote).toBeDefined();
+    expect(toolbarNote.fallbackWorldX).toBeCloseTo(expectedCenterWorldX, 1);
+    expect(toolbarNote.fallbackWorldY).toBeCloseTo(expectedCenterWorldY, 1);
+
+    // 3. Ни узел, ни заметка не выбраны, курсор вышел ЗА ПРЕДЕЛЫ окна/холста -> вставка также в центр видимого холста!
+    await clearCanvasSelections();
+    await act(async () => {
+      bgRect.dispatchEvent(
+        new MouseEvent('mousemove', { bubbles: true, clientX: 980, clientY: 140 }),
+      );
+      document.documentElement.dispatchEvent(new MouseEvent('mouseleave'));
+      dispatchPaste({ text: 'Заметка вне холста' });
+    });
+
+    const notesAfterOutsidePaste = getStickyNotesList();
+    expect(notesAfterOutsidePaste).toHaveLength(3);
+    const outsideNote = notesAfterOutsidePaste.find(
+      (n) => n.content?.type === 'text' && n.content.text === 'Заметка вне холста',
+    )!;
+    expect(outsideNote).toBeDefined();
+    expect(outsideNote.fallbackWorldX).toBeCloseTo(expectedCenterWorldX, 1);
+    expect(outsideNote.fallbackWorldY).toBeCloseTo(expectedCenterWorldY, 1);
+
+    // 4. Выбрана СВОБОДНАЯ ЗАМЕТКА (seedNoteId в точке 420, -210):
+    // вставка текста, ссылки и изображения размещает каждый новый элемент в ближайшем свободном месте к ней,
+    // образуя и пополняя единый кластер без наложений (независимо от того, где находится курсор мыши!)
+    const seedCardEl = container.querySelector(`[data-sticky-id="${seedNoteId}"]`) as SVGGElement;
+    expect(seedCardEl).not.toBeNull();
+    await act(async () => {
+      seedCardEl.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 920, clientY: 150 }),
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 920, clientY: 150 }),
+      );
+      // Даже если курсор уехал на панель инструментов — раз выбрана заметка, вставка идёт рядом с ней в кластер!
+      dockSelectBtn.dispatchEvent(
+        new MouseEvent('mousemove', { bubbles: true, clientX: 600, clientY: 760 }),
+      );
+      dispatchPaste({ text: 'Вторая карточка кластера' });
+    });
+
+    // Вставляем следом ссылку и картинку — они последовательно пополняют этот же кластер без перекрытий
+    const clusterPng = new File(
+      [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])],
+      'cluster-shot.png',
+      { type: 'image/png' },
+    );
+    await act(async () => {
+      dispatchPaste({ text: 'https://example.com/cluster-ref' });
+      dispatchPaste({ files: [clusterPng] });
+      await new Promise((r) => setTimeout(r, 450));
+    });
+
+    const sceneAfterClusterPaste = resolveStickyScene(editor.store.state.doc);
+    const grownCluster = sceneAfterClusterPaste.clusters.find((c) =>
+      c.memberIds.includes(seedNoteId),
+    );
+    expect(grownCluster).toBeDefined();
+    expect(grownCluster!.memberIds).toHaveLength(4);
+
+    // Все 4 карточки в образованном кластере не перекрываются друг с другом (зазор >= 10 px)
+    const clusterLeaflets = sceneAfterClusterPaste.leaflets.filter((lf) =>
+      grownCluster!.memberIds.includes(lf.note.id),
+    );
+    expect(clusterLeaflets).toHaveLength(4);
+    for (let i = 0; i < clusterLeaflets.length; i++) {
+      for (let j = i + 1; j < clusterLeaflets.length; j++) {
+        expect(
+          rectGapBetweenLeaflets(clusterLeaflets[i]!, clusterLeaflets[j]!),
+        ).toBeGreaterThanOrEqual(10);
+      }
+    }
+
+    const totalNotesBeforeTreePaste = getStickyNotesList().length;
+
+    // 5. Выбрана ветвь/идея дерева -> вставленный текст, ссылка и картинка сразу становятся БЛОЧНОЙ ВЕТВЬЮ (kind === 'box') от выбранного узла!
+    let parentBranchId = '';
+    await act(async () => {
+      parentBranchId = editor.addChildNode(rootId, 'organic', {
+        text: 'Исходная ветка',
+        startEdit: false,
+      })!;
+      editor.selectNode(parentBranchId);
+      dispatchPaste({ text: 'Вставленный блок из текста' });
+    });
+
+    const pastedTextBoxId = editor.store.state.selectedNodeId!;
+    const pastedTextBox = editor.store.state.doc.nodes[pastedTextBoxId]!;
+    expect(pastedTextBox.kind).toBe('box');
+    expect(pastedTextBox.parentId).toBe(parentBranchId);
+    expect(pastedTextBox.text).toBe('Вставленный блок из текста');
+    // Новых свободных листков при этом не создаётся
+    expect(getStickyNotesList()).toHaveLength(totalNotesBeforeTreePaste);
+
+    // Вставка URL при выбранной Центральной идее -> блочная ветвь со ссылкой от Центральной идеи
+    await act(async () => {
+      editor.selectNode(rootId);
+      dispatchPaste({ text: 'https://example.com/architecture' });
+    });
+    const pastedLinkBox = editor.store.state.doc.nodes[editor.store.state.selectedNodeId!]!;
+    expect(pastedLinkBox.kind).toBe('box');
+    expect(pastedLinkBox.parentId).toBe(rootId);
+    expect(pastedLinkBox.content).toEqual({
+      type: 'link',
+      url: 'https://example.com/architecture',
+    });
+    expect(pastedLinkBox.attachments.links[0]?.url).toBe('https://example.com/architecture');
+
+    // Вставка изображения (File) при выбранной ветви -> блочная медиа-ветвь (kind === 'box', content.type === 'image')
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const pngFile = new File([pngBytes], 'diagram.png', { type: 'image/png' });
+    await act(async () => {
+      editor.selectNode(parentBranchId);
+      dispatchPaste({ files: [pngFile] });
+      // Дожидаемся асинхронного чтения файла и сохранения ассета в IndexedDB
+      await new Promise((r) => setTimeout(r, 450));
+    });
+
+    const parentAfterImg = editor.store.state.doc.nodes[parentBranchId]!;
+    const imgBoxChild = parentAfterImg.childrenIds
+      .map((cid) => editor.store.state.doc.nodes[cid]!)
+      .find((n) => n.content?.type === 'image');
+    expect(imgBoxChild).toBeDefined();
+    expect(imgBoxChild!.kind).toBe('box');
+    expect(imgBoxChild!.parentId).toBe(parentBranchId);
   });
 });

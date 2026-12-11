@@ -1,5 +1,9 @@
 import { type IDBPDatabase, openDB } from 'idb';
-import { createId, resolveEffectiveMapTitle } from '../../core/model/document';
+import {
+  createId,
+  migrateLegacyStickyLeafletsInDocument,
+  resolveEffectiveMapTitle,
+} from '../../core/model/document';
 import {
   DEFAULT_WORKSPACE_ID,
   type MapDocument,
@@ -191,6 +195,15 @@ export function registerAssetInMemoryCache(
     objectUrlCache.set(key, url);
     return url;
   }
+  if (bytes.byteLength > 0 && bytes.byteLength <= 512 * 1024 && typeof btoa === 'function') {
+    let bin = '';
+    for (let i = 0; i < bytes.byteLength; i++) {
+      bin += String.fromCharCode(bytes[i]!);
+    }
+    const dataUrl = `data:${mimeType || 'application/octet-stream'};base64,${btoa(bin)}`;
+    objectUrlCache.set(key, dataUrl);
+    return dataUrl;
+  }
   return '';
 }
 
@@ -323,7 +336,10 @@ export const mapRepository = {
           registerAssetInMemoryCache(mapId, rec.assetId, rec.bytes, rec.mimeType);
         }
       }
-      return { document: structuredClone(doc), assetBlobs };
+      return {
+        document: migrateLegacyStickyLeafletsInDocument(structuredClone(doc)),
+        assetBlobs,
+      };
     }
 
     const db = await getDb();
@@ -337,7 +353,10 @@ export const mapRepository = {
       registerAssetInMemoryCache(mapId, rec.assetId, rec.bytes, rec.mimeType);
     }
 
-    return { document: doc, assetBlobs };
+    return {
+      document: migrateLegacyStickyLeafletsInDocument(doc),
+      assetBlobs,
+    };
   },
 
   async deleteMap(mapId: string): Promise<void> {

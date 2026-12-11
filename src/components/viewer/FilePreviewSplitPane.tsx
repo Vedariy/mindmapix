@@ -20,6 +20,7 @@ interface FilePreviewSplitPaneProps {
   widthPercent: number;
   onSelectIndex: (index: number) => void;
   onClose: () => void;
+  onExtractFileToCanvas?: (entryFile: File) => Promise<void> | void;
 }
 
 function formatByteSize(bytes: number): string {
@@ -34,6 +35,12 @@ function resolvePreviewMime(file: AttachedFile): string {
   }
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   if (ext === 'pdf') return 'application/pdf';
+  if (ext === 'zip') return 'application/zip';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'svg') return 'image/svg+xml';
   if (ext === 'md' || ext === 'markdown') return 'text/markdown;charset=utf-8';
   if (ext === 'txt') return 'text/plain;charset=utf-8';
   return 'application/octet-stream';
@@ -46,6 +53,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
   widthPercent,
   onSelectIndex,
   onClose,
+  onExtractFileToCanvas,
 }) => {
   const viewers = useRegisteredFileViewers();
   const safeIndex = Math.min(Math.max(0, request.activeIndex), Math.max(0, request.files.length - 1));
@@ -209,6 +217,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
             isDark,
             onDownload: handleDownload,
             onClose,
+            onExtractFileToCanvas,
           })
         ) : bytes ? (
           <div className="fp-viewer-empty">

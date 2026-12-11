@@ -1,18 +1,95 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { createId } from '../../core/model/document';
-import type { MapDocument } from '../../core/model/types';
+import {
+  type ContentPayload,
+  type FallbackRepresentation,
+  collectContentAssetIds,
+} from '../../core/model/content';
+import {
+  createId,
+  migrateLegacyStickyLeafletsInDocument,
+} from '../../core/model/document';
+import type { AssetMeta, MapDocument } from '../../core/model/types';
 import { type ImportedMapBundle, detectMimeType } from '../imx/imxImporter';
+
+/**
+ * Собирает множество всех `assetId`, реально используемых живыми узлами, связями и представлениями карты.
+ * Исключает «осиротевшие» бинарные блобы от давно удалённых медиа-узлов и вложений.
+ */
+export function collectDocumentReachableAssetIds(doc: MapDocument): Set<string> {
+  const reachable = new Set<string>();
+
+  for (const node of Object.values(doc.nodes)) {
+    if (!node) continue;
+    for (const aid of collectContentAssetIds(node.content, node.fallbackRepresentation)) {
+      reachable.add(aid);
+    }
+    if (node.attachments.centralImageAssetId) {
+      reachable.add(node.attachments.centralImageAssetId);
+    }
+    for (const img of node.attachments.branchImages ?? []) {
+      if (img.assetId) reachable.add(img.assetId);
+    }
+    for (const f of node.attachments.attachedFiles ?? []) {
+      if (f.assetId) reachable.add(f.assetId);
+    }
+  }
+
+  for (const rel of doc.relationships ?? []) {
+    for (const img of rel.attachments?.branchImages ?? []) {
+      if (img.assetId) reachable.add(img.assetId);
+    }
+    for (const f of rel.attachments?.attachedFiles ?? []) {
+      if (f.assetId) reachable.add(f.assetId);
+    }
+  }
+
+  const legacySticky = doc.pluginData?.['sticky-clusters'] as
+    | {
+        notes?: Record<
+          string,
+          { content?: ContentPayload; fallbackRepresentation?: FallbackRepresentation }
+        >;
+      }
+    | undefined;
+  if (legacySticky?.notes) {
+    for (const note of Object.values(legacySticky.notes)) {
+      for (const aid of collectContentAssetIds(note?.content, note?.fallbackRepresentation)) {
+        reachable.add(aid);
+      }
+    }
+  }
+
+  return reachable;
+}
 
 export function encodeOmxArchive(
   doc: MapDocument,
   assetBlobs: Record<string, Uint8Array>,
 ): Uint8Array {
+  const reachable = collectDocumentReachableAssetIds(doc);
+  const currentAssetIds = Object.keys(doc.assets);
+  const hasOrphanedMeta = currentAssetIds.some((id) => !reachable.has(id));
+
+  let docToSerialize = doc;
+  if (hasOrphanedMeta) {
+    const prunedAssets: Record<string, AssetMeta> = {};
+    for (const id of currentAssetIds) {
+      if (reachable.has(id) && doc.assets[id]) {
+        prunedAssets[id] = doc.assets[id]!;
+      }
+    }
+    docToSerialize = {
+      ...doc,
+      assets: prunedAssets,
+    };
+  }
+
   const entries: Record<string, Uint8Array> = {
-    'document.json': strToU8(JSON.stringify(doc, null, 2)),
+    'document.json': strToU8(JSON.stringify(docToSerialize, null, 2)),
   };
 
   for (const [assetId, bytes] of Object.entries(assetBlobs)) {
-    if (doc.assets[assetId] && bytes.byteLength > 0) {
+    if (reachable.has(assetId) && docToSerialize.assets[assetId] && bytes.byteLength > 0) {
       entries[`assets/${assetId}`] = bytes;
     }
   }
@@ -33,13 +110,15 @@ export function decodeOmxArchive(
     if (!parsed || parsed.schemaVersion !== 1 || !parsed.nodes) {
       throw new Error('Некорректный JSON-документ карты');
     }
-    const doc: MapDocument = assignNewId
-      ? {
-          ...parsed,
-          id: createId(),
-          meta: { ...parsed.meta, updatedAt: new Date().toISOString() },
-        }
-      : parsed;
+    const doc = migrateLegacyStickyLeafletsInDocument(
+      assignNewId
+        ? {
+            ...parsed,
+            id: createId(),
+            meta: { ...parsed.meta, updatedAt: new Date().toISOString() },
+          }
+        : parsed,
+    );
     return { document: doc, assetBlobs: {} };
   }
 
@@ -70,13 +149,15 @@ export function decodeOmxArchive(
     }
   }
 
-  const doc: MapDocument = assignNewId
-    ? {
-        ...parsed,
-        id: createId(),
-        meta: { ...parsed.meta, updatedAt: new Date().toISOString() },
-      }
-    : parsed;
+  const doc = migrateLegacyStickyLeafletsInDocument(
+    assignNewId
+      ? {
+          ...parsed,
+          id: createId(),
+          meta: { ...parsed.meta, updatedAt: new Date().toISOString() },
+        }
+      : parsed,
+  );
 
   return {
     document: doc,

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Point } from '../../core/model/types';
 
 interface BranchTargetGizmoProps {
+  nodeId?: string;
   anchor: Point;
   zoom: number;
   controlScale?: number;
@@ -11,6 +12,7 @@ interface BranchTargetGizmoProps {
   hasChildren?: boolean;
   collapsed?: boolean;
   hiddenCount?: number;
+  onHoverChange?: (hovered: boolean) => void;
   onStartMoveNode: (e: React.PointerEvent<SVGGElement>) => void;
   onStartCreateDrag: (
     kind: 'organic' | 'box',
@@ -21,6 +23,7 @@ interface BranchTargetGizmoProps {
 }
 
 export const BranchTargetGizmo: React.FC<BranchTargetGizmoProps> = ({
+  nodeId,
   anchor,
   zoom,
   controlScale = 1.25,
@@ -30,6 +33,7 @@ export const BranchTargetGizmo: React.FC<BranchTargetGizmoProps> = ({
   hasChildren = false,
   collapsed = false,
   hiddenCount = 0,
+  onHoverChange,
   onStartMoveNode,
   onStartCreateDrag,
   onTogglePopup,
@@ -37,6 +41,19 @@ export const BranchTargetGizmo: React.FC<BranchTargetGizmoProps> = ({
 }) => {
   const [dotsHovered, setDotsHovered] = useState(false);
   const [foldHovered, setFoldHovered] = useState(false);
+  const isPointerInsideRef = useRef(false);
+  const onHoverChangeRef = useRef(onHoverChange);
+  onHoverChangeRef.current = onHoverChange;
+
+  useEffect(() => {
+    return () => {
+      if (isPointerInsideRef.current) {
+        isPointerInsideRef.current = false;
+        onHoverChangeRef.current?.(false);
+      }
+    };
+  }, []);
+
   const invScale = (1 / Math.max(0.2, zoom)) * controlScale;
 
   // Слегка выносим центр синего круга наружу от кончика ветки/грани блока
@@ -50,11 +67,37 @@ export const BranchTargetGizmo: React.FC<BranchTargetGizmoProps> = ({
   const dotsOrbX = 0;
   const dotsOrbY = -24.5;
 
+  // Невидимый коридор наведения (hover hit-bridge): перекрывает границу самого узла (-6 * direction)
+  // и объединяет все 4–5 кнопок пульта без мёртвых зазоров при диагональном движении курсора
+  const bridgeX = direction === 1 ? -18 : -38;
+  const bridgeY = -39;
+  const bridgeW = 56;
+  const bridgeH = hasChildren && onToggleFold ? 78 : 68;
+
   return (
     <g
       className="branch-target-gizmo"
+      data-gizmo-node-id={nodeId}
       transform={`translate(${hubX}, ${hubY}) scale(${invScale})`}
+      onPointerEnter={() => {
+        isPointerInsideRef.current = true;
+        onHoverChange?.(true);
+      }}
+      onPointerLeave={() => {
+        isPointerInsideRef.current = false;
+        onHoverChange?.(false);
+      }}
     >
+      {/* Прозрачная подушка-мостик между узлом и кнопками пульта */}
+      <rect
+        data-gizmo-hover-bridge="true"
+        x={bridgeX}
+        y={bridgeY}
+        width={bridgeW}
+        height={bridgeH}
+        rx={22}
+        fill="transparent"
+      />
       <defs>
         <linearGradient id="bt-blue-grad" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#38bdf8" />

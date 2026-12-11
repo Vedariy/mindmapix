@@ -29,7 +29,11 @@ import {
   wrapTextToLines,
 } from '../../core/geometry/textLayout';
 import { isNonTextContent } from '../../core/model/content';
-import { getDescendantCount, getVisibleNodeIds } from '../../core/model/document';
+import {
+  getDescendantCount,
+  getVisibleNodeIds,
+  isFramelessPresentationNode,
+} from '../../core/model/document';
 import { lightenHex, tintForTheme } from '../../core/model/palettes';
 import type { MapDocument, MindNode } from '../../core/model/types';
 import { getRegisteredCanvasOverlays } from '../../core/plugins/registry';
@@ -271,55 +275,84 @@ export function renderStandaloneSvg(
       }
     }
 
-    // 3. Box или Central Idea
+    // 3. Box (включая безрамочные медиа/глиф-узлы и заметки-стикеры) или Central Idea
     if (node.kind === 'box') {
       const dims = computeBoxDimensions(node, doc);
-      const x = node.geometry.x - dims.width / 2;
-      const y = node.geometry.y - dims.height / 2;
-      const fill = node.style.fillColor ?? lightenHex(node.style.branchColor, 0.85);
-      const shapeGeom = buildBoxShapeGeometry(
-        node.style.boxShape,
-        x,
-        y,
-        dims.width,
-        dims.height,
-        0,
-      );
-      const textSpec = getBoxTextLayoutSpec(node.style.boxShape, dims.width, dims.height);
-      boxesAndCentralsSvg.push(
-        `<path d="${shapeGeom.pathD}" fill="${escapeXml(fill)}" stroke="${escapeXml(node.style.branchColor)}" stroke-width="3" stroke-linejoin="${shapeGeom.strokeLinejoin}" />`,
-      );
-      if (shapeGeom.detailPathD) {
-        boxesAndCentralsSvg.push(
-          `<path d="${shapeGeom.detailPathD}" fill="none" stroke="${escapeXml(node.style.branchColor)}" stroke-width="2" stroke-linejoin="round" opacity="0.78" />`,
-        );
-      }
-      if (isNonTextContent(node.content)) {
+      const rot = node.geometry.rotation ?? 0;
+
+      if (isFramelessPresentationNode(node) && isNonTextContent(node.content)) {
+        const rotAttr = Math.abs(rot) >= 0.05 ? ` rotate(${rot.toFixed(1)})` : '';
         const innerSvg = buildStandaloneNonTextContentSvg({
           doc,
           content: node.content!,
           explicitFallback: node.fallbackRepresentation,
-          width: Math.max(72, dims.width - 16),
-          height: Math.max(36, dims.height - 12),
+          width: dims.width,
+          height: dims.height,
           accentColor: node.style.branchColor,
-          textColor: node.style.textColor,
+          textColor: isDarkTheme ? '#e6edf7' : '#0f172a',
           isDark: isDarkTheme,
-          surface: 'node-box',
+          surface: 'sticky-leaflet',
           resolveAssetDataUrl: dataUrlForAsset,
         });
         boxesAndCentralsSvg.push(
-          `<g transform="translate(${(node.geometry.x + textSpec.offsetX).toFixed(2)}, ${(node.geometry.y + textSpec.offsetY).toFixed(2)})">${innerSvg}</g>`,
+          `<g class="free-canvas-node" transform="translate(${node.geometry.x.toFixed(2)}, ${node.geometry.y.toFixed(2)})${rotAttr}">${innerSvg}</g>`,
         );
       } else {
-        renderWrappedNodeText(
-          node,
+        const x = node.geometry.x - dims.width / 2;
+        const y = node.geometry.y - dims.height / 2;
+        const fill = node.style.fillColor ?? lightenHex(node.style.branchColor, 0.85);
+        const shapeGeom = buildBoxShapeGeometry(
+          node.style.boxShape,
+          x,
+          y,
           dims.width,
-          boxesAndCentralsSvg,
-          textSpec.align,
-          textSpec.innerWidth,
-          textSpec.offsetX,
-          textSpec.offsetY,
+          dims.height,
+          0,
         );
+        const textSpec = getBoxTextLayoutSpec(node.style.boxShape, dims.width, dims.height);
+        const boxParts: string[] = [];
+        boxParts.push(
+          `<path d="${shapeGeom.pathD}" fill="${escapeXml(fill)}" stroke="${escapeXml(node.style.branchColor)}" stroke-width="${node.presentation === 'sticky-note' ? '1.8' : '3'}" stroke-linejoin="${shapeGeom.strokeLinejoin}" />`,
+        );
+        if (shapeGeom.detailPathD) {
+          boxParts.push(
+            `<path d="${shapeGeom.detailPathD}" fill="none" stroke="${escapeXml(node.style.branchColor)}" stroke-width="${node.presentation === 'sticky-note' ? '1.4' : '2'}" stroke-linejoin="round" opacity="0.78" />`,
+          );
+        }
+        if (isNonTextContent(node.content)) {
+          const innerSvg = buildStandaloneNonTextContentSvg({
+            doc,
+            content: node.content!,
+            explicitFallback: node.fallbackRepresentation,
+            width: Math.max(72, dims.width - 16),
+            height: Math.max(36, dims.height - 12),
+            accentColor: node.style.branchColor,
+            textColor: node.style.textColor,
+            isDark: isDarkTheme,
+            surface: 'node-box',
+            resolveAssetDataUrl: dataUrlForAsset,
+          });
+          boxParts.push(
+            `<g transform="translate(${(node.geometry.x + textSpec.offsetX).toFixed(2)}, ${(node.geometry.y + textSpec.offsetY).toFixed(2)})">${innerSvg}</g>`,
+          );
+        } else {
+          renderWrappedNodeText(
+            node,
+            dims.width,
+            boxParts,
+            textSpec.align,
+            textSpec.innerWidth,
+            textSpec.offsetX,
+            textSpec.offsetY,
+          );
+        }
+        if (Math.abs(rot) >= 0.05) {
+          boxesAndCentralsSvg.push(
+            `<g transform="rotate(${rot.toFixed(1)}, ${node.geometry.x.toFixed(2)}, ${node.geometry.y.toFixed(2)})">${boxParts.join('')}</g>`,
+          );
+        } else {
+          boxesAndCentralsSvg.push(...boxParts);
+        }
       }
     } else if (node.kind === 'central') {
       const { width: w, height: h } = computeCentralDimensions(node);

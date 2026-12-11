@@ -11,11 +11,18 @@ import {
 import {
   type ContentPayload,
   type FallbackRepresentation,
+  getNodeContent,
+  isGenericClipboardAutoName,
   isNonTextContent,
   resolveContentDisplaySummary,
   resolveTextMirror,
 } from '../../core/model/content';
-import { getVisibleNodeIds } from '../../core/model/document';
+import {
+  getFreeRootIds,
+  getTreeVisibleNodeIds,
+  isFramelessPresentationNode,
+  isFreeRootNode,
+} from '../../core/model/document';
 import type { MapDocument, MindNode, Point } from '../../core/model/types';
 
 export const STICKY_CLUSTERS_NAMESPACE = 'sticky-clusters';
@@ -23,10 +30,13 @@ export const DEFAULT_CLUSTER_GAP_THRESHOLD = 92;
 export const DROP_TARGET_CAPTURE_RADIUS = 28;
 
 export type StickyTone = 'amber' | 'mint' | 'sky' | 'rose' | 'lavender' | 'auto';
+export type FreeCanvasItemVariant = 'note' | 'free-node';
 
 export interface StickyLeaflet {
   id: string;
-  /** Полиморфная единица контента заметки-листка (text, image, audio, video, link, plugin:*) */
+  /** Визуальная роль на свободном холсте: текстовая заметка-листок ('note') или свободный узел ('free-node') */
+  variant?: FreeCanvasItemVariant;
+  /** Полиморфная единица контента (text, image, audio, video, file, link, plugin:*) */
   content: ContentPayload;
   /** Визуальный и текстовый фолбэк (иконка, эмодзи или превью-ассет + опциональная подпись) */
   fallbackRepresentation?: FallbackRepresentation;
@@ -204,6 +214,19 @@ export function getStickyLeafletContent(
   return { type: 'text', text: note.text ?? '' };
 }
 
+/**
+ * Определяет, является ли элемент холста «Свободным узлом» (нетекстовый медиа/файловый/плагинный объект без бумажной рамки стикера),
+ * а не текстовой заметкой-листком.
+ */
+export function isFreeCanvasNode(
+  note: Pick<StickyLeaflet, 'variant' | 'content' | 'text'>,
+): boolean {
+  if (note.variant) {
+    return note.variant === 'free-node';
+  }
+  return isNonTextContent(getStickyLeafletContent(note));
+}
+
 export function getStickyLeafletPlainText(
   note: Pick<StickyLeaflet, 'content' | 'fallbackRepresentation' | 'text'>,
 ): string {
@@ -212,21 +235,165 @@ export function getStickyLeafletPlainText(
 
 export function getStickyLeafletSummary(
   note: Pick<StickyLeaflet, 'content' | 'fallbackRepresentation' | 'text'>,
+  doc?: MapDocument,
 ): string {
-  return resolveContentDisplaySummary(getStickyLeafletContent(note), note.fallbackRepresentation);
+  const content = getStickyLeafletContent(note);
+  let effectiveFallback = note.fallbackRepresentation;
+  if (
+    doc &&
+    !effectiveFallback?.text?.trim() &&
+    (content.type === 'image' ||
+      content.type === 'audio' ||
+      content.type === 'video' ||
+      content.type === 'file')
+  ) {
+    const origName = doc.assets[content.assetId]?.originalName;
+    if (origName && !isGenericClipboardAutoName(origName)) {
+      effectiveFallback = effectiveFallback
+        ? { ...effectiveFallback, text: origName }
+        : undefined;
+    }
+  }
+  return resolveContentDisplaySummary(content, effectiveFallback);
+}
+
+function parseHexToRgb(hex: string): [number, number, number] | null {
+  const clean = hex.trim().replace(/^#/, '');
+  if (clean.length === 3) {
+    const r = Number.parseInt(clean[0]! + clean[0]!, 16);
+    const g = Number.parseInt(clean[1]! + clean[1]!, 16);
+    const b = Number.parseInt(clean[2]! + clean[2]!, 16);
+    return Number.isNaN(r + g + b) ? null : [r, g, b];
+  }
+  if (clean.length === 6) {
+    const r = Number.parseInt(clean.slice(0, 2), 16);
+    const g = Number.parseInt(clean.slice(2, 4), 16);
+    const b = Number.parseInt(clean.slice(4, 6), 16);
+    return Number.isNaN(r + g + b) ? null : [r, g, b];
+  }
+  return null;
+}
+
+export function inferStickyToneFromBranchColor(hex: string): Exclude<StickyTone, 'auto'> {
+  const rgb = parseHexToRgb(hex);
+  if (!rgb) return 'amber';
+  const [r, g, b] = [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  if (delta < 0.1) {
+    return 'amber';
+  }
+
+  let hue = 0;
+  if (max === r) {
+    hue = ((g - b) / delta) % 6;
+  } else if (max === g) {
+    hue = (b - r) / delta + 2;
+  } else {
+    hue = (r - g) / delta + 4;
+  }
+  hue = Math.round(hue * 60);
+  if (hue < 0) hue += 360;
+
+  if (hue >= 15 && hue < 80) return 'amber';
+  if (hue >= 80 && hue < 175) return 'mint';
+  if (hue >= 175 && hue < 250) return 'sky';
+  if (hue >= 250 && hue < 320) return 'lavender';
+  return 'rose';
+}
+
+export function projectFreeMindNodeToStickyLeaflet(
+  doc: MapDocument,
+  node: MindNode,
+  treeVisibleIdsInput?: string[],
+): StickyLeaflet {
+  const nodeStickyPlugin = node.pluginData?.[STICKY_CLUSTERS_NAMESPACE] as
+    | { colorTone?: StickyTone; createdAt?: string }
+    | undefined;
+  const isFrameless = isFramelessPresentationNode(node);
+  const rawContent = getNodeContent(node);
+  const iconPrefix = node.attachments.icons?.length
+    ? `${node.attachments.icons.join('')} `
+    : '';
+  const content: ContentPayload =
+    !isNonTextContent(rawContent) && iconPrefix
+      ? { type: 'text', text: `${iconPrefix}${node.text}`.trim() }
+      : rawContent;
+  const rawTone = nodeStickyPlugin?.colorTone;
+  const colorTone: StickyTone =
+    rawTone && (STICKY_TONES_ORDER.includes(rawTone as StickyTone) || rawTone === 'auto')
+      ? rawTone
+      : isFrameless
+        ? 'auto'
+        : inferStickyToneFromBranchColor(node.style.branchColor);
+
+  const treeVisibleIds = treeVisibleIdsInput ?? getTreeVisibleNodeIds(doc);
+  const anchorNodeId =
+    node.projection?.anchorNodeId && doc.nodes[node.projection.anchorNodeId]
+      ? node.projection.anchorNodeId
+      : findNearestMapNodeId(doc, [node.geometry], treeVisibleIds);
+  const anchor = doc.nodes[anchorNodeId];
+  const offsetX =
+    node.projection?.anchorNodeId === anchorNodeId
+      ? node.projection.offsetX
+      : anchor
+        ? Math.round((node.geometry.x - anchor.geometry.x) * 10) / 10
+        : node.geometry.x;
+  const offsetY =
+    node.projection?.anchorNodeId === anchorNodeId
+      ? node.projection.offsetY
+      : anchor
+        ? Math.round((node.geometry.y - anchor.geometry.y) * 10) / 10
+        : node.geometry.y;
+
+  return {
+    id: node.id,
+    variant: isFrameless ? 'free-node' : 'note',
+    content,
+    ...(node.fallbackRepresentation
+      ? { fallbackRepresentation: node.fallbackRepresentation }
+      : {}),
+    colorTone,
+    anchorNodeId,
+    offsetX,
+    offsetY,
+    fallbackWorldX: node.geometry.x,
+    fallbackWorldY: node.geometry.y,
+    tiltDeg: isFrameless ? 0 : (node.geometry.rotation ?? 0),
+    createdAt: nodeStickyPlugin?.createdAt ?? doc.meta.createdAt,
+  };
 }
 
 export function getStickyDocData(doc: MapDocument): StickyClustersDocData {
   const raw = doc.pluginData?.[STICKY_CLUSTERS_NAMESPACE] as
     | Partial<StickyClustersDocData>
     | undefined;
+  const notes: Record<string, StickyLeaflet> = {};
+  const treeVisibleIds = getTreeVisibleNodeIds(doc);
+
+  for (const freeId of getFreeRootIds(doc)) {
+    const node = doc.nodes[freeId];
+    if (!node) continue;
+    notes[freeId] = projectFreeMindNodeToStickyLeaflet(doc, node, treeVisibleIds);
+  }
+
+  // Обратная совместимость на случай сырого немигрированного объекта документа
+  if (raw?.notes) {
+    for (const [legacyId, legacyNote] of Object.entries(raw.notes)) {
+      if (!notes[legacyId] && !doc.nodes[legacyId] && legacyNote) {
+        notes[legacyId] = legacyNote;
+      }
+    }
+  }
+
   return {
     quickDropMode: Boolean(raw?.quickDropMode),
     clusterGapThreshold:
       typeof raw?.clusterGapThreshold === 'number' && raw.clusterGapThreshold > 16
         ? raw.clusterGapThreshold
         : DEFAULT_CLUSTER_GAP_THRESHOLD,
-    notes: raw?.notes ?? {},
+    notes,
     clustersMeta: raw?.clustersMeta ?? {},
   };
 }
@@ -275,11 +442,35 @@ export function computeLeafletDimensionsForText(rawText: string): LeafletDimensi
 }
 
 export function computeLeafletDimensions(
-  noteOrText: string | Pick<StickyLeaflet, 'content' | 'fallbackRepresentation' | 'text'>,
+  noteOrText:
+    | string
+    | (Pick<StickyLeaflet, 'content' | 'fallbackRepresentation' | 'text'> & { id?: string }),
   doc?: MapDocument,
 ): LeafletDimensions {
   if (typeof noteOrText === 'string') {
     return computeLeafletDimensionsForText(noteOrText);
+  }
+  if (doc && noteOrText.id && doc.nodes[noteOrText.id]) {
+    const liveNode = doc.nodes[noteOrText.id]!;
+    const boxDims = computeBoxDimensions(liveNode, doc);
+    const content = getStickyLeafletContent(noteOrText);
+    if (!isNonTextContent(content)) {
+      const textDims = computeLeafletDimensionsForText(
+        content.type === 'text' ? content.text : '',
+      );
+      return {
+        ...textDims,
+        width: boxDims.width,
+        height: boxDims.height,
+      };
+    }
+    return {
+      width: boxDims.width,
+      height: boxDims.height,
+      fontSize: 13,
+      lineHeight: 17.5,
+      lines: [],
+    };
   }
   const content = getStickyLeafletContent(noteOrText);
   if (!isNonTextContent(content)) {
@@ -315,8 +506,8 @@ export function computeLeafletDimensions(
   });
 
   return {
-    width: Math.max(122, Math.min(224, unit.width + 20)),
-    height: Math.max(58, Math.min(180, unit.height + 18)),
+    width: Math.max(44, Math.min(260, unit.width)),
+    height: Math.max(38, Math.min(206, unit.height)),
     fontSize: 13,
     lineHeight: 17.5,
     lines: [],
@@ -421,7 +612,9 @@ export function findNearestMapNodeId(
   points: Point[],
   visibleIdsInput?: string[],
 ): string {
-  const visibleIds = visibleIdsInput ?? getVisibleNodeIds(doc);
+  const visibleIds = (visibleIdsInput ?? getTreeVisibleNodeIds(doc)).filter(
+    (id) => !isFreeRootNode(doc, id),
+  );
   const fallbackRoot = doc.rootIds[0] ?? Object.keys(doc.nodes)[0] ?? '';
   if (visibleIds.length === 0 || points.length === 0) {
     return fallbackRoot;
@@ -465,7 +658,7 @@ export function findDropTargetMapNodeId(
   dropPoint: Point,
   captureRadius = DROP_TARGET_CAPTURE_RADIUS,
 ): string | null {
-  const visibleIds = getVisibleNodeIds(doc);
+  const visibleIds = getTreeVisibleNodeIds(doc);
   if (visibleIds.length === 0) return null;
   const visibleSet = new Set(visibleIds);
 
@@ -497,6 +690,13 @@ export function rectGapBetweenLeaflets(
 }
 
 export function resolveLeafletRawWorldPoint(doc: MapDocument, note: StickyLeaflet): Point {
+  const liveFreeNode = doc.nodes[note.id];
+  if (liveFreeNode && isFreeRootNode(doc, note.id)) {
+    return {
+      x: liveFreeNode.geometry.x,
+      y: liveFreeNode.geometry.y,
+    };
+  }
   const anchor = doc.nodes[note.anchorNodeId];
   if (anchor) {
     return {
@@ -620,7 +820,7 @@ export function resolveStickyScene(
   const data = getStickyDocData(doc);
   const allNotes = Object.values(data.notes);
   const totalNotesCount = allNotes.length;
-  const visibleIds = getVisibleNodeIds(doc);
+  const visibleIds = getTreeVisibleNodeIds(doc);
   const visibleSet = new Set(visibleIds);
 
   if (totalNotesCount === 0) {
@@ -776,33 +976,48 @@ export function resolveStickyScene(
 }
 
 export function reconcileStickyClustersInDraft(draft: MapDocument): void {
-  const raw = draft.pluginData?.[STICKY_CLUSTERS_NAMESPACE] as StickyClustersDocData | undefined;
-  if (!raw || !raw.notes) return;
+  if (!draft.pluginData) {
+    draft.pluginData = {};
+  }
+  let raw = draft.pluginData[STICKY_CLUSTERS_NAMESPACE] as
+    | Partial<StickyClustersDocData>
+    | undefined;
+  if (!raw) {
+    raw = {
+      quickDropMode: false,
+      clusterGapThreshold: DEFAULT_CLUSTER_GAP_THRESHOLD,
+      clustersMeta: {},
+    };
+    draft.pluginData[STICKY_CLUSTERS_NAMESPACE] = raw;
+  }
+  // Единый источник истины — `draft.nodes`; дубликат `notes` в `pluginData` не храним
+  delete (raw as { notes?: unknown }).notes;
 
-  const noteList = Object.values(raw.notes);
-  if (noteList.length === 0) {
+  const freeIds = getFreeRootIds(draft);
+  if (freeIds.length === 0) {
     raw.clustersMeta = {};
     return;
   }
 
-  const visibleIds = getVisibleNodeIds(draft);
+  const visibleIds = getTreeVisibleNodeIds(draft);
   const visibleSet = new Set(visibleIds);
   const gapThreshold = raw.clusterGapThreshold ?? DEFAULT_CLUSTER_GAP_THRESHOLD;
 
   const activeItems: ResolvedLeaflet[] = [];
-  for (const note of noteList) {
+  for (const freeId of freeIds) {
+    const node = draft.nodes[freeId];
+    if (!node) continue;
+    const note = projectFreeMindNodeToStickyLeaflet(draft, node, visibleIds);
     const collapsedHost = findCollapsedVisibleAncestorId(draft, note.anchorNodeId, visibleSet);
     if (collapsedHost) {
       continue;
     }
-    const pos = resolveLeafletRawWorldPoint(draft, note);
-    const content = getStickyLeafletContent(note);
     const dims = computeLeafletDimensions(note, draft);
     activeItems.push({
       note,
-      content,
-      x: pos.x,
-      y: pos.y,
+      content: note.content,
+      x: node.geometry.x,
+      y: node.geometry.y,
       ...dims,
       effectiveAnchorId: note.anchorNodeId,
     });
@@ -813,10 +1028,11 @@ export function reconcileStickyClustersInDraft(draft: MapDocument): void {
   const claimedMetaIds = new Set<string>();
   const nextMeta: Record<string, StickyClusterMeta> = {};
 
+  const freeIdSet = new Set(freeIds);
   const activeNoteIdSet = new Set(activeItems.map((it) => it.note.id));
   for (const [cid, meta] of Object.entries(prevMeta)) {
     const existingHiddenMembers = (meta.memberIds ?? []).filter(
-      (id) => Boolean(raw.notes[id]) && !activeNoteIdSet.has(id),
+      (id) => freeIdSet.has(id) && !activeNoteIdSet.has(id),
     );
     if (existingHiddenMembers.length >= 2) {
       nextMeta[cid] = {
@@ -834,15 +1050,13 @@ export function reconcileStickyClustersInDraft(draft: MapDocument): void {
     const anchorNode = draft.nodes[winnerAnchorId];
 
     for (const m of members) {
-      const target = raw.notes[m.note.id];
-      if (!target) continue;
-      target.fallbackWorldX = Math.round(m.x * 10) / 10;
-      target.fallbackWorldY = Math.round(m.y * 10) / 10;
-      if (anchorNode) {
-        target.anchorNodeId = winnerAnchorId;
-        target.offsetX = Math.round((m.x - anchorNode.geometry.x) * 10) / 10;
-        target.offsetY = Math.round((m.y - anchorNode.geometry.y) * 10) / 10;
-      }
+      const targetNode = draft.nodes[m.note.id];
+      if (!targetNode || !anchorNode) continue;
+      targetNode.projection = {
+        anchorNodeId: winnerAnchorId,
+        offsetX: Math.round((targetNode.geometry.x - anchorNode.geometry.x) * 10) / 10,
+        offsetY: Math.round((targetNode.geometry.y - anchorNode.geometry.y) * 10) / 10,
+      };
     }
 
     if (members.length >= 2) {

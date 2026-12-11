@@ -201,6 +201,25 @@ export function isSupportedImportFileName(
   return Boolean(findMapImporterFor(fileName, state));
 }
 
+/**
+ * Распознаёт однозначные архивы карт ума (`.imx`, `.omx`, `.mindmapix.zip` и форматы плагинов-импортёров),
+ * чтобы обычные `.zip`-архивы и `.json`-файлы при Paste / Drag&Drop на холст вставлялись как свободные узлы.
+ */
+export function isDedicatedMapArchiveFileName(
+  fileName: string,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): boolean {
+  const lower = fileName.toLowerCase();
+  if (
+    lower.endsWith('.imx') ||
+    lower.endsWith('.omx') ||
+    lower.endsWith('.mindmapix.zip')
+  ) {
+    return true;
+  }
+  return Boolean(findMapImporterFor(fileName, state));
+}
+
 export function getRegisteredFileViewers(
   state: PluginRegistryState = pluginRegistryStore.state,
 ): FileViewerContribution[] {

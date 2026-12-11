@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Code2, Download, Eye, WrapText } from 'lucide-react';
+import { unzipSync } from 'fflate';
+import { Archive, Code2, Download, Eye, FilePlus2, Folder, WrapText } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import type { AttachedFile } from '../../core/model/types';
 import type { FileViewerRenderContext, MindMapixPlugin } from '../../core/plugins/types';
+import { triggerFileDownload } from '../../io/exporters/pngExporter';
 import { parseDocxBytesToSafeHtml } from './docxParser';
 import { renderMarkdownToSafeHtml } from './markdownRenderer';
 
@@ -197,15 +199,325 @@ function isPlainTextFile(file: AttachedFile): boolean {
   return TEXT_EXTENSIONS.has(ext) || file.mimeType.startsWith('text/');
 }
 
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
+
+function isImageFile(file: AttachedFile): boolean {
+  const ext = getFileExtension(file.name);
+  return IMAGE_EXTENSIONS.has(ext) || file.mimeType.startsWith('image/');
+}
+
+function isZipArchiveFile(file: AttachedFile): boolean {
+  const ext = getFileExtension(file.name);
+  return (
+    ext === 'zip' ||
+    file.mimeType === 'application/zip' ||
+    file.mimeType === 'application/x-zip-compressed'
+  );
+}
+
+function formatEntryBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+}
+
+function inferMimeFromEntryName(name: string): string {
+  const ext = getFileExtension(name);
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'svg') return 'image/svg+xml';
+  if (ext === 'pdf') return 'application/pdf';
+  if (ext === 'md' || ext === 'markdown') return 'text/markdown';
+  if (ext === 'mp3') return 'audio/mpeg';
+  if (ext === 'wav') return 'audio/wav';
+  if (ext === 'ogg') return 'audio/ogg';
+  if (ext === 'mp4') return 'video/mp4';
+  if (ext === 'webm') return 'video/webm';
+  if (ext === 'zip') return 'application/zip';
+  if (ext === 'docx') {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
+  if (TEXT_EXTENSIONS.has(ext)) return 'text/plain;charset=utf-8';
+  return 'application/octet-stream';
+}
+
+interface ParsedZipEntry {
+  path: string;
+  name: string;
+  ext: string;
+  isDirectory: boolean;
+  byteSize: number;
+  bytes: Uint8Array;
+}
+
+const ZipArchiveViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => {
+  const [query, setQuery] = useState('');
+  const [extractedPaths, setExtractedPaths] = useState<Record<string, boolean>>({});
+
+  const parsed = useMemo((): {
+    entries: ParsedZipEntry[];
+    totalUnpackedBytes: number;
+    error: string | null;
+  } => {
+    try {
+      const rawMap = unzipSync(ctx.bytes);
+      const entries: ParsedZipEntry[] = [];
+      let totalUnpackedBytes = 0;
+
+      for (const [rawPath, entryBytes] of Object.entries(rawMap)) {
+        if (rawPath.startsWith('__MACOSX/')) continue;
+        const isDirectory = rawPath.endsWith('/');
+        const cleanPath = rawPath.replace(/\/+$/, '');
+        if (!cleanPath) continue;
+        const parts = cleanPath.split('/');
+        const baseName = parts[parts.length - 1] || cleanPath;
+        totalUnpackedBytes += entryBytes.byteLength;
+        entries.push({
+          path: cleanPath,
+          name: baseName,
+          ext: isDirectory ? 'dir' : getFileExtension(baseName),
+          isDirectory,
+          byteSize: entryBytes.byteLength,
+          bytes: entryBytes,
+        });
+      }
+
+      entries.sort((a, b) => {
+        if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+        return a.path.localeCompare(b.path, 'ru');
+      });
+
+      return { entries, totalUnpackedBytes, error: null };
+    } catch (err) {
+      return {
+        entries: [],
+        totalUnpackedBytes: 0,
+        error:
+          err instanceof Error
+            ? `Не удалось распаковать ZIP-архив: ${err.message}`
+            : 'Не удалось прочитать структуру ZIP-архива',
+      };
+    }
+  }, [ctx.bytes]);
+
+  const filteredEntries = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return parsed.entries;
+    return parsed.entries.filter((e) => e.path.toLowerCase().includes(q));
+  }, [parsed.entries, query]);
+
+  const fileCount = parsed.entries.filter((e) => !e.isDirectory).length;
+
+  if (parsed.error) {
+    return (
+      <div className="fp-viewer-empty">
+        <Archive size={30} style={{ opacity: 0.5 }} />
+        <div style={{ fontWeight: 650, fontSize: 13.5 }}>{parsed.error}</div>
+        <button type="button" className="btn btn-primary" onClick={ctx.onDownload}>
+          <Download size={14} />
+          <span>Скачать ZIP-архив</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fp-viewer-column" data-testid="zip-archive-viewer">
+      <div className="fp-viewer-subbar" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <span className="fp-viewer-hint">
+          ZIP · {fileCount} файл. · {formatEntryBytes(parsed.totalUnpackedBytes)} распаковано
+        </span>
+        <input
+          type="search"
+          className="input"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Фильтр файлов в архиве…"
+          aria-label="Фильтр файлов в архиве"
+          style={{ height: 26, fontSize: 12, maxWidth: 210, padding: '0 9px' }}
+        />
+      </div>
+
+      <div className="fp-viewer-scroll" style={{ padding: '10px 12px' }}>
+        {filteredEntries.length === 0 ? (
+          <div className="fp-viewer-empty" style={{ minHeight: 140 }}>
+            Архив пуст или нет совпадений по фильтру
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {filteredEntries.map((entry) => {
+              const isExtracted = Boolean(extractedPaths[entry.path]);
+              return (
+                <div
+                  key={entry.path}
+                  data-zip-entry={entry.path}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '7px 10px',
+                    borderRadius: 9,
+                    border: `1px solid ${ctx.isDark ? 'rgba(148,163,184,0.18)' : 'rgba(15,23,42,0.09)'}`,
+                    background: ctx.isDark ? 'rgba(15,23,42,0.42)' : 'rgba(248,250,252,0.9)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      minWidth: 0,
+                      flex: 1,
+                    }}
+                  >
+                    {entry.isDirectory ? (
+                      <Folder size={15} style={{ flexShrink: 0, opacity: 0.72 }} />
+                    ) : (
+                      <span
+                        className="badge"
+                        style={{
+                          fontSize: 10,
+                          padding: '1px 6px',
+                          textTransform: 'uppercase',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {entry.ext || 'file'}
+                      </span>
+                    )}
+                    <span
+                      title={entry.path}
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: entry.isDirectory ? 650 : 500,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {entry.path}
+                    </span>
+                  </div>
+
+                  {!entry.isDirectory && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <span style={{ fontSize: 11, opacity: 0.68, marginRight: 2 }}>
+                        {formatEntryBytes(entry.byteSize)}
+                      </span>
+                      {ctx.onExtractFileToCanvas && (
+                        <button
+                          type="button"
+                          className="btn fp-mini-btn"
+                          data-zip-extract-to-canvas={entry.path}
+                          title="Извлечь этот файл из архива прямо на холст карты как Свободный узел"
+                          onClick={async () => {
+                            const copy = new Uint8Array(entry.bytes.byteLength);
+                            copy.set(entry.bytes);
+                            const extractedFile = new File([copy], entry.name, {
+                              type: inferMimeFromEntryName(entry.name),
+                            });
+                            await ctx.onExtractFileToCanvas?.(extractedFile);
+                            setExtractedPaths((prev) => ({ ...prev, [entry.path]: true }));
+                          }}
+                        >
+                          <FilePlus2 size={12} />
+                          <span>{isExtracted ? '✓ На холсте' : 'На холст'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn fp-mini-btn"
+                        data-zip-download-entry={entry.path}
+                        title={`Скачать ${entry.name}`}
+                        onClick={() => {
+                          const copy = new Uint8Array(entry.bytes.byteLength);
+                          copy.set(entry.bytes);
+                          triggerFileDownload(
+                            new Blob([copy], { type: inferMimeFromEntryName(entry.name) }),
+                            entry.name,
+                          );
+                        }}
+                      >
+                        <Download size={12} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const ImageFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => {
+  const dataUrlFallback = useMemo(() => {
+    if (ctx.objectUrl) return ctx.objectUrl;
+    let bin = '';
+    for (let i = 0; i < ctx.bytes.byteLength; i++) {
+      bin += String.fromCharCode(ctx.bytes[i]!);
+    }
+    const mime = inferMimeFromEntryName(ctx.file.name);
+    return `data:${mime};base64,${typeof btoa === 'function' ? btoa(bin) : ''}`;
+  }, [ctx.objectUrl, ctx.bytes, ctx.file.name]);
+
+  return (
+    <div className="fp-viewer-column">
+      <div className="fp-viewer-subbar">
+        <span className="fp-viewer-hint">
+          Изображение · {formatEntryBytes(ctx.bytes.byteLength)}
+        </span>
+        <button type="button" className="btn fp-mini-btn" onClick={ctx.onDownload}>
+          <Download size={13} />
+          <span>Скачать оригинал</span>
+        </button>
+      </div>
+      <div
+        className="fp-viewer-scroll"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 16,
+        }}
+      >
+        <img
+          src={dataUrlFallback}
+          alt={ctx.file.name}
+          style={{
+            maxWidth: '100%',
+            maxHeight: '100%',
+            objectFit: 'contain',
+            borderRadius: 10,
+            boxShadow: '0 10px 28px rgba(15, 23, 42, 0.22)',
+          }}
+        />
+      </div>
+    </div>
+  );
+};
+
 export const fileViewersPlugin: MindMapixPlugin = {
   id: 'file-viewers',
-  name: 'Document Preview Suite (.md / .docx / .txt / .pdf)',
-  version: '1.0.0',
+  name: 'Document Preview Suite (.md / .docx / .txt / .pdf / .zip / images)',
+  version: '1.1.0',
   license: 'Apache-2.0',
   description:
-    'Встроенные просмотрщики прикреплённых файлов в режиме разделённого экрана: Markdown, Word (.docx/.docs), PDF и текстовые файлы с подсветкой строк.',
+    'Встроенные просмотрщики прикреплённых файлов в режиме разделённого экрана: Markdown, Word (.docx/.docs), PDF, ZIP-архивы (с выносом файлов на холст), изображения и текстовые файлы.',
   enabledByDefault: true,
   fileViewers: [
+    {
+      id: 'viewer-zip',
+      label: 'ZIP Архив',
+      priority: 105,
+      canHandle: isZipArchiveFile,
+      renderViewer: (ctx) => <ZipArchiveViewer ctx={ctx} />,
+    },
     {
       id: 'viewer-markdown',
       label: 'Markdown',
@@ -226,6 +538,13 @@ export const fileViewersPlugin: MindMapixPlugin = {
       priority: 90,
       canHandle: isDocxFile,
       renderViewer: (ctx) => <DocxFileViewer ctx={ctx} />,
+    },
+    {
+      id: 'viewer-image',
+      label: 'Изображение',
+      priority: 85,
+      canHandle: isImageFile,
+      renderViewer: (ctx) => <ImageFileViewer ctx={ctx} />,
     },
     {
       id: 'viewer-text',

@@ -1,3 +1,4 @@
+import { isFramelessPresentationNode } from '../model/document';
 import type { ControlPointRel, MapDocument, MindNode, Point } from '../model/types';
 import { getBoxAnchorInsetX } from './boxShapes';
 
@@ -120,6 +121,9 @@ export function mirrorNodeOwnAttachmentsAndCurve(node: MindNode): void {
       { t: cp2.t, offset: cp2.offset === 0 ? 0 : -cp2.offset },
     ];
   }
+  if (node.geometry.rotation) {
+    node.geometry.rotation = -node.geometry.rotation;
+  }
   for (const img of node.attachments.branchImages) {
     if (img.offsetX !== 0) {
       img.offsetX = -img.offsetX;
@@ -130,36 +134,85 @@ export function mirrorNodeOwnAttachmentsAndCurve(node: MindNode): void {
   }
 }
 
+function resolveRotatedBoxSideAnchor(node: MindNode, sign: 1 | -1): Point {
+  const frameless = isFramelessPresentationNode(node);
+  const w = node.geometry.width ?? (frameless ? 68 : 164);
+  const h = node.geometry.height ?? (frameless ? 68 : 48);
+
+  let halfW: number;
+  let halfH: number;
+  let localCenterY = 0;
+
+  if (node.presentation === 'glyph') {
+    const hasLabel = Boolean((node.fallbackRepresentation?.text ?? node.text)?.trim());
+    const scaleY = node.geometry.userSized ? Math.max(0.75, h / (hasLabel ? 74 : 56)) : 1;
+    const badgeSize = (hasLabel ? 46 : 52) * scaleY;
+    halfW = Math.max(16, Math.min(w / 2, badgeSize / 2 + 2));
+    halfH = Math.max(16, badgeSize / 2 + 2);
+    localCenterY = hasLabel ? -h / 2 + badgeSize / 2 + 2 : 0;
+  } else if (node.presentation === 'frameless-media') {
+    const hasCaption = Boolean((node.fallbackRepresentation?.text ?? node.text)?.trim());
+    const mediaH = hasCaption ? Math.max(32, h - 20) : h;
+    halfW = Math.max(18, w / 2);
+    halfH = Math.max(16, mediaH / 2);
+    localCenterY = hasCaption ? -h / 2 + mediaH / 2 : 0;
+  } else {
+    const insetX = getBoxAnchorInsetX(node.style.boxShape, w, h);
+    halfW = Math.max(20, w / 2 - insetX);
+    halfH = Math.max(16, h / 2);
+  }
+
+  const rotDeg = node.geometry.rotation ?? 0;
+  if (Math.abs(rotDeg) < 0.05) {
+    return {
+      x: node.geometry.x + sign * halfW,
+      y: node.geometry.y + localCenterY,
+    };
+  }
+
+  const rad = (rotDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+
+  const candidates: Array<{ lx: number; ly: number; nx: number }> = [
+    { lx: -halfW, ly: localCenterY, nx: -cos },
+    { lx: halfW, ly: localCenterY, nx: cos },
+    { lx: 0, ly: localCenterY - halfH, nx: sin },
+    { lx: 0, ly: localCenterY + halfH, nx: -sin },
+  ];
+
+  let best = candidates[sign === 1 ? 1 : 0]!;
+  let bestScore = best.nx * sign;
+  for (const cand of candidates) {
+    const score = cand.nx * sign;
+    if (score > bestScore + 1e-6) {
+      bestScore = score;
+      best = cand;
+    }
+  }
+
+  return {
+    x: node.geometry.x + best.lx * cos - best.ly * sin,
+    y: node.geometry.y + best.lx * sin + best.ly * cos,
+  };
+}
+
 export function getSourceAnchorPoint(parent: MindNode, targetPos: Point): Point {
   if (parent.kind === 'central') {
     return { x: parent.geometry.x, y: parent.geometry.y };
   }
   if (parent.kind === 'box') {
-    const w = parent.geometry.width ?? 164;
-    const h = parent.geometry.height ?? 48;
-    const insetX = getBoxAnchorInsetX(parent.style.boxShape, w, h);
-    const halfW = Math.max(20, w / 2 - insetX);
-    const sign = targetPos.x >= parent.geometry.x ? 1 : -1;
-    return {
-      x: parent.geometry.x + sign * halfW,
-      y: parent.geometry.y,
-    };
+    const sign: 1 | -1 = targetPos.x >= parent.geometry.x ? 1 : -1;
+    return resolveRotatedBoxSideAnchor(parent, sign);
   }
   return { x: parent.geometry.x, y: parent.geometry.y };
 }
 
 export function getTargetAnchorPoint(node: MindNode, sourcePos: Point): Point {
   if (node.kind === 'box') {
-    const w = node.geometry.width ?? 164;
-    const h = node.geometry.height ?? 48;
-    const insetX = getBoxAnchorInsetX(node.style.boxShape, w, h);
-    const halfW = Math.max(20, w / 2 - insetX);
     // Подводящая ветка входит в ближнюю к родителю боковую грань блока
-    const sign = sourcePos.x <= node.geometry.x ? -1 : 1;
-    return {
-      x: node.geometry.x + sign * halfW,
-      y: node.geometry.y,
-    };
+    const sign: 1 | -1 = sourcePos.x <= node.geometry.x ? -1 : 1;
+    return resolveRotatedBoxSideAnchor(node, sign);
   }
   return { x: node.geometry.x, y: node.geometry.y };
 }
@@ -174,32 +227,51 @@ export function getOutwardGizmoAnchor(
     return { x: node.geometry.x + halfW, y: node.geometry.y };
   }
   if (node.kind === 'box') {
-    const w = node.geometry.width ?? 164;
-    const h = node.geometry.height ?? 48;
-    const insetX = getBoxAnchorInsetX(node.style.boxShape, w, h);
-    const halfW = Math.max(20, w / 2 - insetX);
-    const sign = direction ?? (!parent || node.geometry.x >= parent.geometry.x ? 1 : -1);
-    return { x: node.geometry.x + sign * halfW, y: node.geometry.y };
+    const sign: 1 | -1 = direction ?? (!parent || node.geometry.x >= parent.geometry.x ? 1 : -1);
+    return resolveRotatedBoxSideAnchor(node, sign);
   }
   return { x: node.geometry.x, y: node.geometry.y };
 }
 
 const TANGENT_EPS = 0.5;
+const UTURN_MIN_OVERSHOOT_X = 28;
+const UTURN_MIN_HORIZ_SLOPE = 0.42;
 
 /**
  * Горизонтальное направление конечной касательной кривой Безье при входе в кончик P3 (t -> 1-).
  * Определяется вектором C2 -> P3, а при вырождении (C2.x ≈ P3.x) — старшими производными C1 -> P3 и P0 -> P3.
+ * Крутые почти вертикальные дуги C2 (с небольшим обратным отклонением по X против общей хорды P0 -> P3)
+ * не инвертируют направление ветки случайно; разворот на 180° срабатывает только при явном горизонтальном «крюке».
  */
 export function getCurveExitDirection(curve: CubicBezier): 1 | -1 | 0 {
   const dx2 = curve.p3.x - curve.c2.x;
+  const dy2 = curve.p3.y - curve.c2.y;
+  const dx0 = curve.p3.x - curve.p0.x;
+
   if (Math.abs(dx2) > TANGENT_EPS) {
+    if (Math.abs(dx0) > TANGENT_EPS && dx2 * dx0 < 0) {
+      const isIntentionalHorizontalHook =
+        Math.abs(dx2) >= UTURN_MIN_OVERSHOOT_X &&
+        Math.abs(dx2) >= Math.abs(dy2) * UTURN_MIN_HORIZ_SLOPE;
+      if (!isIntentionalHorizontalHook) {
+        return dx0 > 0 ? 1 : -1;
+      }
+    }
     return dx2 > 0 ? 1 : -1;
   }
   const dx1 = curve.p3.x - curve.c1.x;
   if (Math.abs(dx1) > TANGENT_EPS) {
+    if (Math.abs(dx0) > TANGENT_EPS && dx1 * dx0 < 0) {
+      const dy1 = curve.p3.y - curve.c1.y;
+      const isIntentionalHook =
+        Math.abs(dx1) >= UTURN_MIN_OVERSHOOT_X &&
+        Math.abs(dx1) >= Math.abs(dy1) * UTURN_MIN_HORIZ_SLOPE;
+      if (!isIntentionalHook) {
+        return dx0 > 0 ? 1 : -1;
+      }
+    }
     return dx1 > 0 ? 1 : -1;
   }
-  const dx0 = curve.p3.x - curve.p0.x;
   if (Math.abs(dx0) > TANGENT_EPS) {
     return dx0 > 0 ? 1 : -1;
   }
@@ -258,15 +330,39 @@ export function resolveBranchSteepness(
   return Math.max(0, Math.min(1, raw));
 }
 
+export interface SpeedCapsuleTargetAnchor {
+  width: number;
+  exitDir: 1 | -1;
+}
+
 export function computeBranchCurve(
   node: MindNode,
   parent: MindNode,
   organicness = 0,
   branchSteepness?: number,
+  speedCapsule?: SpeedCapsuleTargetAnchor,
 ): CubicBezier {
   const approxTarget = { x: node.geometry.x, y: node.geometry.y };
   const p0 = getSourceAnchorPoint(parent, approxTarget);
-  const p3 = getTargetAnchorPoint(node, p0);
+  let p3: Point;
+  if (speedCapsule && node.kind === 'organic') {
+    const outerX = node.geometry.x;
+    const rawInnerX = outerX - speedCapsule.exitDir * speedCapsule.width;
+    if (
+      !node.geometry.controlPoints &&
+      (outerX - p0.x) * speedCapsule.exitDir > 0 &&
+      (rawInnerX - p0.x) * speedCapsule.exitDir < 12
+    ) {
+      p3 = {
+        x: p0.x + speedCapsule.exitDir * Math.min(12, Math.abs(outerX - p0.x) * 0.5),
+        y: node.geometry.y,
+      };
+    } else {
+      p3 = { x: rawInnerX, y: node.geometry.y };
+    }
+  } else {
+    p3 = getTargetAnchorPoint(node, p0);
+  }
 
   if (node.geometry.controlPoints) {
     const [cp1, cp2] = node.geometry.controlPoints;

@@ -23,6 +23,7 @@ import {
   useAllowedCoThinkingProviders,
 } from '../../../core/plugins/registry';
 import { useAppSettings } from '../../../core/store/appSettingsStore';
+import { documentTextCacheStore } from '../../../core/store/documentTextCache';
 import type { EditorController } from '../../../core/store/editorStore';
 import { getCollabSessionForEditor } from '../collabSession';
 import {
@@ -68,6 +69,10 @@ export const ContextualDialogueDrawer: React.FC<ContextualDialogueDrawerProps> =
   );
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
+  const activeSplitDoc = useStore(
+    documentTextCacheStore,
+    (s) => s.activeSplitByMapId[doc.id] ?? null,
+  );
 
   const allowedProviders = useAllowedCoThinkingProviders(
     doc,
@@ -273,6 +278,30 @@ export const ContextualDialogueDrawer: React.FC<ContextualDialogueDrawerProps> =
               }}
             >
               <Compass size={10} /> {activeOptic.shortLabel}
+            </span>
+          )}
+
+          {activeSplitDoc && settings.aiIncludeDocumentExcerpts && (
+            <span
+              data-testid="dialogue-active-doc-badge"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 3,
+                maxWidth: 150,
+                padding: '2px 7px',
+                borderRadius: 999,
+                fontSize: 10.5,
+                fontWeight: 600,
+                background: isDark ? 'rgba(16, 185, 129, 0.18)' : 'rgba(209, 250, 229, 0.95)',
+                color: isDark ? '#6ee7b7' : '#047857',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={`В контекст включён открытый документ: ${activeSplitDoc.fileName}`}
+            >
+              <FileText size={10} /> {activeSplitDoc.fileName}
             </span>
           )}
         </div>

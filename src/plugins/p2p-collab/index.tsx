@@ -41,6 +41,7 @@ import {
   CanvasSpatialAiHud,
   SingleNodeSpatialIntentFan,
 } from './ui/SpatialAiIntentBar';
+import { SplitDocumentAiBar } from './ui/SplitDocumentAiBar';
 
 export { CollabSessionManager } from './collabSession';
 export * from './contextualDialogueStore';
@@ -636,6 +637,13 @@ export const p2pCollabPlugin: MindMapixPlugin = {
       renderHudOverlay: ({ doc, editor, isDark }) => (
         <CanvasSpatialAiHud doc={doc} editor={editor} isDark={isDark} />
       ),
+    },
+  ],
+  filePreviewAssistants: [
+    {
+      id: 'cothinking-split-doc-assistant',
+      order: 10,
+      renderSplitPaneBar: (ctx) => <SplitDocumentAiBar {...ctx} />,
     },
   ],
   inspectorSections: [

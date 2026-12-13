@@ -12,6 +12,7 @@ import {
   resolveAllowedCoThinkingProviders,
 } from '../../core/plugins/registry';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
+import { getActiveSplitDocumentForMap } from '../../core/store/documentTextCache';
 import type { EditorController } from '../../core/store/editorStore';
 import { getCollabSessionForEditor } from './collabSession';
 
@@ -381,6 +382,18 @@ export async function sendContextualDialogueMessage(params: {
     language: appSettings.aiResponseLanguage,
     density: appSettings.aiNodeDensity,
   };
+  const splitDoc = appSettings.aiIncludeDocumentExcerpts
+    ? getActiveSplitDocumentForMap(doc.id)
+    : null;
+  const activeDocument = splitDoc
+    ? {
+        assetId: splitDoc.assetId,
+        fileName: splitDoc.fileName,
+        ownerNodeId: splitDoc.ownerNodeId,
+        textExcerpt: splitDoc.plainText,
+        ...(splitDoc.selectedQuote ? { selectedQuote: splitDoc.selectedQuote } : {}),
+      }
+    : undefined;
 
   try {
     let replyText = '';
@@ -398,6 +411,7 @@ export async function sendContextualDialogueMessage(params: {
           role: m.role,
           content: m.content,
         })),
+        activeDocument,
         contextPolicy,
         stylePolicy,
         signal: controller.signal,

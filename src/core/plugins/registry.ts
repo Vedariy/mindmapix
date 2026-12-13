@@ -16,6 +16,7 @@ import type {
   CoThinkingAgentContribution,
   ExporterContribution,
   FastCaptureAddonContribution,
+  FilePreviewAssistantContribution,
   FileViewerContribution,
   HorizonProjectorContribution,
   InspectorSectionContribution,
@@ -720,6 +721,31 @@ export function useRegisteredSettingsSections(
         disabledPluginIds: disabledIds,
       }),
     [placement, plugins, disabledIds],
+  );
+}
+
+export function getRegisteredFilePreviewAssistants(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): FilePreviewAssistantContribution[] {
+  const out: FilePreviewAssistantContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.filePreviewAssistants) {
+      out.push(...plugin.filePreviewAssistants);
+    }
+  }
+  return out.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+}
+
+export function useRegisteredFilePreviewAssistants(): FilePreviewAssistantContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () =>
+      getRegisteredFilePreviewAssistants({
+        plugins,
+        disabledPluginIds: disabledIds,
+      }),
+    [plugins, disabledIds],
   );
 }
 

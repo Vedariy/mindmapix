@@ -9,6 +9,7 @@ import type {
   MindNode,
 } from '../../core/model/types';
 import { notifyPluginConfigChanged } from '../../core/plugins/registry';
+import { getCachedDocumentExcerptsForMap } from '../../core/store/documentTextCache';
 import type {
   CoThinkingBeaconRequest,
   CoThinkingContextPolicy,
@@ -162,6 +163,9 @@ export function serializeCompactLocalContext(
     intention: doc.meta.horizon?.intention,
     focusNodeIds: focusNodeIds.filter((id) => Boolean(doc.nodes[id])),
     nodes,
+    ...(policy?.includeDocuments !== false
+      ? { cachedDocExcerpts: getCachedDocumentExcerptsForMap(doc.id) }
+      : {}),
   };
 }
 
@@ -303,7 +307,13 @@ export async function invokeLocalCoThinkerField(
             ? 'Найди связующий системный мост между фокусными узлами (morphology: "cross-bridge").'
             : req.intent === 'synthesize-cluster'
               ? 'Обобщи выбранные узлы в единый интегрирующий побег (morphology: "branch-sprout").'
-              : 'Предложи 1–3 бережных побега по запросу пользователя.';
+              : req.intent === 'document-extract' || req.intent === 'document-submap'
+                ? 'Выдели из открытого документа activeDocument 2–4 ключевых структурных тезиса с дочерними childSeeds.'
+                : req.intent === 'document-verify'
+                  ? 'Сверь утверждения фокусной ветви с открытым первоисточником activeDocument и отметь подтверждения или расхождения (morphology: "soil-seed").'
+                  : req.intent === 'quote-crystallize'
+                    ? 'Кристаллизуй выделенную цитату activeDocument.selectedQuote в 1–2 лаконичных побега.'
+                    : 'Предложи 1–3 бережных побега по запросу пользователя.';
 
   const parsed = await runLocalChatCompletionJson<{
     proposals?: Array<{
@@ -324,6 +334,8 @@ export async function invokeLocalCoThinkerField(
       intent: req.intent,
       opticId: req.opticId,
       promptNote: req.promptNote,
+      activeDocument:
+        req.contextPolicy?.includeDocuments !== false ? req.activeDocument : undefined,
       context: serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy),
     },
     signal: req.signal,
@@ -415,6 +427,8 @@ export async function converseLocalCoThinkerField(
       `${buildStyleInstruction(req.stylePolicy)} ` +
       'Дай содержательный ответ в "replyText" и выдели 1–2 готовых к высадке тезиса в "proposals". Строго JSON {"replyText":"...","referencedNodeIds":["..."],"proposals":[{"title":"...","rationale":"...","morphology":"branch-sprout"|"soil-seed"}]}.',
     userPayload: {
+      activeDocument:
+        req.contextPolicy?.includeDocuments !== false ? req.activeDocument : undefined,
       context: serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy),
       messages: req.messages.slice(-12),
     },

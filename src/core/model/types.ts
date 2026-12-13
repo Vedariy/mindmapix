@@ -290,6 +290,17 @@ export type GhostProposalMorphology =
   | 'horizon-whisper';
 
 /**
+ * Обратный якорь на прикреплённый первоисточник (`.md / .docx / .pdf / .txt`),
+ * из которого вырос Эфирный побег или узел карты.
+ */
+export interface DocumentSourceAnchor {
+  assetId: string;
+  fileName: string;
+  ownerNodeId?: string;
+  quoteExcerpt?: string;
+}
+
+/**
  * Эфирный побег (деликатное предложение ветви, семени, перекрёстного моста или сдвига Горизонта),
  * изолированный от `doc.nodes`, `SmartLayout` и финитных экспортов до момента Прививки (`Graft`).
  */
@@ -315,6 +326,8 @@ export interface FieldGhostProposal {
   childSeeds?: string[];
   /** Для 'horizon-whisper': целевая поверхность контекста */
   contextSurface?: string;
+  /** Обратный якорь на прикреплённый файл-первоисточник */
+  sourceAnchor?: DocumentSourceAnchor;
   createdAt: string;
 }
 

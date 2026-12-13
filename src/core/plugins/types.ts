@@ -723,9 +723,21 @@ export type CoThinkingSpatialIntent =
   | 'bridge-selection'
   | 'synthesize-cluster'
   | 'custom-question'
-  | 'free-observation';
+  | 'free-observation'
+  | 'document-extract'
+  | 'document-verify'
+  | 'quote-crystallize'
+  | 'document-submap';
 
 export type CoThinkingProviderLocality = 'loopback' | 'remote';
+
+export interface ActiveDocumentPromptContext {
+  assetId: string;
+  fileName: string;
+  ownerNodeId?: string | null;
+  textExcerpt: string;
+  selectedQuote?: string;
+}
 
 export interface CoThinkingContextPolicy {
   scope: 'focus-subtree' | 'neighborhood';
@@ -747,6 +759,7 @@ export interface CoThinkingBeaconRequest {
   fieldPhase: CoThinkingFieldPhase;
   intent?: CoThinkingSpatialIntent;
   promptNote?: string;
+  activeDocument?: ActiveDocumentPromptContext;
   contextPolicy?: CoThinkingContextPolicy;
   stylePolicy?: CoThinkingStylePolicy;
   signal?: AbortSignal;
@@ -764,6 +777,7 @@ export interface CoThinkingDialogueRequest {
   focusNodeIds: string[];
   facets?: ParticipantFacet[];
   messages: CoThinkingDialogueTurn[];
+  activeDocument?: ActiveDocumentPromptContext;
   contextPolicy?: CoThinkingContextPolicy;
   stylePolicy?: CoThinkingStylePolicy;
   signal?: AbortSignal;
@@ -812,6 +826,33 @@ export interface SettingsSectionContribution {
   render: (ctx: SettingsSectionRenderContext) => React.ReactNode;
 }
 
+export interface FilePreviewAssistantContext {
+  doc: MapDocument;
+  editor: EditorController;
+  collabSession?: CollabSessionPort | null;
+  file: AttachedFile;
+  ownerNodeId: string | null;
+  extractedText: string;
+  hasTextLayer: boolean;
+  selectedQuote: string;
+  onChangeSelectedQuote: (quote: string) => void;
+  isDark: boolean;
+  onCreateLinkedSubmap?: (params: {
+    ownerNodeId: string;
+    submapDoc: MapDocument;
+  }) => Promise<void> | void;
+}
+
+/**
+ * 20-й порт расширения панели действий `Split-Screen` ридера документов (`FilePreviewSplitPane`),
+ * позволяющий связывать открытый `.md / .docx / .pdf / .txt` с живым графом без импорта плагинов в MIT Core.
+ */
+export interface FilePreviewAssistantContribution {
+  id: string;
+  order?: number;
+  renderSplitPaneBar: (ctx: FilePreviewAssistantContext) => React.ReactNode;
+}
+
 /**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
@@ -829,6 +870,7 @@ export interface MindMapixPlugin {
   exporters?: ExporterContribution[];
   importers?: MapImporterContribution[];
   fileViewers?: FileViewerContribution[];
+  filePreviewAssistants?: FilePreviewAssistantContribution[];
   contentHandlers?: ContentHandlerContribution[];
   collabProvider?: CollabProviderContribution;
   toolbarControls?: ToolbarControlContribution[];

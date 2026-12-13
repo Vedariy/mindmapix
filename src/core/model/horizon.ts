@@ -542,6 +542,12 @@ export function graftGhostProposalIntoDocument(
     if (proposal.rationale?.trim()) {
       leaflet.attachments.notesHtml = escapePlainTextToNoteParagraph(proposal.rationale.trim());
     }
+    if (proposal.sourceAnchor) {
+      leaflet.pluginData = {
+        ...leaflet.pluginData,
+        sourceAnchor: structuredClone(proposal.sourceAnchor),
+      };
+    }
     doc.nodes[leaflet.id] = leaflet;
     return { graftedEntityId: leaflet.id, graftedKind: 'node' };
   }
@@ -575,6 +581,9 @@ export function graftGhostProposalIntoDocument(
           arrowEnds: 'end',
         },
         ...(relNotes ? { attachments: relNotes } : {}),
+        ...(proposal.sourceAnchor
+          ? { pluginData: { sourceAnchor: structuredClone(proposal.sourceAnchor) } }
+          : {}),
       });
     }
     return { graftedEntityId: cleanId, graftedKind: 'relationship' };
@@ -644,6 +653,12 @@ export function graftGhostProposalIntoDocument(
   });
   if (proposal.rationale?.trim()) {
     child.attachments.notesHtml = escapePlainTextToNoteParagraph(proposal.rationale.trim());
+  }
+  if (proposal.sourceAnchor) {
+    child.pluginData = {
+      ...child.pluginData,
+      sourceAnchor: structuredClone(proposal.sourceAnchor),
+    };
   }
   doc.nodes[child.id] = child;
   parent.childrenIds.push(child.id);

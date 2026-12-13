@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: MIT
 
+import { useStore } from '@tanstack/react-store';
 import { Download, FileText, Paperclip, X } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
-import type { AttachedFile } from '../../core/model/types';
-import { useRegisteredFileViewers } from '../../core/plugins/registry';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { AttachedFile, MapDocument } from '../../core/model/types';
+import {
+  useRegisteredFilePreviewAssistants,
+  useRegisteredFileViewers,
+} from '../../core/plugins/registry';
+import type { CollabSessionPort } from '../../core/plugins/types';
+import {
+  clearDocumentTextCacheForMap,
+  setActiveSplitDocumentInRam,
+  updateActiveSplitSelectedQuote,
+} from '../../core/store/documentTextCache';
+import type { EditorController } from '../../core/store/editorStore';
+import { extractDocumentPlainText } from '../../io/documents/documentTextExtractor';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
 import { getCachedAssetBytes, mapRepository } from '../../io/storage/mapRepository';
 
@@ -21,6 +33,12 @@ interface FilePreviewSplitPaneProps {
   onSelectIndex: (index: number) => void;
   onClose: () => void;
   onExtractFileToCanvas?: (entryFile: File) => Promise<void> | void;
+  editor?: EditorController;
+  collabSession?: CollabSessionPort | null;
+  onCreateLinkedSubmap?: (params: {
+    ownerNodeId: string;
+    submapDoc: MapDocument;
+  }) => Promise<void> | void;
 }
 
 function formatByteSize(bytes: number): string {
@@ -46,6 +64,77 @@ function resolvePreviewMime(file: AttachedFile): string {
   return 'application/octet-stream';
 }
 
+function findOwnerNodeIdForAsset(
+  doc: MapDocument | null,
+  assetId: string | undefined,
+  fallbackNodeId: string | null,
+): string | null {
+  if (!doc || !assetId) return fallbackNodeId;
+  for (const node of Object.values(doc.nodes)) {
+    if (node.attachments?.attachedFiles?.some((f) => f.assetId === assetId)) {
+      return node.id;
+    }
+  }
+  return fallbackNodeId ?? doc.rootIds[0] ?? null;
+}
+
+const SplitPanePluginAssistantsSlot: React.FC<{
+  editor: EditorController;
+  collabSession?: CollabSessionPort | null;
+  file: AttachedFile;
+  extractedText: string;
+  hasTextLayer: boolean;
+  selectedQuote: string;
+  onChangeSelectedQuote: (quote: string) => void;
+  isDark: boolean;
+  onCreateLinkedSubmap?: (params: {
+    ownerNodeId: string;
+    submapDoc: MapDocument;
+  }) => Promise<void> | void;
+}> = ({
+  editor,
+  collabSession,
+  file,
+  extractedText,
+  hasTextLayer,
+  selectedQuote,
+  onChangeSelectedQuote,
+  isDark,
+  onCreateLinkedSubmap,
+}) => {
+  const assistants = useRegisteredFilePreviewAssistants();
+  const doc = useStore(editor.store, (s) => s.doc);
+  const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
+  const ownerNodeId = useMemo(
+    () => findOwnerNodeIdForAsset(doc, file.assetId, selectedNodeId),
+    [doc, file.assetId, selectedNodeId],
+  );
+
+  if (assistants.length === 0) return null;
+
+  return (
+    <>
+      {assistants.map((assistant) => (
+        <React.Fragment key={assistant.id}>
+          {assistant.renderSplitPaneBar({
+            doc,
+            editor,
+            collabSession,
+            file,
+            ownerNodeId,
+            extractedText,
+            hasTextLayer,
+            selectedQuote,
+            onChangeSelectedQuote,
+            isDark,
+            onCreateLinkedSubmap,
+          })}
+        </React.Fragment>
+      ))}
+    </>
+  );
+};
+
 export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
   docId,
   request,
@@ -54,14 +143,26 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
   onSelectIndex,
   onClose,
   onExtractFileToCanvas,
+  editor,
+  collabSession,
+  onCreateLinkedSubmap,
 }) => {
   const viewers = useRegisteredFileViewers();
-  const safeIndex = Math.min(Math.max(0, request.activeIndex), Math.max(0, request.files.length - 1));
+  const safeIndex = Math.min(
+    Math.max(0, request.activeIndex),
+    Math.max(0, request.files.length - 1),
+  );
   const activeFile = request.files[safeIndex];
 
   const [loading, setLoading] = useState(true);
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedQuote, setSelectedQuote] = useState('');
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setSelectedQuote('');
+  }, [activeFile?.id]);
 
   useEffect(() => {
     if (!activeFile) return;
@@ -86,7 +187,9 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
             setBytes(raw);
           } else {
             setBytes(null);
-            setErrorMsg(`Файл «${activeFile.name}» ещё загружается по P2P или недоступен локально.`);
+            setErrorMsg(
+              `Файл «${activeFile.name}» ещё загружается по P2P или недоступен локально.`,
+            );
           }
           setLoading(false);
         }
@@ -105,8 +208,80 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
     };
   }, [docId, activeFile]);
 
+  const extracted = useMemo(() => {
+    if (!bytes || !activeFile) {
+      return {
+        format: 'unsupported' as const,
+        plainText: '',
+        charCount: 0,
+        hasTextLayer: false,
+      };
+    }
+    return extractDocumentPlainText(activeFile.name, activeFile.mimeType, bytes);
+  }, [bytes, activeFile]);
+
+  const aiAccessPolicy = React.useSyncExternalStore(
+    (cb) => (editor ? editor.store.subscribe(cb) : () => {}),
+    () => editor?.store.state.doc.settings.aiAccessPolicy ?? 'enabled',
+    () => 'enabled' as const,
+  );
+
+  useEffect(() => {
+    if (!activeFile || !bytes) {
+      setActiveSplitDocumentInRam(docId, null);
+      return;
+    }
+    if (aiAccessPolicy === 'air-gapped') {
+      clearDocumentTextCacheForMap(docId);
+      return;
+    }
+    const doc = editor?.store.state.doc ?? null;
+    const ownerNodeId = findOwnerNodeIdForAsset(
+      doc,
+      activeFile.assetId,
+      editor?.store.state.selectedNodeId ?? null,
+    );
+    setActiveSplitDocumentInRam(docId, {
+      assetId: activeFile.assetId,
+      fileName: activeFile.name,
+      ownerNodeId,
+      format: extracted.format,
+      plainText: extracted.plainText,
+      hasTextLayer: extracted.hasTextLayer,
+      selectedQuote: '',
+    });
+    return () => {
+      setActiveSplitDocumentInRam(docId, null);
+    };
+  }, [docId, activeFile, bytes, extracted, editor, aiAccessPolicy]);
+
+  const handleChangeSelectedQuote = (nextQuote: string) => {
+    const clean = nextQuote.trim().slice(0, 1800);
+    setSelectedQuote(clean);
+    updateActiveSplitSelectedQuote(docId, clean);
+  };
+
+  const captureDomSelection = () => {
+    if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const anchor = sel.anchorNode;
+    if (bodyRef.current && anchor && !bodyRef.current.contains(anchor)) {
+      return;
+    }
+    const raw = sel.toString().replace(/\s+/g, ' ').trim();
+    if (raw.length >= 3) {
+      handleChangeSelectedQuote(raw);
+    }
+  };
+
   const objectUrl = useMemo(() => {
-    if (!bytes || !activeFile || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    if (
+      !bytes ||
+      !activeFile ||
+      typeof URL === 'undefined' ||
+      typeof URL.createObjectURL !== 'function'
+    ) {
       return null;
     }
     const copy = new Uint8Array(bytes.byteLength);
@@ -202,7 +377,26 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
         </div>
       )}
 
-      <div className="fp-body">
+      {editor && !loading && !errorMsg && bytes && (
+        <SplitPanePluginAssistantsSlot
+          editor={editor}
+          collabSession={collabSession}
+          file={activeFile}
+          extractedText={extracted.plainText}
+          hasTextLayer={extracted.hasTextLayer}
+          selectedQuote={selectedQuote}
+          onChangeSelectedQuote={handleChangeSelectedQuote}
+          isDark={isDark}
+          onCreateLinkedSubmap={onCreateLinkedSubmap}
+        />
+      )}
+
+      <div
+        ref={bodyRef}
+        className="fp-body"
+        onMouseUp={captureDomSelection}
+        onKeyUp={captureDomSelection}
+      >
         {loading ? (
           <div className="fp-viewer-empty">Загрузка файла…</div>
         ) : errorMsg ? (

@@ -30,6 +30,7 @@ import type {
   WorkspaceViewMode,
 } from '../../core/model/types';
 import type {
+  ActiveDocumentPromptContext,
   CoThinkingAgentContribution,
   CoThinkingSpatialIntent,
 } from '../../core/plugins/types';
@@ -38,6 +39,7 @@ import {
   resolveAllowedCoThinkingProviders,
 } from '../../core/plugins/registry';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
+import { getActiveSplitDocumentForMap } from '../../core/store/documentTextCache';
 import type { EditorController } from '../../core/store/editorStore';
 import { getCachedAssetBytes, mapRepository } from '../../io/storage/mapRepository';
 import {
@@ -1158,6 +1160,8 @@ export class CollabSessionManager {
     archetype?: CoThinkingAgentArchetype;
     opticId?: string;
     promptNote?: string;
+    activeDocument?: ActiveDocumentPromptContext;
+    publishProposals?: boolean;
   }): Promise<FieldGhostProposal[]> {
     const doc = this.editor.store.state.doc;
     const appSettings = appSettingsStore.state;
@@ -1176,13 +1180,38 @@ export class CollabSessionManager {
     const activeMapOptic = resolveActiveEpistemicOptic(doc);
     const effectiveOpticId = params.opticId ?? activeMapOptic?.opticId;
 
+    const cachedSplitDoc = appSettings.aiIncludeDocumentExcerpts
+      ? getActiveSplitDocumentForMap(doc.id)
+      : null;
+    const effectiveActiveDoc: ActiveDocumentPromptContext | undefined =
+      params.activeDocument ??
+      (cachedSplitDoc
+        ? {
+            assetId: cachedSplitDoc.assetId,
+            fileName: cachedSplitDoc.fileName,
+            ownerNodeId: cachedSplitDoc.ownerNodeId,
+            textExcerpt: cachedSplitDoc.plainText,
+            ...(cachedSplitDoc.selectedQuote
+              ? { selectedQuote: cachedSplitDoc.selectedQuote }
+              : {}),
+          }
+        : undefined);
+
+    const isDocumentIntent =
+      params.intent === 'document-extract' ||
+      params.intent === 'document-verify' ||
+      params.intent === 'quote-crystallize' ||
+      params.intent === 'document-submap';
+
     const chosenArchetype: CoThinkingAgentArchetype =
       params.archetype ??
-      (params.intent === 'bridge-selection' || params.intent === 'synthesize-cluster'
-        ? 'synthesizer'
-        : params.intent === 'optic-challenge'
-          ? 'optic-holder'
-          : this.store.state.activeAgents[0]?.archetype ?? 'optic-holder');
+      (isDocumentIntent
+        ? 'source-scout'
+        : params.intent === 'bridge-selection' || params.intent === 'synthesize-cluster'
+          ? 'synthesizer'
+          : params.intent === 'optic-challenge'
+            ? 'optic-holder'
+            : this.store.state.activeAgents[0]?.archetype ?? 'optic-holder');
 
     if (this.activeSpatialAbort) {
       this.activeSpatialAbort.abort();
@@ -1201,7 +1230,7 @@ export class CollabSessionManager {
     }));
 
     try {
-      const results = await provider.invokeOnField({
+      const rawResults = await provider.invokeOnField({
         doc,
         archetype: chosenArchetype,
         opticId: effectiveOpticId,
@@ -1210,6 +1239,7 @@ export class CollabSessionManager {
         fieldPhase: this.store.state.fieldState.phase,
         intent: params.intent,
         promptNote: params.promptNote,
+        activeDocument: effectiveActiveDoc,
         contextPolicy: {
           scope: appSettings.aiContextScope,
           includeNotes: appSettings.aiIncludeNotes,
@@ -1222,8 +1252,28 @@ export class CollabSessionManager {
         signal: controller.signal,
       });
 
-      for (const prop of results) {
-        this.upsertFieldProposal(prop);
+      const results = rawResults.map((prop) =>
+        effectiveActiveDoc && isDocumentIntent && !prop.sourceAnchor
+          ? {
+              ...prop,
+              sourceAnchor: {
+                assetId: effectiveActiveDoc.assetId,
+                fileName: effectiveActiveDoc.fileName,
+                ...(effectiveActiveDoc.ownerNodeId
+                  ? { ownerNodeId: effectiveActiveDoc.ownerNodeId }
+                  : {}),
+                ...(effectiveActiveDoc.selectedQuote
+                  ? { quoteExcerpt: effectiveActiveDoc.selectedQuote.slice(0, 220) }
+                  : {}),
+              },
+            }
+          : prop,
+      );
+
+      if (params.publishProposals !== false) {
+        for (const prop of results) {
+          this.upsertFieldProposal(prop);
+        }
       }
 
       if (this.activeSpatialAbort === controller) {

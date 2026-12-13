@@ -838,6 +838,26 @@ export const PeerCursorsOverlay: React.FC<PeerCursorsOverlayProps> = ({ collab, 
                         + {proposal.childSeeds.length} под-сем.
                       </div>
                     )}
+                    {proposal.sourceAnchor && (
+                      <div
+                        data-proposal-source-file={proposal.sourceAnchor.fileName}
+                        title={
+                          proposal.sourceAnchor.quoteExcerpt
+                            ? `Цитата из «${proposal.sourceAnchor.fileName}»: ${proposal.sourceAnchor.quoteExcerpt}`
+                            : `Источник: ${proposal.sourceAnchor.fileName}`
+                        }
+                        style={{
+                          fontSize: 10,
+                          color: 'var(--text-muted)',
+                          marginTop: 3,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        📄 {proposal.sourceAnchor.fileName}
+                      </div>
+                    )}
                   </>
                 )}
 

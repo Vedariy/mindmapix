@@ -1506,6 +1506,14 @@ function MapEditorRoutePage(): React.ReactElement {
               }
               onClose={() => setFilePreview(null)}
               onExtractFileToCanvas={handleExtractFileToCanvas}
+              editor={editor}
+              collabSession={collabSession}
+              onCreateLinkedSubmap={async ({ ownerNodeId, submapDoc }) => {
+                await mapRepository.saveMap(submapDoc);
+                editor.linkNodeToSubmap(ownerNodeId, submapDoc.id, submapDoc.meta.title);
+                await mapRepository.saveMap(editor.store.state.doc);
+                void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+              }}
             />
           </>
         )}

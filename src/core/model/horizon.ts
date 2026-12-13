@@ -13,8 +13,10 @@ import {
 } from './document';
 import {
   type AtomicVoiceSeedDraft,
+  type BranchArtifactFormat,
   type BubbleConstellationDraft,
   DEFAULT_WORKSPACE_ID,
+  type DocumentSourceAnchor,
   type FieldGhostProposal,
   type FieldParticipantKind,
   type HorizonPossibility,
@@ -25,6 +27,7 @@ import {
   type Point,
   type RootNodeAnchor,
   type SeedPlantingMode,
+  type WeIntentionCandidateDraft,
 } from './types';
 
 export interface ResolvedActiveMapFocus {
@@ -1002,4 +1005,305 @@ export function seedAtomicBubblesIntoDocument(
   }
 
   return createdIds;
+}
+
+function stripNoteHtmlToPlain(rawHtml: string | undefined): string {
+  if (!rawHtml || !rawHtml.trim()) return '';
+  return rawHtml
+    .replace(/<\s*(?:br|\/p|\/div|\/li|\/h[1-6])\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function sanitizeArtifactFileSlug(rawTitle: string, format: BranchArtifactFormat): string {
+  const prefix =
+    format === 'rfc-spec'
+      ? 'RFC'
+      : format === 'adr-decision'
+        ? 'ADR'
+        : format === 'action-plan'
+          ? 'Plan'
+          : 'Brief';
+  const cleaned = rawTitle
+    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 56);
+  return `${prefix}_${cleaned || 'Branch'}.md`;
+}
+
+/**
+ * Детерминированно собирает чистовой Markdown-артефакт (`RFC`, `ADR`, `Резюме`, `План действий`)
+ * из выбранной ветви или мульти-выделения со всеми заметками, якорями первоисточников и перекрёстными связями (`0` токенов, работает в `Air-Gapped`).
+ */
+export function compileSubtreeDeterministicMarkdown(params: {
+  doc: MapDocument;
+  focusNodeIds: readonly string[];
+  format: BranchArtifactFormat;
+  customInstruction?: string;
+}): {
+  title: string;
+  fileName: string;
+  markdown: string;
+  referencedNodeIds: string[];
+} {
+  const { doc, focusNodeIds, format, customInstruction } = params;
+  const validFocus = Array.from(
+    new Set(focusNodeIds.filter((id) => Boolean(doc.nodes[id]))),
+  );
+  const seedRoots = validFocus.length > 0 ? validFocus : doc.rootIds.slice(0, 1);
+
+  // Оставляем только верхние корни поддеревьев, чтобы не дублировать вложенные узлы
+  const focusSet = new Set(seedRoots);
+  const topRoots = seedRoots.filter((id) => {
+    let cur = doc.nodes[id]?.parentId ?? null;
+    while (cur) {
+      if (focusSet.has(cur)) return false;
+      cur = doc.nodes[cur]?.parentId ?? null;
+    }
+    return Boolean(doc.nodes[id]);
+  });
+
+  const primaryNode = topRoots[0] ? doc.nodes[topRoots[0]] : undefined;
+  const baseTitle =
+    topRoots.length === 1 && primaryNode
+      ? primaryNode.text?.trim() || resolveEffectiveMapTitle(doc)
+      : topRoots.length > 1
+        ? `${resolveEffectiveMapTitle(doc)} (${topRoots.length} ветв.)`
+        : resolveEffectiveMapTitle(doc);
+
+  const formatHeading =
+    format === 'rfc-spec'
+      ? `RFC: ${baseTitle}`
+      : format === 'adr-decision'
+        ? `ADR: ${baseTitle}`
+        : format === 'action-plan'
+          ? `План действий: ${baseTitle}`
+          : baseTitle;
+
+  const referencedIds: string[] = [];
+  const referencedSet = new Set<string>();
+  const recordRef = (nodeId: string) => {
+    if (!referencedSet.has(nodeId)) {
+      referencedSet.add(nodeId);
+      referencedIds.push(nodeId);
+    }
+  };
+
+  const renderNodeLines = (nodeId: string, depth: number): string[] => {
+    const node = doc.nodes[nodeId];
+    if (!node) return [];
+    recordRef(nodeId);
+
+    const titleText =
+      resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation)
+        .replace(/\s+/g, ' ')
+        .trim() || 'Узел';
+    const noteText = stripNoteHtmlToPlain(node.attachments?.notesHtml);
+    const sourceAnchor = node.pluginData?.sourceAnchor as DocumentSourceAnchor | undefined;
+
+    const lines: string[] = [];
+    if (depth === 0) {
+      lines.push(`### ${titleText}`);
+      if (noteText) {
+        lines.push('', noteText);
+      }
+      if (sourceAnchor?.fileName) {
+        lines.push(
+          '',
+          `> 📄 *Источник: «${sourceAnchor.fileName}»*${
+            sourceAnchor.quoteExcerpt ? ` — «${sourceAnchor.quoteExcerpt}»` : ''
+          }`,
+        );
+      }
+    } else {
+      const indent = '  '.repeat(Math.max(0, depth - 1));
+      const bulletPrefix = format === 'action-plan' ? `${indent}- [ ] ` : `${indent}- `;
+      lines.push(`${bulletPrefix}**${titleText}**`);
+      if (noteText) {
+        for (const nl of noteText.split('\n')) {
+          if (nl.trim()) {
+            lines.push(`${indent}  ${nl.trim()}`);
+          }
+        }
+      }
+      if (sourceAnchor?.fileName) {
+        lines.push(
+          `${indent}  *(Источник: «${sourceAnchor.fileName}»${
+            sourceAnchor.quoteExcerpt ? ` — «${sourceAnchor.quoteExcerpt}»` : ''
+          })*`,
+        );
+      }
+    }
+
+    for (const cid of node.childrenIds) {
+      lines.push(...renderNodeLines(cid, depth + 1));
+    }
+    return lines;
+  };
+
+  const bodySections: string[] = [];
+  for (const rid of topRoots) {
+    bodySections.push(renderNodeLines(rid, 0).join('\n'));
+  }
+
+  const relevantRels = (doc.relationships ?? []).filter(
+    (rel) => referencedSet.has(rel.sourceNodeId) || referencedSet.has(rel.targetNodeId),
+  );
+
+  const intention = doc.meta.horizon?.intention?.trim();
+  const activeGoal = resolveActiveGoalLabel(doc);
+  const facets = doc.meta.horizon?.facets ?? [];
+
+  const mdParts: string[] = [`# ${formatHeading}`, ''];
+
+  if (format === 'adr-decision') {
+    mdParts.push(
+      '- **Статус:** Предложено (собрано из живого графа MindMapix)',
+      `- **Карта-источник:** ${resolveEffectiveMapTitle(doc)}`,
+    );
+    if (intention) mdParts.push(`- **Мы-Намерение:** ${intention}`);
+    if (activeGoal) mdParts.push(`- **Целевой ориентир:** ${activeGoal.label}`);
+    mdParts.push('');
+    mdParts.push('## 1. Контекст и предпосылки');
+    if (facets.length > 0) {
+      for (const f of facets) {
+        mdParts.push(`- **${f.participantName}:** ${f.lensNote || f.opticId || 'в круге'}`);
+      }
+    } else {
+      mdParts.push(
+        intention ||
+          `Архитектурное решение выкристаллизовано в ходе проработки ветви «${baseTitle}».`,
+      );
+    }
+    if (customInstruction?.trim()) {
+      mdParts.push('', `> Фокус сборки: ${customInstruction.trim()}`);
+    }
+    mdParts.push('', '## 2. Принятое решение и структура', '', bodySections.join('\n\n'));
+  } else if (format === 'rfc-spec') {
+    mdParts.push(`> **Карта:** ${resolveEffectiveMapTitle(doc)}`);
+    if (intention) mdParts.push(`> **Мы-Намерение:** ${intention}`);
+    if (activeGoal) mdParts.push(`> **Цель:** ${activeGoal.label}`);
+    if (customInstruction?.trim()) mdParts.push(`> **Фокус:** ${customInstruction.trim()}`);
+    mdParts.push('', '## 1. Назначение и контекст');
+    mdParts.push(
+      intention || `Техническое предложение по развитию направления «${baseTitle}».`,
+    );
+    if (facets.length > 0) {
+      mdParts.push('', '### Грани участников круга');
+      for (const f of facets) {
+        mdParts.push(`- **${f.participantName}:** ${f.lensNote || f.opticId || 'в круге'}`);
+      }
+    }
+    mdParts.push('', '## 2. Архитектура и ключевые тезисы', '', bodySections.join('\n\n'));
+  } else if (format === 'action-plan') {
+    if (intention || activeGoal) {
+      mdParts.push(
+        `> **Ориентир:** ${activeGoal?.label || intention}`,
+        '',
+      );
+    }
+    mdParts.push('## Шаги и задачи по ветви', '', bodySections.join('\n\n'));
+  } else {
+    if (intention) {
+      mdParts.push(`> **Мы-Намерение:** ${intention}`);
+    }
+    if (activeGoal) {
+      mdParts.push(`> **Текущая Цель:** ${activeGoal.label}`);
+    }
+    if (intention || activeGoal) {
+      mdParts.push('');
+    }
+    mdParts.push('## Ключевая структура', '', bodySections.join('\n\n'));
+  }
+
+  if (relevantRels.length > 0) {
+    mdParts.push('', '## Системные связи и зависимости', '');
+    for (const rel of relevantRels) {
+      const fromText = doc.nodes[rel.sourceNodeId]?.text?.trim() || rel.sourceNodeId;
+      const toText = doc.nodes[rel.targetNodeId]?.text?.trim() || rel.targetNodeId;
+      const label = rel.label?.trim() ? ` — *${rel.label.trim()}*` : '';
+      mdParts.push(`- **${fromText}** → **${toText}**${label}`);
+    }
+  }
+
+  return {
+    title: formatHeading,
+    fileName: sanitizeArtifactFileSlug(baseTitle, format),
+    markdown: `${mdParts.join('\n').trim()}\n`,
+    referencedNodeIds: referencedIds,
+  };
+}
+
+/**
+ * Детерминированно синтезирует кандидатов общего `Мы-Намерения` из личных граней участников (`ParticipantFacet[]`)
+ * и ведущих ветвей карты (используется как мгновенный fallback при отсутствии внешнего LLM).
+ */
+export function buildDeterministicWeIntentionCandidates(
+  doc: MapDocument,
+): WeIntentionCandidateDraft[] {
+  const title = resolveEffectiveMapTitle(doc);
+  const facets = (doc.meta.horizon?.facets ?? []).filter((f) =>
+    Boolean(f.lensNote?.trim() || f.opticId?.trim()),
+  );
+  const rootId = doc.rootIds[0];
+  const rootNode = rootId ? doc.nodes[rootId] : undefined;
+  const topBranches = (rootNode?.childrenIds ?? [])
+    .map((cid) => doc.nodes[cid])
+    .filter((n): n is NonNullable<typeof n> => Boolean(n && n.text?.trim()))
+    .slice(0, 3);
+  const sourceNodeIds =
+    topBranches.length > 0
+      ? topBranches.map((b) => b.id)
+      : rootId
+        ? [rootId]
+        : [];
+
+  const candidates: WeIntentionCandidateDraft[] = [];
+
+  if (facets.length >= 2) {
+    const lensSummary = facets
+      .slice(0, 3)
+      .map((f) => f.lensNote?.trim() || f.opticId?.trim())
+      .filter(Boolean)
+      .join(' и ');
+    candidates.push({
+      intention: `Соединить в «${title}» ${lensSummary} без потери целостности поля`,
+      rationale: `Интегрирует личные грани участников (${facets
+        .map((f) => f.participantName)
+        .join(', ')}) в общее ядро.`,
+      sourceNodeIds,
+    });
+  } else if (facets.length === 1) {
+    const singleLens = facets[0]!.lensNote?.trim() || facets[0]!.opticId?.trim();
+    candidates.push({
+      intention: `Раскрыть «${title}» через фокус на «${singleLens}»`,
+      rationale: `Опирается на заявленную грань (${facets[0]!.participantName}) и ключевые ветви карты.`,
+      sourceNodeIds,
+    });
+  }
+
+  if (topBranches.length >= 2) {
+    candidates.push({
+      intention: `Выстроить целостную архитектуру «${title}» на стыке «${topBranches[0]!.text.trim()}» и «${topBranches[1]!.text.trim()}»`,
+      rationale: 'Кристаллизовано из ведущих опорных направлений графа.',
+      sourceNodeIds,
+    });
+  } else {
+    candidates.push({
+      intention: `Прояснить системное ядро и точки роста пространства «${title}»`,
+      rationale: 'Опорный вектор исследования карты.',
+      sourceNodeIds,
+    });
+  }
+
+  return candidates.slice(0, 3);
 }

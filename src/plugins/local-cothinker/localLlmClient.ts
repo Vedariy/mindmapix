@@ -2,15 +2,23 @@
 
 import { Store } from '@tanstack/store';
 import { createId } from '../../core/model/document';
+import {
+  buildDeterministicWeIntentionCandidates,
+  compileSubtreeDeterministicMarkdown,
+} from '../../core/model/horizon';
 import type {
   FieldGhostProposal,
   GhostProposalMorphology,
   MapDocument,
   MindNode,
+  ParticipantFacet,
+  WeIntentionCandidateDraft,
 } from '../../core/model/types';
 import { notifyPluginConfigChanged } from '../../core/plugins/registry';
 import { getCachedDocumentExcerptsForMap } from '../../core/store/documentTextCache';
 import type {
+  BranchArtifactSynthesisRequest,
+  BranchArtifactSynthesisResult,
   CoThinkingBeaconRequest,
   CoThinkingContextPolicy,
   CoThinkingDialogueReply,
@@ -317,7 +325,9 @@ export async function invokeLocalCoThinkerField(
                       ? 'Сгруппируй сырые пузыри из focusNodeIds в 2–4 тематических созвездия (morphology: "branch-sprout", title: короткое название кластера 2–5 слов, sourceNodeIds: точные id пузырей из этой группы).'
                       : req.intent === 'voice-stream-atomize'
                         ? 'Нарежь устный поток мыслей из promptNote на 2–8 чистых атомарных пузырей без слов-паразитов (morphology: "branch-sprout", title: 3–8 слов на одну мысль).'
-                        : 'Предложи 1–3 бережных побега по запросу пользователя.';
+                        : req.intent === 'crystallize-intention'
+                          ? 'Кристаллизуй 2–3 варианта общего Мы-Намерения из личных граней facets и ключевых ветвей карты (morphology: "horizon-whisper", title: ёмкая формулировка намерения).'
+                          : 'Предложи 1–3 бережных побега по запросу пользователя.';
 
   const parsed = await runLocalChatCompletionJson<{
     proposals?: Array<{
@@ -536,4 +546,103 @@ export async function projectLocalHorizonToContext(params: {
         .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
         .slice(0, 4),
     }));
+}
+
+export async function crystallizeLocalWeIntention(params: {
+  doc: MapDocument;
+  facets?: ParticipantFacet[];
+  focusNodeIds?: readonly string[];
+  stylePolicy?: CoThinkingStylePolicy;
+  signal?: AbortSignal;
+  config?: LocalCoThinkerConfig;
+  fetchImpl?: typeof fetch;
+}): Promise<WeIntentionCandidateDraft[]> {
+  const validIds = new Set(Object.keys(params.doc.nodes));
+  const parsed = await runLocalChatCompletionJson<{
+    candidates?: Array<{
+      intention?: string;
+      rationale?: string;
+      sourceNodeIds?: string[];
+    }>;
+  }>({
+    config: params.config ?? localCoThinkerConfigStore.state,
+    systemPrompt:
+      `Кристаллизуй 2–3 глубокие и лаконичные формулировки общего Мы-Намерения карты из личных граней участников (facets) и структуры ветвей. ${buildStyleInstruction(params.stylePolicy)} ` +
+      'Строго JSON {"candidates":[{"intention":"...","rationale":"...","sourceNodeIds":["..."]}]}.',
+    userPayload: {
+      facets: params.facets ?? params.doc.meta.horizon?.facets ?? [],
+      context: serializeCompactLocalContext(params.doc, params.focusNodeIds ?? []),
+    },
+    signal: params.signal,
+    fetchImpl: params.fetchImpl,
+  });
+
+  const out = (parsed.candidates ?? [])
+    .filter((c) => Boolean(c?.intention?.trim()))
+    .slice(0, 3)
+    .map((c) => ({
+      id: createId({ entity: 'note', origin: 'ai-synthesized' }),
+      intention: c.intention!.trim(),
+      rationale: c.rationale?.trim(),
+      sourceNodeIds: (c.sourceNodeIds ?? []).filter((id) => validIds.has(id)),
+    }));
+
+  return out.length > 0 ? out : buildDeterministicWeIntentionCandidates(params.doc);
+}
+
+export async function synthesizeLocalBranchArtifact(
+  req: BranchArtifactSynthesisRequest,
+  config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+  fetchImpl?: typeof fetch,
+): Promise<BranchArtifactSynthesisResult> {
+  const fallback = compileSubtreeDeterministicMarkdown({
+    doc: req.doc,
+    focusNodeIds: req.focusNodeIds,
+    format: req.format,
+    customInstruction: req.customInstruction,
+  });
+  const validIds = new Set(Object.keys(req.doc.nodes));
+
+  const formatInstruction =
+    req.format === 'rfc-spec'
+      ? 'Собери техническую спецификацию RFC (Назначение и контекст, Архитектура и тезисы, Системные связи, Риски и открытые вопросы).'
+      : req.format === 'adr-decision'
+        ? 'Собери архитектурное решение ADR (Статус, Контекст и предпосылки, Принятое решение, Последствия и компромиссы).'
+        : req.format === 'action-plan'
+          ? 'Собери чёткий План действий в GFM Markdown с чекбоксами `- [ ]` и зависимостями.'
+          : 'Собери связное аналитическое резюме (Executive Brief) по выбранной ветви со всеми заметками и связями.';
+
+  const parsed = await runLocalChatCompletionJson<{
+    title?: string;
+    markdown?: string;
+    referencedNodeIds?: string[];
+  }>({
+    config,
+    systemPrompt:
+      `Ты синтезируешь чистовой Markdown-документ из выбранной ветви карты MindMapix. ${formatInstruction} ${buildStyleInstruction(req.stylePolicy)} ` +
+      'Верни строго JSON {"title":"...","markdown":"# ...","referencedNodeIds":["..."]}.',
+    userPayload: {
+      format: req.format,
+      opticId: req.opticId,
+      customInstruction: req.customInstruction,
+      structuralBaselineMarkdown: fallback.markdown,
+      context: serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy),
+    },
+    signal: req.signal,
+    fetchImpl,
+  });
+
+  const cleanMarkdown = parsed.markdown?.trim()
+    ? `${parsed.markdown.trim()}\n`
+    : fallback.markdown;
+  const cleanTitle = parsed.title?.trim() || fallback.title;
+  const groundedRefs = (parsed.referencedNodeIds ?? []).filter((id) => validIds.has(id));
+
+  return {
+    id: createId({ entity: 'attachment', origin: 'ai-synthesized' }),
+    title: cleanTitle,
+    fileName: fallback.fileName,
+    markdown: cleanMarkdown,
+    referencedNodeIds: groundedRefs.length > 0 ? groundedRefs : fallback.referencedNodeIds,
+  };
 }

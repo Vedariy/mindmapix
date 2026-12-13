@@ -356,6 +356,21 @@ export interface AtomicVoiceSeedDraft {
   text: string;
 }
 
+export type BranchArtifactFormat =
+  | 'executive-brief'
+  | 'rfc-spec'
+  | 'adr-decision'
+  | 'action-plan';
+
+export interface WeIntentionCandidateDraft {
+  /** Опциональный серверный ID кандидата (включая Authority ProID) */
+  id?: string;
+  intention: string;
+  rationale?: string;
+  /** Опорные узлы карты, питающие данную формулировку Мы-Намерения */
+  sourceNodeIds?: string[];
+}
+
 /**
  * Разделяемое состояние поля со-мышления (фаза Расхождение/Схождение, такт таймера и орбитальные Личные поляны).
  */

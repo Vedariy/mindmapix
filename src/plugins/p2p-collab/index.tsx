@@ -49,6 +49,7 @@ import {
 } from './ui/FastCaptureWave3Controls';
 
 export { CollabSessionManager } from './collabSession';
+export * from './branchArtifactStore';
 export * from './contextualDialogueStore';
 export * from './fastCaptureWave3Store';
 export * from './crypto';
@@ -640,8 +641,13 @@ export const p2pCollabPlugin: MindMapixPlugin = {
   canvasOverlays: [
     {
       id: 'cothinking-spatial-ai-hud',
-      renderHudOverlay: ({ doc, editor, isDark }) => (
-        <CanvasSpatialAiHud doc={doc} editor={editor} isDark={isDark} />
+      renderHudOverlay: ({ doc, editor, isDark, onOpenAttachedFiles }) => (
+        <CanvasSpatialAiHud
+          doc={doc}
+          editor={editor}
+          isDark={isDark}
+          onOpenAttachedFiles={onOpenAttachedFiles}
+        />
       ),
     },
   ],

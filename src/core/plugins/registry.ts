@@ -7,6 +7,7 @@ import { computeRootLineageHighlightSet } from '../model/horizon';
 import { setPluginIdGeneratorResolver } from '../model/idGenerator';
 import type { AttachedFile, ContentPayload, MapDocument } from '../model/types';
 import type {
+  ArtifactSynthesizerContribution,
   CanvasAttentionLensContribution,
   CanvasAttentionMaskInput,
   CanvasCreateItemContribution,
@@ -795,6 +796,98 @@ export function useAllowedVoiceTranscribers(
   return useMemo(() => {
     void configRevision;
     return resolveAllowedVoiceTranscribers(doc, {
+      plugins,
+      disabledPluginIds: disabledIds,
+      configRevision,
+    });
+  }, [doc, policy, plugins, disabledIds, configRevision]);
+}
+
+export function resolveAllowedHorizonProjectors(
+  doc: MapDocument,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): HorizonProjectorContribution[] {
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  if (policy === 'air-gapped') {
+    return [];
+  }
+  const all = getRegisteredHorizonProjectors(state).filter((provider) =>
+    provider.isConfigured ? provider.isConfigured() : true,
+  );
+  const filtered =
+    policy === 'local-only'
+      ? all.filter((provider) => provider.locality === 'loopback')
+      : all;
+
+  return [...filtered].sort((a, b) => {
+    const aRemote = a.locality === 'remote' ? 1 : 0;
+    const bRemote = b.locality === 'remote' ? 1 : 0;
+    return bRemote - aRemote;
+  });
+}
+
+export function useAllowedHorizonProjectors(
+  doc: MapDocument,
+): HorizonProjectorContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  const configRevision = useStore(pluginRegistryStore, (s) => s.configRevision ?? 0);
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  return useMemo(() => {
+    void configRevision;
+    return resolveAllowedHorizonProjectors(doc, {
+      plugins,
+      disabledPluginIds: disabledIds,
+      configRevision,
+    });
+  }, [doc, policy, plugins, disabledIds, configRevision]);
+}
+
+export function getRegisteredArtifactSynthesizers(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): ArtifactSynthesizerContribution[] {
+  const out: ArtifactSynthesizerContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.artifactSynthesizers) {
+      out.push(...plugin.artifactSynthesizers);
+    }
+  }
+  return out;
+}
+
+export function resolveAllowedArtifactSynthesizers(
+  doc: MapDocument,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): ArtifactSynthesizerContribution[] {
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  if (policy === 'air-gapped') {
+    return [];
+  }
+  const all = getRegisteredArtifactSynthesizers(state).filter((provider) =>
+    provider.isConfigured ? provider.isConfigured() : true,
+  );
+  const filtered =
+    policy === 'local-only'
+      ? all.filter((provider) => provider.locality === 'loopback')
+      : all;
+
+  return [...filtered].sort((a, b) => {
+    const aRemote = a.locality === 'remote' ? 1 : 0;
+    const bRemote = b.locality === 'remote' ? 1 : 0;
+    return bRemote - aRemote;
+  });
+}
+
+export function useAllowedArtifactSynthesizers(
+  doc: MapDocument,
+): ArtifactSynthesizerContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  const configRevision = useStore(pluginRegistryStore, (s) => s.configRevision ?? 0);
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  return useMemo(() => {
+    void configRevision;
+    return resolveAllowedArtifactSynthesizers(doc, {
       plugins,
       disabledPluginIds: disabledIds,
       configRevision,

@@ -22,11 +22,13 @@ import {
   type HorizonPossibility,
   type ParticipantFacet,
   type SeedPlantingMode,
+  type WeIntentionCandidateDraft,
   type Workspace,
 } from '../../core/model/types';
 import {
   setHorizonSpotlightNodeIds,
-  useRegisteredHorizonProjectors,
+  useAllowedCoThinkingProviders,
+  useAllowedHorizonProjectors,
 } from '../../core/plugins/registry';
 import type {
   FieldParticipantPresence,
@@ -81,7 +83,8 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
 }) => {
   const doc = useStore(editor.store, (s) => s.doc);
   const appSettings = useAppSettings();
-  const projectors = useRegisteredHorizonProjectors();
+  const projectors = useAllowedHorizonProjectors(doc);
+  const coThinkers = useAllowedCoThinkingProviders(doc, appSettings.preferredAiProviderId);
 
   const horizon = doc.meta.horizon;
   const possibilities = horizon?.possibilities ?? [];
@@ -121,6 +124,8 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
   const [projectingLoading, setProjectingLoading] = useState(false);
   const [projectorError, setProjectorError] = useState<string | null>(null);
   const [suggestedContexts, setSuggestedContexts] = useState<string[]>([]);
+  const [crystallizingIntention, setCrystallizingIntention] = useState(false);
+  const [intentionCandidates, setIntentionCandidates] = useState<WeIntentionCandidateDraft[]>([]);
 
   useEffect(() => {
     setIntentionDraft(doc.meta.horizon?.intention ?? '');
@@ -239,6 +244,53 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
   };
 
   const primaryProjector = projectors[0];
+  const crystallizerProjector = projectors.find((p) => Boolean(p.crystallizeWeIntention));
+  const primaryCoThinker = coThinkers[0];
+  const canCrystallizeIntention = Boolean(crystallizerProjector || primaryCoThinker);
+
+  const handleCrystallizeWeIntention = async () => {
+    if (!canCrystallizeIntention) return;
+    setCrystallizingIntention(true);
+    setProjectorError(null);
+    try {
+      const stylePolicy = {
+        language: appSettings.aiResponseLanguage,
+        density: appSettings.aiNodeDensity,
+      };
+      let candidates: WeIntentionCandidateDraft[] = [];
+      if (crystallizerProjector?.crystallizeWeIntention) {
+        candidates = await crystallizerProjector.crystallizeWeIntention({
+          doc,
+          facets,
+          focusNodeIds: pickedNodeIds.length > 0 ? pickedNodeIds : undefined,
+          stylePolicy,
+        });
+      } else if (primaryCoThinker) {
+        const proposals = await primaryCoThinker.invokeOnField({
+          doc,
+          archetype: 'synthesizer',
+          focusNodeIds: pickedNodeIds.length > 0 ? pickedNodeIds : doc.rootIds.slice(0, 1),
+          facets,
+          fieldPhase: 'convergence',
+          intent: 'crystallize-intention',
+          stylePolicy,
+        });
+        candidates = proposals.map((p) => ({
+          id: p.id,
+          intention: p.title,
+          rationale: p.rationale,
+          sourceNodeIds: p.sourceNodeIds,
+        }));
+      }
+      setIntentionCandidates(candidates.filter((c) => Boolean(c.intention?.trim())));
+    } catch (err) {
+      setProjectorError(
+        err instanceof Error ? err.message : 'Не удалось кристаллизовать Мы-Намерение',
+      );
+    } finally {
+      setCrystallizingIntention(false);
+    }
+  };
 
   const handleRunProjector = async () => {
     if (!primaryProjector) return;
@@ -350,18 +402,32 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                 ? 'Мы-Намерение (общее ядро поля)'
                 : 'Намерение (исходный вектор интереса)'}
             </label>
-            <button
-              type="button"
-              className="horizon-text-link"
-              onClick={() => setFacetEditorOpen((v) => !v)}
-              title="Обозначить личный ракурс или грань внимания внутри общего поля"
-            >
-              {localExistingFacet
-                ? facetEditorOpen
-                  ? 'Скрыть грань'
-                  : 'Моя грань ✎'
-                : '+ Моя грань'}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {canCrystallizeIntention && (
+                <button
+                  type="button"
+                  data-testid="horizon-crystallize-intention-btn"
+                  className="horizon-text-link"
+                  disabled={crystallizingIntention}
+                  onClick={() => void handleCrystallizeWeIntention()}
+                  title="Синтезировать общее Мы-Намерение из личных граней участников и структуры карты без авто-перезаписи"
+                >
+                  {crystallizingIntention ? '✦ Синтез…' : '✦ Кристаллизовать'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="horizon-text-link"
+                onClick={() => setFacetEditorOpen((v) => !v)}
+                title="Обозначить личный ракурс или грань внимания внутри общего поля"
+              >
+                {localExistingFacet
+                  ? facetEditorOpen
+                    ? 'Скрыть грань'
+                    : 'Моя грань ✎'
+                  : '+ Моя грань'}
+              </button>
+            </div>
           </div>
           <input
             id="horizon-intention-input"
@@ -377,6 +443,103 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
               }
             }}
           />
+
+          {intentionCandidates.length > 0 && (
+            <div
+              data-testid="horizon-intention-candidates"
+              style={{
+                marginTop: 7,
+                padding: '7px 9px',
+                borderRadius: 9,
+                border: '1px solid rgba(167, 139, 250, 0.35)',
+                background: 'rgba(139, 92, 246, 0.06)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  fontSize: 11,
+                  fontWeight: 650,
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <span>✦ Предложенные формулировки Мы-Намерения:</span>
+                <button
+                  type="button"
+                  className="horizon-text-link"
+                  onClick={() => {
+                    setIntentionCandidates([]);
+                    setHorizonSpotlightNodeIds(null);
+                  }}
+                >
+                  Скрыть
+                </button>
+              </div>
+
+              {intentionCandidates.map((cand, idx) => (
+                <div
+                  key={cand.id ?? `intent-cand-${idx}`}
+                  data-testid="horizon-intention-candidate-card"
+                  onMouseEnter={() => {
+                    if (cand.sourceNodeIds && cand.sourceNodeIds.length > 0) {
+                      setHorizonSpotlightNodeIds(cand.sourceNodeIds);
+                    }
+                  }}
+                  onMouseLeave={() => {
+                    setHorizonSpotlightNodeIds(null);
+                  }}
+                  style={{
+                    padding: '6px 8px',
+                    borderRadius: 8,
+                    background: 'var(--surface-elevated, rgba(255,255,255,0.65))',
+                    border: '1px solid var(--border-subtle, rgba(148,163,184,0.22))',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>{cand.intention}</div>
+                  {cand.rationale && (
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      {cand.rationale}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      data-testid="horizon-draft-intention-btn"
+                      className="popup-chip"
+                      style={{ fontSize: 11 }}
+                      onClick={() => {
+                        setIntentionDraft(cand.intention);
+                      }}
+                    >
+                      ✎ В поле
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="horizon-accept-intention-btn"
+                      className="popup-chip active"
+                      style={{ fontSize: 11 }}
+                      onClick={() => {
+                        setIntentionDraft(cand.intention);
+                        editor.setMapIntention(cand.intention);
+                        setIntentionCandidates([]);
+                        setHorizonSpotlightNodeIds(null);
+                      }}
+                    >
+                      <Check size={11} /> Принять
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {(facets.length > 0 || facetEditorOpen) && (
             <div style={{ marginTop: 7, display: 'flex', flexDirection: 'column', gap: 5 }}>

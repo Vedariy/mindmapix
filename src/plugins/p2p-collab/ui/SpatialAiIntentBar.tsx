@@ -4,6 +4,7 @@ import { useStore } from '@tanstack/react-store';
 import {
   ArrowUpRight,
   Compass,
+  FileText,
   GitMerge,
   MessageSquare,
   Send,
@@ -13,13 +14,14 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect } from 'react';
-import type { MapDocument, MindNode } from '../../../core/model/types';
+import type { AttachedFile, MapDocument, MindNode } from '../../../core/model/types';
 import {
   resolveActiveEpistemicOptic,
   useAllowedCoThinkingProviders,
 } from '../../../core/plugins/registry';
 import { useAppSettings } from '../../../core/store/appSettingsStore';
 import type { EditorController } from '../../../core/store/editorStore';
+import { openBranchArtifactComposer } from '../branchArtifactStore';
 import { type CollabSessionManager, getCollabSessionForEditor } from '../collabSession';
 import {
   closeDirectionalPromptPill,
@@ -30,6 +32,7 @@ import {
   setDirectionalPromptPillDraft,
   toggleContextualDialogue,
 } from '../contextualDialogueStore';
+import { BranchArtifactComposerModal } from './BranchArtifactComposerModal';
 import { ContextualDialogueDrawer } from './ContextualDialogueDrawer';
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -63,12 +66,40 @@ export const SingleNodeSpatialIntentFan: React.FC<SingleNodeSpatialIntentFanProp
   );
   const busyNodeId = useStore(manager.store, (s) => s.spatialSynthesisBusyNodeId);
 
-  if (allowedProviders.length === 0) {
-    return null;
-  }
-
+  const hasCoThinkers = allowedProviders.length > 0;
   const activeOptic = resolveActiveEpistemicOptic(doc);
   const isBusy = busyNodeId !== null;
+
+  if (!hasCoThinkers) {
+    return (
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 5,
+          paddingTop: 4,
+          borderTop: '1px dashed var(--border-subtle, rgba(148,163,184,0.25))',
+        }}
+      >
+        <button
+          type="button"
+          data-testid="spatial-ai-artifact-chip"
+          className="popup-chip"
+          style={{ fontSize: 11 }}
+          onClick={() => {
+            openBranchArtifactComposer({
+              mapId: doc.id,
+              focusNodeIds: [node.id],
+            });
+            onClosePopup();
+          }}
+          title="Собрать поддерево ветви в чистовой Markdown-документ (RFC / ADR / Резюме) и открыть в Split-Screen"
+        >
+          <FileText size={11} /> В документ
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -158,7 +189,7 @@ export const SingleNodeSpatialIntentFan: React.FC<SingleNodeSpatialIntentFanProp
         ⚡ Вопрос…
       </button>
 
-      {settings.aiContextualChatEnabled && (
+      {settings.aiContextualChatEnabled && hasCoThinkers && (
         <button
           type="button"
           data-testid="spatial-ai-open-dialogue-chip"
@@ -176,6 +207,23 @@ export const SingleNodeSpatialIntentFan: React.FC<SingleNodeSpatialIntentFanProp
           <MessageSquare size={11} /> Диалог
         </button>
       )}
+
+      <button
+        type="button"
+        data-testid="spatial-ai-artifact-chip"
+        className="popup-chip"
+        style={{ fontSize: 11 }}
+        onClick={() => {
+          openBranchArtifactComposer({
+            mapId: doc.id,
+            focusNodeIds: [node.id],
+          });
+          onClosePopup();
+        }}
+        title="Собрать эту ветвь в чистовой Markdown-документ (RFC / ADR / Резюме / План) прямо в Split-Screen"
+      >
+        <FileText size={11} /> В документ
+      </button>
     </div>
   );
 };
@@ -184,6 +232,11 @@ export interface CanvasSpatialAiHudProps {
   doc: MapDocument;
   editor: EditorController;
   isDark: boolean;
+  onOpenAttachedFiles?: (
+    files: AttachedFile[],
+    activeIndex: number,
+    sourceLabel?: string,
+  ) => void;
 }
 
 /**
@@ -197,6 +250,7 @@ export const CanvasSpatialAiHud: React.FC<CanvasSpatialAiHudProps> = ({
   doc,
   editor,
   isDark,
+  onOpenAttachedFiles,
 }) => {
   const settings = useAppSettings();
   const allowedProviders = useAllowedCoThinkingProviders(
@@ -252,16 +306,18 @@ export const CanvasSpatialAiHud: React.FC<CanvasSpatialAiHudProps> = ({
     settings.aiContextualChatEnabled,
   ]);
 
-  if ((doc.settings.aiAccessPolicy ?? 'enabled') === 'air-gapped') {
-    return null;
-  }
-  if (allowedProviders.length === 0) {
-    return null;
-  }
+  const isAirGapped = (doc.settings.aiAccessPolicy ?? 'enabled') === 'air-gapped';
+  const showAiControls = !isAirGapped && allowedProviders.length > 0;
 
   return (
     <>
-      {manager && (
+      <BranchArtifactComposerModal
+        doc={doc}
+        editor={editor}
+        isDark={isDark}
+        onOpenAttachedFiles={onOpenAttachedFiles}
+      />
+      {showAiControls && manager && (
         <CanvasSpatialAiHudActiveControls
           doc={doc}
           editor={editor}
@@ -276,7 +332,7 @@ export const CanvasSpatialAiHud: React.FC<CanvasSpatialAiHudProps> = ({
           contextScope={settings.aiContextScope}
         />
       )}
-      <ContextualDialogueDrawer doc={doc} editor={editor} isDark={isDark} />
+      {showAiControls && <ContextualDialogueDrawer doc={doc} editor={editor} isDark={isDark} />}
     </>
   );
 };
@@ -553,6 +609,21 @@ const CanvasSpatialAiHudActiveControls: React.FC<{
             title="Синтезировать обобщающий эфирный побег по выбранным узлам"
           >
             <Sparkles size={11} /> Обобщить
+          </button>
+          <button
+            type="button"
+            data-testid="multi-ai-artifact-btn"
+            className="popup-chip"
+            style={{ fontSize: 11 }}
+            onClick={() => {
+              openBranchArtifactComposer({
+                mapId: doc.id,
+                focusNodeIds: selectedNodeIds,
+              });
+            }}
+            title="Собрать выбранные ветви в единый Markdown-документ (RFC / ADR / Резюме) и открыть в Split-Screen"
+          >
+            <FileText size={11} /> В документ
           </button>
           {chatEnabled && (
             <button

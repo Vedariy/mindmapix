@@ -5,10 +5,12 @@ import type { MindMapixPlugin } from '../../core/plugins/types';
 import { LocalAiSettingsCard } from './LocalAiSettingsCard';
 import {
   converseLocalCoThinkerField,
+  crystallizeLocalWeIntention,
   invokeLocalCoThinkerField,
   isLocalCoThinkerConfigured,
   projectLocalHorizonToContext,
   suggestLocalHorizonContexts,
+  synthesizeLocalBranchArtifact,
 } from './localLlmClient';
 
 export * from './loopbackGuard';
@@ -76,10 +78,23 @@ export const localCoThinkerPlugin: MindMapixPlugin = {
     {
       id: 'local-loopback-horizon',
       label: 'Локальный проектор Горизонта (localhost)',
+      locality: 'loopback',
+      isConfigured: () => isLocalCoThinkerConfigured(),
       suggestContextSurfaces: ({ doc, focusNodeIds, signal }) =>
         suggestLocalHorizonContexts(doc, focusNodeIds, signal),
       projectKnowledgeToContext: ({ doc, targetContext, focusNodeIds, signal }) =>
         projectLocalHorizonToContext({ doc, targetContext, focusNodeIds, signal }),
+      crystallizeWeIntention: ({ doc, facets, focusNodeIds, stylePolicy, signal }) =>
+        crystallizeLocalWeIntention({ doc, facets, focusNodeIds, stylePolicy, signal }),
+    },
+  ],
+  artifactSynthesizers: [
+    {
+      id: 'local-loopback-artifact',
+      label: 'Локальная сборка документа из ветви (localhost)',
+      locality: 'loopback',
+      isConfigured: () => isLocalCoThinkerConfigured(),
+      synthesizeBranchArtifact: (req) => synthesizeLocalBranchArtifact(req),
     },
   ],
   settingsSections: [

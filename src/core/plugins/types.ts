@@ -18,6 +18,7 @@ import type {
   AgentInitiativeMode,
   AtomicVoiceSeedDraft,
   AttachedFile,
+  BranchArtifactFormat,
   ContentPayload,
   CoThinkingAgentArchetype,
   CoThinkingFieldPhase,
@@ -31,6 +32,7 @@ import type {
   PersonalGladeState,
   Point,
   Relationship,
+  WeIntentionCandidateDraft,
   WorkspaceViewMode,
 } from '../model/types';
 import type { EditorController } from '../store/editorStore';
@@ -724,6 +726,8 @@ export interface HorizonProjectionDraft {
 export interface HorizonProjectorContribution {
   id: string;
   label: string;
+  locality?: CoThinkingProviderLocality;
+  isConfigured?: () => boolean;
   suggestContextSurfaces?: (ctx: {
     doc: MapDocument;
     focusNodeIds?: string[];
@@ -735,6 +739,14 @@ export interface HorizonProjectorContribution {
     focusNodeIds?: string[];
     signal?: AbortSignal;
   }) => Promise<HorizonProjectionDraft[]>;
+  /** 1-клик кристаллизация общего Мы-Намерения из личных граней участников круга и ветвей карты */
+  crystallizeWeIntention?: (ctx: {
+    doc: MapDocument;
+    facets?: ParticipantFacet[];
+    focusNodeIds?: string[];
+    stylePolicy?: CoThinkingStylePolicy;
+    signal?: AbortSignal;
+  }) => Promise<WeIntentionCandidateDraft[]>;
 }
 
 export type CoThinkingSpatialIntent =
@@ -750,7 +762,8 @@ export type CoThinkingSpatialIntent =
   | 'quote-crystallize'
   | 'document-submap'
   | 'fast-capture-constellations'
-  | 'voice-stream-atomize';
+  | 'voice-stream-atomize'
+  | 'crystallize-intention';
 
 export type CoThinkingProviderLocality = 'loopback' | 'remote';
 
@@ -908,6 +921,40 @@ export interface VoiceTranscriberContribution {
   transcribeAndAtomize: (req: VoiceTranscriberRequest) => Promise<VoiceTranscriberResult>;
 }
 
+export interface BranchArtifactSynthesisRequest {
+  doc: MapDocument;
+  focusNodeIds: string[];
+  format: BranchArtifactFormat;
+  opticId?: string;
+  customInstruction?: string;
+  contextPolicy?: CoThinkingContextPolicy;
+  stylePolicy?: CoThinkingStylePolicy;
+  signal?: AbortSignal;
+}
+
+export interface BranchArtifactSynthesisResult {
+  /** Опциональный предварительно выданный ID артефакта (например, серверный Authority ProID) */
+  id?: string;
+  title: string;
+  fileName: string;
+  markdown: string;
+  referencedNodeIds: string[];
+}
+
+/**
+ * 22-й порт расширения сборки чистового документа из ветви или группы ветвей (`Branch -> Document`:
+ * `RFC`, `ADR`, `Резюме сессии`, `План действий`), строго подчиняющийся политике приватности карты `doc.settings.aiAccessPolicy`.
+ */
+export interface ArtifactSynthesizerContribution {
+  id: string;
+  label: string;
+  locality?: CoThinkingProviderLocality;
+  isConfigured?: () => boolean;
+  synthesizeBranchArtifact: (
+    req: BranchArtifactSynthesisRequest,
+  ) => Promise<BranchArtifactSynthesisResult>;
+}
+
 /**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
@@ -946,6 +993,8 @@ export interface MindMapixPlugin {
   coThinkingAgents?: CoThinkingAgentContribution[];
   /** Провайдеры распознавания и атомизации голосового посева (Voice Fast Capture) */
   voiceTranscribers?: VoiceTranscriberContribution[];
+  /** Провайдеры сборки чистовых документов из ветвей карты (Branch -> Document) */
+  artifactSynthesizers?: ArtifactSynthesizerContribution[];
   /** Декларативные карточки настроек плагинов в окне Настроек приложения */
   settingsSections?: SettingsSectionContribution[];
 }

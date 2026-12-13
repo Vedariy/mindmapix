@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { Store } from '@tanstack/store';
+import { createId } from '../../core/model/document';
+import type {
+  FieldGhostProposal,
+  GhostProposalMorphology,
+  MapDocument,
+  MindNode,
+} from '../../core/model/types';
+import { notifyPluginConfigChanged } from '../../core/plugins/registry';
+import type {
+  CoThinkingBeaconRequest,
+  CoThinkingContextPolicy,
+  CoThinkingDialogueReply,
+  CoThinkingDialogueRequest,
+  CoThinkingStylePolicy,
+  HorizonContextSuggestion,
+  HorizonProjectionDraft,
+} from '../../core/plugins/types';
+import { assertLoopbackHttpUrl, isLoopbackHttpUrl } from './loopbackGuard';
+
+const LOCAL_AI_STORAGE_KEY = 'mindmapix:local-cothinker-config:v1';
+
+export type LocalLlmEnginePreset = 'ollama' | 'lm-studio';
+
+export interface LocalCoThinkerConfig {
+  enabled: boolean;
+  preset: LocalLlmEnginePreset;
+  baseUrl: string;
+  model: string;
+}
+
+export const DEFAULT_LOCAL_COTHINKER_CONFIG: LocalCoThinkerConfig = {
+  enabled: false,
+  preset: 'ollama',
+  baseUrl: 'http://127.0.0.1:11434',
+  model: 'qwen2.5:7b',
+};
+
+function loadInitialLocalConfig(): LocalCoThinkerConfig {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return { ...DEFAULT_LOCAL_COTHINKER_CONFIG };
+  }
+  try {
+    const raw = window.localStorage.getItem(LOCAL_AI_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_LOCAL_COTHINKER_CONFIG };
+    const parsed = JSON.parse(raw) as Partial<LocalCoThinkerConfig>;
+    const baseUrl =
+      typeof parsed.baseUrl === 'string' && isLoopbackHttpUrl(parsed.baseUrl)
+        ? parsed.baseUrl.trim().replace(/\/+$/, '')
+        : DEFAULT_LOCAL_COTHINKER_CONFIG.baseUrl;
+    return {
+      enabled: Boolean(parsed.enabled),
+      preset: parsed.preset === 'lm-studio' ? 'lm-studio' : 'ollama',
+      baseUrl,
+      model:
+        typeof parsed.model === 'string' && parsed.model.trim()
+          ? parsed.model.trim()
+          : DEFAULT_LOCAL_COTHINKER_CONFIG.model,
+    };
+  } catch {
+    return { ...DEFAULT_LOCAL_COTHINKER_CONFIG };
+  }
+}
+
+export const localCoThinkerConfigStore = new Store<LocalCoThinkerConfig>(
+  loadInitialLocalConfig(),
+);
+
+export function updateLocalCoThinkerConfig(
+  patch: Partial<LocalCoThinkerConfig>,
+): LocalCoThinkerConfig {
+  let nextSnapshot = localCoThinkerConfigStore.state;
+  localCoThinkerConfigStore.setState((prev) => {
+    const next: LocalCoThinkerConfig = {
+      ...prev,
+      ...patch,
+      baseUrl:
+        patch.baseUrl !== undefined ? patch.baseUrl.trim().replace(/\/+$/, '') : prev.baseUrl,
+      model: patch.model !== undefined ? patch.model.trim() : prev.model,
+    };
+    nextSnapshot = next;
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        window.localStorage.setItem(LOCAL_AI_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    return next;
+  });
+  notifyPluginConfigChanged();
+  return nextSnapshot;
+}
+
+export function isLocalCoThinkerConfigured(
+  cfg: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+): boolean {
+  return Boolean(cfg.enabled && cfg.model.trim() && isLoopbackHttpUrl(cfg.baseUrl));
+}
+
+function stripHtmlPlain(html: string | undefined): string | undefined {
+  if (!html) return undefined;
+  const text = html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text ? text.slice(0, 220) : undefined;
+}
+
+export function serializeCompactLocalContext(
+  doc: MapDocument,
+  focusNodeIds: readonly string[],
+  policy?: CoThinkingContextPolicy,
+) {
+  const maxNodes = policy?.scope === 'focus-subtree' ? 40 : 220;
+  const includeNotes = policy?.includeNotes ?? true;
+  const selectedIds = new Set<string>();
+  const queue: string[] = [];
+
+  const enqueue = (id: string | null | undefined) => {
+    if (!id || selectedIds.has(id) || !doc.nodes[id] || selectedIds.size >= maxNodes) return;
+    selectedIds.add(id);
+    queue.push(id);
+  };
+
+  for (const rid of doc.rootIds) enqueue(rid);
+  for (const fid of focusNodeIds) {
+    let cur: MindNode | undefined = doc.nodes[fid];
+    while (cur && selectedIds.size < maxNodes) {
+      enqueue(cur.id);
+      cur = cur.parentId ? doc.nodes[cur.parentId] : undefined;
+    }
+  }
+
+  let idx = 0;
+  while (idx < queue.length && selectedIds.size < maxNodes) {
+    const id = queue[idx]!;
+    idx += 1;
+    const node = doc.nodes[id];
+    if (!node) continue;
+    for (const cid of node.childrenIds) enqueue(cid);
+  }
+
+  const nodes = Array.from(selectedIds)
+    .map((id) => doc.nodes[id])
+    .filter((n): n is MindNode => Boolean(n))
+    .map((n) => {
+      const note = includeNotes ? stripHtmlPlain(n.attachments?.notesHtml) : undefined;
+      return {
+        id: n.id,
+        parentId: n.parentId && selectedIds.has(n.parentId) ? n.parentId : null,
+        text: n.text?.trim() || 'Узел',
+        ...(note ? { note } : {}),
+      };
+    });
+
+  return {
+    mapTitle: doc.meta.title || 'MindMap',
+    intention: doc.meta.horizon?.intention,
+    focusNodeIds: focusNodeIds.filter((id) => Boolean(doc.nodes[id])),
+    nodes,
+  };
+}
+
+function parseLooseJson<T>(raw: string): T {
+  const trimmed = raw.trim();
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  const candidate = fenced ? fenced[1]!.trim() : trimmed;
+  const firstBrace = candidate.indexOf('{');
+  const lastBrace = candidate.lastIndexOf('}');
+  const slice =
+    firstBrace >= 0 && lastBrace > firstBrace
+      ? candidate.slice(firstBrace, lastBrace + 1)
+      : candidate;
+  return JSON.parse(slice) as T;
+}
+
+export async function discoverLocalLoopbackModels(
+  config: Pick<LocalCoThinkerConfig, 'baseUrl'>,
+  fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
+): Promise<string[]> {
+  const safeBase = assertLoopbackHttpUrl(config.baseUrl);
+
+  // 1. Пробуем стандартный OpenAI-compatible `/v1/models` (поддерживается и Ollama, и LM Studio, и llama.cpp)
+  try {
+    const res = await fetchImpl(`${safeBase}/v1/models`, {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { data?: Array<{ id?: string }> };
+      const models = (data.data ?? [])
+        .map((m) => m.id?.trim())
+        .filter((id): id is string => Boolean(id));
+      if (models.length > 0) return models;
+    }
+  } catch {
+    // Пробуем нативный эндпоинт Ollama `/api/tags`
+  }
+
+  const ollamaRes = await fetchImpl(`${safeBase}/api/tags`, {
+    method: 'GET',
+    headers: { accept: 'application/json' },
+  });
+  if (!ollamaRes.ok) {
+    throw new Error(`Локальный сервер ответил HTTP ${ollamaRes.status}`);
+  }
+  const ollamaJson = (await ollamaRes.json()) as { models?: Array<{ name?: string }> };
+  return (ollamaJson.models ?? [])
+    .map((m) => m.name?.trim())
+    .filter((name): name is string => Boolean(name));
+}
+
+async function runLocalChatCompletionJson<T>(params: {
+  config: LocalCoThinkerConfig;
+  systemPrompt: string;
+  userPayload: unknown;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}): Promise<T> {
+  const safeBase = assertLoopbackHttpUrl(params.config.baseUrl);
+  const fetchFn = params.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const messages = [
+    { role: 'system', content: params.systemPrompt },
+    { role: 'user', content: JSON.stringify(params.userPayload) },
+  ];
+
+  const openAiRes = await fetchFn(`${safeBase}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    signal: params.signal,
+    body: JSON.stringify({
+      model: params.config.model,
+      temperature: 0.35,
+      response_format: { type: 'json_object' },
+      messages,
+    }),
+  });
+
+  if (openAiRes.status === 404) {
+    // Fallback на нативный `/api/chat` старых сборок Ollama
+    const nativeRes = await fetchFn(`${safeBase}/api/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: params.signal,
+      body: JSON.stringify({
+        model: params.config.model,
+        stream: false,
+        format: 'json',
+        messages,
+      }),
+    });
+    if (!nativeRes.ok) {
+      throw new Error(`Local LLM HTTP ${nativeRes.status}`);
+    }
+    const nativeJson = (await nativeRes.json()) as { message?: { content?: string } };
+    return parseLooseJson<T>(nativeJson.message?.content ?? '{}');
+  }
+
+  if (!openAiRes.ok) {
+    throw new Error(`Local LLM HTTP ${openAiRes.status}`);
+  }
+  const openAiJson = (await openAiRes.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return parseLooseJson<T>(openAiJson.choices?.[0]?.message?.content ?? '{}');
+}
+
+function buildStyleInstruction(style?: CoThinkingStylePolicy): string {
+  const lang =
+    style?.language === 'ru'
+      ? 'Отвечай строго на русском языке.'
+      : style?.language === 'en'
+        ? 'Respond strictly in English.'
+        : 'Отвечай на языке заголовков узлов карты.';
+  const density =
+    style?.density === 'detailed'
+      ? 'Формулируй содержательные тезисы (6–14 слов).'
+      : 'Формулируй заголовки узлов лаконично (3–7 слов), а пояснение выноси в rationale.';
+  return `${lang} ${density}`;
+}
+
+export async function invokeLocalCoThinkerField(
+  req: CoThinkingBeaconRequest,
+  config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+  fetchImpl?: typeof fetch,
+): Promise<FieldGhostProposal[]> {
+  const validIds = new Set(Object.keys(req.doc.nodes));
+  const fallbackAnchor =
+    req.focusNodeIds.find((id) => validIds.has(id)) ?? req.doc.rootIds[0];
+
+  const intentHint =
+    req.intent === 'unfold'
+      ? 'Разверни фокусный узел в 2–3 дочерних побега (morphology: "branch-sprout").'
+      : req.intent === 'optic-challenge'
+        ? `Найди слепое пятно, противоречие или скрытое допущение${req.opticId ? ` через оптику ${req.opticId.toUpperCase()}` : ''}.`
+        : req.intent === 'soil-questions'
+          ? 'Предложи 2–3 исследовательских вопроса-семени (morphology: "soil-seed").'
+          : req.intent === 'bridge-selection'
+            ? 'Найди связующий системный мост между фокусными узлами (morphology: "cross-bridge").'
+            : req.intent === 'synthesize-cluster'
+              ? 'Обобщи выбранные узлы в единый интегрирующий побег (morphology: "branch-sprout").'
+              : 'Предложи 1–3 бережных побега по запросу пользователя.';
+
+  const parsed = await runLocalChatCompletionJson<{
+    proposals?: Array<{
+      morphology?: string;
+      anchorNodeId?: string;
+      secondaryNodeId?: string;
+      sourceNodeIds?: string[];
+      title?: string;
+      rationale?: string;
+      childSeeds?: string[];
+    }>;
+  }>({
+    config,
+    systemPrompt:
+      `Ты локальный сомыслитель карты (${req.archetype}). ${intentHint} ${buildStyleInstruction(req.stylePolicy)} ` +
+      'Верни строго JSON {"proposals":[{"morphology":"branch-sprout"|"soil-seed"|"cross-bridge","anchorNodeId":"...","secondaryNodeId":"...","sourceNodeIds":["..."],"title":"...","rationale":"...","childSeeds":["..."]}]} только с реальными id узлов.',
+    userPayload: {
+      intent: req.intent,
+      opticId: req.opticId,
+      promptNote: req.promptNote,
+      context: serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy),
+    },
+    signal: req.signal,
+    fetchImpl,
+  });
+
+  const nowIso = new Date().toISOString();
+  return (parsed.proposals ?? [])
+    .filter((p) => Boolean(p && typeof p.title === 'string' && p.title.trim()))
+    .slice(0, 5)
+    .map((cand) => {
+      const rawMorph = cand.morphology;
+      const morphology: GhostProposalMorphology =
+        rawMorph === 'soil-seed' ||
+        rawMorph === 'cross-bridge' ||
+        rawMorph === 'horizon-whisper'
+          ? rawMorph
+          : 'branch-sprout';
+      const anchorNodeId =
+        cand.anchorNodeId && validIds.has(cand.anchorNodeId)
+          ? cand.anchorNodeId
+          : fallbackAnchor;
+      const secondaryNodeId =
+        morphology === 'cross-bridge' &&
+        cand.secondaryNodeId &&
+        validIds.has(cand.secondaryNodeId) &&
+        cand.secondaryNodeId !== anchorNodeId
+          ? cand.secondaryNodeId
+          : req.focusNodeIds[1] &&
+              validIds.has(req.focusNodeIds[1]) &&
+              req.focusNodeIds[1] !== anchorNodeId
+            ? req.focusNodeIds[1]
+            : undefined;
+      const effectiveMorph: GhostProposalMorphology =
+        morphology === 'cross-bridge' && (!anchorNodeId || !secondaryNodeId)
+          ? 'branch-sprout'
+          : morphology;
+      const groundedSources = (cand.sourceNodeIds ?? []).filter((id) => validIds.has(id));
+
+      return {
+        id: createId({ entity: 'node', origin: 'ai-synthesized' }),
+        morphology: effectiveMorph,
+        authorId: `local-${req.archetype}`,
+        authorName: `Локальный (${config.model})`,
+        authorKind: 'agent',
+        authorArchetype: req.archetype,
+        authorColor: '#10b981',
+        ...(req.opticId ? { opticId: req.opticId } : {}),
+        ...(anchorNodeId ? { anchorNodeId } : {}),
+        ...(effectiveMorph === 'cross-bridge' && secondaryNodeId ? { secondaryNodeId } : {}),
+        ...(groundedSources.length > 0 ? { sourceNodeIds: groundedSources } : {}),
+        title: cand.title!.trim(),
+        ...(cand.rationale?.trim() ? { rationale: cand.rationale.trim() } : {}),
+        ...(Array.isArray(cand.childSeeds) && cand.childSeeds.length > 0
+          ? {
+              childSeeds: cand.childSeeds
+                .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+                .slice(0, 4),
+            }
+          : {}),
+        createdAt: nowIso,
+      };
+    });
+}
+
+export async function converseLocalCoThinkerField(
+  req: CoThinkingDialogueRequest,
+  config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+  fetchImpl?: typeof fetch,
+): Promise<CoThinkingDialogueReply> {
+  const validIds = new Set(Object.keys(req.doc.nodes));
+  const fallbackAnchor =
+    req.focusNodeIds.find((id) => validIds.has(id)) ?? req.doc.rootIds[0];
+
+  const parsed = await runLocalChatCompletionJson<{
+    replyText?: string;
+    referencedNodeIds?: string[];
+    proposals?: Array<{
+      morphology?: string;
+      anchorNodeId?: string;
+      sourceNodeIds?: string[];
+      title?: string;
+      rationale?: string;
+    }>;
+  }>({
+    config,
+    systemPrompt:
+      `Ты собеседник-сомыслитель у ветви карты (${req.archetype}${req.opticId ? `, оптика ${req.opticId.toUpperCase()}` : ''}). ` +
+      `${buildStyleInstruction(req.stylePolicy)} ` +
+      'Дай содержательный ответ в "replyText" и выдели 1–2 готовых к высадке тезиса в "proposals". Строго JSON {"replyText":"...","referencedNodeIds":["..."],"proposals":[{"title":"...","rationale":"...","morphology":"branch-sprout"|"soil-seed"}]}.',
+    userPayload: {
+      context: serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy),
+      messages: req.messages.slice(-12),
+    },
+    signal: req.signal,
+    fetchImpl,
+  });
+
+  const nowIso = new Date().toISOString();
+  const referencedNodeIds = Array.from(
+    new Set((parsed.referencedNodeIds ?? req.focusNodeIds).filter((id) => validIds.has(id))),
+  );
+  const crystallizedProposals: FieldGhostProposal[] = (parsed.proposals ?? [])
+    .filter((p) => Boolean(p && typeof p.title === 'string' && p.title.trim()))
+    .slice(0, 3)
+    .map((p) => ({
+      id: createId({ entity: 'node', origin: 'ai-synthesized' }),
+      morphology: p.morphology === 'soil-seed' ? 'soil-seed' : 'branch-sprout',
+      authorId: `local-${req.archetype}`,
+      authorName: `Локальный (${config.model})`,
+      authorKind: 'agent',
+      authorArchetype: req.archetype,
+      authorColor: '#10b981',
+      ...(fallbackAnchor ? { anchorNodeId: fallbackAnchor } : {}),
+      sourceNodeIds: referencedNodeIds,
+      title: p.title!.trim(),
+      ...(p.rationale?.trim() ? { rationale: p.rationale.trim() } : {}),
+      createdAt: nowIso,
+    }));
+
+  return {
+    replyText: parsed.replyText?.trim() || 'Готово.',
+    referencedNodeIds,
+    crystallizedProposals,
+  };
+}
+
+export async function suggestLocalHorizonContexts(
+  doc: MapDocument,
+  focusNodeIds: readonly string[] = [],
+  signal?: AbortSignal,
+  config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+  fetchImpl?: typeof fetch,
+): Promise<HorizonContextSuggestion[]> {
+  const parsed = await runLocalChatCompletionJson<{
+    suggestions?: Array<{ contextSurface?: string; rationale?: string }>;
+  }>({
+    config,
+    systemPrompt:
+      'Предложи 3–4 контекста (поверхности применения) для проекции знаний карты на Горизонт. Строго JSON {"suggestions":[{"contextSurface":"...","rationale":"..."}]}.',
+    userPayload: serializeCompactLocalContext(doc, focusNodeIds),
+    signal,
+    fetchImpl,
+  });
+  return (parsed.suggestions ?? [])
+    .filter((s) => Boolean(s?.contextSurface?.trim()))
+    .slice(0, 4)
+    .map((s) => ({
+      contextSurface: s.contextSurface!.trim(),
+      rationale: s.rationale?.trim(),
+    }));
+}
+
+export async function projectLocalHorizonToContext(params: {
+  doc: MapDocument;
+  targetContext: string;
+  focusNodeIds?: readonly string[];
+  signal?: AbortSignal;
+  config?: LocalCoThinkerConfig;
+  fetchImpl?: typeof fetch;
+}): Promise<HorizonProjectionDraft[]> {
+  const validIds = new Set(Object.keys(params.doc.nodes));
+  const parsed = await runLocalChatCompletionJson<{
+    possibilities?: Array<{
+      title?: string;
+      summary?: string;
+      sourceNodeIds?: string[];
+      suggestedSeeds?: string[];
+    }>;
+  }>({
+    config: params.config ?? localCoThinkerConfigStore.state,
+    systemPrompt:
+      'Спроецируй структуру карты на контекст targetContext и верни 2–3 возможности Горизонта. Строго JSON {"possibilities":[{"title":"...","summary":"...","sourceNodeIds":["..."],"suggestedSeeds":["..."]}]}.',
+    userPayload: {
+      targetContext: params.targetContext,
+      context: serializeCompactLocalContext(params.doc, params.focusNodeIds ?? []),
+    },
+    signal: params.signal,
+    fetchImpl: params.fetchImpl,
+  });
+
+  return (parsed.possibilities ?? [])
+    .filter((p) => Boolean(p?.title?.trim()))
+    .slice(0, 4)
+    .map((p) => ({
+      contextSurface: params.targetContext,
+      title: p.title!.trim(),
+      summary: p.summary?.trim(),
+      sourceNodeIds: (p.sourceNodeIds ?? []).filter((id) => validIds.has(id)),
+      suggestedSeeds: (p.suggestedSeeds ?? [])
+        .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+        .slice(0, 4),
+    }));
+}

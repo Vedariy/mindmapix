@@ -256,7 +256,8 @@ describe('Co-Thinking Axis Stage 3.1: We-Intention Prism, Orbit Resonance, Ghost
     registerPlugin(mockAgentPlugin);
 
     const agents = getRegisteredCoThinkingAgents();
-    expect(agents).toHaveLength(1);
+    const trizAgent = agents.find((a) => a.id === 'triz-optic-agent');
+    expect(trizAgent).toBeDefined();
 
     const hostDoc = createEmptyMapDocument('Кентавр-поле');
     const hostEditor = createEditorStore(hostDoc);
@@ -277,7 +278,7 @@ describe('Co-Thinking Axis Stage 3.1: We-Intention Prism, Orbit Resonance, Ghost
     });
 
     // Вызываем агента ДО открытия сетевой комнаты (режим 1 Человек + Агент)
-    const generated = await agents[0]!.invokeOnField({
+    const generated = await trizAgent!.invokeOnField({
       doc: hostEditor.store.state.doc,
       archetype: 'optic-holder',
       opticId: 'triz',

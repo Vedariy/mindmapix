@@ -305,6 +305,57 @@ export interface CreationMenuItemDescriptor {
   onCreate: () => Point | null | void;
 }
 
+export type CanvasCreateItemCategory =
+  | 'thought'
+  | 'media'
+  | 'capture'
+  | 'plugin';
+
+export interface CanvasCreateCapabilityStatus {
+  /** Доступно ли создание данного вида узла в текущем браузере / окружении / режиме карты */
+  available: boolean;
+  /** Причина недоступности для подсказки (например, 'Микрофон недоступен') */
+  reason?: string;
+  /** Скрывать элемент целиком, если возможность не поддерживается (по умолчанию false — disabled) */
+  hideWhenUnavailable?: boolean;
+}
+
+export interface CanvasCreateActionContext extends PluginEditorContext {
+  /** Мировые координаты точки на холсте, куда должен быть помещён создаваемый узел */
+  worldPoint: Point;
+  /** Экранные координаты точки удержания (для позиционирования дочерних рекордеров/окон) */
+  clientPoint: Point;
+  /** Закрыть Пульт Создания */
+  closePad: () => void;
+}
+
+/**
+ * Декларативный элемент «Пульта Создания» при удержании на пустом пространстве холста.
+ * Позволяет плагинам добавлять новые виды создаваемых узлов (Фото, Файловый ресурс,
+ * Аудиозапись, Видеозапись, AI-узлы, Коннекторы) с учётом возможностей браузера/устройства.
+ */
+export interface CanvasCreateItemContribution {
+  id: string;
+  label: string;
+  subtitle?: string;
+  category?: CanvasCreateItemCategory;
+  /** Порядок отображения в пульте (Core: 10..20, Фото/Файл: 30..40, Запись: 50..60, Прочее: 70+) */
+  order?: number;
+  accentColor?: string;
+  icon: React.ReactNode;
+  /** Динамическая проверка возможностей браузера/устройства/режима карты */
+  resolveCapability?: (ctx: { doc: MapDocument }) => CanvasCreateCapabilityStatus;
+  /** Декларативный системный выбор файлов с диска / галереи (100% совместимость с User Activation) */
+  filePicker?: {
+    accept?: string;
+    multiple?: boolean;
+    capture?: 'user' | 'environment';
+    onFilesSelected: (files: File[], ctx: CanvasCreateActionContext) => Promise<void> | void;
+  };
+  /** Императивное действие (мгновенное создание узла, запуск рекордера аудио/видео и т.п.) */
+  onSelect?: (ctx: CanvasCreateActionContext) => Promise<void> | void;
+}
+
 /**
  * Порт расширения кнопок/переключателей панелей редактора:
  * - `'header-lens'` (по умолчанию) — переключатель режима/линзы документа в правой части шапки.
@@ -665,6 +716,28 @@ export interface HorizonProjectorContribution {
   }) => Promise<HorizonProjectionDraft[]>;
 }
 
+export type CoThinkingSpatialIntent =
+  | 'unfold'
+  | 'optic-challenge'
+  | 'soil-questions'
+  | 'bridge-selection'
+  | 'synthesize-cluster'
+  | 'custom-question'
+  | 'free-observation';
+
+export type CoThinkingProviderLocality = 'loopback' | 'remote';
+
+export interface CoThinkingContextPolicy {
+  scope: 'focus-subtree' | 'neighborhood';
+  includeNotes: boolean;
+  includeDocuments: boolean;
+}
+
+export interface CoThinkingStylePolicy {
+  language: 'auto' | 'ru' | 'en';
+  density: 'concise' | 'detailed';
+}
+
 export interface CoThinkingBeaconRequest {
   doc: MapDocument;
   archetype: CoThinkingAgentArchetype;
@@ -672,8 +745,34 @@ export interface CoThinkingBeaconRequest {
   focusNodeIds: string[];
   facets?: ParticipantFacet[];
   fieldPhase: CoThinkingFieldPhase;
+  intent?: CoThinkingSpatialIntent;
   promptNote?: string;
+  contextPolicy?: CoThinkingContextPolicy;
+  stylePolicy?: CoThinkingStylePolicy;
   signal?: AbortSignal;
+}
+
+export interface CoThinkingDialogueTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface CoThinkingDialogueRequest {
+  doc: MapDocument;
+  archetype: CoThinkingAgentArchetype;
+  opticId?: string;
+  focusNodeIds: string[];
+  facets?: ParticipantFacet[];
+  messages: CoThinkingDialogueTurn[];
+  contextPolicy?: CoThinkingContextPolicy;
+  stylePolicy?: CoThinkingStylePolicy;
+  signal?: AbortSignal;
+}
+
+export interface CoThinkingDialogueReply {
+  replyText: string;
+  referencedNodeIds: string[];
+  crystallizedProposals: FieldGhostProposal[];
 }
 
 /**
@@ -683,8 +782,34 @@ export interface CoThinkingBeaconRequest {
 export interface CoThinkingAgentContribution {
   id: string;
   label: string;
+  /** Контур провайдера: `'loopback'` (`localhost` / `127.0.0.1`) или `'remote'` (внешний/Edge узел) */
+  locality?: CoThinkingProviderLocality;
+  /** Готов ли провайдер к работе с текущими настройками пользователя */
+  isConfigured?: () => boolean;
   supportedArchetypes: CoThinkingAgentArchetype[];
   invokeOnField: (req: CoThinkingBeaconRequest) => Promise<FieldGhostProposal[]>;
+  /** Опциональный режим контекстного диалога у ветви («✦ Диалог у ветви») с кристаллизацией выжимок в побеги */
+  converseOnField?: (req: CoThinkingDialogueRequest) => Promise<CoThinkingDialogueReply>;
+}
+
+export type SettingsSectionPlacement = 'intelligence' | 'general';
+
+export interface SettingsSectionRenderContext {
+  isDark: boolean;
+  editor?: EditorController;
+}
+
+/**
+ * 19-й порт расширения секций глобального окна настроек `AppSettingsModal` (Clean Architecture Port).
+ * Позволяет плагинам подключать карточки настроек провайдеров (например, `localhost Ollama` или коммерческий контур)
+ * без знания MIT-ядра о деталях их транспорта или авторизации.
+ */
+export interface SettingsSectionContribution {
+  id: string;
+  title: string;
+  placement?: SettingsSectionPlacement;
+  order?: number;
+  render: (ctx: SettingsSectionRenderContext) => React.ReactNode;
 }
 
 /**
@@ -707,6 +832,8 @@ export interface MindMapixPlugin {
   contentHandlers?: ContentHandlerContribution[];
   collabProvider?: CollabProviderContribution;
   toolbarControls?: ToolbarControlContribution[];
+  /** Элементы «Пульта Создания» при удержании на пустом пространстве холста */
+  canvasCreateItems?: CanvasCreateItemContribution[];
   canvasOverlays?: CanvasOverlayContribution[];
   attentionLenses?: CanvasAttentionLensContribution[];
   inspectorSections?: InspectorSectionContribution[];
@@ -720,4 +847,6 @@ export interface MindMapixPlugin {
   horizonProjectors?: HorizonProjectorContribution[];
   /** Провайдеры агентов-сомыслителей для одиночного и группового Круга со-мышления */
   coThinkingAgents?: CoThinkingAgentContribution[];
+  /** Декларативные карточки настроек плагинов в окне Настроек приложения */
+  settingsSections?: SettingsSectionContribution[];
 }

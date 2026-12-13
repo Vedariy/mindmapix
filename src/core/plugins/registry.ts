@@ -5,10 +5,11 @@ import { Store } from '@tanstack/store';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { computeRootLineageHighlightSet } from '../model/horizon';
 import { setPluginIdGeneratorResolver } from '../model/idGenerator';
-import type { AttachedFile, ContentPayload } from '../model/types';
+import type { AttachedFile, ContentPayload, MapDocument } from '../model/types';
 import type {
   CanvasAttentionLensContribution,
   CanvasAttentionMaskInput,
+  CanvasCreateItemContribution,
   CanvasOverlayContribution,
   CollabProviderContribution,
   ContentHandlerContribution,
@@ -25,6 +26,8 @@ import type {
   OutlineFilterContribution,
   QuickActionContribution,
   ResolvedCanvasAttentionMask,
+  SettingsSectionContribution,
+  SettingsSectionPlacement,
   TemplateContribution,
   ToolbarControlContribution,
 } from './types';
@@ -34,6 +37,7 @@ const DISABLED_PLUGINS_STORAGE_KEY = 'mindmapix-disabled-plugins-v1';
 export interface PluginRegistryState {
   plugins: MindMapixPlugin[];
   disabledPluginIds: string[];
+  configRevision?: number;
 }
 
 function loadDisabledPluginIds(): string[] {
@@ -61,7 +65,15 @@ function persistDisabledPluginIds(ids: string[]): void {
 export const pluginRegistryStore = new Store<PluginRegistryState>({
   plugins: [],
   disabledPluginIds: loadDisabledPluginIds(),
+  configRevision: 0,
 });
+
+export function notifyPluginConfigChanged(): void {
+  pluginRegistryStore.setState((prev) => ({
+    ...prev,
+    configRevision: (prev.configRevision ?? 0) + 1,
+  }));
+}
 
 setPluginIdGeneratorResolver(() => {
   for (const plugin of getEnabledPlugins(pluginRegistryStore.state)) {
@@ -585,6 +597,149 @@ export function useRegisteredCoThinkingAgents(): CoThinkingAgentContribution[] {
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   return useMemo(
     () => getRegisteredCoThinkingAgents({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+/**
+ * Фильтрует и упорядочивает зарегистрированных провайдеров AI-сомыслителя
+ * строго по политике приватности конкретной карты (`doc.settings.aiAccessPolicy`) и предпочтению пользователя.
+ */
+export function resolveAllowedCoThinkingProviders(
+  doc: MapDocument,
+  preferredProviderId = '',
+  state: PluginRegistryState = pluginRegistryStore.state,
+): CoThinkingAgentContribution[] {
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  if (policy === 'air-gapped') {
+    return [];
+  }
+
+  const all = getRegisteredCoThinkingAgents(state).filter((provider) =>
+    provider.isConfigured ? provider.isConfigured() : true,
+  );
+  const filtered =
+    policy === 'local-only'
+      ? all.filter((provider) => provider.locality === 'loopback')
+      : all;
+
+  const cleanPreferred = preferredProviderId.trim();
+  return [...filtered].sort((a, b) => {
+    const aPref = cleanPreferred && a.id === cleanPreferred ? 1 : 0;
+    const bPref = cleanPreferred && b.id === cleanPreferred ? 1 : 0;
+    if (aPref !== bPref) return bPref - aPref;
+
+    const aRemote = a.locality === 'remote' ? 1 : 0;
+    const bRemote = b.locality === 'remote' ? 1 : 0;
+    return bRemote - aRemote;
+  });
+}
+
+export function useAllowedCoThinkingProviders(
+  doc: MapDocument,
+  preferredProviderId = '',
+): CoThinkingAgentContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  const configRevision = useStore(pluginRegistryStore, (s) => s.configRevision ?? 0);
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  return useMemo(() => {
+    void configRevision;
+    return resolveAllowedCoThinkingProviders(doc, preferredProviderId, {
+      plugins,
+      disabledPluginIds: disabledIds,
+      configRevision,
+    });
+  }, [doc, policy, preferredProviderId, plugins, disabledIds, configRevision]);
+}
+
+export interface ActiveEpistemicOpticInfo {
+  opticId: string;
+  controlId: string;
+  shortLabel: string;
+  title: string;
+  accentColor?: string;
+}
+
+function normalizeOpticId(controlId: string, shortLabel: string): string {
+  const probe = `${controlId} ${shortLabel}`.toLowerCase();
+  if (probe.includes('aqal')) return 'aqal';
+  if (probe.includes('triz') || probe.includes('триз')) return 'triz';
+  if (probe.includes('liminal') || probe.includes('лиминал')) return 'liminal';
+  if (probe.includes('six-hats') || probe.includes('шляп')) return 'six-hats';
+  return shortLabel.trim().toLowerCase() || controlId;
+}
+
+/**
+ * Определяет текущую активную на документе эпистемическую оптику из мультиплексора «🧭 Оптика ▾».
+ */
+export function resolveActiveEpistemicOptic(
+  doc: MapDocument,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): ActiveEpistemicOpticInfo | null {
+  for (const ctrl of getRegisteredToolbarControls(state)) {
+    if (ctrl.opticMeta && ctrl.opticMeta.isActive(doc)) {
+      return {
+        opticId: normalizeOpticId(ctrl.id, ctrl.opticMeta.shortLabel),
+        controlId: ctrl.id,
+        shortLabel: ctrl.opticMeta.shortLabel,
+        title: ctrl.opticMeta.title,
+        accentColor: ctrl.opticMeta.accentColor,
+      };
+    }
+  }
+  return null;
+}
+
+export function getRegisteredSettingsSections(
+  placement?: SettingsSectionPlacement,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): SettingsSectionContribution[] {
+  const out: SettingsSectionContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.settingsSections) {
+      for (const section of plugin.settingsSections) {
+        if (!placement || (section.placement ?? 'general') === placement) {
+          out.push(section);
+        }
+      }
+    }
+  }
+  return out.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+}
+
+export function useRegisteredSettingsSections(
+  placement?: SettingsSectionPlacement,
+): SettingsSectionContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () =>
+      getRegisteredSettingsSections(placement, {
+        plugins,
+        disabledPluginIds: disabledIds,
+      }),
+    [placement, plugins, disabledIds],
+  );
+}
+
+export function getRegisteredCanvasCreateItems(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): CanvasCreateItemContribution[] {
+  const out: CanvasCreateItemContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.canvasCreateItems) {
+      out.push(...plugin.canvasCreateItems);
+    }
+  }
+  return out.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+}
+
+export function useRegisteredCanvasCreateItems(): CanvasCreateItemContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredCanvasCreateItems({ plugins, disabledPluginIds: disabledIds }),
     [plugins, disabledIds],
   );
 }

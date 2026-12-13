@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useStore } from '@tanstack/react-store';
-import { Check, Eye, EyeOff, Sparkles, Sprout, X } from 'lucide-react';
-import React from 'react';
+import { Check, Eye, EyeOff, Pencil, Sparkles, Sprout, X } from 'lucide-react';
+import React, { useState } from 'react';
 import { computePersonalGladeOrbitCenter } from '../../../core/model/horizon';
 import type { FieldGhostProposal, MapDocument, Point } from '../../../core/model/types';
 import { setHorizonSpotlightNodeIds } from '../../../core/plugins/registry';
@@ -58,13 +58,21 @@ export const PeerCursorsOverlay: React.FC<PeerCursorsOverlayProps> = ({ collab, 
   const activeAgents = useStore(collab.store, (s) => s.activeAgents);
   const proposals = useStore(collab.store, (s) => s.proposals);
   const fieldState = useStore(collab.store, (s) => s.fieldState);
+  const spatialSynthesisBusyNodeId = useStore(
+    collab.store,
+    (s) => s.spatialSynthesisBusyNodeId,
+  );
+  const [editingProposalId, setEditingProposalId] = useState<string | null>(null);
+  const [editingTitleDraft, setEditingTitleDraft] = useState<string>('');
+  const [editingSelectedSeeds, setEditingSelectedSeeds] = useState<string[]>([]);
 
   const gladeList = Object.values(fieldState.glades);
   const hasLocalCentaurActivity =
     proposals.length > 0 ||
     activeAgents.length > 0 ||
     gladeList.length > 0 ||
-    localBeacon !== null;
+    localBeacon !== null ||
+    spatialSynthesisBusyNodeId !== null;
 
   if (status === 'idle' && !hasLocalCentaurActivity) return null;
 
@@ -183,6 +191,20 @@ export const PeerCursorsOverlay: React.FC<PeerCursorsOverlayProps> = ({ collab, 
         isEditing: agent.busy,
       });
     }
+  }
+  if (
+    spatialSynthesisBusyNodeId &&
+    doc.nodes[spatialSynthesisBusyNodeId] &&
+    !locusSubjects.some((s) => s.isAgent && s.nodeId === spatialSynthesisBusyNodeId)
+  ) {
+    locusSubjects.push({
+      id: 'spatial-ai-synthesis',
+      name: 'Сомыслитель',
+      color: '#8b5cf6',
+      isAgent: true,
+      nodeId: spatialSynthesisBusyNodeId,
+      isEditing: true,
+    });
   }
 
   // Активные маяки внимания (собственный + удалённые, не старше 5 с)
@@ -617,7 +639,7 @@ export const PeerCursorsOverlay: React.FC<PeerCursorsOverlayProps> = ({ collab, 
             </div>
           ))}
 
-          {/* Интерактивные карточки «Эфирных побегов» (Ghost Proposals) */}
+          {/* Интерактивные карточки «Эфирных побегов» (Ghost Proposals) с режимом Edit-before-Graft */}
           {resolvedSpatialProposals.map(({ proposal, cardScreen }) => {
             const accent =
               proposal.authorColor ||
@@ -628,6 +650,26 @@ export const PeerCursorsOverlay: React.FC<PeerCursorsOverlayProps> = ({ collab, 
                 : [proposal.anchorNodeId, proposal.secondaryNodeId].filter(
                     (id): id is string => Boolean(id),
                   );
+            const isEditingThis = editingProposalId === proposal.id;
+
+            const startEditingProposal = () => {
+              setEditingProposalId(proposal.id);
+              setEditingTitleDraft(proposal.title);
+              setEditingSelectedSeeds([...(proposal.childSeeds ?? [])]);
+            };
+
+            const commitEditingProposal = () => {
+              const clean = editingTitleDraft.trim();
+              if (clean) {
+                collab.updateFieldProposalDraft(proposal.id, {
+                  title: clean,
+                  ...(proposal.childSeeds
+                    ? { childSeeds: editingSelectedSeeds }
+                    : {}),
+                });
+              }
+              setEditingProposalId(null);
+            };
 
             return (
               <div
@@ -639,7 +681,7 @@ export const PeerCursorsOverlay: React.FC<PeerCursorsOverlayProps> = ({ collab, 
                   left: `${cardScreen.x.toFixed(1)}px`,
                   top: `${cardScreen.y.toFixed(1)}px`,
                   transform: 'translate(-50%, -50%)',
-                  maxWidth: 236,
+                  maxWidth: 256,
                   padding: '7px 10px',
                   borderRadius: 12,
                   border: `1.4px dashed ${accent}`,
@@ -671,71 +713,184 @@ export const PeerCursorsOverlay: React.FC<PeerCursorsOverlayProps> = ({ collab, 
                   }}
                 >
                   <span>{proposal.authorKind === 'agent' ? '✦' : '⚭'}</span>
-                  <span>{proposal.authorName}</span>
-                </div>
-                <div style={{ fontSize: 12, fontWeight: 650, lineHeight: 1.28 }}>
-                  {proposal.title}
-                </div>
-                {proposal.rationale && (
-                  <div
-                    style={{
-                      fontSize: 10.5,
-                      color: 'var(--text-secondary)',
-                      marginTop: 2,
-                      lineHeight: 1.3,
-                    }}
-                  >
-                    {proposal.rationale}
-                  </div>
-                )}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 6 }}>
-                  <button
-                    type="button"
-                    data-proposal-action="graft"
-                    className="popup-chip active"
-                    style={{ fontSize: 10.5, padding: '2px 7px' }}
-                    onClick={() => {
-                      setHorizonSpotlightNodeIds(null);
-                      collab.graftFieldProposal(proposal.id);
-                    }}
-                    title="Привить в живой граф с сохранением идентификатора"
-                  >
-                    <Check size={10} />{' '}
-                    {proposal.morphology === 'cross-bridge'
-                      ? 'Связать'
-                      : proposal.morphology === 'soil-seed'
-                        ? 'В почву'
-                        : 'Привить'}
-                  </button>
-                  {proposal.morphology === 'branch-sprout' && (
+                  <span style={{ flex: 1 }}>{proposal.authorName}</span>
+                  {!isEditingThis && (
                     <button
                       type="button"
-                      data-proposal-action="plant-seed"
-                      className="popup-chip"
-                      style={{ fontSize: 10.5, padding: '2px 6px' }}
-                      onClick={() => {
-                        setHorizonSpotlightNodeIds(null);
-                        collab.graftFieldProposal(proposal.id, { mode: 'plant-as-seed' });
+                      data-proposal-action="edit"
+                      aria-label="Редактировать формулировку побега перед прививкой"
+                      onClick={startEditingProposal}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--text-muted)',
+                        cursor: 'pointer',
+                        padding: 2,
+                        display: 'inline-flex',
                       }}
-                      title="Высадить свободным семенем-листком в почву холста"
+                      title="Подправить формулировку и под-семена до прививки (Edit-before-Graft)"
                     >
-                      <Sprout size={10} /> В почву
+                      <Pencil size={10} />
                     </button>
                   )}
-                  <button
-                    type="button"
-                    data-proposal-action="dissolve"
-                    className="popup-chip"
-                    style={{ fontSize: 10.5, padding: '2px 6px', marginLeft: 'auto' }}
-                    onClick={() => {
-                      setHorizonSpotlightNodeIds(null);
-                      collab.dissolveFieldProposal(proposal.id);
-                    }}
-                    title="Растворить эфирный побег без следа"
-                  >
-                    <X size={10} />
-                  </button>
                 </div>
+
+                {isEditingThis ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 3 }}>
+                    <input
+                      type="text"
+                      data-testid="ghost-proposal-edit-input"
+                      autoFocus
+                      className="input-control"
+                      style={{ height: 26, fontSize: 11.5, padding: '0 7px' }}
+                      value={editingTitleDraft}
+                      onChange={(e) => setEditingTitleDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitEditingProposal();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditingProposalId(null);
+                        }
+                      }}
+                    />
+                    {proposal.childSeeds && proposal.childSeeds.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        {proposal.childSeeds.map((seed) => {
+                          const checked = editingSelectedSeeds.includes(seed);
+                          return (
+                            <label
+                              key={seed}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                fontSize: 10.5,
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  setEditingSelectedSeeds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, seed]
+                                      : prev.filter((item) => item !== seed),
+                                  );
+                                }}
+                              />
+                              <span>{seed}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        data-proposal-action="save-edit"
+                        className="popup-chip active"
+                        style={{ fontSize: 10.5, padding: '2px 7px' }}
+                        onClick={commitEditingProposal}
+                      >
+                        Сохранить
+                      </button>
+                      <button
+                        type="button"
+                        className="popup-chip"
+                        style={{ fontSize: 10.5, padding: '2px 7px' }}
+                        onClick={() => setEditingProposalId(null)}
+                      >
+                        Отмена
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      style={{ fontSize: 12, fontWeight: 650, lineHeight: 1.28, cursor: 'text' }}
+                      onDoubleClick={startEditingProposal}
+                      title="Двойной клик — подправить формулировку до прививки"
+                    >
+                      {proposal.title}
+                    </div>
+                    {proposal.rationale && (
+                      <div
+                        style={{
+                          fontSize: 10.5,
+                          color: 'var(--text-secondary)',
+                          marginTop: 2,
+                          lineHeight: 1.3,
+                        }}
+                      >
+                        {proposal.rationale}
+                      </div>
+                    )}
+                    {proposal.childSeeds && proposal.childSeeds.length > 0 && (
+                      <div
+                        style={{
+                          fontSize: 10,
+                          color: 'var(--text-muted)',
+                          marginTop: 3,
+                        }}
+                      >
+                        + {proposal.childSeeds.length} под-сем.
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {!isEditingThis && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 6 }}>
+                    <button
+                      type="button"
+                      data-proposal-action="graft"
+                      className="popup-chip active"
+                      style={{ fontSize: 10.5, padding: '2px 7px' }}
+                      onClick={() => {
+                        setHorizonSpotlightNodeIds(null);
+                        collab.graftFieldProposal(proposal.id);
+                      }}
+                      title="Привить в живой граф с сохранением идентификатора"
+                    >
+                      <Check size={10} />{' '}
+                      {proposal.morphology === 'cross-bridge'
+                        ? 'Связать'
+                        : proposal.morphology === 'soil-seed'
+                          ? 'В почву'
+                          : 'Привить'}
+                    </button>
+                    {proposal.morphology === 'branch-sprout' && (
+                      <button
+                        type="button"
+                        data-proposal-action="plant-seed"
+                        className="popup-chip"
+                        style={{ fontSize: 10.5, padding: '2px 6px' }}
+                        onClick={() => {
+                          setHorizonSpotlightNodeIds(null);
+                          collab.graftFieldProposal(proposal.id, { mode: 'plant-as-seed' });
+                        }}
+                        title="Высадить свободным семенем-листком в почву холста"
+                      >
+                        <Sprout size={10} /> В почву
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-proposal-action="dissolve"
+                      className="popup-chip"
+                      style={{ fontSize: 10.5, padding: '2px 6px', marginLeft: 'auto' }}
+                      onClick={() => {
+                        setHorizonSpotlightNodeIds(null);
+                        collab.dissolveFieldProposal(proposal.id);
+                      }}
+                      title="Растворить эфирный побег без следа"
+                    >
+                      <X size={10} />
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}

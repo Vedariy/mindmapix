@@ -6,6 +6,7 @@ import { aqalMethodologyPlugin } from './aqal-methodology';
 import { attentionSoundscapesPlugin } from './attention-soundscapes';
 import { branchRotationPlugin } from './branch-rotation';
 import { fileViewersPlugin } from './file-viewers';
+import { localCoThinkerPlugin } from './local-cothinker';
 import { mapImportersPlugin } from './map-importers';
 import { markdownExportPlugin } from './markdown-export';
 import { mediaContentPlugin } from './media-content';
@@ -14,6 +15,7 @@ import { stickyClustersPlugin } from './sticky-clusters';
 
 export const BUILTIN_PLUGINS: MindMapixPlugin[] = [
   p2pCollabPlugin,
+  localCoThinkerPlugin,
   aqalMethodologyPlugin,
   attentionSoundscapesPlugin,
   stickyClustersPlugin,

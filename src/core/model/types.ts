@@ -245,6 +245,14 @@ export type AgentInitiativeMode = 'on-beacon' | 'reflective' | 'sparring';
 export type CoThinkingFieldPhase = 'convergence' | 'divergence';
 
 /**
+ * Политика приватности и доступа когнитивных AI-провайдеров на уровне конкретной карты:
+ * - `'enabled'` — разрешены активные сконфигурированные провайдеры (локальные и удалённые);
+ * - `'local-only'` — разрешены строго петлевые локальные провайдеры (`localhost` / `127.0.0.1`), облако заблокировано;
+ * - `'air-gapped'` — полная блокировка сериализации топологии и AI-вызовов для данной карты.
+ */
+export type MapAiAccessPolicy = 'enabled' | 'local-only' | 'air-gapped';
+
+/**
  * Личная грань (ракурс внимания) субъекта внутри Призмы Мы-Намерения.
  */
 export interface ParticipantFacet {
@@ -424,6 +432,8 @@ export interface MapDocument {
     branchSteepness?: number;
     viewMode?: WorkspaceViewMode;
     themeId?: string;
+    /** Политика приватности AI для конкретной карты ('enabled' | 'local-only' | 'air-gapped') */
+    aiAccessPolicy?: MapAiAccessPolicy;
   };
   viewport: {
     x: number;

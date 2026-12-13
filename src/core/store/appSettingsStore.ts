@@ -1,7 +1,7 @@
 import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
 import { useEffect, useState } from 'react';
-import type { WorkspaceViewMode } from '../model/types';
+import type { AgentInitiativeMode, WorkspaceViewMode } from '../model/types';
 
 export type GridPatternStyle = 'dots' | 'lines' | 'none';
 export type UiAppearanceMode = 'light' | 'dark' | 'system';
@@ -9,6 +9,9 @@ export type FastToolbarDock = 'bottom' | 'left';
 export type HeaderUxParadigm = 'instream' | 'classic';
 export type IntentionGlyphFamily = 'topology' | 'biomorphic' | 'portal' | 'orbit';
 export type IntentionGlyphLabelMode = 'functional' | 'narrative' | 'glyph-only';
+export type AiContextScope = 'focus-subtree' | 'neighborhood';
+export type AiResponseLanguage = 'auto' | 'ru' | 'en';
+export type AiNodeDensity = 'concise' | 'detailed';
 
 export const DEFAULT_FAST_TOOLBAR_ACTIONS: string[] = [
   'number-nodes',
@@ -45,6 +48,22 @@ export interface AppSettings {
   intentionGlyphFamily: IntentionGlyphFamily;
   intentionGlyphLabelMode: IntentionGlyphLabelMode;
   showHorizonCompass: boolean;
+  /** Разрешена ли опциональная боковая шторка контекстного чата «✦ Диалог у ветви» */
+  aiContextualChatEnabled: boolean;
+  /** ID предпочитаемого провайдера CoThinkingAgentContribution (пустая строка — авто-выбор) */
+  preferredAiProviderId: string;
+  /** Объём отправляемого структурного среза карты ('focus-subtree' ~40 узлов | 'neighborhood' до 400 узлов) */
+  aiContextScope: AiContextScope;
+  /** Включать ли очищенный от HTML текст заметок узлов в контекст сомыслителя */
+  aiIncludeNotes: boolean;
+  /** Включать ли выдержки и метаданные прикреплённых документов в контекст сомыслителя */
+  aiIncludeDocumentExcerpts: boolean;
+  /** Язык формулировок сомыслителя ('auto' по языку карты | 'ru' | 'en') */
+  aiResponseLanguage: AiResponseLanguage;
+  /** Плотность формулировок ('concise' 3–7 слов в заголовке | 'detailed') */
+  aiNodeDensity: AiNodeDensity;
+  /** Дефолтный темперамент агентов при приглашении в «⚭ Круг» */
+  aiDefaultInitiativeMode: AgentInitiativeMode;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -73,6 +92,14 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   intentionGlyphFamily: 'topology',
   intentionGlyphLabelMode: 'functional',
   showHorizonCompass: true,
+  aiContextualChatEnabled: true,
+  preferredAiProviderId: '',
+  aiContextScope: 'neighborhood',
+  aiIncludeNotes: true,
+  aiIncludeDocumentExcerpts: true,
+  aiResponseLanguage: 'auto',
+  aiNodeDensity: 'concise',
+  aiDefaultInitiativeMode: 'reflective',
 };
 
 const STORAGE_KEY = 'mindmapix:appSettings:v1';
@@ -197,6 +224,42 @@ function sanitizeSettings(raw: Partial<AppSettings> | null | undefined): AppSett
       typeof s.showHorizonCompass === 'boolean'
         ? s.showHorizonCompass
         : DEFAULT_APP_SETTINGS.showHorizonCompass,
+    aiContextualChatEnabled:
+      typeof s.aiContextualChatEnabled === 'boolean'
+        ? s.aiContextualChatEnabled
+        : DEFAULT_APP_SETTINGS.aiContextualChatEnabled,
+    preferredAiProviderId:
+      typeof s.preferredAiProviderId === 'string'
+        ? s.preferredAiProviderId.trim()
+        : DEFAULT_APP_SETTINGS.preferredAiProviderId,
+    aiContextScope:
+      s.aiContextScope === 'focus-subtree' || s.aiContextScope === 'neighborhood'
+        ? s.aiContextScope
+        : DEFAULT_APP_SETTINGS.aiContextScope,
+    aiIncludeNotes:
+      typeof s.aiIncludeNotes === 'boolean'
+        ? s.aiIncludeNotes
+        : DEFAULT_APP_SETTINGS.aiIncludeNotes,
+    aiIncludeDocumentExcerpts:
+      typeof s.aiIncludeDocumentExcerpts === 'boolean'
+        ? s.aiIncludeDocumentExcerpts
+        : DEFAULT_APP_SETTINGS.aiIncludeDocumentExcerpts,
+    aiResponseLanguage:
+      s.aiResponseLanguage === 'auto' ||
+      s.aiResponseLanguage === 'ru' ||
+      s.aiResponseLanguage === 'en'
+        ? s.aiResponseLanguage
+        : DEFAULT_APP_SETTINGS.aiResponseLanguage,
+    aiNodeDensity:
+      s.aiNodeDensity === 'concise' || s.aiNodeDensity === 'detailed'
+        ? s.aiNodeDensity
+        : DEFAULT_APP_SETTINGS.aiNodeDensity,
+    aiDefaultInitiativeMode:
+      s.aiDefaultInitiativeMode === 'on-beacon' ||
+      s.aiDefaultInitiativeMode === 'reflective' ||
+      s.aiDefaultInitiativeMode === 'sparring'
+        ? s.aiDefaultInitiativeMode
+        : DEFAULT_APP_SETTINGS.aiDefaultInitiativeMode,
   };
 }
 

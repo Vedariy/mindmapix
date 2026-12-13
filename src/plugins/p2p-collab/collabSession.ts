@@ -29,7 +29,15 @@ import type {
   Point,
   WorkspaceViewMode,
 } from '../../core/model/types';
-import type { CoThinkingAgentContribution } from '../../core/plugins/types';
+import type {
+  CoThinkingAgentContribution,
+  CoThinkingSpatialIntent,
+} from '../../core/plugins/types';
+import {
+  resolveActiveEpistemicOptic,
+  resolveAllowedCoThinkingProviders,
+} from '../../core/plugins/registry';
+import { appSettingsStore } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 import { getCachedAssetBytes, mapRepository } from '../../io/storage/mapRepository';
 import {
@@ -135,6 +143,8 @@ export interface CollabSessionState {
   proposals: FieldGhostProposal[];
   /** Разделяемая фаза поля (Расхождение/Схождение), такт таймера и орбитальные Личные поляны */
   fieldState: CoThinkingSharedFieldState;
+  /** ID опорного узла, над которым сейчас идёт активный пространственный синтез (для биоморфного дыхания и отмены) */
+  spatialSynthesisBusyNodeId: string | null;
 }
 
 const sessionByEditorRegistry = new WeakMap<EditorController, CollabSessionManager>();
@@ -211,6 +221,7 @@ export class CollabSessionManager {
   private incomingAssets = new Map<string, IncomingAssetAssembly>();
   private waitTimer: ReturnType<typeof setTimeout> | null = null;
   private beaconTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeSpatialAbort: AbortController | null = null;
   private lastCursorSentAt = 0;
   private sessionEpoch = 0;
 
@@ -248,6 +259,7 @@ export class CollabSessionManager {
         phaseDurationSec: null,
         glades: {},
       },
+      spatialSynthesisBusyNodeId: null,
     });
 
     sessionByEditorRegistry.set(this.editor, this);
@@ -813,6 +825,40 @@ export class CollabSessionManager {
     }));
   }
 
+  /**
+   * Edit-before-Graft: позволяет автору отредактировать формулировку и выбор дочерних под-семян
+   * Эфирного побега перед прививкой, сохраняя его исходный `id` (и серверный `Authority ProID`) неизменным.
+   */
+  updateFieldProposalDraft(
+    proposalId: string,
+    patch: { title?: string; rationale?: string; childSeeds?: string[] },
+  ): FieldGhostProposal | null {
+    const existing = this.store.state.proposals.find((p) => p.id === proposalId);
+    if (!existing) return null;
+    const nextTitle = patch.title !== undefined ? patch.title.trim() : existing.title;
+    if (!nextTitle) return existing;
+
+    const updated: FieldGhostProposal = {
+      ...structuredClone(existing),
+      id: existing.id,
+      title: nextTitle,
+      ...(patch.rationale !== undefined
+        ? patch.rationale.trim()
+          ? { rationale: patch.rationale.trim() }
+          : { rationale: undefined }
+        : {}),
+      ...(patch.childSeeds !== undefined
+        ? {
+            childSeeds: patch.childSeeds
+              .map((s) => s.trim())
+              .filter(Boolean),
+          }
+        : {}),
+    };
+    this.upsertFieldProposal(updated);
+    return updated;
+  }
+
   graftFieldProposal(
     proposalId: string,
     options?: { mode?: 'default' | 'plant-as-seed' },
@@ -1039,7 +1085,8 @@ export class CollabSessionManager {
         color: defaults.color,
         archetype: params.archetype,
         ...(params.opticId ? { opticId: params.opticId } : {}),
-        initiativeMode: params.initiativeMode ?? 'reflective',
+        initiativeMode:
+          params.initiativeMode ?? appSettingsStore.state.aiDefaultInitiativeMode ?? 'reflective',
         locusNodeId: null,
         busy: false,
         pendingProposals: existingIdx >= 0 ? prev.activeAgents[existingIdx]!.pendingProposals : [],
@@ -1072,37 +1119,188 @@ export class CollabSessionManager {
     }));
   }
 
+  cancelActiveSpatialRequests(): void {
+    if (this.activeSpatialAbort) {
+      this.activeSpatialAbort.abort();
+      this.activeSpatialAbort = null;
+    }
+    this.store.setState((prev) => ({
+      ...prev,
+      spatialSynthesisBusyNodeId: null,
+      activeAgents: prev.activeAgents.map((a) => (a.busy ? { ...a, busy: false } : a)),
+    }));
+  }
+
+  private resolveEffectiveFocusIds(explicitFocusIds?: string[]): string[] {
+    const doc = this.editor.store.state.doc;
+    const edState = this.editor.store.state;
+    if (explicitFocusIds && explicitFocusIds.length > 0) {
+      const valid = explicitFocusIds.filter((id) => Boolean(doc.nodes[id]));
+      if (valid.length > 0) return valid;
+    }
+    if (edState.selectedNodeIds.length > 0) {
+      const valid = edState.selectedNodeIds.filter((id) => Boolean(doc.nodes[id]));
+      if (valid.length > 0) return valid;
+    }
+    if (edState.selectedNodeId && doc.nodes[edState.selectedNodeId]) {
+      return [edState.selectedNodeId];
+    }
+    return doc.rootIds.slice(0, 1);
+  }
+
+  /**
+   * Прямой вызов пространственного веера намерений на узле или мульти-выделении (работает без ручного открытия Круга),
+   * строго соблюдая `doc.settings.aiAccessPolicy`, настройки объёма контекста и активную `🧭 Оптику`.
+   */
+  async invokeSpatialIntent(params: {
+    intent: CoThinkingSpatialIntent;
+    focusNodeIds?: string[];
+    archetype?: CoThinkingAgentArchetype;
+    opticId?: string;
+    promptNote?: string;
+  }): Promise<FieldGhostProposal[]> {
+    const doc = this.editor.store.state.doc;
+    const appSettings = appSettingsStore.state;
+    const allowedProviders = resolveAllowedCoThinkingProviders(
+      doc,
+      appSettings.preferredAiProviderId,
+    );
+    if (allowedProviders.length === 0) {
+      return [];
+    }
+
+    const provider = allowedProviders[0]!;
+    this.agentProviders.set(provider.id, provider);
+
+    const effectiveFocus = this.resolveEffectiveFocusIds(params.focusNodeIds);
+    const activeMapOptic = resolveActiveEpistemicOptic(doc);
+    const effectiveOpticId = params.opticId ?? activeMapOptic?.opticId;
+
+    const chosenArchetype: CoThinkingAgentArchetype =
+      params.archetype ??
+      (params.intent === 'bridge-selection' || params.intent === 'synthesize-cluster'
+        ? 'synthesizer'
+        : params.intent === 'optic-challenge'
+          ? 'optic-holder'
+          : this.store.state.activeAgents[0]?.archetype ?? 'optic-holder');
+
+    if (this.activeSpatialAbort) {
+      this.activeSpatialAbort.abort();
+    }
+    const controller = new AbortController();
+    this.activeSpatialAbort = controller;
+
+    this.store.setState((prev) => ({
+      ...prev,
+      spatialSynthesisBusyNodeId: effectiveFocus[0] ?? null,
+      activeAgents: prev.activeAgents.map((a) =>
+        a.archetype === 'optic-holder' && !a.opticId && effectiveOpticId
+          ? { ...a, opticId: effectiveOpticId }
+          : a,
+      ),
+    }));
+
+    try {
+      const results = await provider.invokeOnField({
+        doc,
+        archetype: chosenArchetype,
+        opticId: effectiveOpticId,
+        focusNodeIds: effectiveFocus,
+        facets: doc.meta.horizon?.facets,
+        fieldPhase: this.store.state.fieldState.phase,
+        intent: params.intent,
+        promptNote: params.promptNote,
+        contextPolicy: {
+          scope: appSettings.aiContextScope,
+          includeNotes: appSettings.aiIncludeNotes,
+          includeDocuments: appSettings.aiIncludeDocumentExcerpts,
+        },
+        stylePolicy: {
+          language: appSettings.aiResponseLanguage,
+          density: appSettings.aiNodeDensity,
+        },
+        signal: controller.signal,
+      });
+
+      for (const prop of results) {
+        this.upsertFieldProposal(prop);
+      }
+
+      if (this.activeSpatialAbort === controller) {
+        this.activeSpatialAbort = null;
+      }
+      this.store.setState((prev) => ({
+        ...prev,
+        spatialSynthesisBusyNodeId: null,
+      }));
+      return results;
+    } catch (err) {
+      if (this.activeSpatialAbort === controller) {
+        this.activeSpatialAbort = null;
+      }
+      this.store.setState((prev) => ({
+        ...prev,
+        spatialSynthesisBusyNodeId: null,
+      }));
+      if (controller.signal.aborted) {
+        return [];
+      }
+      throw err;
+    }
+  }
+
   async invokeAgentBeacon(params: {
     agentId?: string;
     focusNodeIds?: string[];
+    intent?: CoThinkingSpatialIntent;
     promptNote?: string;
     deferIfReflective?: boolean;
   }): Promise<FieldGhostProposal[]> {
+    const doc = this.editor.store.state.doc;
+    const appSettings = appSettingsStore.state;
+    const allowedProviders = resolveAllowedCoThinkingProviders(
+      doc,
+      appSettings.preferredAiProviderId,
+    );
+    const allowedIds = new Set(allowedProviders.map((p) => p.id));
+
     const agents = this.store.state.activeAgents;
     const targetAgent = params.agentId
       ? agents.find((a) => a.agentId === params.agentId)
       : agents[0];
     if (!targetAgent) return [];
 
-    const provider = this.agentProviders.get(targetAgent.providerId);
+    // Строго соблюдаем политику приватности карты (`air-gapped` / `local-only`)
+    const provider =
+      allowedProviders.find((p) => p.id === targetAgent.providerId) ??
+      (allowedIds.has(targetAgent.providerId)
+        ? this.agentProviders.get(targetAgent.providerId)
+        : undefined);
     if (!provider) return [];
 
-    const doc = this.editor.store.state.doc;
-    const edState = this.editor.store.state;
-    const effectiveFocus =
-      params.focusNodeIds && params.focusNodeIds.length > 0
-        ? params.focusNodeIds
-        : edState.selectedNodeIds.length > 0
-          ? edState.selectedNodeIds
-          : edState.selectedNodeId
-            ? [edState.selectedNodeId]
-            : doc.rootIds.slice(0, 1);
+    const effectiveFocus = this.resolveEffectiveFocusIds(params.focusNodeIds);
+    const activeMapOptic = resolveActiveEpistemicOptic(doc);
+    const effectiveOpticId =
+      targetAgent.opticId ??
+      (targetAgent.archetype === 'optic-holder' ? activeMapOptic?.opticId : undefined);
+
+    if (this.activeSpatialAbort) {
+      this.activeSpatialAbort.abort();
+    }
+    const controller = new AbortController();
+    this.activeSpatialAbort = controller;
 
     this.store.setState((prev) => ({
       ...prev,
+      spatialSynthesisBusyNodeId: effectiveFocus[0] ?? null,
       activeAgents: prev.activeAgents.map((a) =>
         a.agentId === targetAgent.agentId
-          ? { ...a, busy: true, locusNodeId: effectiveFocus[0] ?? null }
+          ? {
+              ...a,
+              busy: true,
+              locusNodeId: effectiveFocus[0] ?? null,
+              ...(effectiveOpticId && !a.opticId ? { opticId: effectiveOpticId } : {}),
+            }
           : a,
       ),
     }));
@@ -1111,12 +1309,27 @@ export class CollabSessionManager {
       const results = await provider.invokeOnField({
         doc,
         archetype: targetAgent.archetype,
-        opticId: targetAgent.opticId,
+        opticId: effectiveOpticId,
         focusNodeIds: effectiveFocus,
         facets: doc.meta.horizon?.facets,
         fieldPhase: this.store.state.fieldState.phase,
+        intent: params.intent,
         promptNote: params.promptNote,
+        contextPolicy: {
+          scope: appSettings.aiContextScope,
+          includeNotes: appSettings.aiIncludeNotes,
+          includeDocuments: appSettings.aiIncludeDocumentExcerpts,
+        },
+        stylePolicy: {
+          language: appSettings.aiResponseLanguage,
+          density: appSettings.aiNodeDensity,
+        },
+        signal: controller.signal,
       });
+
+      if (this.activeSpatialAbort === controller) {
+        this.activeSpatialAbort = null;
+      }
 
       const shouldDefer =
         Boolean(params.deferIfReflective) && targetAgent.initiativeMode === 'reflective';
@@ -1124,6 +1337,7 @@ export class CollabSessionManager {
       if (shouldDefer && results.length > 0) {
         this.store.setState((prev) => ({
           ...prev,
+          spatialSynthesisBusyNodeId: null,
           activeAgents: prev.activeAgents.map((a) =>
             a.agentId === targetAgent.agentId
               ? {
@@ -1140,6 +1354,7 @@ export class CollabSessionManager {
         }
         this.store.setState((prev) => ({
           ...prev,
+          spatialSynthesisBusyNodeId: null,
           activeAgents: prev.activeAgents.map((a) =>
             a.agentId === targetAgent.agentId ? { ...a, busy: false } : a,
           ),
@@ -1147,12 +1362,19 @@ export class CollabSessionManager {
       }
       return results;
     } catch (err) {
+      if (this.activeSpatialAbort === controller) {
+        this.activeSpatialAbort = null;
+      }
       this.store.setState((prev) => ({
         ...prev,
+        spatialSynthesisBusyNodeId: null,
         activeAgents: prev.activeAgents.map((a) =>
           a.agentId === targetAgent.agentId ? { ...a, busy: false } : a,
         ),
       }));
+      if (controller.signal.aborted) {
+        return [];
+      }
       throw err;
     }
   }

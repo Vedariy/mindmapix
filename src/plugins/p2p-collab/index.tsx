@@ -37,8 +37,13 @@ import { buildCollabHash, parseCollabHash } from './crypto';
 import type { CustomNetworkSettings } from './iceConfig';
 import { CollabPopover } from './ui/CollabPopover';
 import { PeerCursorsOverlay } from './ui/PeerCursorsOverlay';
+import {
+  CanvasSpatialAiHud,
+  SingleNodeSpatialIntentFan,
+} from './ui/SpatialAiIntentBar';
 
 export { CollabSessionManager } from './collabSession';
+export * from './contextualDialogueStore';
 export * from './crypto';
 export * from './iceConfig';
 export * from './p2pTransport';
@@ -545,6 +550,13 @@ const CoThinkingNodePopupStripInner: React.FC<{
           </button>
         </div>
       )}
+
+      <SingleNodeSpatialIntentFan
+        doc={manager.editor.store.state.doc}
+        node={node}
+        manager={manager}
+        onClosePopup={onClosePopup}
+      />
     </div>
   );
 };
@@ -616,6 +628,14 @@ export const p2pCollabPlugin: MindMapixPlugin = {
       subscribe: (listener) => subscribeCollabFieldLens(listener),
       getRevision: () => getCollabFieldLensRevision(),
       resolveAttentionMask: (ctx) => resolveCoThinkingFieldAttentionMask(ctx),
+    },
+  ],
+  canvasOverlays: [
+    {
+      id: 'cothinking-spatial-ai-hud',
+      renderHudOverlay: ({ doc, editor, isDark }) => (
+        <CanvasSpatialAiHud doc={doc} editor={editor} isDark={isDark} />
+      ),
     },
   ],
   inspectorSections: [

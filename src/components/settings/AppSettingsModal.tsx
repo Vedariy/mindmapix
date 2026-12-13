@@ -1,14 +1,26 @@
 import { useStore } from '@tanstack/react-store';
-import { Blocks, Monitor, Moon, RotateCcw, Settings, Sun, X } from 'lucide-react';
+import { Blocks, Lock, Monitor, Moon, RotateCcw, Settings, ShieldCheck, Sparkles, Sun, X } from 'lucide-react';
 import React, { useEffect } from 'react';
 import {
   AVAILABLE_FONT_FAMILIES,
   MAP_THEME_PRESETS,
   resolveCanvasBackground,
 } from '../../core/model/palettes';
-import type { WorkspaceViewMode } from '../../core/model/types';
-import { setPluginEnabled, usePluginCatalog } from '../../core/plugins/registry';
+import type {
+  AgentInitiativeMode,
+  MapAiAccessPolicy,
+  WorkspaceViewMode,
+} from '../../core/model/types';
 import {
+  setPluginEnabled,
+  usePluginCatalog,
+  useRegisteredCoThinkingAgents,
+  useRegisteredSettingsSections,
+} from '../../core/plugins/registry';
+import {
+  type AiContextScope,
+  type AiNodeDensity,
+  type AiResponseLanguage,
   type GridPatternStyle,
   type HeaderUxParadigm,
   type IntentionGlyphLabelMode,
@@ -150,6 +162,49 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
           }
         />
       </div>
+
+      <div className="field-group" style={{ marginTop: 6 }}>
+        <span className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Lock size={13} />
+          <span>Доступ AI-сомыслителя к этой карте</span>
+        </span>
+        <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+          {(
+            [
+              {
+                id: 'enabled',
+                label: 'Разрешён',
+                hint: 'Разрешена работа выбранного активного AI-провайдера',
+              },
+              {
+                id: 'local-only',
+                label: '🏠 Локально',
+                hint: 'Разрешены строго локальные модели на этой машине (localhost), облако заблокировано',
+              },
+              {
+                id: 'air-gapped',
+                label: '🔒 Без AI',
+                hint: 'Air-Gapped режим: полная блокировка отправки топологии и скрытие AI-действий на этой карте',
+              },
+            ] as Array<{ id: MapAiAccessPolicy; label: string; hint: string }>
+          ).map((policy) => {
+            const activePolicy = docSettings.aiAccessPolicy ?? 'enabled';
+            return (
+              <button
+                key={policy.id}
+                type="button"
+                data-map-ai-policy={policy.id}
+                className={`btn ${activePolicy === policy.id ? 'btn-primary' : ''}`}
+                style={{ height: 32, fontSize: 12, padding: '0 8px' }}
+                title={policy.hint}
+                onClick={() => editor.updateSettings({ aiAccessPolicy: policy.id })}
+              >
+                {policy.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </section>
   );
 };
@@ -162,7 +217,10 @@ interface AppSettingsModalProps {
 
 export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClose, editor }) => {
   const settings = useAppSettings();
+  const uiDark = useResolvedUiDark();
   const pluginCatalog = usePluginCatalog();
+  const coThinkingProviders = useRegisteredCoThinkingAgents();
+  const intelligenceSections = useRegisteredSettingsSections('intelligence');
 
   useEffect(() => {
     if (!open) return;
@@ -717,6 +775,193 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                 }
               />
             </div>
+          </section>
+
+          {/* Секция 3.5: Интеллект, контекстный диалог и границы приватности */}
+          <section
+            className="app-settings-section"
+            data-testid="app-settings-intelligence-section"
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <h3
+                className="app-settings-section-title"
+                style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}
+              >
+                <Sparkles size={14} style={{ color: 'var(--accent)' }} />
+                <span>Интеллект и приватность</span>
+              </h3>
+              <span className="badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <ShieldCheck size={11} /> Zero-Lock
+              </span>
+            </div>
+
+            {coThinkingProviders.length > 0 && (
+              <div className="field-group">
+                <span className="field-label">Активный контур сомыслителя</span>
+                <select
+                  aria-label="Активный контур сомыслителя"
+                  className="input-control"
+                  value={settings.preferredAiProviderId}
+                  onChange={(e) =>
+                    updateAppSettings({ preferredAiProviderId: e.target.value })
+                  }
+                >
+                  <option value="">Автоматически (приоритет активного контура)</option>
+                  {coThinkingProviders.map((prov) => (
+                    <option key={prov.id} value={prov.id}>
+                      {prov.label} {prov.locality === 'loopback' ? '· localhost' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <label className="app-settings-toggle-row">
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>
+                  Контекстная шторка «✦ Диалог у ветви»
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  Опциональный личный кокон беседы по выбранной ветви (0 px в закрытом виде, не сохраняется в .omx)
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Контекстная шторка Диалог у ветви"
+                checked={settings.aiContextualChatEnabled}
+                onChange={(e) =>
+                  updateAppSettings({ aiContextualChatEnabled: e.target.checked })
+                }
+              />
+            </label>
+
+            <div className="field-group">
+              <span className="field-label">Граница отправляемого контекста карты</span>
+              <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                {(
+                  [
+                    {
+                      id: 'focus-subtree',
+                      label: 'Только ветвь (~40 узл.)',
+                      hint: 'Фокусный узел, его родословная до корня и ближайшие под-ветви',
+                    },
+                    {
+                      id: 'neighborhood',
+                      label: 'Окрестность (до 400 узл.)',
+                      hint: 'Смысловая окрестность карты со связями и кластерами',
+                    },
+                  ] as Array<{ id: AiContextScope; label: string; hint: string }>
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-ai-context-scope={item.id}
+                    className={`btn ${settings.aiContextScope === item.id ? 'btn-primary' : ''}`}
+                    style={{ height: 32, fontSize: 12, padding: '0 8px' }}
+                    title={item.hint}
+                    onClick={() => updateAppSettings({ aiContextScope: item.id })}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, marginTop: 6 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={settings.aiIncludeNotes}
+                    onChange={(e) => updateAppSettings({ aiIncludeNotes: e.target.checked })}
+                  />
+                  <span>Включать заметки узлов</span>
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={settings.aiIncludeDocumentExcerpts}
+                    onChange={(e) =>
+                      updateAppSettings({ aiIncludeDocumentExcerpts: e.target.checked })
+                    }
+                  />
+                  <span>Включать выдержки документов</span>
+                </label>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+              <div className="field-group">
+                <span className="field-label">Язык ответов</span>
+                <select
+                  aria-label="Язык ответов сомыслителя"
+                  className="input-control"
+                  value={settings.aiResponseLanguage}
+                  onChange={(e) =>
+                    updateAppSettings({
+                      aiResponseLanguage: e.target.value as AiResponseLanguage,
+                    })
+                  }
+                >
+                  <option value="auto">Авто (по карте)</option>
+                  <option value="ru">Русский</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">Плотность узлов</span>
+                <select
+                  aria-label="Плотность формулировок узлов"
+                  className="input-control"
+                  value={settings.aiNodeDensity}
+                  onChange={(e) =>
+                    updateAppSettings({
+                      aiNodeDensity: e.target.value as AiNodeDensity,
+                    })
+                  }
+                >
+                  <option value="concise">Лаконично (3–7 слов)</option>
+                  <option value="detailed">Развёрнуто</option>
+                </select>
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">Темперамент в Круге</span>
+                <select
+                  aria-label="Дефолтный темперамент в Круге"
+                  className="input-control"
+                  value={settings.aiDefaultInitiativeMode}
+                  onChange={(e) =>
+                    updateAppSettings({
+                      aiDefaultInitiativeMode: e.target.value as AgentInitiativeMode,
+                    })
+                  }
+                >
+                  <option value="reflective">Тихий наблюдатель</option>
+                  <option value="on-beacon">Только по маяку</option>
+                  <option value="sparring">Спарринг-оппонент</option>
+                </select>
+              </div>
+            </div>
+
+            {intelligenceSections.map((section) => (
+              <div
+                key={section.id}
+                data-settings-contribution-id={section.id}
+                style={{
+                  marginTop: 6,
+                  paddingTop: 10,
+                  borderTop: '1px solid var(--border-subtle)',
+                }}
+              >
+                {section.render({ isDark: uiDark, editor })}
+              </div>
+            ))}
           </section>
 
           {/* Секция 4: Плагины и модульные лицензии (MIT Core + Apache-2.0 Plugins) */}

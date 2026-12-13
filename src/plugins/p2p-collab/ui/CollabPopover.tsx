@@ -9,6 +9,7 @@ import {
   Eye,
   KeyRound,
   Lock,
+  MessageSquare,
   Power,
   Radio,
   ShieldCheck,
@@ -20,9 +21,10 @@ import {
 import React, { useEffect, useRef, useState } from 'react';
 import { PresenceOrbitGlyph } from '../../../components/common/IntentionGlyphs';
 import type { AgentInitiativeMode, CoThinkingAgentArchetype } from '../../../core/model/types';
-import { useRegisteredCoThinkingAgents } from '../../../core/plugins/registry';
+import { useAllowedCoThinkingProviders } from '../../../core/plugins/registry';
 import { useAppSettings } from '../../../core/store/appSettingsStore';
 import type { CollabSessionManager } from '../collabSession';
+import { openContextualDialogue } from '../contextualDialogueStore';
 import {
   COLLAB_USER_COLORS,
   type CustomNetworkSettings,
@@ -73,10 +75,12 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   const state = useStore(collab.store, (s) => s);
+  const doc = useStore(collab.editor.store, (s) => s.doc);
   const selectedNodeIds = useStore(collab.editor.store, (s) => s.selectedNodeIds);
   const selectedNodeId = useStore(collab.editor.store, (s) => s.selectedNodeId);
-  const registeredAgentProviders = useRegisteredCoThinkingAgents();
-  const { headerUxParadigm } = useAppSettings();
+  const { headerUxParadigm, preferredAiProviderId, aiContextualChatEnabled } = useAppSettings();
+  const allowedAgentProviders = useAllowedCoThinkingProviders(doc, preferredAiProviderId);
+  const primaryAgentProvider = allowedAgentProviders[0];
   const isInStream = headerUxParadigm === 'instream';
 
   const isNetworkActive = state.status !== 'idle';
@@ -322,7 +326,7 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
           </div>
 
           {/* Кентавр-круг: подключённые провайдеры агентов-сомыслителей (работает и без открытия сети) */}
-          {registeredAgentProviders.length > 0 && (
+          {primaryAgentProvider && (
             <div
               className="field-group"
               data-testid="cothinking-agents-section"
@@ -333,39 +337,54 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                 border: '1px solid rgba(139, 92, 246, 0.2)',
               }}
             >
-              <span className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <Sparkles size={12} color="#8b5cf6" />
-                <span>Сомыслители в круге ({state.activeAgents.length})</span>
-              </span>
-
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                {registeredAgentProviders.flatMap((provider) =>
-                  provider.supportedArchetypes.map((arch) => {
-                    const agentId = `agent-${provider.id}-${arch}`;
-                    const active = state.activeAgents.some((a) => a.agentId === agentId);
-                    return (
-                      <button
-                        key={agentId}
-                        type="button"
-                        data-invite-archetype={arch}
-                        className={`popup-chip ${active ? 'active' : ''}`}
-                        style={{ fontSize: 11 }}
-                        onClick={() => {
-                          if (active) {
-                            collab.removeAgentFromCircle(agentId);
-                          } else {
-                            collab.inviteAgentToCircle({
-                              provider,
-                              archetype: arch,
-                            });
-                          }
-                        }}
-                      >
-                        ✦ {ARCHETYPE_SHORT_LABELS[arch]}
-                      </button>
-                    );
-                  }),
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <span className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 5, margin: 0 }}>
+                  <Sparkles size={12} color="#8b5cf6" />
+                  <span>Сомыслители в круге ({state.activeAgents.length})</span>
+                </span>
+                {aiContextualChatEnabled && (
+                  <button
+                    type="button"
+                    data-testid="collab-open-dialogue-btn"
+                    className="popup-chip"
+                    style={{ fontSize: 10.5, padding: '2px 7px' }}
+                    onClick={() => {
+                      openContextualDialogue({ mapId: doc.id });
+                      setOpen(false);
+                    }}
+                    title="Открыть личный контекстный чат «✦ Диалог у ветви» (⌥⇧Space)"
+                  >
+                    <MessageSquare size={10} /> Диалог
+                  </button>
                 )}
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                {primaryAgentProvider.supportedArchetypes.map((arch) => {
+                  const agentId = `agent-${primaryAgentProvider.id}-${arch}`;
+                  const active = state.activeAgents.some((a) => a.agentId === agentId);
+                  return (
+                    <button
+                      key={agentId}
+                      type="button"
+                      data-invite-archetype={arch}
+                      className={`popup-chip ${active ? 'active' : ''}`}
+                      style={{ fontSize: 11 }}
+                      onClick={() => {
+                        if (active) {
+                          collab.removeAgentFromCircle(agentId);
+                        } else {
+                          collab.inviteAgentToCircle({
+                            provider: primaryAgentProvider,
+                            archetype: arch,
+                          });
+                        }
+                      }}
+                    >
+                      ✦ {ARCHETYPE_SHORT_LABELS[arch]}
+                    </button>
+                  );
+                })}
               </div>
 
               {state.activeAgents.length > 0 && (

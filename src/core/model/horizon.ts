@@ -8,9 +8,12 @@ import {
   createEmptyMapDocument,
   createFreeNode,
   createId,
+  getSubtreeIds,
   resolveEffectiveMapTitle,
 } from './document';
 import {
+  type AtomicVoiceSeedDraft,
+  type BubbleConstellationDraft,
   DEFAULT_WORKSPACE_ID,
   type FieldGhostProposal,
   type FieldParticipantKind,
@@ -769,4 +772,234 @@ export function computePersonalGladeSeedPosition(
     x: Math.round(center.x + Math.cos(theta) * ringDist),
     y: Math.round(center.y + Math.sin(theta) * (ringDist * 0.78)),
   };
+}
+
+/**
+ * Собирает идентификаторы негруппированных «сырых» пузырей для намечивания Эфирных созвездий в `FastCaptureView`:
+ * прямые листовые дети целевого узла-прицела (без собственных поддеревьев) + свободные семена на открытой почве холста.
+ * Если текущий прицел стоит на самом листовом пузыре, автоматически поднимается к его родителю или корню карты.
+ */
+export function collectUngroupedCaptureBubbleIds(
+  doc: Pick<MapDocument, 'rootIds' | 'nodes'>,
+  targetParentId?: string,
+): { anchorParentId: string; bubbleIds: string[] } {
+  const rootSet = new Set(doc.rootIds);
+  const defaultRootId = doc.rootIds[0] ?? '';
+  let anchorId = targetParentId && doc.nodes[targetParentId] ? targetParentId : defaultRootId;
+  const anchorNode = doc.nodes[anchorId];
+
+  if (anchorNode && anchorNode.childrenIds.length === 0 && anchorNode.parentId) {
+    anchorId = anchorNode.parentId;
+  }
+
+  const collectForAnchor = (pid: string): string[] => {
+    const parent = doc.nodes[pid];
+    if (!parent) return [];
+    const out: string[] = [];
+    for (const cid of parent.childrenIds) {
+      const child = doc.nodes[cid];
+      if (!child || child.locked || rootSet.has(cid)) continue;
+      if (child.childrenIds.length === 0) {
+        out.push(cid);
+      }
+    }
+    if (rootSet.has(pid)) {
+      for (const node of Object.values(doc.nodes)) {
+        if (node.parentId === null && !rootSet.has(node.id) && !node.locked) {
+          out.push(node.id);
+        }
+      }
+    }
+    return Array.from(new Set(out));
+  };
+
+  let bubbleIds = collectForAnchor(anchorId);
+  if (bubbleIds.length < 2 && anchorId !== defaultRootId && defaultRootId) {
+    anchorId = defaultRootId;
+    bubbleIds = collectForAnchor(defaultRootId);
+  }
+
+  return { anchorParentId: anchorId, bubbleIds };
+}
+
+const SPEECH_FILLER_PREFIX_RE =
+  /^(?:эм+|мм+|ну|короче(?:\s+говоря)?|значит|так\s+сказать|в\s+общем|слушай|смотри|далее|плюс|также|и\s+ещё|а\s+ещё|uh+|um+|like|so|also|and\s+then)(?=[\s,.:;-]|$)[\s,.:;-]*/iu;
+
+/**
+ * Детерминированно нарезает непрерывный голосовой транскрипт или устный поток мыслей
+ * на лаконичные атомарные семена-пузыри (`0` токенов, `0 мс`, работает полностью офлайн).
+ */
+export function splitSpeechTranscriptIntoAtomicSeeds(
+  transcript: string,
+  maxSeeds = 16,
+): string[] {
+  const normalized = transcript.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+
+  const rawChunks = normalized
+    .split(
+      /(?:[.!?;]+|\n+|\s+—\s+|\s+\/\s+|,\s+(?:а\s+также|при\s+этом|кроме\s+того|плюс\s+к\s+этому|и\s+ещё|а\s+ещё|во-первых|во-вторых|в-третьих|далее|затем|plus|also|moreover)\s+)/i,
+    )
+    .map((chunk) => chunk.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  const seenLower = new Set<string>();
+  const seeds: string[] = [];
+
+  for (const raw of rawChunks) {
+    if (seeds.length >= maxSeeds) break;
+    let cleaned = raw
+      .replace(/^[-*•\d.)\s]+/, '')
+      .replace(/[.,;:!?]+$/, '')
+      .trim();
+    while (SPEECH_FILLER_PREFIX_RE.test(cleaned)) {
+      cleaned = cleaned.replace(SPEECH_FILLER_PREFIX_RE, '').trim();
+    }
+
+    if (cleaned.length < 2) continue;
+    cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    const key = cleaned.toLowerCase();
+    if (seenLower.has(key)) continue;
+    seenLower.add(key);
+    seeds.push(cleaned);
+  }
+
+  return seeds;
+}
+
+/**
+ * Атомарно прививает подтверждённые автором Эфирные созвездия (`BubbleConstellationDraft[]`) в граф `MapDocument`,
+ * создавая родительские узлы кластеров С СОХРАНЕНИЕМ исходного `constellation.id` (включая `Authority ProID`)
+ * и переподвешивая в них выбранные сырые пузыри.
+ */
+export function graftBubbleConstellationsIntoDocument(
+  doc: MapDocument,
+  constellations: readonly BubbleConstellationDraft[],
+): string[] {
+  const rootSet = new Set(doc.rootIds);
+  const claimedMemberIds = new Set<string>();
+  const createdClusterIds: string[] = [];
+
+  for (const idxConstellation of constellations) {
+    const cleanTitle = idxConstellation.title.trim();
+    if (!cleanTitle) continue;
+
+    const parentId =
+      idxConstellation.parentId && doc.nodes[idxConstellation.parentId]
+        ? idxConstellation.parentId
+        : (doc.rootIds[0] ?? '');
+    const parentNode = doc.nodes[parentId];
+    if (!parentNode || parentNode.locked) continue;
+
+    const validMembers = Array.from(new Set(idxConstellation.memberNodeIds)).filter((mid) => {
+      if (claimedMemberIds.has(mid) || mid === parentId || rootSet.has(mid)) return false;
+      const member = doc.nodes[mid];
+      if (!member || member.locked) return false;
+      // Защита от циклов: нельзя вложить предка parentId внутрь его потомка
+      const memberSubtree = new Set(getSubtreeIds(doc, mid, true));
+      return !memberSubtree.has(parentId);
+    });
+
+    if (validMembers.length === 0) continue;
+
+    const desiredId = idxConstellation.id?.trim();
+    const preservedId = desiredId && !doc.nodes[desiredId] ? desiredId : undefined;
+    const existingRootChildren = parentNode.childrenIds.length;
+    const side = existingRootChildren % 2 === 0 ? 1 : -1;
+
+    const clusterNode = createChildNode({
+      doc,
+      id: preservedId,
+      parentId,
+      kind: 'organic',
+      text: cleanTitle,
+      x: parentNode.geometry.x + side * 230,
+      y: parentNode.geometry.y + (Math.floor(existingRootChildren / 2) - 1) * 92,
+      ...(idxConstellation.color ? { branchColor: idxConstellation.color } : {}),
+    });
+
+    if (idxConstellation.rationale?.trim()) {
+      clusterNode.attachments.notesHtml = escapePlainTextToNoteParagraph(
+        idxConstellation.rationale.trim(),
+      );
+    }
+
+    doc.nodes[clusterNode.id] = clusterNode;
+    parentNode.collapsed = false;
+    parentNode.childrenIds.push(clusterNode.id);
+
+    for (const mid of validMembers) {
+      claimedMemberIds.add(mid);
+      const member = doc.nodes[mid]!;
+      if (member.parentId && doc.nodes[member.parentId]) {
+        const oldParent = doc.nodes[member.parentId]!;
+        oldParent.childrenIds = oldParent.childrenIds.filter((cid) => cid !== mid);
+      }
+      member.parentId = clusterNode.id;
+      if (member.presentation === 'sticky-note') {
+        member.presentation = undefined;
+      }
+      member.projection = undefined;
+      member.geometry.capturePos = undefined;
+      member.geometry.controlPoints = undefined;
+      member.geometry.quadrantSlot = undefined;
+      clusterNode.childrenIds.push(mid);
+
+      for (const sid of getSubtreeIds(doc, mid, true)) {
+        const sub = doc.nodes[sid];
+        if (sub) {
+          sub.style.branchColor = clusterNode.style.branchColor;
+        }
+      }
+    }
+
+    createdClusterIds.push(clusterNode.id);
+  }
+
+  return createdClusterIds;
+}
+
+/**
+ * Засевает пачку атомарных пузырей из голосового или текстового потока под целевой узел карты,
+ * сохраняя предварительно выданные `seed.id` (включая серверные `Authority ProID`).
+ */
+export function seedAtomicBubblesIntoDocument(
+  doc: MapDocument,
+  params: {
+    targetParentId: string;
+    seeds: readonly AtomicVoiceSeedDraft[];
+  },
+): string[] {
+  const parentId =
+    params.targetParentId && doc.nodes[params.targetParentId]
+      ? params.targetParentId
+      : (doc.rootIds[0] ?? '');
+  const parent = doc.nodes[parentId];
+  if (!parent || parent.locked) return [];
+
+  const createdIds: string[] = [];
+  parent.collapsed = false;
+
+  for (const seed of params.seeds) {
+    const cleanText = seed.text.trim();
+    if (!cleanText) continue;
+    const preservedId = seed.id?.trim() && !doc.nodes[seed.id.trim()] ? seed.id.trim() : undefined;
+    const idx = parent.childrenIds.length;
+    const side = parent.kind === 'central' ? (idx % 2 === 0 ? 1 : -1) : parent.geometry.x < 0 ? -1 : 1;
+    const child = createChildNode({
+      doc,
+      id: preservedId,
+      parentId,
+      kind: 'organic',
+      text: cleanText,
+      x: parent.geometry.x + side * (parent.kind === 'central' ? 220 : 180),
+      y: parent.geometry.y + (idx - 1) * 58,
+      ...(parent.kind !== 'central' ? { branchColor: parent.style.branchColor } : {}),
+    });
+    doc.nodes[child.id] = child;
+    parent.childrenIds.push(child.id);
+    createdIds.push(child.id);
+  }
+
+  return createdIds;
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { splitSpeechTranscriptIntoAtomicSeeds } from '../../core/model/horizon';
 import type { MindMapixPlugin } from '../../core/plugins/types';
 import { LocalAiSettingsCard } from './LocalAiSettingsCard';
 import {
@@ -35,6 +36,40 @@ export const localCoThinkerPlugin: MindMapixPlugin = {
       ],
       invokeOnField: (req) => invokeLocalCoThinkerField(req),
       converseOnField: (req) => converseLocalCoThinkerField(req),
+    },
+  ],
+  voiceTranscribers: [
+    {
+      id: 'local-loopback-voice',
+      label: 'Локальная огранка потока речи (localhost)',
+      locality: 'loopback',
+      isConfigured: () => isLocalCoThinkerConfigured(),
+      acceptsAudioBytes: false,
+      transcribeAndAtomize: async (req) => {
+        const raw = (req.rawTranscript ?? '').trim();
+        if (!raw) return { transcript: '', seeds: [] };
+        const proposals = await invokeLocalCoThinkerField({
+          doc: req.doc,
+          archetype: 'synthesizer',
+          focusNodeIds: req.targetNodeId ? [req.targetNodeId] : [],
+          fieldPhase: 'divergence',
+          intent: 'voice-stream-atomize',
+          promptNote: raw,
+          stylePolicy: {
+            language: req.language ?? 'auto',
+            density: 'concise',
+          },
+          signal: req.signal,
+        });
+        const seeds =
+          proposals.length > 0
+            ? proposals.map((p) => ({ id: p.id, text: p.title }))
+            : splitSpeechTranscriptIntoAtomicSeeds(raw).map((text) => ({ text }));
+        return {
+          transcript: raw,
+          seeds,
+        };
+      },
     },
   ],
   horizonProjectors: [

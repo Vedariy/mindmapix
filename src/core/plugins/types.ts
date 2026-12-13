@@ -16,6 +16,7 @@ import type { GraftedProposalOutcome } from '../model/horizon';
 import type { IdGeneratorFn } from '../model/idGenerator';
 import type {
   AgentInitiativeMode,
+  AtomicVoiceSeedDraft,
   AttachedFile,
   ContentPayload,
   CoThinkingAgentArchetype,
@@ -543,19 +544,39 @@ export interface OutlineFilterContribution {
   getFilterChips: (doc: MapDocument) => OutlineFilterChip[];
 }
 
+export interface FastCaptureBubbleAnchorPoint {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  depth: number;
+  groupRootId: string;
+}
+
+export interface FastCaptureAddonContext {
+  doc: MapDocument;
+  editor: EditorController;
+  isDark: boolean;
+  captureTargetId: string;
+  setCaptureTargetId: (nodeId: string) => void;
+  focusInput: () => void;
+}
+
+export interface FastCaptureStageOverlayContext extends FastCaptureAddonContext {
+  bubbles: readonly FastCaptureBubbleAnchorPoint[];
+  bubblesById: ReadonlyMap<string, FastCaptureBubbleAnchorPoint>;
+}
+
 /**
- * Порт расширения нижней панели режима скоростного сбора мыслей (Fast Capture).
+ * Порт расширения режима скоростного сбора мыслей (`Поток / Пузыри` `FastCaptureView`):
+ * контрол в нижнем пульте, опциональный SVG-слой внутри облака пузырей (например, ореолы Эфирных созвездий)
+ * и опциональная плавающая HUD-панель над пультом ввода.
  */
 export interface FastCaptureAddonContribution {
   id: string;
-  renderDockControl: (ctx: {
-    doc: MapDocument;
-    editor: EditorController;
-    isDark: boolean;
-    captureTargetId: string;
-    setCaptureTargetId: (nodeId: string) => void;
-    focusInput: () => void;
-  }) => React.ReactNode;
+  renderDockControl: (ctx: FastCaptureAddonContext) => React.ReactNode;
+  renderStageSvgOverlay?: (ctx: FastCaptureStageOverlayContext) => React.ReactNode;
+  renderFloatingHud?: (ctx: FastCaptureAddonContext) => React.ReactNode;
 }
 
 /**
@@ -727,7 +748,9 @@ export type CoThinkingSpatialIntent =
   | 'document-extract'
   | 'document-verify'
   | 'quote-crystallize'
-  | 'document-submap';
+  | 'document-submap'
+  | 'fast-capture-constellations'
+  | 'voice-stream-atomize';
 
 export type CoThinkingProviderLocality = 'loopback' | 'remote';
 
@@ -853,6 +876,38 @@ export interface FilePreviewAssistantContribution {
   renderSplitPaneBar: (ctx: FilePreviewAssistantContext) => React.ReactNode;
 }
 
+export interface VoiceTranscriberRequest {
+  doc: MapDocument;
+  targetNodeId: string;
+  /** Сырой аудио-фрагмент (например, `audio/webm` из `MediaRecorder`), если запись шла через микрофон */
+  audioBytes?: Uint8Array;
+  mimeType?: string;
+  /** Либо уже распознанный браузером черновой текст речи для умной нарезки на атомарные пузыри */
+  rawTranscript?: string;
+  language?: 'auto' | 'ru' | 'en';
+  signal?: AbortSignal;
+}
+
+export interface VoiceTranscriberResult {
+  transcript: string;
+  seeds: AtomicVoiceSeedDraft[];
+}
+
+/**
+ * 21-й порт расширения голосового посева идей (`Voice Fast Capture`) в режиме `Поток / Пузыри`.
+ * Поддерживает как локальные петлевые движки (`locality: 'loopback'`), так и внешние STT-контуры (`locality: 'remote'`),
+ * строго подчиняясь политике приватности карты `doc.settings.aiAccessPolicy`.
+ */
+export interface VoiceTranscriberContribution {
+  id: string;
+  label: string;
+  locality?: CoThinkingProviderLocality;
+  isConfigured?: () => boolean;
+  /** Способен ли провайдер принимать бинарный аудио-чанк `audioBytes` (STT), а не только текст */
+  acceptsAudioBytes?: boolean;
+  transcribeAndAtomize: (req: VoiceTranscriberRequest) => Promise<VoiceTranscriberResult>;
+}
+
 /**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
@@ -889,6 +944,8 @@ export interface MindMapixPlugin {
   horizonProjectors?: HorizonProjectorContribution[];
   /** Провайдеры агентов-сомыслителей для одиночного и группового Круга со-мышления */
   coThinkingAgents?: CoThinkingAgentContribution[];
+  /** Провайдеры распознавания и атомизации голосового посева (Voice Fast Capture) */
+  voiceTranscribers?: VoiceTranscriberContribution[];
   /** Декларативные карточки настроек плагинов в окне Настроек приложения */
   settingsSections?: SettingsSectionContribution[];
 }

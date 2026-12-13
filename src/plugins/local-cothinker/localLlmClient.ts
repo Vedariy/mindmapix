@@ -313,7 +313,11 @@ export async function invokeLocalCoThinkerField(
                   ? 'Сверь утверждения фокусной ветви с открытым первоисточником activeDocument и отметь подтверждения или расхождения (morphology: "soil-seed").'
                   : req.intent === 'quote-crystallize'
                     ? 'Кристаллизуй выделенную цитату activeDocument.selectedQuote в 1–2 лаконичных побега.'
-                    : 'Предложи 1–3 бережных побега по запросу пользователя.';
+                    : req.intent === 'fast-capture-constellations'
+                      ? 'Сгруппируй сырые пузыри из focusNodeIds в 2–4 тематических созвездия (morphology: "branch-sprout", title: короткое название кластера 2–5 слов, sourceNodeIds: точные id пузырей из этой группы).'
+                      : req.intent === 'voice-stream-atomize'
+                        ? 'Нарежь устный поток мыслей из promptNote на 2–8 чистых атомарных пузырей без слов-паразитов (morphology: "branch-sprout", title: 3–8 слов на одну мысль).'
+                        : 'Предложи 1–3 бережных побега по запросу пользователя.';
 
   const parsed = await runLocalChatCompletionJson<{
     proposals?: Array<{
@@ -343,9 +347,10 @@ export async function invokeLocalCoThinkerField(
   });
 
   const nowIso = new Date().toISOString();
+  const maxProposals = req.intent === 'voice-stream-atomize' ? 8 : 5;
   return (parsed.proposals ?? [])
     .filter((p) => Boolean(p && typeof p.title === 'string' && p.title.trim()))
-    .slice(0, 5)
+    .slice(0, maxProposals)
     .map((cand) => {
       const rawMorph = cand.morphology;
       const morphology: GhostProposalMorphology =

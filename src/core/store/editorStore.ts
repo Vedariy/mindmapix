@@ -89,16 +89,20 @@ import {
 } from '../model/palettes';
 import {
   type GraftedProposalOutcome,
+  graftBubbleConstellationsIntoDocument,
   graftGhostProposalIntoDocument,
   removeHorizonParticipantFacet,
+  seedAtomicBubblesIntoDocument,
   toggleHorizonPossibilityOrbitResonance,
   upsertHorizonParticipantFacet,
 } from '../model/horizon';
 import type {
   AssetMeta,
+  AtomicVoiceSeedDraft,
   AttachedFile,
   BoxShape,
   BranchImage,
+  BubbleConstellationDraft,
   CentralShape,
   ContentPayload,
   FallbackRepresentation,
@@ -5225,6 +5229,29 @@ export function createEditorStore(initialDoc?: MapDocument) {
         outcome = graftGhostProposalIntoDocument(draft, proposal, options);
       });
       return outcome;
+    },
+
+    graftBubbleConstellations(
+      constellations: readonly BubbleConstellationDraft[],
+    ): string[] {
+      if (constellations.length === 0) return [];
+      let createdClusterIds: string[] = [];
+      applyDocRecipe('Прививка эфирных созвездий потока', (draft) => {
+        createdClusterIds = graftBubbleConstellationsIntoDocument(draft, constellations);
+      });
+      return createdClusterIds;
+    },
+
+    seedAtomicCaptureBubbles(params: {
+      targetParentId: string;
+      seeds: readonly AtomicVoiceSeedDraft[];
+    }): string[] {
+      if (params.seeds.length === 0) return [];
+      let createdSeedIds: string[] = [];
+      applyDocRecipe('Голосовой посев пузырей идей', (draft) => {
+        createdSeedIds = seedAtomicBubblesIntoDocument(draft, params);
+      });
+      return createdSeedIds;
     },
 
     upsertRootOriginLink(link: MapRootOriginLink) {

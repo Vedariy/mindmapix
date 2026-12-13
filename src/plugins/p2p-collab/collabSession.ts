@@ -1207,7 +1207,10 @@ export class CollabSessionManager {
       params.archetype ??
       (isDocumentIntent
         ? 'source-scout'
-        : params.intent === 'bridge-selection' || params.intent === 'synthesize-cluster'
+        : params.intent === 'bridge-selection' ||
+            params.intent === 'synthesize-cluster' ||
+            params.intent === 'fast-capture-constellations' ||
+            params.intent === 'voice-stream-atomize'
           ? 'synthesizer'
           : params.intent === 'optic-challenge'
             ? 'optic-holder'

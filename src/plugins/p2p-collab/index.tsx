@@ -42,9 +42,15 @@ import {
   SingleNodeSpatialIntentFan,
 } from './ui/SpatialAiIntentBar';
 import { SplitDocumentAiBar } from './ui/SplitDocumentAiBar';
+import {
+  FastCaptureConstellationsSvgOverlay,
+  FastCaptureWave3DockControls,
+  FastCaptureWave3FloatingHud,
+} from './ui/FastCaptureWave3Controls';
 
 export { CollabSessionManager } from './collabSession';
 export * from './contextualDialogueStore';
+export * from './fastCaptureWave3Store';
 export * from './crypto';
 export * from './iceConfig';
 export * from './p2pTransport';
@@ -660,6 +666,12 @@ export const p2pCollabPlugin: MindMapixPlugin = {
       renderDockControl: ({ editor, focusInput }) => (
         <CoThinkingFastCaptureChip editor={editor} focusInput={focusInput} />
       ),
+    },
+    {
+      id: 'cothinking-fast-capture-wave3',
+      renderDockControl: (ctx) => <FastCaptureWave3DockControls {...ctx} />,
+      renderStageSvgOverlay: (ctx) => <FastCaptureConstellationsSvgOverlay {...ctx} />,
+      renderFloatingHud: (ctx) => <FastCaptureWave3FloatingHud {...ctx} />,
     },
   ],
 };

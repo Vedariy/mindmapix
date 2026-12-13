@@ -33,7 +33,12 @@ import {
   useRegisteredFastCaptureAddons,
   useResolvedCanvasAttentionMask,
 } from '../../core/plugins/registry';
-import type { CollabSessionPort } from '../../core/plugins/types';
+import type {
+  CollabSessionPort,
+  FastCaptureAddonContext,
+  FastCaptureBubbleAnchorPoint,
+  FastCaptureStageOverlayContext,
+} from '../../core/plugins/types';
 import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 
@@ -982,6 +987,47 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
     return { x: b.x, y: b.y };
   };
 
+  const focusInputCallback = useCallback(() => {
+    captureInputRef.current?.focus();
+  }, []);
+
+  const addonCtx: FastCaptureAddonContext = useMemo(
+    () => ({
+      doc,
+      editor,
+      isDark,
+      captureTargetId,
+      setCaptureTargetId,
+      focusInput: focusInputCallback,
+    }),
+    [doc, editor, isDark, captureTargetId, focusInputCallback],
+  );
+
+  const stageOverlayCtx: FastCaptureStageOverlayContext = useMemo(() => {
+    const stageBubbles: FastCaptureBubbleAnchorPoint[] = layout.bubbles.map((b) => {
+      const pos =
+        draggingBubble?.moved && draggingBubble.nodeId === b.id
+          ? draggingBubble.worldPos
+          : { x: b.x, y: b.y };
+      return {
+        id: b.id,
+        x: pos.x,
+        y: pos.y,
+        radius: b.radius,
+        depth: b.depth,
+        groupRootId: b.groupRootId,
+      };
+    });
+    const bubblesById = new Map<string, FastCaptureBubbleAnchorPoint>(
+      stageBubbles.map((item) => [item.id, item]),
+    );
+    return {
+      ...addonCtx,
+      bubbles: stageBubbles,
+      bubblesById,
+    };
+  }, [addonCtx, layout.bubbles, draggingBubble]);
+
   const stageCenterX =
     (svgRef.current?.clientWidth ?? (typeof window !== 'undefined' ? window.innerWidth : 1280)) /
       2 +
@@ -1026,6 +1072,15 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
               />
             );
           })}
+
+          {/* 1b. Опциональный SVG-слой плагинов (например, ореолы и дуги Эфирных созвездий без авто-перемещения пузырей) */}
+          {fastCaptureAddons.map((addon) =>
+            addon.renderStageSvgOverlay ? (
+              <React.Fragment key={`stage-svg-${addon.id}`}>
+                {addon.renderStageSvgOverlay(stageOverlayCtx)}
+              </React.Fragment>
+            ) : null,
+          )}
 
           {/* 2. Упругие нити паутины между пузырями */}
           {layout.bubbles.map((b) => {
@@ -1368,6 +1423,15 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
         </div>
       )}
 
+      {/* Плавающие HUD-панели расширений потока (предпросмотр Эфирных созвездий, живая строка голосового посева) */}
+      {fastCaptureAddons.map((addon) =>
+        addon.renderFloatingHud ? (
+          <React.Fragment key={`floating-hud-${addon.id}`}>
+            {addon.renderFloatingHud(addonCtx)}
+          </React.Fragment>
+        ) : null,
+      )}
+
       {/* Нижний пульт скоростного ввода идей (Fast Capture Bar) */}
       <div
         className="floating-panel fast-capture-dock"
@@ -1420,14 +1484,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             {fastCaptureAddons.map((addon) => (
               <React.Fragment key={addon.id}>
-                {addon.renderDockControl({
-                  doc,
-                  editor,
-                  isDark,
-                  captureTargetId,
-                  setCaptureTargetId,
-                  focusInput: () => captureInputRef.current?.focus(),
-                })}
+                {addon.renderDockControl(addonCtx)}
               </React.Fragment>
             ))}
 

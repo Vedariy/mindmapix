@@ -31,6 +31,7 @@ import type {
   SettingsSectionPlacement,
   TemplateContribution,
   ToolbarControlContribution,
+  VoiceTranscriberContribution,
 } from './types';
 
 const DISABLED_PLUGINS_STORAGE_KEY = 'mindmapix-disabled-plugins-v1';
@@ -747,6 +748,58 @@ export function useRegisteredFilePreviewAssistants(): FilePreviewAssistantContri
       }),
     [plugins, disabledIds],
   );
+}
+
+export function getRegisteredVoiceTranscribers(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): VoiceTranscriberContribution[] {
+  const out: VoiceTranscriberContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.voiceTranscribers) {
+      out.push(...plugin.voiceTranscribers);
+    }
+  }
+  return out;
+}
+
+export function resolveAllowedVoiceTranscribers(
+  doc: MapDocument,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): VoiceTranscriberContribution[] {
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  if (policy === 'air-gapped') {
+    return [];
+  }
+  const all = getRegisteredVoiceTranscribers(state).filter((provider) =>
+    provider.isConfigured ? provider.isConfigured() : true,
+  );
+  const filtered =
+    policy === 'local-only'
+      ? all.filter((provider) => provider.locality === 'loopback')
+      : all;
+
+  return [...filtered].sort((a, b) => {
+    const aRemote = a.locality === 'remote' ? 1 : 0;
+    const bRemote = b.locality === 'remote' ? 1 : 0;
+    return bRemote - aRemote;
+  });
+}
+
+export function useAllowedVoiceTranscribers(
+  doc: MapDocument,
+): VoiceTranscriberContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  const configRevision = useStore(pluginRegistryStore, (s) => s.configRevision ?? 0);
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  return useMemo(() => {
+    void configRevision;
+    return resolveAllowedVoiceTranscribers(doc, {
+      plugins,
+      disabledPluginIds: disabledIds,
+      configRevision,
+    });
+  }, [doc, policy, plugins, disabledIds, configRevision]);
 }
 
 export function getRegisteredCanvasCreateItems(

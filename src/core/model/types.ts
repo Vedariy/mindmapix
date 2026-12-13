@@ -332,6 +332,31 @@ export interface FieldGhostProposal {
 }
 
 /**
+ * Эфирное созвездие для бережной семантической группировки сырых пузырей в режиме `Поток / Пузыри` (`FastCaptureView`).
+ * Не перемещает и не переподвешивает узлы пользователя до явного нажатия «Привить кластеры».
+ */
+export interface BubbleConstellationDraft {
+  /** Идентификатор будущего родительского узла кластера (сохраняется при прививке, включая Authority ProID) */
+  id: string;
+  /** Идентификатор родительского узла, под которым вырастет кластер */
+  parentId: string;
+  title: string;
+  rationale?: string;
+  color?: string;
+  /** Реальные идентификаторы существующих пузырей карты, входящих в данное созвездие */
+  memberNodeIds: string[];
+}
+
+/**
+ * Атомарное семя мысли из голосового или текстового потока (`Voice Fast Capture`).
+ */
+export interface AtomicVoiceSeedDraft {
+  /** Опциональный предварительно выданный ID (например, серверный Authority ProID) */
+  id?: string;
+  text: string;
+}
+
+/**
  * Разделяемое состояние поля со-мышления (фаза Расхождение/Схождение, такт таймера и орбитальные Личные поляны).
  */
 export interface CoThinkingSharedFieldState {

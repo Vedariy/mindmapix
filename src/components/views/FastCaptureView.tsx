@@ -16,6 +16,10 @@ import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoom
 import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
 import { getSubtreeIds, getVisibleNodeIds } from '../../core/model/document';
 import {
+  computeParticipantSectorAngleRad,
+  computePersonalGladeSeedPosition,
+} from '../../core/model/horizon';
+import {
   CLEAN_V4_PALETTE,
   adaptBranchColorForDark,
   isDarkBackgroundColor,
@@ -29,6 +33,7 @@ import {
   useRegisteredFastCaptureAddons,
   useResolvedCanvasAttentionMask,
 } from '../../core/plugins/registry';
+import type { CollabSessionPort } from '../../core/plugins/types';
 import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 
@@ -519,6 +524,30 @@ export function computeBubbleWebLayout(doc: MapDocument): {
     });
   }
 
+  // Свободные семена в открытой почве холста (орбитальные Личные поляны и посевы с Горизонта)
+  const rootIdSet = new Set(doc.rootIds);
+  for (const node of Object.values(doc.nodes)) {
+    if (node.parentId === null && !rootIdSet.has(node.id) && visibleSet.has(node.id)) {
+      const metrics = fitBubbleMetrics(node, 1);
+      const pos = node.geometry.capturePos ?? { x: node.geometry.x, y: node.geometry.y };
+      const freeBubble: BubbleNodeLayout = {
+        id: node.id,
+        node,
+        x: pos.x,
+        y: pos.y,
+        radius: metrics.radius,
+        depth: 1,
+        groupRootId: node.id,
+        fontSize: metrics.fontSize,
+        lineH: metrics.lineH,
+        lines: metrics.lines,
+      };
+      bubbles.push(freeBubble);
+      byId.set(node.id, freeBubble);
+      pinnedCustom.add(node.id);
+    }
+  }
+
   // Применяем пользовательские ручные позиции (capturePos), если человек перетаскивал отдельные пузыри
   for (const b of bubbles) {
     if (b.node.geometry.capturePos) {
@@ -612,9 +641,10 @@ export function computeBubbleWebLayout(doc: MapDocument): {
 
 interface FastCaptureViewProps {
   editor: EditorController;
+  collabSession?: CollabSessionPort | null;
 }
 
-export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
+export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collabSession }) => {
   const doc = useStore(editor.store, (s) => s.doc);
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
@@ -878,6 +908,51 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
     const cleaned = draftIdea.trim();
     const targetId = doc.nodes[captureTargetId] ? captureTargetId : (doc.rootIds[0] ?? '');
     if (!cleaned || !targetId) return;
+
+    // В фазе Тихого расхождения (или при активной Личной поляне на корне карты) раскладываем посев в орбитальный сектор участника без столкновения в центре
+    const collabSnap = collabSession?.getSnapshot();
+    const localIdentity = collabSnap?.localParticipant;
+    const localGlade = localIdentity
+      ? collabSnap?.fieldState?.glades[localIdentity.participantId]
+      : undefined;
+    const isRootTarget = targetId === doc.rootIds[0];
+    const shouldSeedIntoPersonalGlade =
+      Boolean(localIdentity && collabSession?.upsertPersonalGlade && isRootTarget) &&
+      (collabSnap?.fieldState?.phase === 'divergence' || Boolean(localGlade));
+
+    if (shouldSeedIntoPersonalGlade && localIdentity) {
+      const existingGladesCount = Object.keys(collabSnap?.fieldState?.glades ?? {}).length;
+      const sectorAngleRad =
+        localGlade?.sectorAngleRad ??
+        computeParticipantSectorAngleRad(localIdentity.participantId, existingGladesCount);
+      const validMembers = (localGlade?.memberNodeIds ?? []).filter((id) =>
+        Boolean(doc.nodes[id]),
+      );
+      const seedPos = computePersonalGladeSeedPosition(doc, sectorAngleRad, validMembers.length);
+
+      const newSeedId = editor.addFreeNode({
+        position: seedPos,
+        text: cleaned,
+        presentation: 'sticky-note',
+        colorTone: 'mint',
+        startEdit: false,
+      });
+      editor.setNodeCapturePosition(newSeedId, seedPos);
+      collabSession?.upsertPersonalGlade?.({
+        participantId: localIdentity.participantId,
+        participantName: localIdentity.name,
+        color: localIdentity.color,
+        sectorAngleRad,
+        veiled: localGlade?.veiled ?? collabSnap?.fieldState?.phase === 'divergence',
+        memberNodeIds: [...validMembers, newSeedId],
+      });
+
+      setDraftIdea('');
+      setLastCreatedId(newSeedId);
+      setRecentPopId(newSeedId);
+      captureInputRef.current?.focus();
+      return;
+    }
 
     const newId = editor.addChildNode(targetId, 'organic', {
       text: cleaned,

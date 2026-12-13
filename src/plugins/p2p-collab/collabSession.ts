@@ -11,7 +11,25 @@ import {
 } from 'y-protocols/awareness';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
-import type { AssetMeta, Point, WorkspaceViewMode } from '../../core/model/types';
+import { createId } from '../../core/model/document';
+import {
+  type GraftedProposalOutcome,
+  computeParticipantSectorAngleRad,
+  computePersonalGladeSeedPosition,
+} from '../../core/model/horizon';
+import type {
+  AgentInitiativeMode,
+  AssetMeta,
+  CoThinkingAgentArchetype,
+  CoThinkingFieldPhase,
+  CoThinkingSharedFieldState,
+  FieldGhostProposal,
+  GhostProposalMorphology,
+  PersonalGladeState,
+  Point,
+  WorkspaceViewMode,
+} from '../../core/model/types';
+import type { CoThinkingAgentContribution } from '../../core/plugins/types';
 import type { EditorController } from '../../core/store/editorStore';
 import { getCachedAssetBytes, mapRepository } from '../../io/storage/mapRepository';
 import {
@@ -36,7 +54,13 @@ import {
 import {
   type YjsEditorBinding,
   bindYDocToEditorStore,
+  deleteFieldProposalFromYDoc,
   materializeMapDocumentFromYDoc,
+  readFieldProposalsFromYDoc,
+  readSharedFieldStateFromYDoc,
+  upsertFieldProposalInYDoc,
+  upsertPersonalGladeInYDoc,
+  writeFieldPhaseInYDoc,
 } from './yjsBridge';
 
 const MSG_YJS_SYNC = 1;
@@ -46,6 +70,28 @@ const MSG_ASSET_CHUNK = 4;
 
 const ASSET_CHUNK_BYTES = 32 * 1024; // 32 КБ чанки для надёжной передачи по RTCDataChannel
 const MAX_ASSET_BYTES = 10 * 1024 * 1024; // Защитный лимит 10 МБ на один файл
+
+export type PresenceDisplayMode = 'biomorphic-locus' | 'live-cursors';
+
+export interface AttentionBeaconSignal {
+  worldPoint?: Point;
+  nodeId?: string;
+  emittedAtMs: number;
+}
+
+export interface ActiveFieldAgentState {
+  agentId: string;
+  providerId: string;
+  providerLabel: string;
+  name: string;
+  color: string;
+  archetype: CoThinkingAgentArchetype;
+  opticId?: string;
+  initiativeMode: AgentInitiativeMode;
+  locusNodeId: string | null;
+  busy: boolean;
+  pendingProposals: FieldGhostProposal[];
+}
 
 export interface PeerPresence {
   clientId: number;
@@ -59,6 +105,8 @@ export interface PeerPresence {
   viewMode: WorkspaceViewMode;
   viewport: { x: number; y: number; zoom: number };
   presentingSlideNodeId: string | null;
+  activeBeacon: AttentionBeaconSignal | null;
+  sharedSpotlightRootIds: string[] | null;
 }
 
 export interface CollabSessionState {
@@ -73,7 +121,62 @@ export interface CollabSessionState {
   followingUserId: string | null;
   syncedInitialDoc: boolean;
   assetDownloadsInFlight: number;
+  /** Режим пространственной семиотики на холсте ('biomorphic-locus' по умолчанию — без мелькающих стрелок) */
+  presenceDisplayMode: PresenceDisplayMode;
+  /** Собственный активный жест «Маяк внимания» */
+  localBeacon: AttentionBeaconSignal | null;
+  /** Корни активного собственного приглашения «Позвать в мой луч Spotlight» */
+  localSharedSpotlightRootIds: string[] | null;
+  /** ID участника, в чей семантический луч Spotlight мы сейчас добровольно вошли */
+  subscribedSpotlightUserId: string | null;
+  /** Приглашённые в круг агенты-сомыслители (работают и без запуска сетевой комнаты) */
+  activeAgents: ActiveFieldAgentState[];
+  /** Изолированный слой Эфирных побегов (работает и в одиночном Кентавр-дуэте, и в сетевой комнате) */
+  proposals: FieldGhostProposal[];
+  /** Разделяемая фаза поля (Расхождение/Схождение), такт таймера и орбитальные Личные поляны */
+  fieldState: CoThinkingSharedFieldState;
 }
+
+const sessionByEditorRegistry = new WeakMap<EditorController, CollabSessionManager>();
+const sessionByDocIdRegistry = new Map<string, CollabSessionManager>();
+const fieldLensListeners = new Set<() => void>();
+let fieldLensRevision = 0;
+
+function bumpFieldLensRevision(): void {
+  fieldLensRevision += 1;
+  for (const listener of fieldLensListeners) {
+    listener();
+  }
+}
+
+export function getCollabSessionForEditor(
+  editor: EditorController,
+): CollabSessionManager | undefined {
+  return sessionByEditorRegistry.get(editor);
+}
+
+export function getCollabSessionForDocId(docId: string): CollabSessionManager | undefined {
+  return sessionByDocIdRegistry.get(docId);
+}
+
+export function subscribeCollabFieldLens(listener: () => void): () => void {
+  fieldLensListeners.add(listener);
+  return () => {
+    fieldLensListeners.delete(listener);
+  };
+}
+
+export function getCollabFieldLensRevision(): number {
+  return fieldLensRevision;
+}
+
+const ARCHETYPE_DEFAULT_LABELS: Record<CoThinkingAgentArchetype, { name: string; color: string }> =
+  {
+    synthesizer: { name: 'Синтезатор связей', color: '#8b5cf6' },
+    'optic-holder': { name: 'Держатель Оптики', color: '#0d9488' },
+    'source-scout': { name: 'Скаут источников', color: '#d97706' },
+    'horizon-projector': { name: 'Проектор Горизонта', color: '#0284c7' },
+  };
 
 interface IncomingAssetAssembly {
   assetId: string;
@@ -93,9 +196,10 @@ export type CustomTransportFactory = (params: {
 
 export class CollabSessionManager {
   readonly store: Store<CollabSessionState>;
-  private readonly editor: EditorController;
+  readonly editor: EditorController;
   private readonly mapId: string;
   private readonly transportFactory: CustomTransportFactory;
+  private readonly agentProviders = new Map<string, CoThinkingAgentContribution>();
 
   private ydoc: Y.Doc | null = null;
   private awareness: Awareness | null = null;
@@ -106,6 +210,7 @@ export class CollabSessionManager {
   private requestedAssets = new Set<string>();
   private incomingAssets = new Map<string, IncomingAssetAssembly>();
   private waitTimer: ReturnType<typeof setTimeout> | null = null;
+  private beaconTimer: ReturnType<typeof setTimeout> | null = null;
   private lastCursorSentAt = 0;
   private sessionEpoch = 0;
 
@@ -131,6 +236,26 @@ export class CollabSessionManager {
       followingUserId: null,
       syncedInitialDoc: false,
       assetDownloadsInFlight: 0,
+      presenceDisplayMode: 'biomorphic-locus',
+      localBeacon: null,
+      localSharedSpotlightRootIds: null,
+      subscribedSpotlightUserId: null,
+      activeAgents: [],
+      proposals: [],
+      fieldState: {
+        phase: 'convergence',
+        phaseEndsAtMs: null,
+        phaseDurationSec: null,
+        glades: {},
+      },
+    });
+
+    sessionByEditorRegistry.set(this.editor, this);
+    sessionByDocIdRegistry.set(this.mapId, this);
+    sessionByDocIdRegistry.set(this.editor.store.state.doc.id, this);
+    this.store.subscribe(() => {
+      sessionByDocIdRegistry.set(this.editor.store.state.doc.id, this);
+      bumpFieldLensRevision();
     });
   }
 
@@ -140,6 +265,7 @@ export class CollabSessionManager {
     role?: CollabRole;
     networkSettings?: CustomNetworkSettings;
   }): Promise<RoomCredentials> {
+    const preSessionProposals = this.store.state.proposals;
     this.stopSession();
     const myEpoch = ++this.sessionEpoch;
 
@@ -196,7 +322,17 @@ export class CollabSessionManager {
           }
         }
       },
+      onFieldAuxiliaryChanged: () => {
+        this.refreshFieldAuxiliaryFromYDoc();
+      },
     });
+
+    if (options.hasLocalMap && preSessionProposals.length > 0) {
+      for (const prop of preSessionProposals) {
+        upsertFieldProposalInYDoc(ydoc, prop, 'initial-seed');
+      }
+    }
+    this.refreshFieldAuxiliaryFromYDoc();
 
     // Рассылаем локальные Yjs-дельты всем подключённым пирам
     ydoc.on('update', (update: Uint8Array, origin: unknown) => {
@@ -509,6 +645,10 @@ export class CollabSessionManager {
         viewMode: st.viewMode ?? 'organic',
         viewport: st.viewport ?? { x: 0, y: 0, zoom: 1 },
         presentingSlideNodeId: st.presentingSlideNodeId ?? null,
+        activeBeacon: st.activeBeacon ?? null,
+        sharedSpotlightRootIds: Array.isArray(st.sharedSpotlightRootIds)
+          ? st.sharedSpotlightRootIds
+          : null,
       });
     });
 
@@ -523,30 +663,60 @@ export class CollabSessionManager {
       this.editor.setViewport(followedPeer.viewport);
     }
 
+    const subSpotlightId = this.store.state.subscribedSpotlightUserId;
+    const subPeerStillSharing = subSpotlightId
+      ? peers.some(
+          (p) =>
+            p.userId === subSpotlightId &&
+            Boolean(p.sharedSpotlightRootIds && p.sharedSpotlightRootIds.length > 0),
+        )
+      : false;
+
     this.store.setState((prev) => ({
       ...prev,
       peers,
       followingUserId:
         followingId && !peers.some((p) => p.userId === followingId) ? null : followingId,
+      subscribedSpotlightUserId: subPeerStillSharing ? subSpotlightId : null,
     }));
   }
 
   publishLocalAwareness(patch: {
     cursorWorld?: Point | null;
     presentingSlideNodeId?: string | null;
+    activeBeacon?: AttentionBeaconSignal | null;
+    sharedSpotlightRootIds?: string[] | null;
   }): void {
     if (!this.awareness) return;
-    if (patch.cursorWorld !== undefined) {
-      const now = Date.now();
-      if (patch.cursorWorld !== null && now - this.lastCursorSentAt < 38) {
-        return;
-      }
-      this.lastCursorSentAt = now;
-    }
-
     const prevLocal = (this.awareness.getLocalState() ?? {}) as Partial<PeerPresence>;
     const edState = this.editor.store.state;
+    const hasSemanticStateChange =
+      prevLocal.selectedNodeId !== edState.selectedNodeId ||
+      prevLocal.editingNodeId !== edState.editingNodeId ||
+      prevLocal.viewMode !== (edState.doc.settings.viewMode ?? 'organic') ||
+      patch.presentingSlideNodeId !== undefined ||
+      patch.activeBeacon !== undefined ||
+      patch.sharedSpotlightRootIds !== undefined;
+
+    if (patch.cursorWorld !== undefined) {
+      if (patch.cursorWorld === null) {
+        this.lastCursorSentAt = 0;
+      } else {
+        const now = Date.now();
+        if (!hasSemanticStateChange && now - this.lastCursorSentAt < 38) {
+          return;
+        }
+        this.lastCursorSentAt = now;
+      }
+    }
+
     const profile = this.store.state.localProfile;
+    const beacon =
+      patch.activeBeacon !== undefined ? patch.activeBeacon : this.store.state.localBeacon;
+    const sharedSpotlight =
+      patch.sharedSpotlightRootIds !== undefined
+        ? patch.sharedSpotlightRootIds
+        : this.store.state.localSharedSpotlightRootIds;
 
     this.awareness.setLocalState({
       userId: profile.userId,
@@ -563,13 +733,18 @@ export class CollabSessionManager {
         patch.presentingSlideNodeId !== undefined
           ? patch.presentingSlideNodeId
           : (prevLocal.presentingSlideNodeId ?? null),
+      activeBeacon: beacon ?? null,
+      sharedSpotlightRootIds: sharedSpotlight ?? null,
     });
   }
 
-  updateLocalProfile(patch: Partial<Pick<LocalCollabProfile, 'name' | 'color'>>): void {
+  updateLocalProfile(
+    patch: Partial<Pick<LocalCollabProfile, 'userId' | 'name' | 'color'>>,
+  ): void {
     const current = this.store.state.localProfile;
     const updated: LocalCollabProfile = {
       ...current,
+      userId: patch.userId !== undefined ? patch.userId : current.userId,
       name: patch.name !== undefined ? patch.name : current.name,
       color: patch.color !== undefined ? patch.color : current.color,
     };
@@ -599,11 +774,414 @@ export class CollabSessionManager {
     return fresh;
   }
 
+  private refreshFieldAuxiliaryFromYDoc(): void {
+    if (!this.ydoc) return;
+    const proposals = readFieldProposalsFromYDoc(this.ydoc);
+    const fieldState = readSharedFieldStateFromYDoc(this.ydoc);
+    this.store.setState((prev) => ({
+      ...prev,
+      proposals,
+      fieldState,
+    }));
+  }
+
+  upsertFieldProposal(proposal: FieldGhostProposal): void {
+    if (this.ydoc) {
+      upsertFieldProposalInYDoc(this.ydoc, proposal);
+      this.refreshFieldAuxiliaryFromYDoc();
+      return;
+    }
+    this.store.setState((prev) => {
+      const next = prev.proposals.filter((p) => p.id !== proposal.id);
+      next.push(structuredClone(proposal));
+      next.sort(
+        (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+      );
+      return { ...prev, proposals: next };
+    });
+  }
+
+  dissolveFieldProposal(proposalId: string): void {
+    if (this.ydoc) {
+      deleteFieldProposalFromYDoc(this.ydoc, proposalId);
+      this.refreshFieldAuxiliaryFromYDoc();
+      return;
+    }
+    this.store.setState((prev) => ({
+      ...prev,
+      proposals: prev.proposals.filter((p) => p.id !== proposalId),
+    }));
+  }
+
+  graftFieldProposal(
+    proposalId: string,
+    options?: { mode?: 'default' | 'plant-as-seed' },
+  ): GraftedProposalOutcome | null {
+    const target = this.store.state.proposals.find((p) => p.id === proposalId);
+    if (!target) return null;
+    const outcome = this.editor.graftFieldProposal(target, options);
+    if (outcome) {
+      this.dissolveFieldProposal(proposalId);
+    }
+    return outcome;
+  }
+
+  setFieldPhase(phase: CoThinkingFieldPhase, durationSec?: number | null): void {
+    // При переходе круга из Расхождения в Схождение автоматически поднимаем завесы черновиков на полянах
+    if (phase === 'convergence') {
+      const existingGlades = Object.values(this.store.state.fieldState.glades);
+      for (const g of existingGlades) {
+        if (g.veiled) {
+          this.upsertPersonalGlade({
+            participantId: g.participantId,
+            participantName: g.participantName,
+            color: g.color,
+            sectorAngleRad: g.sectorAngleRad,
+            veiled: false,
+            memberNodeIds: g.memberNodeIds,
+          });
+        }
+      }
+    }
+
+    if (this.ydoc) {
+      writeFieldPhaseInYDoc(this.ydoc, phase, durationSec);
+      this.refreshFieldAuxiliaryFromYDoc();
+      return;
+    }
+    this.store.setState((prev) => ({
+      ...prev,
+      fieldState: {
+        ...prev.fieldState,
+        phase,
+        phaseDurationSec: durationSec && durationSec > 0 ? durationSec : null,
+        phaseEndsAtMs: durationSec && durationSec > 0 ? Date.now() + durationSec * 1000 : null,
+      },
+    }));
+  }
+
+  upsertPersonalGlade(gladeInput: Omit<PersonalGladeState, 'updatedAt'>): void {
+    const glade: PersonalGladeState = {
+      ...structuredClone(gladeInput),
+      updatedAt: new Date().toISOString(),
+    };
+    if (this.ydoc) {
+      upsertPersonalGladeInYDoc(this.ydoc, glade);
+      this.refreshFieldAuxiliaryFromYDoc();
+      return;
+    }
+    this.store.setState((prev) => ({
+      ...prev,
+      fieldState: {
+        ...prev.fieldState,
+        glades: {
+          ...prev.fieldState.glades,
+          [glade.participantId]: glade,
+        },
+      },
+    }));
+  }
+
+  ensurePersonalGlade(options?: { veiled?: boolean }): PersonalGladeState {
+    const profile = this.store.state.localProfile;
+    const existing = this.store.state.fieldState.glades[profile.userId];
+    if (existing) {
+      if (options?.veiled !== undefined && existing.veiled !== options.veiled) {
+        this.upsertPersonalGlade({ ...existing, veiled: options.veiled });
+        return this.store.state.fieldState.glades[profile.userId]!;
+      }
+      return existing;
+    }
+    const existingSlotCount = Object.keys(this.store.state.fieldState.glades).length;
+    const sectorAngleRad = computeParticipantSectorAngleRad(profile.userId, existingSlotCount);
+    const defaultVeiled =
+      options?.veiled ?? this.store.state.fieldState.phase === 'divergence';
+    this.upsertPersonalGlade({
+      participantId: profile.userId,
+      participantName: profile.name,
+      color: profile.color,
+      sectorAngleRad,
+      veiled: defaultVeiled,
+      memberNodeIds: [],
+    });
+    return this.store.state.fieldState.glades[profile.userId]!;
+  }
+
+  setPersonalGladeVeiled(veiled: boolean): void {
+    this.ensurePersonalGlade({ veiled });
+  }
+
+  plantSeedInPersonalGlade(text: string): string {
+    const cleanText = text.trim() || 'Семя мысли';
+    const glade = this.ensurePersonalGlade();
+    const doc = this.editor.store.state.doc;
+    const validExistingIds = glade.memberNodeIds.filter((id) => Boolean(doc.nodes[id]));
+    const pos = computePersonalGladeSeedPosition(
+      doc,
+      glade.sectorAngleRad,
+      validExistingIds.length,
+    );
+    const createdId = this.editor.addFreeNode({
+      position: pos,
+      text: cleanText,
+      presentation: 'sticky-note',
+      colorTone: 'mint',
+      startEdit: false,
+    });
+    // Фиксируем также capturePos, чтобы в режиме «Пузыри / Поток» семена поляны лежали в своём секторе без наложений в центре
+    this.editor.applyDocMutation(
+      'Привязка позиции семени на Личной поляне',
+      (draft) => {
+        const node = draft.nodes[createdId];
+        if (node) {
+          node.geometry.capturePos = { x: pos.x, y: pos.y };
+        }
+      },
+      { recordHistory: false },
+    );
+    this.upsertPersonalGlade({
+      ...glade,
+      memberNodeIds: [...validExistingIds, createdId],
+    });
+    return createdId;
+  }
+
+  proposeHumanGhostSprout(params: {
+    anchorNodeId: string;
+    title: string;
+    rationale?: string;
+    morphology?: GhostProposalMorphology;
+    secondaryNodeId?: string;
+  }): FieldGhostProposal | null {
+    const cleanTitle = params.title.trim();
+    if (!cleanTitle) return null;
+    const profile = this.store.state.localProfile;
+    const proposal: FieldGhostProposal = {
+      id: createId({ entity: 'node', origin: 'manual' }),
+      morphology: params.morphology ?? 'branch-sprout',
+      authorId: profile.userId,
+      authorName: profile.name,
+      authorKind: 'human',
+      authorColor: profile.color,
+      anchorNodeId: params.anchorNodeId,
+      ...(params.secondaryNodeId ? { secondaryNodeId: params.secondaryNodeId } : {}),
+      title: cleanTitle,
+      ...(params.rationale?.trim() ? { rationale: params.rationale.trim() } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    this.upsertFieldProposal(proposal);
+    return proposal;
+  }
+
+  setPresenceDisplayMode(mode: PresenceDisplayMode): void {
+    this.store.setState((prev) => ({ ...prev, presenceDisplayMode: mode }));
+  }
+
+  emitAttentionBeacon(target: { nodeId?: string; worldPoint?: Point }): void {
+    const signal: AttentionBeaconSignal = {
+      ...(target.nodeId ? { nodeId: target.nodeId } : {}),
+      ...(target.worldPoint ? { worldPoint: target.worldPoint } : {}),
+      emittedAtMs: Date.now(),
+    };
+    if (this.beaconTimer) {
+      clearTimeout(this.beaconTimer);
+      this.beaconTimer = null;
+    }
+    this.store.setState((prev) => ({ ...prev, localBeacon: signal }));
+    this.publishLocalAwareness({ activeBeacon: signal });
+
+    this.beaconTimer = setTimeout(() => {
+      this.beaconTimer = null;
+      this.store.setState((prev) => ({ ...prev, localBeacon: null }));
+      this.publishLocalAwareness({ activeBeacon: null });
+    }, 4500);
+  }
+
+  setLocalSharedSpotlight(rootNodeIds: string[] | null): void {
+    const doc = this.editor.store.state.doc;
+    const cleanIds = rootNodeIds
+      ? Array.from(new Set(rootNodeIds.filter((id) => Boolean(doc.nodes[id]))))
+      : null;
+    const next = cleanIds && cleanIds.length > 0 ? cleanIds : null;
+    this.store.setState((prev) => ({
+      ...prev,
+      localSharedSpotlightRootIds: next,
+      ...(next ? { subscribedSpotlightUserId: null } : {}),
+    }));
+    this.publishLocalAwareness({ sharedSpotlightRootIds: next });
+  }
+
+  setSubscribedSpotlightUser(userId: string | null): void {
+    this.store.setState((prev) => ({
+      ...prev,
+      subscribedSpotlightUserId: userId,
+    }));
+  }
+
+  inviteAgentToCircle(params: {
+    provider: CoThinkingAgentContribution;
+    archetype: CoThinkingAgentArchetype;
+    opticId?: string;
+    initiativeMode?: AgentInitiativeMode;
+    customName?: string;
+  }): string {
+    const defaults = ARCHETYPE_DEFAULT_LABELS[params.archetype];
+    const agentId = `agent-${params.provider.id}-${params.archetype}`;
+    this.agentProviders.set(params.provider.id, params.provider);
+
+    this.store.setState((prev) => {
+      const existingIdx = prev.activeAgents.findIndex((a) => a.agentId === agentId);
+      const entry: ActiveFieldAgentState = {
+        agentId,
+        providerId: params.provider.id,
+        providerLabel: params.provider.label,
+        name: params.customName?.trim() || defaults.name,
+        color: defaults.color,
+        archetype: params.archetype,
+        ...(params.opticId ? { opticId: params.opticId } : {}),
+        initiativeMode: params.initiativeMode ?? 'reflective',
+        locusNodeId: null,
+        busy: false,
+        pendingProposals: existingIdx >= 0 ? prev.activeAgents[existingIdx]!.pendingProposals : [],
+      };
+      const next = [...prev.activeAgents];
+      if (existingIdx >= 0) {
+        next[existingIdx] = entry;
+      } else {
+        next.push(entry);
+      }
+      return { ...prev, activeAgents: next };
+    });
+
+    return agentId;
+  }
+
+  removeAgentFromCircle(agentId: string): void {
+    this.store.setState((prev) => ({
+      ...prev,
+      activeAgents: prev.activeAgents.filter((a) => a.agentId !== agentId),
+    }));
+  }
+
+  setAgentInitiativeMode(agentId: string, mode: AgentInitiativeMode): void {
+    this.store.setState((prev) => ({
+      ...prev,
+      activeAgents: prev.activeAgents.map((a) =>
+        a.agentId === agentId ? { ...a, initiativeMode: mode } : a,
+      ),
+    }));
+  }
+
+  async invokeAgentBeacon(params: {
+    agentId?: string;
+    focusNodeIds?: string[];
+    promptNote?: string;
+    deferIfReflective?: boolean;
+  }): Promise<FieldGhostProposal[]> {
+    const agents = this.store.state.activeAgents;
+    const targetAgent = params.agentId
+      ? agents.find((a) => a.agentId === params.agentId)
+      : agents[0];
+    if (!targetAgent) return [];
+
+    const provider = this.agentProviders.get(targetAgent.providerId);
+    if (!provider) return [];
+
+    const doc = this.editor.store.state.doc;
+    const edState = this.editor.store.state;
+    const effectiveFocus =
+      params.focusNodeIds && params.focusNodeIds.length > 0
+        ? params.focusNodeIds
+        : edState.selectedNodeIds.length > 0
+          ? edState.selectedNodeIds
+          : edState.selectedNodeId
+            ? [edState.selectedNodeId]
+            : doc.rootIds.slice(0, 1);
+
+    this.store.setState((prev) => ({
+      ...prev,
+      activeAgents: prev.activeAgents.map((a) =>
+        a.agentId === targetAgent.agentId
+          ? { ...a, busy: true, locusNodeId: effectiveFocus[0] ?? null }
+          : a,
+      ),
+    }));
+
+    try {
+      const results = await provider.invokeOnField({
+        doc,
+        archetype: targetAgent.archetype,
+        opticId: targetAgent.opticId,
+        focusNodeIds: effectiveFocus,
+        facets: doc.meta.horizon?.facets,
+        fieldPhase: this.store.state.fieldState.phase,
+        promptNote: params.promptNote,
+      });
+
+      const shouldDefer =
+        Boolean(params.deferIfReflective) && targetAgent.initiativeMode === 'reflective';
+
+      if (shouldDefer && results.length > 0) {
+        this.store.setState((prev) => ({
+          ...prev,
+          activeAgents: prev.activeAgents.map((a) =>
+            a.agentId === targetAgent.agentId
+              ? {
+                  ...a,
+                  busy: false,
+                  pendingProposals: [...a.pendingProposals, ...results],
+                }
+              : a,
+          ),
+        }));
+      } else {
+        for (const prop of results) {
+          this.upsertFieldProposal(prop);
+        }
+        this.store.setState((prev) => ({
+          ...prev,
+          activeAgents: prev.activeAgents.map((a) =>
+            a.agentId === targetAgent.agentId ? { ...a, busy: false } : a,
+          ),
+        }));
+      }
+      return results;
+    } catch (err) {
+      this.store.setState((prev) => ({
+        ...prev,
+        activeAgents: prev.activeAgents.map((a) =>
+          a.agentId === targetAgent.agentId ? { ...a, busy: false } : a,
+        ),
+      }));
+      throw err;
+    }
+  }
+
+  revealAgentObservations(agentId: string): number {
+    const agent = this.store.state.activeAgents.find((a) => a.agentId === agentId);
+    if (!agent || agent.pendingProposals.length === 0) return 0;
+    const toPublish = [...agent.pendingProposals];
+    this.store.setState((prev) => ({
+      ...prev,
+      activeAgents: prev.activeAgents.map((a) =>
+        a.agentId === agentId ? { ...a, pendingProposals: [] } : a,
+      ),
+    }));
+    for (const prop of toPublish) {
+      this.upsertFieldProposal(prop);
+    }
+    return toPublish.length;
+  }
+
   stopSession(): void {
     this.sessionEpoch += 1;
     if (this.waitTimer) {
       clearTimeout(this.waitTimer);
       this.waitTimer = null;
+    }
+    if (this.beaconTimer) {
+      clearTimeout(this.beaconTimer);
+      this.beaconTimer = null;
     }
     this.binding?.destroy();
     this.binding = null;
@@ -627,6 +1205,9 @@ export class CollabSessionManager {
       connectedTransportPeers: 0,
       peers: [],
       followingUserId: null,
+      localBeacon: null,
+      localSharedSpotlightRootIds: null,
+      subscribedSpotlightUserId: null,
       assetDownloadsInFlight: 0,
     }));
   }

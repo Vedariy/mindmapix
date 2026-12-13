@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 import { Store } from '@tanstack/store';
 import { type Patch, applyPatches, enablePatches, produceWithPatches } from 'immer';
 import { computeRelationshipCurve } from '../geometry/annotations';
@@ -85,6 +87,13 @@ import {
   lightenHex,
   tintForTheme,
 } from '../model/palettes';
+import {
+  type GraftedProposalOutcome,
+  graftGhostProposalIntoDocument,
+  removeHorizonParticipantFacet,
+  toggleHorizonPossibilityOrbitResonance,
+  upsertHorizonParticipantFacet,
+} from '../model/horizon';
 import type {
   AssetMeta,
   AttachedFile,
@@ -93,6 +102,8 @@ import type {
   CentralShape,
   ContentPayload,
   FallbackRepresentation,
+  FieldGhostProposal,
+  FieldParticipantKind,
   MapDocument,
   MindNode,
   NodeKind,
@@ -946,14 +957,46 @@ export function createEditorStore(initialDoc?: MapDocument) {
     applyRemoteDocument(remoteDoc: MapDocument) {
       const cleanRemote = migrateLegacyStickyLeafletsInDocument(remoteDoc);
       store.setState((prev) => {
-        // Строго сохраняем локальные viewport и viewMode текущего участника
+        // Изолируем персональный тактический фокус внимания (attentionFocus) каждого участника от перезаписи по сети
+        const nextPluginData: Record<string, unknown> = cleanRemote.pluginData
+          ? { ...cleanRemote.pluginData }
+          : {};
+        delete nextPluginData.attentionFocus;
+
+        const localAttentionRaw = prev.doc.pluginData?.attentionFocus;
+        if (localAttentionRaw && typeof localAttentionRaw === 'object') {
+          const rec = localAttentionRaw as Record<string, unknown>;
+          const validAnchors = Array.isArray(rec.anchorNodeIds)
+            ? rec.anchorNodeIds.filter(
+                (id): id is string => typeof id === 'string' && Boolean(cleanRemote.nodes[id]),
+              )
+            : [];
+          const note =
+            typeof rec.intentionNote === 'string' && rec.intentionNote.trim().length > 0
+              ? rec.intentionNote
+              : undefined;
+          if (validAnchors.length > 0 || note) {
+            nextPluginData.attentionFocus = {
+              ...(validAnchors.length > 0 ? { anchorNodeIds: validAnchors } : {}),
+              ...(note ? { intentionNote: note } : {}),
+            };
+          }
+        }
+
+        // Строго сохраняем локальные viewport, viewMode, workspaceId и личный фокус текущего участника
+        const preserveLocalWorkspace =
+          prev.doc.id === cleanRemote.id && prev.doc.meta.workspaceId !== undefined;
         const mergedDoc: MapDocument = {
           ...cleanRemote,
+          meta: preserveLocalWorkspace
+            ? { ...cleanRemote.meta, workspaceId: prev.doc.meta.workspaceId }
+            : cleanRemote.meta,
           viewport: prev.doc.viewport,
           settings: {
             ...cleanRemote.settings,
             viewMode: prev.doc.settings.viewMode,
           },
+          pluginData: Object.keys(nextPluginData).length > 0 ? nextPluginData : undefined,
         };
         const nextSelection = pruneSelectionForDoc(mergedDoc, prev, true);
         const editingStillExists =
@@ -5140,6 +5183,48 @@ export function createEditorStore(initialDoc?: MapDocument) {
           h.focusedPossibilityId = undefined;
         }
       });
+    },
+
+    upsertHorizonFacet(input: {
+      participantId: string;
+      participantName: string;
+      participantKind?: FieldParticipantKind;
+      color?: string;
+      lensNote?: string;
+      opticId?: string;
+    }) {
+      applyDocRecipe('Обновление личной грани Призмы намерения', (draft) => {
+        draft.meta.horizon = upsertHorizonParticipantFacet(draft.meta.horizon, input);
+      });
+    },
+
+    removeHorizonFacet(participantId: string) {
+      applyDocRecipe('Удаление личной грани Призмы намерения', (draft) => {
+        if (!draft.meta.horizon?.facets?.length) return;
+        draft.meta.horizon = removeHorizonParticipantFacet(draft.meta.horizon, participantId);
+      });
+    },
+
+    toggleHorizonPossibilityResonance(possibilityId: string, participantId: string) {
+      applyDocRecipe('Созвучие орбиты на Горизонте', (draft) => {
+        if (!draft.meta.horizon) return;
+        draft.meta.horizon = toggleHorizonPossibilityOrbitResonance(
+          draft.meta.horizon,
+          possibilityId,
+          participantId,
+        );
+      });
+    },
+
+    graftFieldProposal(
+      proposal: FieldGhostProposal,
+      options?: { mode?: 'default' | 'plant-as-seed' },
+    ): GraftedProposalOutcome | null {
+      let outcome: GraftedProposalOutcome | null = null;
+      applyDocRecipe('Прививка эфирного побега в поле', (draft) => {
+        outcome = graftGhostProposalIntoDocument(draft, proposal, options);
+      });
+      return outcome;
     },
 
     upsertRootOriginLink(link: MapRootOriginLink) {

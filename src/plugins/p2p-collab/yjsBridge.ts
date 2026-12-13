@@ -6,13 +6,43 @@ import { CLEAN_V4_PALETTE, DEFAULT_BRANCH_THICKNESS, DEFAULT_LEVEL_FONT_SIZES } 
 import type {
   AssetMeta,
   Boundary,
+  CoThinkingFieldPhase,
+  CoThinkingSharedFieldState,
+  FieldGhostProposal,
+  HorizonPossibility,
   MapDocument,
+  MapHorizonMeta,
+  MapRootOriginLink,
   MindNode,
+  ParticipantFacet,
+  PersonalGladeState,
   Relationship,
 } from '../../core/model/types';
 import type { EditorController } from '../../core/store/editorStore';
 
 export const LOCAL_YJS_ORIGIN = 'local-editor-mutation';
+export const LOCAL_FIELD_AUX_ORIGIN = 'local-field-aux-mutation';
+
+/**
+ * Пространства имён `doc.pluginData`, которые принадлежат личному кокону внимания конкретного участника
+ * и не должны перезаписывать состояние других участников по сети.
+ */
+export const LOCAL_ONLY_PLUGIN_DATA_KEYS: ReadonlySet<string> = new Set(['attentionFocus']);
+
+interface OrderedHorizonFacetRecord {
+  order: number;
+  facet: ParticipantFacet;
+}
+
+interface OrderedHorizonPossibilityRecord {
+  order: number;
+  possibility: HorizonPossibility;
+}
+
+interface OrderedRootOriginRecord {
+  order: number;
+  link: MapRootOriginLink;
+}
 
 const NODE_FIELDS: Array<keyof MindNode> = [
   'id',
@@ -56,6 +86,78 @@ export function writeMapDocumentIntoYDoc(
     if (yMeta.get('updatedAt') !== doc.meta.updatedAt) yMeta.set('updatedAt', doc.meta.updatedAt);
     if (yMeta.get('sourceImxVersion') !== doc.meta.sourceImxVersion) {
       yMeta.set('sourceImxVersion', doc.meta.sourceImxVersion);
+    }
+    if (yMeta.get('parentMapId') !== doc.meta.parentMapId) {
+      if (doc.meta.parentMapId === undefined) yMeta.delete('parentMapId');
+      else yMeta.set('parentMapId', doc.meta.parentMapId);
+    }
+    if (yMeta.get('parentNodeId') !== doc.meta.parentNodeId) {
+      if (doc.meta.parentNodeId === undefined) yMeta.delete('parentNodeId');
+      else yMeta.set('parentNodeId', doc.meta.parentNodeId);
+    }
+
+    // 1b. Гранулярная CRDT-синхронизация Призмы Намерения, Горизонта и Корневой микоризы
+    const yHorizonMeta = ydoc.getMap<unknown>('horizonMeta');
+    const yHorizonFacets = ydoc.getMap<OrderedHorizonFacetRecord>('horizonFacets');
+    const yHorizonPossibilities =
+      ydoc.getMap<OrderedHorizonPossibilityRecord>('horizonPossibilities');
+
+    const horizon = doc.meta.horizon;
+    if (!horizon) {
+      for (const k of Array.from(yHorizonMeta.keys())) yHorizonMeta.delete(k);
+      for (const k of Array.from(yHorizonFacets.keys())) yHorizonFacets.delete(k);
+      for (const k of Array.from(yHorizonPossibilities.keys())) yHorizonPossibilities.delete(k);
+    } else {
+      if (yHorizonMeta.get('present') !== true) yHorizonMeta.set('present', true);
+      const scalarFields: Array<
+        keyof Pick<
+          MapHorizonMeta,
+          'intention' | 'customGoal' | 'focusedPossibilityId' | 'focusStripCollapsed'
+        >
+      > = ['intention', 'customGoal', 'focusedPossibilityId', 'focusStripCollapsed'];
+
+      for (const field of scalarFields) {
+        const nextVal = horizon[field];
+        if (nextVal === undefined) {
+          if (yHorizonMeta.has(field)) yHorizonMeta.delete(field);
+        } else if (!jsonEqual(yHorizonMeta.get(field), nextVal)) {
+          yHorizonMeta.set(field, nextVal);
+        }
+      }
+
+      const facets = horizon.facets ?? [];
+      const facetByPid = new Map(facets.map((f, idx) => [f.participantId, { order: idx, facet: f }]));
+      for (const pid of Array.from(yHorizonFacets.keys())) {
+        if (!facetByPid.has(pid)) yHorizonFacets.delete(pid);
+      }
+      for (const [pid, rec] of facetByPid.entries()) {
+        if (!jsonEqual(yHorizonFacets.get(pid), rec)) {
+          yHorizonFacets.set(pid, structuredClone(rec));
+        }
+      }
+
+      const possList = horizon.possibilities ?? [];
+      const possById = new Map(possList.map((p, idx) => [p.id, { order: idx, possibility: p }]));
+      for (const pid of Array.from(yHorizonPossibilities.keys())) {
+        if (!possById.has(pid)) yHorizonPossibilities.delete(pid);
+      }
+      for (const [pid, rec] of possById.entries()) {
+        if (!jsonEqual(yHorizonPossibilities.get(pid), rec)) {
+          yHorizonPossibilities.set(pid, structuredClone(rec));
+        }
+      }
+    }
+
+    const yRootOrigins = ydoc.getMap<OrderedRootOriginRecord>('rootOrigins');
+    const origins = doc.meta.rootOrigins ?? [];
+    const originById = new Map(origins.map((link, idx) => [link.id, { order: idx, link }]));
+    for (const oid of Array.from(yRootOrigins.keys())) {
+      if (!originById.has(oid)) yRootOrigins.delete(oid);
+    }
+    for (const [oid, rec] of originById.entries()) {
+      if (!jsonEqual(yRootOrigins.get(oid), rec)) {
+        yRootOrigins.set(oid, structuredClone(rec));
+      }
     }
 
     // 2. Shared Settings (исключая локальные viewport и viewMode)
@@ -145,13 +247,16 @@ export function writeMapDocumentIntoYDoc(
       }
     }
 
-    // 8. Document-level Plugin Data
+    // 8. Document-level Plugin Data (за исключением строго индивидуальных ключей кокона внимания)
     const yPluginData = ydoc.getMap<unknown>('pluginData');
     const docPlugins = doc.pluginData ?? {};
     for (const key of Array.from(yPluginData.keys())) {
-      if (!(key in docPlugins)) yPluginData.delete(key);
+      if (LOCAL_ONLY_PLUGIN_DATA_KEYS.has(key) || !(key in docPlugins)) {
+        yPluginData.delete(key);
+      }
     }
     for (const [key, val] of Object.entries(docPlugins)) {
+      if (LOCAL_ONLY_PLUGIN_DATA_KEYS.has(key)) continue;
       if (!jsonEqual(yPluginData.get(key), val)) {
         yPluginData.set(key, structuredClone(val));
       }
@@ -245,8 +350,73 @@ export function materializeMapDocumentFromYDoc(
 
   const pluginData: Record<string, unknown> = {};
   yPluginData.forEach((val, key) => {
+    if (LOCAL_ONLY_PLUGIN_DATA_KEYS.has(key)) return;
     pluginData[key] = structuredClone(val);
   });
+
+  const yHorizonMeta = ydoc.getMap<unknown>('horizonMeta');
+  const yHorizonFacets = ydoc.getMap<OrderedHorizonFacetRecord>('horizonFacets');
+  const yHorizonPossibilities =
+    ydoc.getMap<OrderedHorizonPossibilityRecord>('horizonPossibilities');
+
+  let horizon: MapHorizonMeta | undefined;
+  if (
+    yHorizonMeta.size > 0 ||
+    yHorizonFacets.size > 0 ||
+    yHorizonPossibilities.size > 0
+  ) {
+    const facetRecords: OrderedHorizonFacetRecord[] = [];
+    yHorizonFacets.forEach((rec) => {
+      if (rec && rec.facet) facetRecords.push(structuredClone(rec));
+    });
+    facetRecords.sort(
+      (a, b) =>
+        a.order - b.order || a.facet.participantId.localeCompare(b.facet.participantId),
+    );
+    const facets = facetRecords.map((r) => r.facet);
+
+    const possRecords: OrderedHorizonPossibilityRecord[] = [];
+    yHorizonPossibilities.forEach((rec) => {
+      if (rec && rec.possibility) possRecords.push(structuredClone(rec));
+    });
+    possRecords.sort(
+      (a, b) =>
+        a.order - b.order ||
+        a.possibility.createdAt.localeCompare(b.possibility.createdAt) ||
+        a.possibility.id.localeCompare(b.possibility.id),
+    );
+    const possibilities = possRecords.map((r) => r.possibility);
+
+    const intention = yHorizonMeta.get('intention') as string | undefined;
+    const customGoal = yHorizonMeta.get('customGoal') as string | undefined;
+    const focusedPossibilityId = yHorizonMeta.get('focusedPossibilityId') as string | undefined;
+    const focusStripCollapsed = yHorizonMeta.get('focusStripCollapsed') as boolean | undefined;
+
+    horizon = {
+      ...(intention ? { intention } : {}),
+      ...(facets.length > 0 ? { facets } : {}),
+      ...(customGoal ? { customGoal } : {}),
+      ...(focusedPossibilityId ? { focusedPossibilityId } : {}),
+      ...(focusStripCollapsed !== undefined ? { focusStripCollapsed } : {}),
+      possibilities,
+    };
+  }
+
+  const yRootOrigins = ydoc.getMap<OrderedRootOriginRecord>('rootOrigins');
+  let rootOrigins: MapRootOriginLink[] | undefined;
+  if (yRootOrigins.size > 0) {
+    const originRecords: OrderedRootOriginRecord[] = [];
+    yRootOrigins.forEach((rec) => {
+      if (rec && rec.link) originRecords.push(structuredClone(rec));
+    });
+    originRecords.sort(
+      (a, b) =>
+        a.order - b.order ||
+        a.link.createdAt.localeCompare(b.link.createdAt) ||
+        a.link.id.localeCompare(b.link.id),
+    );
+    rootOrigins = originRecords.map((r) => r.link);
+  }
 
   const now = new Date().toISOString();
   return migrateLegacyStickyLeafletsInDocument({
@@ -259,6 +429,10 @@ export function materializeMapDocumentFromYDoc(
       createdAt: (yMeta.get('createdAt') as string) || now,
       updatedAt: (yMeta.get('updatedAt') as string) || now,
       sourceImxVersion: yMeta.get('sourceImxVersion') as string | undefined,
+      ...(yMeta.get('parentMapId') ? { parentMapId: yMeta.get('parentMapId') as string } : {}),
+      ...(yMeta.get('parentNodeId') ? { parentNodeId: yMeta.get('parentNodeId') as string } : {}),
+      ...(horizon ? { horizon } : {}),
+      ...(rootOrigins ? { rootOrigins } : {}),
     },
     settings: {
       backgroundColor: (ySettings.get('backgroundColor') as string) || '#ffffff',
@@ -284,6 +458,106 @@ export function materializeMapDocumentFromYDoc(
   });
 }
 
+export function readFieldProposalsFromYDoc(ydoc: Y.Doc): FieldGhostProposal[] {
+  const yProposals = ydoc.getMap<FieldGhostProposal>('fieldProposals');
+  const out: FieldGhostProposal[] = [];
+  yProposals.forEach((item) => {
+    if (item && typeof item.id === 'string') {
+      out.push(structuredClone(item));
+    }
+  });
+  out.sort(
+    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+  );
+  return out;
+}
+
+export function upsertFieldProposalInYDoc(
+  ydoc: Y.Doc,
+  proposal: FieldGhostProposal,
+  origin: unknown = LOCAL_FIELD_AUX_ORIGIN,
+): void {
+  const yProposals = ydoc.getMap<FieldGhostProposal>('fieldProposals');
+  ydoc.transact(() => {
+    if (!jsonEqual(yProposals.get(proposal.id), proposal)) {
+      yProposals.set(proposal.id, structuredClone(proposal));
+    }
+  }, origin);
+}
+
+export function deleteFieldProposalFromYDoc(
+  ydoc: Y.Doc,
+  proposalId: string,
+  origin: unknown = LOCAL_FIELD_AUX_ORIGIN,
+): void {
+  const yProposals = ydoc.getMap<FieldGhostProposal>('fieldProposals');
+  if (!yProposals.has(proposalId)) return;
+  ydoc.transact(() => {
+    yProposals.delete(proposalId);
+  }, origin);
+}
+
+export function readSharedFieldStateFromYDoc(ydoc: Y.Doc): CoThinkingSharedFieldState {
+  const yFieldState = ydoc.getMap<unknown>('fieldState');
+  const yFieldGlades = ydoc.getMap<PersonalGladeState>('fieldGlades');
+  const rawPhase = yFieldState.get('phase');
+  const phase: CoThinkingFieldPhase = rawPhase === 'divergence' ? 'divergence' : 'convergence';
+  const phaseEndsAtMs =
+    typeof yFieldState.get('phaseEndsAtMs') === 'number'
+      ? (yFieldState.get('phaseEndsAtMs') as number)
+      : null;
+  const phaseDurationSec =
+    typeof yFieldState.get('phaseDurationSec') === 'number'
+      ? (yFieldState.get('phaseDurationSec') as number)
+      : null;
+
+  const glades: Record<string, PersonalGladeState> = {};
+  yFieldGlades.forEach((glade, pid) => {
+    if (glade && typeof pid === 'string') {
+      glades[pid] = structuredClone(glade);
+    }
+  });
+
+  return {
+    phase,
+    phaseEndsAtMs,
+    phaseDurationSec,
+    glades,
+  };
+}
+
+export function writeFieldPhaseInYDoc(
+  ydoc: Y.Doc,
+  phase: CoThinkingFieldPhase,
+  durationSec?: number | null,
+  origin: unknown = LOCAL_FIELD_AUX_ORIGIN,
+): void {
+  const yFieldState = ydoc.getMap<unknown>('fieldState');
+  ydoc.transact(() => {
+    yFieldState.set('phase', phase);
+    if (durationSec && durationSec > 0) {
+      yFieldState.set('phaseDurationSec', durationSec);
+      yFieldState.set('phaseEndsAtMs', Date.now() + durationSec * 1000);
+    } else {
+      yFieldState.delete('phaseDurationSec');
+      yFieldState.delete('phaseEndsAtMs');
+    }
+  }, origin);
+}
+
+export function upsertPersonalGladeInYDoc(
+  ydoc: Y.Doc,
+  glade: PersonalGladeState,
+  origin: unknown = LOCAL_FIELD_AUX_ORIGIN,
+): void {
+  const yFieldGlades = ydoc.getMap<PersonalGladeState>('fieldGlades');
+  ydoc.transact(() => {
+    if (!jsonEqual(yFieldGlades.get(glade.participantId), glade)) {
+      yFieldGlades.set(glade.participantId, structuredClone(glade));
+    }
+  }, origin);
+}
+
 export interface YjsEditorBinding {
   undoManager: Y.UndoManager;
   destroy: () => void;
@@ -296,6 +570,7 @@ export function bindYDocToEditorStore(params: {
   seedFromEditorIfEmpty: boolean;
   onRemoteAssetsDetected?: (assets: Record<string, AssetMeta>) => void;
   onYDocChanged?: (updateBytes: Uint8Array) => void;
+  onFieldAuxiliaryChanged?: () => void;
 }): YjsEditorBinding {
   const { ydoc, editor, mapId } = params;
 
@@ -309,8 +584,23 @@ export function bindYDocToEditorStore(params: {
     }
   }
 
+  const yFieldProposals = ydoc.getMap('fieldProposals');
+  const yFieldState = ydoc.getMap('fieldState');
+  const yFieldGlades = ydoc.getMap('fieldGlades');
+  const auxRootTypes = new Set<object>([
+    yFieldProposals,
+    yFieldState,
+    yFieldGlades,
+  ]);
+
+  // Слои fieldProposals / fieldState / fieldGlades намеренно исключены из UndoManager,
+  // чтобы приход или растворение Эфирных побегов не затрагивали персональный стек Undo автора ветви.
   const trackedScopes = [
     ydoc.getMap('meta'),
+    ydoc.getMap('horizonMeta'),
+    ydoc.getMap('horizonFacets'),
+    ydoc.getMap('horizonPossibilities'),
+    ydoc.getMap('rootOrigins'),
     ydoc.getMap('settings'),
     ydoc.getArray('rootIds'),
     ydoc.getMap('nodes'),
@@ -369,9 +659,38 @@ export function bindYDocToEditorStore(params: {
     writeMapDocumentIntoYDoc(ydoc, state.doc, LOCAL_YJS_ORIGIN);
   });
 
-  const handleYUpdate = (_update: Uint8Array, origin: unknown) => {
+  const handleYUpdate = (
+    _update: Uint8Array,
+    origin: unknown,
+    _doc: Y.Doc,
+    tr: Y.Transaction,
+  ) => {
     params.onYDocChanged?.(Y.encodeStateAsUpdate(ydoc));
-    if (origin === LOCAL_YJS_ORIGIN || origin === 'initial-seed') {
+
+    let touchedAux = false;
+    let touchedDoc = false;
+    if (tr.changed.size === 0) {
+      touchedAux = true;
+      touchedDoc = true;
+    } else {
+      tr.changed.forEach((_subs, changedType) => {
+        let rootType: { parent: unknown } = changedType;
+        while (rootType.parent && typeof rootType.parent === 'object') {
+          rootType = rootType.parent as { parent: unknown };
+        }
+        if (auxRootTypes.has(rootType)) {
+          touchedAux = true;
+        } else {
+          touchedDoc = true;
+        }
+      });
+    }
+
+    if (touchedAux) {
+      params.onFieldAuxiliaryChanged?.();
+    }
+
+    if (!touchedDoc || origin === LOCAL_YJS_ORIGIN || origin === LOCAL_FIELD_AUX_ORIGIN || origin === 'initial-seed') {
       return;
     }
     const materialized = materializeMapDocumentFromYDoc(ydoc, mapId);

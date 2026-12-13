@@ -12,6 +12,7 @@ import type {
   CanvasOverlayContribution,
   CollabProviderContribution,
   ContentHandlerContribution,
+  CoThinkingAgentContribution,
   ExporterContribution,
   FastCaptureAddonContribution,
   FileViewerContribution,
@@ -567,6 +568,27 @@ export function useRegisteredHorizonProjectors(): HorizonProjectorContribution[]
   );
 }
 
+export function getRegisteredCoThinkingAgents(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): CoThinkingAgentContribution[] {
+  const out: CoThinkingAgentContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.coThinkingAgents) {
+      out.push(...plugin.coThinkingAgents);
+    }
+  }
+  return out;
+}
+
+export function useRegisteredCoThinkingAgents(): CoThinkingAgentContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredCoThinkingAgents({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
 export function useResolvedCanvasAttentionMask(
   input: CanvasAttentionMaskInput,
 ): ResolvedCanvasAttentionMask | null {
@@ -622,11 +644,35 @@ export function useResolvedCanvasAttentionMask(
     }
 
     void revision;
+    const activeMasks: ResolvedCanvasAttentionMask[] = [];
     for (const lens of lenses) {
       const mask = lens.resolveAttentionMask(input);
-      if (mask) return mask;
+      if (!mask) continue;
+      activeMasks.push(mask);
+      if (!mask.composeWithLowerPriority) {
+        break;
+      }
     }
-    return null;
+
+    if (activeMasks.length === 0) return null;
+    if (activeMasks.length === 1) return activeMasks[0]!;
+
+    const primary = activeMasks[activeMasks.length - 1]!;
+    return {
+      profileId: primary.profileId,
+      accentColor: primary.accentColor,
+      peripheralOpacity: Math.min(...activeMasks.map((m) => m.peripheralOpacity)),
+      anchorNodeIds: primary.anchorNodeIds,
+      focusRootIds: primary.focusRootIds,
+      getNodeOpacity: (nodeId) =>
+        Math.min(...activeMasks.map((m) => m.getNodeOpacity(nodeId))),
+      getBranchOpacity: (nodeId) =>
+        Math.min(...activeMasks.map((m) => m.getBranchOpacity(nodeId))),
+      getRelationshipOpacity: (rel) =>
+        Math.min(...activeMasks.map((m) => m.getRelationshipOpacity(rel))),
+      getBoundaryOpacity: (nodeId) =>
+        Math.min(...activeMasks.map((m) => m.getBoundaryOpacity(nodeId))),
+    };
   }, [
     horizonSpotlightIds,
     lenses,

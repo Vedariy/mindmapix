@@ -12,10 +12,15 @@ import {
   Power,
   Radio,
   ShieldCheck,
+  Sparkles,
+  Sprout,
   Users,
+  X,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { PresenceOrbitGlyph } from '../../../components/common/IntentionGlyphs';
+import type { AgentInitiativeMode, CoThinkingAgentArchetype } from '../../../core/model/types';
+import { useRegisteredCoThinkingAgents } from '../../../core/plugins/registry';
 import { useAppSettings } from '../../../core/store/appSettingsStore';
 import type { CollabSessionManager } from '../collabSession';
 import {
@@ -39,6 +44,19 @@ const VIEW_LABELS: Record<string, string> = {
   capture: 'Пузыри',
 };
 
+const ARCHETYPE_SHORT_LABELS: Record<CoThinkingAgentArchetype, string> = {
+  synthesizer: 'Синтезатор',
+  'optic-holder': 'Оптика 🧭',
+  'source-scout': 'Скаут источников',
+  'horizon-projector': 'Проектор Горизонта',
+};
+
+const INITIATIVE_LABELS: Record<AgentInitiativeMode, string> = {
+  reflective: 'На паузах',
+  'on-beacon': 'По маяку',
+  sparring: 'Спарринг',
+};
+
 export const CollabPopover: React.FC<CollabPopoverProps> = ({
   collab,
   onStartHosting,
@@ -51,12 +69,29 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
   const [netSettings, setNetSettings] = useState<CustomNetworkSettings>(() =>
     loadCustomNetworkSettings(),
   );
+  const [, setClockTick] = useState(0);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   const state = useStore(collab.store, (s) => s);
+  const selectedNodeIds = useStore(collab.editor.store, (s) => s.selectedNodeIds);
+  const selectedNodeId = useStore(collab.editor.store, (s) => s.selectedNodeId);
+  const registeredAgentProviders = useRegisteredCoThinkingAgents();
   const { headerUxParadigm } = useAppSettings();
   const isInStream = headerUxParadigm === 'instream';
-  const isActive = state.status !== 'idle';
+
+  const isNetworkActive = state.status !== 'idle';
+  const isCircleEngaged = isNetworkActive || state.activeAgents.length > 0;
+  const totalCircleCount = 1 + state.peers.length + state.activeAgents.length;
+  const localGlade = state.fieldState.glades[state.localProfile.userId];
+  const isSharingMySpotlight = Boolean(
+    state.localSharedSpotlightRootIds && state.localSharedSpotlightRootIds.length > 0,
+  );
+
+  useEffect(() => {
+    if (!state.fieldState.phaseEndsAtMs) return;
+    const id = window.setInterval(() => setClockTick((n) => n + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [state.fieldState.phaseEndsAtMs]);
 
   useEffect(() => {
     if (!open) return;
@@ -86,36 +121,123 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
     saveCustomNetworkSettings(next);
   };
 
+  const remainingPhaseSec = state.fieldState.phaseEndsAtMs
+    ? Math.max(0, Math.ceil((state.fieldState.phaseEndsAtMs - Date.now()) / 1000))
+    : null;
+
+  const formatCountdown = (sec: number): string => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const handleToggleShareMySpotlight = () => {
+    if (isSharingMySpotlight) {
+      collab.setLocalSharedSpotlight(null);
+      return;
+    }
+    const roots =
+      selectedNodeIds.length > 0
+        ? selectedNodeIds
+        : selectedNodeId
+          ? [selectedNodeId]
+          : collab.editor.store.state.doc.rootIds.slice(0, 1);
+    collab.setLocalSharedSpotlight(roots);
+  };
+
   return (
-    <div ref={wrapRef} style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-      {/* Стек аватарок подключённых участников в тулбаре */}
-      {isActive && state.peers.length > 0 && (
-        <div className="collab-avatars-bar">
-          {state.peers.slice(0, 4).map((peer) => {
-            const isFollowing = state.followingUserId === peer.userId;
-            return (
-              <button
-                key={peer.clientId}
-                type="button"
-                className={`collab-avatar-pill ${isFollowing ? 'following' : ''}`}
-                style={{ backgroundColor: peer.color }}
-                title={`${peer.name} (${VIEW_LABELS[peer.viewMode] ?? peer.viewMode}) — кликните, чтобы ${
-                  isFollowing ? 'перестать следовать' : 'следовать за камерой'
-                }`}
-                onClick={() =>
-                  collab.setFollowingUser(isFollowing ? null : peer.userId)
-                }
-              >
-                {peer.name.trim().slice(0, 1).toUpperCase()}
-              </button>
-            );
-          })}
-        </div>
-      )}
+    <div
+      ref={wrapRef}
+      style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+    >
+      {/* Стек орбит участников круга (люди онлайн + приглашённые агенты-сомыслители) */}
+      {(isNetworkActive || state.activeAgents.length > 0) &&
+        (state.peers.length > 0 || state.activeAgents.length > 0) && (
+          <div className="collab-avatars-bar">
+            {state.peers.slice(0, 4).map((peer) => {
+              const isInSpotlight = state.subscribedSpotlightUserId === peer.userId;
+              const isFollowing = state.followingUserId === peer.userId;
+              return (
+                <button
+                  key={peer.clientId}
+                  type="button"
+                  className={`collab-avatar-pill ${isFollowing || isInSpotlight ? 'following' : ''}`}
+                  style={{ backgroundColor: peer.color }}
+                  title={`${peer.name} (${VIEW_LABELS[peer.viewMode] ?? peer.viewMode}) — кликните, чтобы ${
+                    peer.sharedSpotlightRootIds?.length
+                      ? isInSpotlight
+                        ? 'выйти из луча'
+                        : 'войти в луч фокуса'
+                      : isFollowing
+                        ? 'перестать следовать за камерой'
+                        : 'следовать за камерой'
+                  }`}
+                  onClick={() => {
+                    if (peer.sharedSpotlightRootIds?.length) {
+                      collab.setSubscribedSpotlightUser(isInSpotlight ? null : peer.userId);
+                    } else {
+                      collab.setFollowingUser(isFollowing ? null : peer.userId);
+                    }
+                  }}
+                >
+                  {peer.name.trim().slice(0, 1).toUpperCase()}
+                </button>
+              );
+            })}
+
+            {state.activeAgents.slice(0, 3).map((agent) => {
+              const obsCount = agent.pendingProposals.length;
+              return (
+                <button
+                  key={agent.agentId}
+                  type="button"
+                  data-circle-agent-pill={agent.agentId}
+                  className={`collab-avatar-pill ${obsCount > 0 ? 'following' : ''}`}
+                  style={{ backgroundColor: agent.color, position: 'relative' }}
+                  title={
+                    obsCount > 0
+                      ? `${agent.name}: ${obsCount} наблюд. — кликните, чтобы проявить на холсте`
+                      : `${agent.name} — кликните, чтобы позвать на выбранную ветвь`
+                  }
+                  onClick={() => {
+                    if (obsCount > 0) {
+                      collab.revealAgentObservations(agent.agentId);
+                    } else {
+                      void collab.invokeAgentBeacon({ agentId: agent.agentId });
+                    }
+                  }}
+                >
+                  ✦
+                  {obsCount > 0 && (
+                    <span
+                      data-agent-pending-badge={agent.agentId}
+                      style={{
+                        position: 'absolute',
+                        top: -4,
+                        right: -4,
+                        minWidth: 13,
+                        height: 13,
+                        borderRadius: 999,
+                        background: '#10b981',
+                        color: '#fff',
+                        fontSize: 9,
+                        fontWeight: 700,
+                        lineHeight: '13px',
+                        padding: '0 3px',
+                      }}
+                    >
+                      {obsCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
       <button
         type="button"
-        className={`icon-btn collab-trigger-btn ${isActive ? 'live-active' : ''} ${
+        className={`icon-btn collab-trigger-btn ${isCircleEngaged ? 'live-active' : ''} ${
           isInStream ? 'is-instream-orbit' : ''
         }`}
         onClick={() => setOpen((v) => !v)}
@@ -126,26 +248,26 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
         }
         title={
           isInStream
-            ? isActive
-              ? `Круг со-мышления активен (${state.peers.length + 1} участн.)`
+            ? isCircleEngaged
+              ? `Круг со-мышления активен (${totalCircleCount} участн.)`
               : 'Круг со-мышления (Live P2P): пригласить участников в живое поле'
             : 'Совместная работа в реальном времени (P2P WebRTC + E2EE)'
         }
       >
         {isInStream ? (
           <>
-            <PresenceOrbitGlyph size={17} active={isActive} />
-            {isActive && (
-              <span className="collab-peer-count">{state.peers.length + 1}</span>
+            <PresenceOrbitGlyph size={17} active={isCircleEngaged} />
+            {isCircleEngaged && (
+              <span className="collab-peer-count">{totalCircleCount}</span>
             )}
           </>
         ) : (
           <>
-            <span className={`collab-dot ${isActive ? 'online' : ''}`} />
+            <span className={`collab-dot ${isCircleEngaged ? 'online' : ''}`} />
             <Radio size={15} />
             <span className="toolbar-plugin-label">Live P2P</span>
-            {isActive && (
-              <span className="collab-peer-count">{state.peers.length + 1}</span>
+            {isCircleEngaged && (
+              <span className="collab-peer-count">{totalCircleCount}</span>
             )}
           </>
         )}
@@ -154,18 +276,29 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
       {open && (
         <div className="floating-panel collab-popover-card">
           <div className="collab-popover-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 13.5 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                fontWeight: 700,
+                fontSize: 13.5,
+              }}
+            >
               <ShieldCheck size={17} color="var(--accent)" />
-              <span>Совместная P2P-сессия</span>
+              <span>Круг со-мышления</span>
             </div>
-            <span className="badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <span
+              className="badge"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
               <Lock size={11} /> E2EE
             </span>
           </div>
 
           {/* Профиль текущего участника */}
           <div className="field-group">
-            <span className="field-label">Ваше имя и цвет курсора</span>
+            <span className="field-label">Ваше имя и цвет орбиты</span>
             <input
               type="text"
               className="input-control"
@@ -188,7 +321,243 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
             </div>
           </div>
 
-          {!isActive ? (
+          {/* Кентавр-круг: подключённые провайдеры агентов-сомыслителей (работает и без открытия сети) */}
+          {registeredAgentProviders.length > 0 && (
+            <div
+              className="field-group"
+              data-testid="cothinking-agents-section"
+              style={{
+                padding: '8px 9px',
+                borderRadius: 10,
+                background: 'rgba(139, 92, 246, 0.06)',
+                border: '1px solid rgba(139, 92, 246, 0.2)',
+              }}
+            >
+              <span className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                <Sparkles size={12} color="#8b5cf6" />
+                <span>Сомыслители в круге ({state.activeAgents.length})</span>
+              </span>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                {registeredAgentProviders.flatMap((provider) =>
+                  provider.supportedArchetypes.map((arch) => {
+                    const agentId = `agent-${provider.id}-${arch}`;
+                    const active = state.activeAgents.some((a) => a.agentId === agentId);
+                    return (
+                      <button
+                        key={agentId}
+                        type="button"
+                        data-invite-archetype={arch}
+                        className={`popup-chip ${active ? 'active' : ''}`}
+                        style={{ fontSize: 11 }}
+                        onClick={() => {
+                          if (active) {
+                            collab.removeAgentFromCircle(agentId);
+                          } else {
+                            collab.inviteAgentToCircle({
+                              provider,
+                              archetype: arch,
+                            });
+                          }
+                        }}
+                      >
+                        ✦ {ARCHETYPE_SHORT_LABELS[arch]}
+                      </button>
+                    );
+                  }),
+                )}
+              </div>
+
+              {state.activeAgents.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 7 }}>
+                  {state.activeAgents.map((agent) => (
+                    <div
+                      key={agent.agentId}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 4,
+                        padding: '5px 7px',
+                        borderRadius: 8,
+                        background: 'var(--surface-elevated, rgba(255,255,255,0.65))',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span
+                          className="outline-dot"
+                          style={{ width: 9, height: 9, backgroundColor: agent.color }}
+                        />
+                        <span style={{ flex: 1, fontSize: 12, fontWeight: 650 }}>
+                          {agent.name}
+                        </span>
+                        <select
+                          aria-label={`Темперамент ${agent.name}`}
+                          className="input-control"
+                          style={{ width: 'auto', height: 24, fontSize: 11, padding: '0 6px' }}
+                          value={agent.initiativeMode}
+                          onChange={(e) =>
+                            collab.setAgentInitiativeMode(
+                              agent.agentId,
+                              e.target.value as AgentInitiativeMode,
+                            )
+                          }
+                        >
+                          {(Object.keys(INITIATIVE_LABELS) as AgentInitiativeMode[]).map((m) => (
+                            <option key={m} value={m}>
+                              {INITIATIVE_LABELS[m]}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          style={{ height: 22, minWidth: 22, padding: 0 }}
+                          title="Вывести из круга"
+                          onClick={() => collab.removeAgentFromCircle(agent.agentId)}
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 5 }}>
+                        <button
+                          type="button"
+                          data-invoke-agent-beacon={agent.agentId}
+                          className="popup-chip active"
+                          style={{ fontSize: 11 }}
+                          disabled={agent.busy}
+                          onClick={() => void collab.invokeAgentBeacon({ agentId: agent.agentId })}
+                        >
+                          ✦ {agent.busy ? 'Синтез…' : 'Позвать на ветвь'}
+                        </button>
+                        {agent.pendingProposals.length > 0 && (
+                          <button
+                            type="button"
+                            data-reveal-agent-observations={agent.agentId}
+                            className="popup-chip active"
+                            style={{
+                              fontSize: 11,
+                              background: 'rgba(16, 185, 129, 0.16)',
+                              color: '#10b981',
+                            }}
+                            onClick={() => collab.revealAgentObservations(agent.agentId)}
+                          >
+                            Проявить ({agent.pendingProposals.length})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Фазы поля, Личная поляна, Со-фокус Spotlight и режим присутствия */}
+          {(isCircleEngaged || Boolean(localGlade) || state.proposals.length > 0) && (
+            <div className="field-group" data-testid="cothinking-field-controls">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span className="field-label" style={{ margin: 0 }}>
+                  Фаза поля и территория
+                </span>
+                {remainingPhaseSec !== null && (
+                  <span className="badge" style={{ fontSize: 10.5 }}>
+                    ⏱ {formatCountdown(remainingPhaseSec)}
+                  </span>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: 5, marginTop: 4 }}>
+                <button
+                  type="button"
+                  data-phase-btn="convergence"
+                  className={`popup-chip ${
+                    state.fieldState.phase === 'convergence' ? 'active' : ''
+                  }`}
+                  style={{ flex: 1, fontSize: 11, justifyContent: 'center' }}
+                  onClick={() => collab.setFieldPhase('convergence', null)}
+                  title="Общий круг: завесы полян поднимаются, идеи связываются в единую модель"
+                >
+                  Общий круг
+                </button>
+                <button
+                  type="button"
+                  data-phase-btn="divergence"
+                  className={`popup-chip ${
+                    state.fieldState.phase === 'divergence' ? 'active' : ''
+                  }`}
+                  style={{ flex: 1, fontSize: 11, justifyContent: 'center' }}
+                  onClick={() => {
+                    collab.setFieldPhase('divergence', 12 * 60);
+                    collab.ensurePersonalGlade({ veiled: true });
+                  }}
+                  title="Тихое расхождение: 12-минутный спринт на орбитальных Личных полянах под завесой черновика"
+                >
+                  Поляны · 12м
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 5 }}>
+                <button
+                  type="button"
+                  data-testid="toggle-personal-glade-btn"
+                  className={`popup-chip ${localGlade ? 'active' : ''}`}
+                  style={{ fontSize: 11 }}
+                  onClick={() =>
+                    collab.ensurePersonalGlade({
+                      veiled: localGlade ? !localGlade.veiled : true,
+                    })
+                  }
+                  title="Орбитальная Личная поляна и мягкая завеса черновика"
+                >
+                  <Sprout size={11} />{' '}
+                  {localGlade
+                    ? localGlade.veiled
+                      ? 'Поляна: Завеса'
+                      : 'Поляна: Открыта'
+                    : 'Моя поляна'}
+                </button>
+
+                {isNetworkActive && (
+                  <button
+                    type="button"
+                    data-testid="share-my-spotlight-btn"
+                    className={`popup-chip ${isSharingMySpotlight ? 'active' : ''}`}
+                    style={{ fontSize: 11 }}
+                    onClick={handleToggleShareMySpotlight}
+                    title="Пригласить участников в семантический луч Spotlight на выбранных ветвях без перехвата их камеры"
+                  >
+                    <Eye size={11} /> {isSharingMySpotlight ? 'В моём луче' : 'Позвать в луч'}
+                  </button>
+                )}
+
+                {isNetworkActive && (
+                  <button
+                    type="button"
+                    data-testid="toggle-presence-mode-btn"
+                    className={`popup-chip ${
+                      state.presenceDisplayMode === 'live-cursors' ? 'active' : ''
+                    }`}
+                    style={{ fontSize: 11 }}
+                    onClick={() =>
+                      collab.setPresenceDisplayMode(
+                        state.presenceDisplayMode === 'biomorphic-locus'
+                          ? 'live-cursors'
+                          : 'biomorphic-locus',
+                      )
+                    }
+                    title="По умолчанию включён спокойный биоморфный локус без мелькания стрелок мыши"
+                  >
+                    {state.presenceDisplayMode === 'biomorphic-locus'
+                      ? 'Локус: Тихий'
+                      : 'Курсоры: Вкл'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {!isNetworkActive ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
                 Карта синхронизируется напрямую между браузерами через <b>Yjs CRDT + WebRTC</b>.
@@ -274,6 +643,8 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
 
                   {state.peers.map((peer) => {
                     const following = state.followingUserId === peer.userId;
+                    const inPeerSpotlight = state.subscribedSpotlightUserId === peer.userId;
+                    const peerOffersSpotlight = Boolean(peer.sharedSpotlightRootIds?.length);
                     return (
                       <div key={peer.clientId} className="collab-peer-row">
                         <span
@@ -294,6 +665,21 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                         <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                           {VIEW_LABELS[peer.viewMode] ?? peer.viewMode}
                         </span>
+                        {peerOffersSpotlight && (
+                          <button
+                            type="button"
+                            className={`popup-chip ${inPeerSpotlight ? 'active' : ''}`}
+                            style={{ fontSize: 10.5 }}
+                            onClick={() =>
+                              collab.setSubscribedSpotlightUser(
+                                inPeerSpotlight ? null : peer.userId,
+                              )
+                            }
+                            title="Семантический Со-фокус Spotlight по ветвям докладчика без перехвата камеры"
+                          >
+                            Луч
+                          </button>
+                        )}
                         <button
                           type="button"
                           className={`popup-chip ${following ? 'active' : ''}`}

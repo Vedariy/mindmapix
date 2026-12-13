@@ -376,11 +376,12 @@ function MapEditorRoutePage(): React.ReactElement {
     () => (collabSession ? collabSession.getSnapshot() : IDLE_COLLAB_SNAPSHOT),
     [collabSession],
   );
-  const { status: collabStatus, syncedInitialDoc } = useSyncExternalStore(
+  const collabSnapshot = useSyncExternalStore(
     subscribeCollab,
     getCollabSnapshot,
     () => IDLE_COLLAB_SNAPSHOT,
   );
+  const { status: collabStatus, syncedInitialDoc } = collabSnapshot;
 
   // Очистка сессии коллаборации при размонтировании экрана
   useEffect(() => {
@@ -1412,6 +1413,8 @@ function MapEditorRoutePage(): React.ReactElement {
               editor={editor}
               workspaces={allWorkspaces}
               currentWorkspaceId={docWorkspaceId}
+              localParticipant={collabSnapshot.localParticipant}
+              circleParticipants={collabSnapshot.participants}
               pickingRootNodes={pickingRootNodes}
               pickedNodeIds={pickedHorizonNodeIds}
               onTogglePickingRootNodes={() => setPickingRootNodes((v) => !v)}
@@ -1445,7 +1448,7 @@ function MapEditorRoutePage(): React.ReactElement {
           {viewMode === 'radial' && !presenting ? (
             <RadialMapView editor={editor} />
           ) : viewMode === 'capture' && !presenting ? (
-            <FastCaptureView editor={editor} />
+            <FastCaptureView editor={editor} collabSession={collabSession} />
           ) : (
             <MindMapCanvas
               editor={editor}

@@ -129,6 +129,7 @@ export function createCentralNode(params: {
 
 export function createChildNode(params: {
   doc: MapDocument;
+  id?: string;
   parentId: string;
   kind: Exclude<NodeKind, 'central'>;
   text?: string;
@@ -156,13 +157,15 @@ export function createChildNode(params: {
   const contentType = params.content?.type ?? 'text';
 
   return {
-    id: createId({
-      entity: 'node',
-      origin: 'manual',
-      contentType,
-      traits: [kind],
-      ...params.idHint,
-    }),
+    id:
+      params.id ??
+      createId({
+        entity: 'node',
+        origin: 'manual',
+        contentType,
+        traits: [kind],
+        ...params.idHint,
+      }),
     parentId,
     childrenIds: [],
     kind,

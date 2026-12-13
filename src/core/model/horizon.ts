@@ -12,10 +12,14 @@ import {
 } from './document';
 import {
   DEFAULT_WORKSPACE_ID,
+  type FieldGhostProposal,
+  type FieldParticipantKind,
   type HorizonPossibility,
   type MapDocument,
   type MapHorizonMeta,
   type MapRootOriginLink,
+  type ParticipantFacet,
+  type Point,
   type RootNodeAnchor,
   type SeedPlantingMode,
 } from './types';
@@ -348,4 +352,406 @@ export function computeRootLineageHighlightSet(
   }
 
   return { anchorSet, lineageSet };
+}
+
+function escapePlainTextToNoteParagraph(text: string): string {
+  const escaped = text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+  return `<p>${escaped}</p>`;
+}
+
+/**
+ * Добавляет, обновляет или очищает личную грань субъекта внутри Призмы Мы-Намерения.
+ * Если и `lensNote`, и `opticId` пусты — грань участника удаляется без остаточного шума.
+ */
+export function upsertHorizonParticipantFacet(
+  meta: MapHorizonMeta | undefined,
+  input: {
+    participantId: string;
+    participantName: string;
+    participantKind?: FieldParticipantKind;
+    color?: string;
+    lensNote?: string;
+    opticId?: string;
+    updatedAt?: string;
+  },
+): MapHorizonMeta {
+  const base = ensureHorizonMeta(meta);
+  const pid = input.participantId.trim();
+  if (!pid) return base;
+
+  const cleanNote = input.lensNote?.trim() || undefined;
+  const cleanOptic = input.opticId?.trim() || undefined;
+  const prevFacets = Array.isArray(base.facets) ? [...base.facets] : [];
+
+  if (!cleanNote && !cleanOptic) {
+    const filtered = prevFacets.filter((f) => f.participantId !== pid);
+    return {
+      ...base,
+      facets: filtered.length > 0 ? filtered : undefined,
+    };
+  }
+
+  const now = input.updatedAt ?? new Date().toISOString();
+  const existingIdx = prevFacets.findIndex((f) => f.participantId === pid);
+  const prevEntry = existingIdx >= 0 ? prevFacets[existingIdx] : undefined;
+
+  const entry: ParticipantFacet = {
+    participantId: pid,
+    participantName: input.participantName.trim() || prevEntry?.participantName || 'Участник',
+    participantKind: input.participantKind ?? prevEntry?.participantKind ?? 'human',
+    color: input.color?.trim() || prevEntry?.color || '#0284c7',
+    ...(cleanNote ? { lensNote: cleanNote } : {}),
+    ...(cleanOptic ? { opticId: cleanOptic } : {}),
+    updatedAt: now,
+  };
+
+  if (existingIdx >= 0) {
+    prevFacets[existingIdx] = entry;
+  } else {
+    prevFacets.push(entry);
+  }
+
+  return {
+    ...base,
+    facets: prevFacets,
+  };
+}
+
+/**
+ * Удаляет личную грань участника из Призмы Мы-Намерения.
+ */
+export function removeHorizonParticipantFacet(
+  meta: MapHorizonMeta | undefined,
+  participantId: string,
+): MapHorizonMeta {
+  const base = ensureHorizonMeta(meta);
+  if (!base.facets || base.facets.length === 0) return base;
+  const filtered = base.facets.filter((f) => f.participantId !== participantId);
+  return {
+    ...base,
+    facets: filtered.length > 0 ? filtered : undefined,
+  };
+}
+
+/**
+ * Переключает орбиту созвучия (`resonatingParticipantIds`) участника на карточке Горизонта
+ * без превращения выбора в числовое голосование баллами.
+ */
+export function toggleHorizonPossibilityOrbitResonance(
+  meta: MapHorizonMeta | undefined,
+  possibilityId: string,
+  participantId: string,
+  updatedAt?: string,
+): MapHorizonMeta {
+  const base = ensureHorizonMeta(meta);
+  const pid = participantId.trim();
+  if (!pid) return base;
+
+  const idx = base.possibilities.findIndex((p) => p.id === possibilityId);
+  if (idx < 0) return base;
+
+  const target = base.possibilities[idx]!;
+  const currentSet = new Set(target.resonatingParticipantIds ?? []);
+  if (currentSet.has(pid)) {
+    currentSet.delete(pid);
+  } else {
+    currentSet.add(pid);
+  }
+
+  const nextIds = Array.from(currentSet);
+  const nextPossibilities = [...base.possibilities];
+  nextPossibilities[idx] = {
+    ...target,
+    resonatingParticipantIds: nextIds.length > 0 ? nextIds : undefined,
+    updatedAt: updatedAt ?? new Date().toISOString(),
+  };
+
+  return {
+    ...base,
+    possibilities: nextPossibilities,
+  };
+}
+
+export interface GraftedProposalOutcome {
+  graftedEntityId: string;
+  graftedKind: 'node' | 'relationship' | 'possibility' | 'intention';
+}
+
+/**
+ * Прививает (`Graft`) Эфирный побег из изолированного слоя предложений непосредственно в живой граф `MapDocument`,
+ * СТРОГО СОХРАНЯЯ исходный `proposal.id` неизменным (инвариант идентичности узла и генеалогии рождения).
+ */
+export function graftGhostProposalIntoDocument(
+  doc: MapDocument,
+  proposal: FieldGhostProposal,
+  options?: { mode?: 'default' | 'plant-as-seed' },
+): GraftedProposalOutcome | null {
+  const cleanTitle = proposal.title.trim();
+  const cleanId = proposal.id.trim();
+  if (!cleanTitle || !cleanId) return null;
+
+  const mode = options?.mode ?? 'default';
+
+  // 1. Посев свободным семенем-листком в почву холста
+  if (mode === 'plant-as-seed' || proposal.morphology === 'soil-seed') {
+    if (doc.nodes[cleanId]) {
+      return { graftedEntityId: cleanId, graftedKind: 'node' };
+    }
+    const anchor =
+      (proposal.anchorNodeId && doc.nodes[proposal.anchorNodeId]) ||
+      (doc.rootIds[0] ? doc.nodes[doc.rootIds[0]] : undefined);
+    const baseX = anchor?.geometry.x ?? 0;
+    const baseY = anchor?.geometry.y ?? 0;
+    const existingFreeCount = Object.values(doc.nodes).filter(
+      (n) => n.parentId === null && !doc.rootIds.includes(n.id),
+    ).length;
+    const angle = -0.55 + (existingFreeCount % 7) * 0.42;
+    const radius = anchor?.kind === 'central' ? 275 : 185;
+    const side = baseX < 0 ? -1 : 1;
+    const x = Math.round(baseX + side * Math.cos(angle) * radius);
+    const y = Math.round(baseY + Math.sin(angle) * (radius * 0.72));
+
+    const leaflet = createFreeNode({
+      doc,
+      id: cleanId,
+      text: cleanTitle,
+      presentation: 'sticky-note',
+      x,
+      y,
+      colorTone: 'lavender',
+      ...(anchor
+        ? {
+            projection: {
+              anchorNodeId: anchor.id,
+              offsetX: x - baseX,
+              offsetY: y - baseY,
+            },
+          }
+        : {}),
+      pluginData: {
+        'sticky-clusters': {
+          colorTone: 'lavender',
+          variant: 'note',
+        },
+      },
+    });
+    if (proposal.rationale?.trim()) {
+      leaflet.attachments.notesHtml = escapePlainTextToNoteParagraph(proposal.rationale.trim());
+    }
+    doc.nodes[leaflet.id] = leaflet;
+    return { graftedEntityId: leaflet.id, graftedKind: 'node' };
+  }
+
+  // 2. Прививка перекрёстного моста связи между двумя ветвями
+  if (proposal.morphology === 'cross-bridge') {
+    const srcId = proposal.anchorNodeId;
+    const dstId = proposal.secondaryNodeId;
+    if (!srcId || !dstId || srcId === dstId || !doc.nodes[srcId] || !doc.nodes[dstId]) {
+      return null;
+    }
+    if (!doc.relationships) {
+      doc.relationships = [];
+    }
+    if (!doc.relationships.some((r) => r.id === cleanId)) {
+      const relNotes = proposal.rationale?.trim()
+        ? {
+            notesHtml: escapePlainTextToNoteParagraph(proposal.rationale.trim()),
+            links: [],
+            branchImages: [],
+          }
+        : undefined;
+      doc.relationships.push({
+        id: cleanId,
+        sourceNodeId: srcId,
+        targetNodeId: dstId,
+        label: cleanTitle,
+        color: proposal.authorColor?.trim() || '#6366f1',
+        style: {
+          lineStyle: 'dashed',
+          arrowEnds: 'end',
+        },
+        ...(relNotes ? { attachments: relNotes } : {}),
+      });
+    }
+    return { graftedEntityId: cleanId, graftedKind: 'relationship' };
+  }
+
+  // 3. Отблеск на Поверхности Горизонта или кристаллизация общего Мы-Намерения
+  if (proposal.morphology === 'horizon-whisper') {
+    doc.meta.horizon = ensureHorizonMeta(doc.meta.horizon);
+    if (!proposal.contextSurface?.trim() && !doc.meta.horizon.intention?.trim()) {
+      doc.meta.horizon.intention = cleanTitle;
+      return { graftedEntityId: cleanId, graftedKind: 'intention' };
+    }
+    if (!doc.meta.horizon.possibilities.some((p) => p.id === cleanId)) {
+      const now = new Date().toISOString();
+      const validSources = Array.from(
+        new Set((proposal.sourceNodeIds ?? []).filter((id) => Boolean(doc.nodes[id]))),
+      );
+      const cleanSeeds = (proposal.childSeeds ?? []).map((s) => s.trim()).filter(Boolean);
+      doc.meta.horizon.possibilities.push({
+        id: cleanId,
+        contextSurface: proposal.contextSurface?.trim() || 'Общий контекст',
+        title: cleanTitle,
+        ...(proposal.rationale?.trim() ? { summary: proposal.rationale.trim() } : {}),
+        sourceNodeIds: validSources,
+        ...(cleanSeeds.length > 0 ? { suggestedSeeds: cleanSeeds } : {}),
+        state: 'latent',
+        createdAt: proposal.createdAt || now,
+        updatedAt: now,
+      });
+    }
+    return { graftedEntityId: cleanId, graftedKind: 'possibility' };
+  }
+
+  // 4. Прививка органического ростка ветви ('branch-sprout')
+  const parent =
+    (proposal.anchorNodeId && doc.nodes[proposal.anchorNodeId]) ||
+    (doc.rootIds[0] ? doc.nodes[doc.rootIds[0]] : undefined);
+  if (!parent) return null;
+  if (doc.nodes[cleanId]) {
+    return { graftedEntityId: cleanId, graftedKind: 'node' };
+  }
+
+  const siblingCount = parent.childrenIds.length;
+  const centralRoot = doc.rootIds[0] ? doc.nodes[doc.rootIds[0]] : undefined;
+  const side =
+    parent.kind === 'central'
+      ? siblingCount % 2 === 0
+        ? 1
+        : -1
+      : parent.geometry.x < (centralRoot?.geometry.x ?? 0)
+        ? -1
+        : 1;
+  const stepX = parent.kind === 'central' ? 235 : 195;
+  const offsetY =
+    siblingCount === 0
+      ? 0
+      : (Math.ceil(siblingCount / 2) * 68) * (siblingCount % 2 === 0 ? -1 : 1);
+
+  const child = createChildNode({
+    doc,
+    id: cleanId,
+    parentId: parent.id,
+    kind: 'organic',
+    text: cleanTitle,
+    x: Math.round(parent.geometry.x + side * stepX),
+    y: Math.round(parent.geometry.y + offsetY),
+  });
+  if (proposal.rationale?.trim()) {
+    child.attachments.notesHtml = escapePlainTextToNoteParagraph(proposal.rationale.trim());
+  }
+  doc.nodes[child.id] = child;
+  parent.childrenIds.push(child.id);
+
+  const subSeeds = (proposal.childSeeds ?? []).map((s) => s.trim()).filter(Boolean);
+  subSeeds.forEach((seedText, idx) => {
+    const subChild = createChildNode({
+      doc,
+      parentId: child.id,
+      kind: 'organic',
+      text: seedText,
+      idHint: { entity: 'node', origin: 'crystallized', traits: ['organic'] },
+      x: Math.round(child.geometry.x + side * 175),
+      y: Math.round(child.geometry.y + (idx - (subSeeds.length - 1) / 2) * 56),
+      branchColor: child.style.branchColor,
+    });
+    doc.nodes[subChild.id] = subChild;
+    child.childrenIds.push(subChild.id);
+  });
+
+  return { graftedEntityId: child.id, graftedKind: 'node' };
+}
+
+const BALANCED_SECTOR_ANGLES_RAD = [
+  0,
+  Math.PI,
+  -Math.PI / 2,
+  Math.PI / 2,
+  -Math.PI / 4,
+  (3 * Math.PI) / 4,
+  Math.PI / 4,
+  (-3 * Math.PI) / 4,
+] as const;
+
+/**
+ * Вычисляет устойчивый угловой сектор орбитальной Личной поляны участника (-PI..PI],
+ * разводя участников по противоположным сторонам сада без столкновений.
+ */
+export function computeParticipantSectorAngleRad(
+  participantId: string,
+  preferredSlotIndex?: number,
+): number {
+  if (
+    preferredSlotIndex !== undefined &&
+    preferredSlotIndex >= 0 &&
+    preferredSlotIndex < BALANCED_SECTOR_ANGLES_RAD.length
+  ) {
+    return BALANCED_SECTOR_ANGLES_RAD[preferredSlotIndex]!;
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < participantId.length; i += 1) {
+    hash ^= participantId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const idx = (hash >>> 0) % BALANCED_SECTOR_ANGLES_RAD.length;
+  return BALANCED_SECTOR_ANGLES_RAD[idx]!;
+}
+
+/**
+ * Вычисляет центр и радиус орбитальной Личной поляны в открытой почве вокруг основного дерева карты.
+ */
+export function computePersonalGladeOrbitCenter(
+  doc: Pick<MapDocument, 'rootIds' | 'nodes'>,
+  sectorAngleRad: number,
+): { x: number; y: number; radius: number } {
+  const rootNode = doc.rootIds[0] ? doc.nodes[doc.rootIds[0]] : undefined;
+  const cx = rootNode?.geometry.x ?? 0;
+  const cy = rootNode?.geometry.y ?? 0;
+
+  let maxDx = 180;
+  let maxDy = 130;
+  const rootSet = new Set(doc.rootIds);
+
+  for (const node of Object.values(doc.nodes)) {
+    // Учитываем только узлы основного дерева, чтобы сами поляны не раздували радиус орбиты рекурсивно
+    if (node.parentId === null && !rootSet.has(node.id)) continue;
+    maxDx = Math.max(maxDx, Math.abs(node.geometry.x - cx));
+    maxDy = Math.max(maxDy, Math.abs(node.geometry.y - cy));
+  }
+
+  const orbitRx = Math.min(1450, Math.max(540, maxDx + 320));
+  const orbitRy = Math.min(1080, Math.max(380, maxDy + 250));
+
+  return {
+    x: Math.round(cx + Math.cos(sectorAngleRad) * orbitRx),
+    y: Math.round(cy + Math.sin(sectorAngleRad) * orbitRy),
+    radius: 230,
+  };
+}
+
+/**
+ * Вычисляет координаты очередного семени внутри орбитальной Личной поляны без перекрытий с соседними семенами.
+ */
+export function computePersonalGladeSeedPosition(
+  doc: Pick<MapDocument, 'rootIds' | 'nodes'>,
+  sectorAngleRad: number,
+  seedIndex: number,
+): Point {
+  const center = computePersonalGladeOrbitCenter(doc, sectorAngleRad);
+  if (seedIndex <= 0) {
+    return { x: center.x, y: center.y };
+  }
+  // Спираль Фибоначчи (золотой угол ~2.39996 рад) внутри радиуса поляны
+  const goldenAngle = 2.399963229728653;
+  const ringDist = Math.min(center.radius - 28, 72 * Math.sqrt(seedIndex));
+  const theta = sectorAngleRad + seedIndex * goldenAngle;
+  return {
+    x: Math.round(center.x + Math.cos(theta) * ringDist),
+    y: Math.round(center.y + Math.sin(theta) * (ringDist * 0.78)),
+  };
 }

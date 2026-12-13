@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+
 import type {
   BuiltinFallbackIcon,
   ContentPayload,
@@ -230,6 +232,96 @@ export type HorizonPossibilityState = 'latent' | 'focused' | 'sprouted' | 'dorma
 
 export type SeedPlantingMode = 'soil-leaflets' | 'initial-branches' | 'roots-only';
 
+export type FieldParticipantKind = 'human' | 'agent';
+
+export type CoThinkingAgentArchetype =
+  | 'synthesizer'
+  | 'optic-holder'
+  | 'source-scout'
+  | 'horizon-projector';
+
+export type AgentInitiativeMode = 'on-beacon' | 'reflective' | 'sparring';
+
+export type CoThinkingFieldPhase = 'convergence' | 'divergence';
+
+/**
+ * Личная грань (ракурс внимания) субъекта внутри Призмы Мы-Намерения.
+ */
+export interface ParticipantFacet {
+  participantId: string;
+  participantName: string;
+  participantKind: FieldParticipantKind;
+  color: string;
+  /** Краткая формулировка личного ракурса («С какой гранью вопроса я работаю?») */
+  lensNote?: string;
+  /** Привязанная эпистемическая оптика (например, 'aqal', 'triz', 'liminal', 'six-hats') */
+  opticId?: string;
+  updatedAt: string;
+}
+
+/**
+ * Состояние орбитальной Личной поляны участника на бесконечном холсте.
+ */
+export interface PersonalGladeState {
+  participantId: string;
+  participantName: string;
+  color: string;
+  /** Угловой сектор поляны в радианах (-PI..PI] вокруг центрального сада */
+  sectorAngleRad: number;
+  /** Опущена ли мягкая завеса черновика для остальных участников до фазы Схождения */
+  veiled: boolean;
+  /** ID узлов, выращиваемых сейчас на данной поляне */
+  memberNodeIds: string[];
+  updatedAt: string;
+}
+
+export type GhostProposalMorphology =
+  | 'branch-sprout'
+  | 'soil-seed'
+  | 'cross-bridge'
+  | 'horizon-whisper';
+
+/**
+ * Эфирный побег (деликатное предложение ветви, семени, перекрёстного моста или сдвига Горизонта),
+ * изолированный от `doc.nodes`, `SmartLayout` и финитных экспортов до момента Прививки (`Graft`).
+ */
+export interface FieldGhostProposal {
+  /** Идентификатор будущей сущности (при прививке переходит в doc.nodes / relationships / horizon БЕЗ изменения!) */
+  id: string;
+  morphology: GhostProposalMorphology;
+  authorId: string;
+  authorName: string;
+  authorKind: FieldParticipantKind;
+  authorArchetype?: CoThinkingAgentArchetype;
+  authorColor?: string;
+  opticId?: string;
+  /** Родительский или опорный узел для 'branch-sprout', 'soil-seed' и начала 'cross-bridge' */
+  anchorNodeId?: string;
+  /** Целевой второй узел для 'cross-bridge' */
+  secondaryNodeId?: string;
+  /** Питающие узлы карты, на которые опирается инсайт (подсвечиваются при наведении) */
+  sourceNodeIds?: string[];
+  title: string;
+  rationale?: string;
+  /** Опциональные дочерние под-ростки или вопросы-семена */
+  childSeeds?: string[];
+  /** Для 'horizon-whisper': целевая поверхность контекста */
+  contextSurface?: string;
+  createdAt: string;
+}
+
+/**
+ * Разделяемое состояние поля со-мышления (фаза Расхождение/Схождение, такт таймера и орбитальные Личные поляны).
+ */
+export interface CoThinkingSharedFieldState {
+  phase: CoThinkingFieldPhase;
+  /** Опциональный синхронный такт спринта фазы (Unix timestamp окончания в мс) */
+  phaseEndsAtMs?: number | null;
+  phaseDurationSec?: number | null;
+  /** Орбитальные Личные поляны участников по participantId */
+  glades: Record<string, PersonalGladeState>;
+}
+
 /**
  * Возможность, проступившая при проекции знаний карты на некоторый контекст (поверхность Горизонта).
  */
@@ -245,6 +337,8 @@ export interface HorizonPossibility {
   sourceNodeIds: string[];
   /** Опциональные вопросы-семена или опорные тезисы для будущего дочернего пространства */
   suggestedSeeds?: string[];
+  /** ID участников круга, чьи орбиты находятся в резонансе с данной возможностью (без числовых лайков/баллов) */
+  resonatingParticipantIds?: string[];
   /** Органическое состояние проявленности */
   state: HorizonPossibilityState;
   /** ID отпочкованной карты, если возможность проросла в самостоятельное пространство */
@@ -259,8 +353,10 @@ export interface HorizonPossibility {
  * Намерение, активная цель и поверхность Горизонта конкретного интеллектуального пространства.
  */
 export interface MapHorizonMeta {
-  /** Исходный вектор внимания («С каким вопросом или интересом я здесь?») */
+  /** Исходный вектор внимания («С каким вопросом или интересом я здесь?»; в круге — общее ядро Мы-Намерения) */
   intention?: string;
+  /** Личные грани / ракурсы субъектов круга, преломляющие общее ядро намерения */
+  facets?: ParticipantFacet[];
   /** Прямая формулировка текущей Цели, если она задана вне карточек Горизонта */
   customGoal?: string;
   /** ID возможности из `possibilities`, выбранной текущей активной Целью этого пространства */

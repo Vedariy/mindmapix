@@ -20,6 +20,7 @@ import { resolveActiveGoalLabel } from '../../core/model/horizon';
 import {
   DEFAULT_WORKSPACE_ID,
   type HorizonPossibility,
+  type ParticipantFacet,
   type SeedPlantingMode,
   type Workspace,
 } from '../../core/model/types';
@@ -27,6 +28,10 @@ import {
   setHorizonSpotlightNodeIds,
   useRegisteredHorizonProjectors,
 } from '../../core/plugins/registry';
+import type {
+  FieldParticipantPresence,
+  LocalParticipantIdentity,
+} from '../../core/plugins/types';
 import type { EditorController } from '../../core/store/editorStore';
 import { HorizonCompassGlyph } from '../common/IntentionGlyphs';
 import { useAppSettings } from '../../core/store/appSettingsStore';
@@ -43,6 +48,8 @@ export interface HorizonSurfaceSheetProps {
   editor: EditorController;
   workspaces: Workspace[];
   currentWorkspaceId: string;
+  localParticipant?: LocalParticipantIdentity;
+  circleParticipants?: FieldParticipantPresence[];
   pickingRootNodes: boolean;
   pickedNodeIds: string[];
   onTogglePickingRootNodes: () => void;
@@ -61,6 +68,8 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
   editor,
   workspaces,
   currentWorkspaceId,
+  localParticipant,
+  circleParticipants,
   pickingRootNodes,
   pickedNodeIds,
   onTogglePickingRootNodes,
@@ -76,10 +85,28 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
 
   const horizon = doc.meta.horizon;
   const possibilities = horizon?.possibilities ?? [];
+  const facets = horizon?.facets ?? [];
   const activeGoal = useMemo(() => resolveActiveGoalLabel(doc), [doc]);
+
+  const effectiveLocalParticipant = useMemo<LocalParticipantIdentity>(
+    () =>
+      localParticipant ?? {
+        participantId: 'local-author',
+        name: doc.meta.author?.trim() || 'Автор',
+        color: '#0284c7',
+      },
+    [localParticipant, doc.meta.author],
+  );
+
+  const localExistingFacet = useMemo(
+    () => facets.find((f) => f.participantId === effectiveLocalParticipant.participantId),
+    [facets, effectiveLocalParticipant.participantId],
+  );
 
   const [intentionDraft, setIntentionDraft] = useState(horizon?.intention ?? '');
   const [customGoalDraft, setCustomGoalDraft] = useState(horizon?.customGoal ?? '');
+  const [facetDraft, setFacetDraft] = useState(localExistingFacet?.lensNote ?? '');
+  const [facetEditorOpen, setFacetEditorOpen] = useState(false);
   const [contextDraft, setContextDraft] = useState('Повседневность');
   const [titleDraft, setTitleDraft] = useState('');
   const [summaryDraft, setSummaryDraft] = useState('');
@@ -99,6 +126,54 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
     setIntentionDraft(doc.meta.horizon?.intention ?? '');
     setCustomGoalDraft(doc.meta.horizon?.customGoal ?? '');
   }, [doc.id, doc.meta.horizon?.intention, doc.meta.horizon?.customGoal]);
+
+  useEffect(() => {
+    setFacetDraft(localExistingFacet?.lensNote ?? '');
+  }, [doc.id, localExistingFacet?.lensNote]);
+
+  const isCollectiveCircle = (circleParticipants?.length ?? 0) > 1 || facets.length > 0;
+
+  const commitLocalFacet = (nextNote: string) => {
+    editor.upsertHorizonFacet({
+      participantId: effectiveLocalParticipant.participantId,
+      participantName: effectiveLocalParticipant.name,
+      participantKind: 'human',
+      color: effectiveLocalParticipant.color,
+      lensNote: nextNote,
+      opticId: localExistingFacet?.opticId,
+    });
+  };
+
+  const resolveParticipantVisual = (
+    participantId: string,
+  ): { name: string; color: string; isAgent: boolean } => {
+    if (participantId === effectiveLocalParticipant.participantId) {
+      return {
+        name: effectiveLocalParticipant.name,
+        color: effectiveLocalParticipant.color,
+        isAgent: false,
+      };
+    }
+    const fromCircle = circleParticipants?.find((p) => p.participantId === participantId);
+    if (fromCircle) {
+      return {
+        name: fromCircle.name,
+        color: fromCircle.color,
+        isAgent: fromCircle.kind === 'agent',
+      };
+    }
+    const fromFacet: ParticipantFacet | undefined = facets.find(
+      (f) => f.participantId === participantId,
+    );
+    if (fromFacet) {
+      return {
+        name: fromFacet.participantName,
+        color: fromFacet.color,
+        isAgent: fromFacet.participantKind === 'agent',
+      };
+    }
+    return { name: 'Участник', color: '#64748b', isAgent: false };
+  };
 
   useEffect(() => {
     setSproutWorkspaceId(currentWorkspaceId || DEFAULT_WORKSPACE_ID);
@@ -255,11 +330,39 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
       </header>
 
       <div className="horizon-sheet-body">
-        {/* БЛОК 1: Намерение и активная Цель */}
+        {/* БЛОК 1: Намерение (Призма Мы-Намерения + Личные грани) и активная Цель */}
         <section className="horizon-section">
-          <label className="horizon-field-label" htmlFor="horizon-intention-input">
-            Намерение (исходный вектор интереса)
-          </label>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+              marginBottom: 4,
+            }}
+          >
+            <label
+              className="horizon-field-label"
+              htmlFor="horizon-intention-input"
+              style={{ margin: 0 }}
+            >
+              {isCollectiveCircle
+                ? 'Мы-Намерение (общее ядро поля)'
+                : 'Намерение (исходный вектор интереса)'}
+            </label>
+            <button
+              type="button"
+              className="horizon-text-link"
+              onClick={() => setFacetEditorOpen((v) => !v)}
+              title="Обозначить личный ракурс или грань внимания внутри общего поля"
+            >
+              {localExistingFacet
+                ? facetEditorOpen
+                  ? 'Скрыть грань'
+                  : 'Моя грань ✎'
+                : '+ Моя грань'}
+            </button>
+          </div>
           <input
             id="horizon-intention-input"
             type="text"
@@ -274,6 +377,86 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
               }
             }}
           />
+
+          {(facets.length > 0 || facetEditorOpen) && (
+            <div style={{ marginTop: 7, display: 'flex', flexDirection: 'column', gap: 5 }}>
+              {facets.length > 0 && (
+                <div
+                  className="horizon-facets-list"
+                  style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}
+                >
+                  {facets.map((facet) => {
+                    const isMine =
+                      facet.participantId === effectiveLocalParticipant.participantId;
+                    return (
+                      <span
+                        key={facet.participantId}
+                        data-facet-participant-id={facet.participantId}
+                        className="horizon-root-tag"
+                        style={{
+                          borderColor: `${facet.color}44`,
+                          cursor: isMine ? 'pointer' : 'default',
+                        }}
+                        title={`${facet.participantName}${
+                          facet.lensNote ? `: ${facet.lensNote}` : ''
+                        }`}
+                        onClick={() => {
+                          if (isMine) setFacetEditorOpen(true);
+                        }}
+                      >
+                        <span
+                          className="horizon-root-dot"
+                          style={{ background: facet.color }}
+                        />
+                        <span className="horizon-root-tag-text">
+                          {facet.participantKind === 'agent' ? '✦ ' : ''}
+                          <b>{facet.participantName}:</b>{' '}
+                          {facet.lensNote || facet.opticId || 'в круге'}
+                        </span>
+                        {isMine && (
+                          <button
+                            type="button"
+                            aria-label="Убрать мою грань намерения"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setFacetDraft('');
+                              editor.removeHorizonFacet(facet.participantId);
+                              setFacetEditorOpen(false);
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              {facetEditorOpen && (
+                <input
+                  type="text"
+                  aria-label="Личная грань намерения"
+                  className="horizon-input"
+                  placeholder="Мой ракурс в поле (например: Архитектура, Экономика и риски, Оптика ТРИЗ)…"
+                  value={facetDraft}
+                  onChange={(e) => setFacetDraft(e.target.value)}
+                  onBlur={() => {
+                    commitLocalFacet(facetDraft);
+                    if (!facetDraft.trim()) setFacetEditorOpen(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitLocalFacet(facetDraft);
+                      if (!facetDraft.trim()) setFacetEditorOpen(false);
+                      e.currentTarget.blur();
+                    }
+                  }}
+                />
+              )}
+            </div>
+          )}
 
           <div style={{ marginTop: 8 }}>
             <div
@@ -539,6 +722,18 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                       const isSprouted = card.state === 'sprouted';
                       const isDormant = card.state === 'dormant';
                       const isSproutExpanded = sproutingCardId === card.id;
+                      const resonatingIds = card.resonatingParticipantIds ?? [];
+                      const isLocalResonating = resonatingIds.includes(
+                        effectiveLocalParticipant.participantId,
+                      );
+                      const resonatingVisuals = resonatingIds.map((pid) => ({
+                        pid,
+                        ...resolveParticipantVisual(pid),
+                      }));
+                      const resonanceTooltip =
+                        resonatingVisuals.length > 0
+                          ? `В резонансе: ${resonatingVisuals.map((v) => v.name).join(', ')}`
+                          : 'Отметить созвучие своей орбитой присутствия (без голосования баллами)';
 
                       return (
                         <div
@@ -629,6 +824,54 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                                 </>
                               ) : (
                                 'Сделать целью'
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-pressed={isLocalResonating}
+                              data-resonance-card-id={card.id}
+                              className={`popup-chip ${isLocalResonating ? 'active' : ''}`}
+                              style={{
+                                fontSize: 11,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                              title={resonanceTooltip}
+                              onClick={() =>
+                                editor.toggleHorizonPossibilityResonance(
+                                  card.id,
+                                  effectiveLocalParticipant.participantId,
+                                )
+                              }
+                            >
+                              <span>⚭</span>
+                              {resonatingVisuals.length > 0 ? (
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                  }}
+                                >
+                                  {resonatingVisuals.slice(0, 5).map((vis, idx) => (
+                                    <span
+                                      key={vis.pid}
+                                      data-resonance-orbit-id={vis.pid}
+                                      style={{
+                                        width: 8,
+                                        height: 8,
+                                        borderRadius: '50%',
+                                        backgroundColor: vis.color,
+                                        boxShadow: '0 0 0 1.5px var(--surface-elevated, #ffffff)',
+                                        marginLeft: idx === 0 ? 0 : -2,
+                                        display: 'inline-block',
+                                      }}
+                                    />
+                                  ))}
+                                </span>
+                              ) : (
+                                <span>Созвучно</span>
                               )}
                             </button>
 

@@ -12,13 +12,22 @@ import type {
   NodeInteractionProfile,
   ResolvedNodeGizmoModel,
 } from '../gizmo/types';
+import type { GraftedProposalOutcome } from '../model/horizon';
 import type { IdGeneratorFn } from '../model/idGenerator';
 import type {
+  AgentInitiativeMode,
   AttachedFile,
   ContentPayload,
+  CoThinkingAgentArchetype,
+  CoThinkingFieldPhase,
+  CoThinkingSharedFieldState,
   FallbackRepresentation,
+  FieldGhostProposal,
+  FieldParticipantKind,
   MapDocument,
   MindNode,
+  ParticipantFacet,
+  PersonalGladeState,
   Point,
   Relationship,
   WorkspaceViewMode,
@@ -80,19 +89,57 @@ export type CollabConnectionStatus =
   | 'timeout'
   | 'error';
 
+export interface LocalParticipantIdentity {
+  participantId: string;
+  name: string;
+  color: string;
+}
+
+export interface FieldParticipantPresence {
+  participantId: string;
+  kind: FieldParticipantKind;
+  name: string;
+  color: string;
+  archetype?: CoThinkingAgentArchetype;
+  opticId?: string;
+  initiativeMode?: AgentInitiativeMode;
+  /** Локус внимания субъекта на графе (активный узел/кластер без мелькания стрелки мыши) */
+  locusNodeId: string | null;
+  editingNodeId: string | null;
+  viewMode?: WorkspaceViewMode;
+  /** Временный осознанный жест «Маяк / Показать сюда» */
+  activeBeacon?: {
+    worldPoint?: Point;
+    nodeId?: string;
+    emittedAtMs: number;
+  } | null;
+  /** Корни активного ведущего луча, если участник пригласил круг в свой Spotlight */
+  sharedSpotlightRootIds?: string[] | null;
+  /** Количество готовых ненавязчивых наблюдений у агента в режиме 'reflective' */
+  pendingObservationCount?: number;
+}
+
 export interface CollabSessionSnapshot {
   status: CollabConnectionStatus;
   syncedInitialDoc: boolean;
+  /** Локальный профиль субъекта (доступен даже в одиночном режиме до открытия комнаты) */
+  localParticipant?: LocalParticipantIdentity;
+  /** Все активные участники круга (люди и подключённые когнитивные агенты) */
+  participants?: FieldParticipantPresence[];
+  /** Изолированный слой ожидающих Эфирных побегов */
+  proposals?: FieldGhostProposal[];
+  /** Разделяемое состояние фазы поля и орбитальных Личных полян */
+  fieldState?: CoThinkingSharedFieldState;
 }
 
 /**
- * Абстрактный порт сессии совместного редактирования (Clean Architecture Outbound Port).
+ * Абстрактный порт сессии совместного редактирования и круга со-мышления (Clean Architecture Outbound Port).
  * Слой UI и роутинга (`MIT`) работает исключительно с этим интерфейсом и не зависит от WebRTC/Yjs/Trystero.
  */
 export interface CollabSessionPort {
   /** Подписка для React 19 `useSyncExternalStore` без привязки плагина к конкретному стейт-менеджеру */
   subscribe(listener: () => void): () => void;
-  /** Текущий иммутабельный снимок статуса синхронизации */
+  /** Текущий иммутабельный снимок статуса синхронизации и участников круга */
   getSnapshot(): CollabSessionSnapshot;
   /** Содержит ли `window.location.hash` приглашение в комнату */
   hasInviteInLocationHash(hash: string): boolean;
@@ -115,6 +162,25 @@ export interface CollabSessionPort {
     onNavigateDashboard: () => void;
     onRetryJoin: () => void;
   }): React.ReactNode;
+  /** Опубликовать или обновить Эфирный побег в изолированном слое предложений */
+  upsertFieldProposal?(proposal: FieldGhostProposal): void;
+  /** Растворить (удалить) Эфирный побег без следа в истории основного графа */
+  dissolveFieldProposal?(proposalId: string): void;
+  /** Привить Эфирный побег в основной граф с сохранением его исходного id и удалить из слоя предложений */
+  graftFieldProposal?(
+    proposalId: string,
+    options?: { mode?: 'default' | 'plant-as-seed' },
+  ): GraftedProposalOutcome | null;
+  /** Переключить фазу поля ('convergence' | 'divergence') и опциональный такт таймера */
+  setFieldPhase?(phase: CoThinkingFieldPhase, durationSec?: number | null): void;
+  /** Обновить состояние орбитальной Личной поляны участника */
+  upsertPersonalGlade?(glade: Omit<PersonalGladeState, 'updatedAt'>): void;
+  /** Послать осознанный жест «Маяк внимания / Показать сюда» на узел или точку холста */
+  emitAttentionBeacon?(target: { nodeId?: string; worldPoint?: Point }): void;
+  /** Опубликовать или снять приглашение круга в свой семантический луч Spotlight */
+  setLocalSharedSpotlight?(rootNodeIds: string[] | null): void;
+  /** Добровольно войти в луч докладчика или вернуться в личный луч (null) */
+  setSubscribedSpotlightUser?(userId: string | null): void;
 }
 
 export interface CollabProviderContribution {
@@ -541,6 +607,11 @@ export interface ResolvedCanvasAttentionMask {
   getRelationshipOpacity: (rel: Relationship) => number;
   /** Возвращает целевую прозрачность (0..1] для облачной границы поддерева `Boundary` */
   getBoundaryOpacity: (nodeId: string) => number;
+  /**
+   * Если `true`, маска не перекрывает нижележащие линзы меньшего приоритета, а композируется с ними
+   * через покомпонентный минимум прозрачности (например, мягкая завеса чужой поляны поверх личного Spotlight).
+   */
+  composeWithLowerPriority?: boolean;
 }
 
 /**
@@ -594,6 +665,28 @@ export interface HorizonProjectorContribution {
   }) => Promise<HorizonProjectionDraft[]>;
 }
 
+export interface CoThinkingBeaconRequest {
+  doc: MapDocument;
+  archetype: CoThinkingAgentArchetype;
+  opticId?: string;
+  focusNodeIds: string[];
+  facets?: ParticipantFacet[];
+  fieldPhase: CoThinkingFieldPhase;
+  promptNote?: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * Абстрактный порт провайдера когнитивных агентов-сомыслителей для оси Круга со-мышления (Clean Architecture Port).
+ * Позволяет подключать локальные или удалённые аналитические движки в одиночном и групповом поле без зависимости ядра от их реализации.
+ */
+export interface CoThinkingAgentContribution {
+  id: string;
+  label: string;
+  supportedArchetypes: CoThinkingAgentArchetype[];
+  invokeOnField: (req: CoThinkingBeaconRequest) => Promise<FieldGhostProposal[]>;
+}
+
 /**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
@@ -625,4 +718,6 @@ export interface MindMapixPlugin {
   nodeGizmoRenderers?: NodeGizmoRendererContribution[];
   /** Провайдеры контекстной проекции знаний на поверхность Горизонта */
   horizonProjectors?: HorizonProjectorContribution[];
+  /** Провайдеры агентов-сомыслителей для одиночного и группового Круга со-мышления */
+  coThinkingAgents?: CoThinkingAgentContribution[];
 }

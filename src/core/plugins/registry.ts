@@ -6,6 +6,11 @@ import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { computeRootLineageHighlightSet } from '../model/horizon';
 import { setPluginIdGeneratorResolver } from '../model/idGenerator';
 import type { AttachedFile, ContentPayload, MapDocument } from '../model/types';
+import {
+  OPEN_STARTER_STUDIO_PACK,
+  coThinkingStudioStore,
+  findStudioLensPresetById,
+} from '../store/coThinkingStudioStore';
 import type {
   ArtifactSynthesizerContribution,
   CanvasAttentionLensContribution,
@@ -15,6 +20,7 @@ import type {
   CollabProviderContribution,
   ContentHandlerContribution,
   CoThinkingAgentContribution,
+  CoThinkingPlaybookPackContribution,
   ExporterContribution,
   FastCaptureAddonContribution,
   FilePreviewAssistantContribution,
@@ -662,6 +668,9 @@ export interface ActiveEpistemicOpticInfo {
   shortLabel: string;
   title: string;
   accentColor?: string;
+  isCustomStudioLens?: boolean;
+  anglePrompt?: string;
+  starterPrompts?: string[];
 }
 
 function normalizeOpticId(controlId: string, shortLabel: string): string {
@@ -673,13 +682,59 @@ function normalizeOpticId(controlId: string, shortLabel: string): string {
   return shortLabel.trim().toLowerCase() || controlId;
 }
 
+export function getRegisteredCoThinkingPlaybooks(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): CoThinkingPlaybookPackContribution[] {
+  const out: CoThinkingPlaybookPackContribution[] = [OPEN_STARTER_STUDIO_PACK];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.coThinkingPlaybooks) {
+      out.push(...plugin.coThinkingPlaybooks);
+    }
+  }
+  return out;
+}
+
+export function useRegisteredCoThinkingPlaybooks(): CoThinkingPlaybookPackContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredCoThinkingPlaybooks({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
 /**
- * Определяет текущую активную на документе эпистемическую оптику из мультиплексора «🧭 Оптика ▾».
+ * Определяет текущую активную на документе эпистемическую оптику:
+ * 1) если на карте выбрана кастомная оптика из `Lens & Archetype Studio` (`doc.settings.activeCustomOpticId`), возвращает её;
+ * 2) иначе проверяет активные методологические плагины из мультиплексора «🧭 Оптика ▾».
  */
 export function resolveActiveEpistemicOptic(
   doc: MapDocument,
   state: PluginRegistryState = pluginRegistryStore.state,
 ): ActiveEpistemicOpticInfo | null {
+  const customOpticId = doc.settings.activeCustomOpticId?.trim();
+  if (customOpticId) {
+    void coThinkingStudioStore.state;
+    const customLens = findStudioLensPresetById(
+      customOpticId,
+      getRegisteredCoThinkingPlaybooks(state),
+    );
+    if (customLens) {
+      return {
+        opticId: customLens.id,
+        controlId: 'studio-custom-optic',
+        shortLabel: customLens.badgeEmoji
+          ? `${customLens.badgeEmoji} ${customLens.shortLabel}`
+          : customLens.shortLabel,
+        title: customLens.name,
+        accentColor: customLens.accentColor,
+        isCustomStudioLens: true,
+        anglePrompt: customLens.anglePrompt,
+        ...(customLens.starterPrompts ? { starterPrompts: customLens.starterPrompts } : {}),
+      };
+    }
+  }
+
   for (const ctrl of getRegisteredToolbarControls(state)) {
     if (ctrl.opticMeta && ctrl.opticMeta.isActive(doc)) {
       return {

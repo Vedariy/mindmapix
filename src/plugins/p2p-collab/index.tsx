@@ -47,6 +47,11 @@ import {
   FastCaptureWave3DockControls,
   FastCaptureWave3FloatingHud,
 } from './ui/FastCaptureWave3Controls';
+import {
+  LensArchetypeStudioModal,
+  LensArchetypeStudioSettingsSection,
+  LensArchetypeStudioWorkspace,
+} from './ui/LensArchetypeStudioModal';
 
 export { CollabSessionManager } from './collabSession';
 export * from './branchArtifactStore';
@@ -56,6 +61,11 @@ export * from './crypto';
 export * from './iceConfig';
 export * from './p2pTransport';
 export * from './yjsBridge';
+export {
+  LensArchetypeStudioModal,
+  LensArchetypeStudioSettingsSection,
+  LensArchetypeStudioWorkspace,
+};
 
 function buildCollabSnapshot(
   state: CollabSessionState,
@@ -678,6 +688,17 @@ export const p2pCollabPlugin: MindMapixPlugin = {
       renderDockControl: (ctx) => <FastCaptureWave3DockControls {...ctx} />,
       renderStageSvgOverlay: (ctx) => <FastCaptureConstellationsSvgOverlay {...ctx} />,
       renderFloatingHud: (ctx) => <FastCaptureWave3FloatingHud {...ctx} />,
+    },
+  ],
+  settingsSections: [
+    {
+      id: 'cothinking-lens-archetype-studio',
+      title: 'Студия оптик и архетипов (Lens & Archetype Studio)',
+      placement: 'intelligence',
+      order: 40,
+      render: ({ editor, isDark }) => (
+        <LensArchetypeStudioSettingsSection editor={editor} isDark={isDark} />
+      ),
     },
   ],
 };

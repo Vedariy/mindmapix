@@ -35,10 +35,15 @@ import type {
   CoThinkingSpatialIntent,
 } from '../../core/plugins/types';
 import {
+  getRegisteredCoThinkingPlaybooks,
   resolveActiveEpistemicOptic,
   resolveAllowedCoThinkingProviders,
 } from '../../core/plugins/registry';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
+import {
+  buildCustomPromptDirectives,
+  findStudioArchetypePresetById,
+} from '../../core/store/coThinkingStudioStore';
 import { getActiveSplitDocumentForMap } from '../../core/store/documentTextCache';
 import type { EditorController } from '../../core/store/editorStore';
 import { getCachedAssetBytes, mapRepository } from '../../io/storage/mapRepository';
@@ -96,6 +101,8 @@ export interface ActiveFieldAgentState {
   name: string;
   color: string;
   archetype: CoThinkingAgentArchetype;
+  /** Опциональный ID пользовательского или библиотечного архетипа из Lens & Archetype Studio */
+  customArchetypeId?: string;
   opticId?: string;
   initiativeMode: AgentInitiativeMode;
   locusNodeId: string | null;
@@ -1068,14 +1075,31 @@ export class CollabSessionManager {
 
   inviteAgentToCircle(params: {
     provider: CoThinkingAgentContribution;
-    archetype: CoThinkingAgentArchetype;
+    archetype?: CoThinkingAgentArchetype;
+    customArchetypeId?: string;
     opticId?: string;
     initiativeMode?: AgentInitiativeMode;
     customName?: string;
+    customColor?: string;
   }): string {
-    const defaults = ARCHETYPE_DEFAULT_LABELS[params.archetype];
-    const agentId = `agent-${params.provider.id}-${params.archetype}`;
+    const playbooks = getRegisteredCoThinkingPlaybooks();
+    const customPreset = params.customArchetypeId
+      ? findStudioArchetypePresetById(params.customArchetypeId, playbooks)
+      : undefined;
+    const effectiveArchetype: CoThinkingAgentArchetype =
+      customPreset?.baseArchetype ?? params.archetype ?? 'optic-holder';
+    const defaults = ARCHETYPE_DEFAULT_LABELS[effectiveArchetype];
+    const agentId = customPreset
+      ? `agent-${params.provider.id}-custom-${customPreset.id}`
+      : `agent-${params.provider.id}-${effectiveArchetype}`;
     this.agentProviders.set(params.provider.id, params.provider);
+
+    const effectiveOpticId = params.opticId ?? customPreset?.preferredOpticId;
+    const effectiveInitiative =
+      params.initiativeMode ??
+      customPreset?.defaultInitiativeMode ??
+      appSettingsStore.state.aiDefaultInitiativeMode ??
+      'reflective';
 
     this.store.setState((prev) => {
       const existingIdx = prev.activeAgents.findIndex((a) => a.agentId === agentId);
@@ -1083,12 +1107,12 @@ export class CollabSessionManager {
         agentId,
         providerId: params.provider.id,
         providerLabel: params.provider.label,
-        name: params.customName?.trim() || defaults.name,
-        color: defaults.color,
-        archetype: params.archetype,
-        ...(params.opticId ? { opticId: params.opticId } : {}),
-        initiativeMode:
-          params.initiativeMode ?? appSettingsStore.state.aiDefaultInitiativeMode ?? 'reflective',
+        name: params.customName?.trim() || customPreset?.name || defaults.name,
+        color: params.customColor?.trim() || customPreset?.color || defaults.color,
+        archetype: effectiveArchetype,
+        ...(customPreset ? { customArchetypeId: customPreset.id } : {}),
+        ...(effectiveOpticId ? { opticId: effectiveOpticId } : {}),
+        initiativeMode: effectiveInitiative,
         locusNodeId: null,
         busy: false,
         pendingProposals: existingIdx >= 0 ? prev.activeAgents[existingIdx]!.pendingProposals : [],
@@ -1158,6 +1182,7 @@ export class CollabSessionManager {
     intent: CoThinkingSpatialIntent;
     focusNodeIds?: string[];
     archetype?: CoThinkingAgentArchetype;
+    customArchetypeId?: string;
     opticId?: string;
     promptNote?: string;
     activeDocument?: ActiveDocumentPromptContext;
@@ -1177,8 +1202,23 @@ export class CollabSessionManager {
     this.agentProviders.set(provider.id, provider);
 
     const effectiveFocus = this.resolveEffectiveFocusIds(params.focusNodeIds);
+    const playbooks = getRegisteredCoThinkingPlaybooks();
     const activeMapOptic = resolveActiveEpistemicOptic(doc);
-    const effectiveOpticId = params.opticId ?? activeMapOptic?.opticId;
+    const activeCustomAgentId =
+      params.customArchetypeId ?? this.store.state.activeAgents[0]?.customArchetypeId;
+    const customArchPreset = findStudioArchetypePresetById(activeCustomAgentId, playbooks);
+    const effectiveOpticId =
+      params.opticId ?? activeMapOptic?.opticId ?? customArchPreset?.preferredOpticId;
+    const customDirectives = buildCustomPromptDirectives({
+      customOpticId:
+        params.opticId ??
+        (activeMapOptic?.isCustomStudioLens
+          ? activeMapOptic.opticId
+          : doc.settings.activeCustomOpticId) ??
+        customArchPreset?.preferredOpticId,
+      customArchetypeId: customArchPreset?.id,
+      extraPacks: playbooks,
+    });
 
     const cachedSplitDoc = appSettings.aiIncludeDocumentExcerpts
       ? getActiveSplitDocumentForMap(doc.id)
@@ -1252,13 +1292,21 @@ export class CollabSessionManager {
           language: appSettings.aiResponseLanguage,
           density: appSettings.aiNodeDensity,
         },
+        ...(customDirectives ? { customDirectives } : {}),
         signal: controller.signal,
       });
 
-      const results = rawResults.map((prop) =>
-        effectiveActiveDoc && isDocumentIntent && !prop.sourceAnchor
+      const results = rawResults.map((prop) => {
+        const withAuthor = customArchPreset
           ? {
               ...prop,
+              authorName: customArchPreset.name,
+              authorColor: customArchPreset.color,
+            }
+          : prop;
+        return effectiveActiveDoc && isDocumentIntent && !withAuthor.sourceAnchor
+          ? {
+              ...withAuthor,
               sourceAnchor: {
                 assetId: effectiveActiveDoc.assetId,
                 fileName: effectiveActiveDoc.fileName,
@@ -1270,8 +1318,8 @@ export class CollabSessionManager {
                   : {}),
               },
             }
-          : prop,
-      );
+          : withAuthor;
+      });
 
       if (params.publishProposals !== false) {
         for (const prop of results) {
@@ -1332,10 +1380,20 @@ export class CollabSessionManager {
     if (!provider) return [];
 
     const effectiveFocus = this.resolveEffectiveFocusIds(params.focusNodeIds);
+    const playbooks = getRegisteredCoThinkingPlaybooks();
     const activeMapOptic = resolveActiveEpistemicOptic(doc);
     const effectiveOpticId =
       targetAgent.opticId ??
       (targetAgent.archetype === 'optic-holder' ? activeMapOptic?.opticId : undefined);
+    const customDirectives = buildCustomPromptDirectives({
+      customOpticId:
+        targetAgent.opticId ??
+        (activeMapOptic?.isCustomStudioLens
+          ? activeMapOptic.opticId
+          : doc.settings.activeCustomOpticId),
+      customArchetypeId: targetAgent.customArchetypeId,
+      extraPacks: playbooks,
+    });
 
     if (this.activeSpatialAbort) {
       this.activeSpatialAbort.abort();
@@ -1359,7 +1417,7 @@ export class CollabSessionManager {
     }));
 
     try {
-      const results = await provider.invokeOnField({
+      const rawAgentResults = await provider.invokeOnField({
         doc,
         archetype: targetAgent.archetype,
         opticId: effectiveOpticId,
@@ -1377,8 +1435,17 @@ export class CollabSessionManager {
           language: appSettings.aiResponseLanguage,
           density: appSettings.aiNodeDensity,
         },
+        ...(customDirectives ? { customDirectives } : {}),
         signal: controller.signal,
       });
+
+      const results = targetAgent.customArchetypeId
+        ? rawAgentResults.map((prop) => ({
+            ...prop,
+            authorName: targetAgent.name,
+            authorColor: targetAgent.color,
+          }))
+        : rawAgentResults;
 
       if (this.activeSpatialAbort === controller) {
         this.activeSpatialAbort = null;

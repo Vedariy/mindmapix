@@ -23,6 +23,8 @@ import type {
   CoThinkingAgentArchetype,
   CoThinkingFieldPhase,
   CoThinkingSharedFieldState,
+  CustomCoThinkerArchetypePreset,
+  CustomEpistemicLensPreset,
   FallbackRepresentation,
   FieldGhostProposal,
   FieldParticipantKind,
@@ -786,6 +788,19 @@ export interface CoThinkingStylePolicy {
   density: 'concise' | 'detailed';
 }
 
+/**
+ * Кастомные директивы из `Lens & Archetype Studio` (Волна 5), передаваемые провайдеру
+ * при активной пользовательской оптике и/или пользовательском архетипе сомыслителя.
+ */
+export interface CoThinkingCustomPromptDirectives {
+  customOpticId?: string;
+  customOpticName?: string;
+  customOpticAnglePrompt?: string;
+  customArchetypeId?: string;
+  customArchetypeName?: string;
+  customArchetypePersonaPrompt?: string;
+}
+
 export interface CoThinkingBeaconRequest {
   doc: MapDocument;
   archetype: CoThinkingAgentArchetype;
@@ -798,6 +813,7 @@ export interface CoThinkingBeaconRequest {
   activeDocument?: ActiveDocumentPromptContext;
   contextPolicy?: CoThinkingContextPolicy;
   stylePolicy?: CoThinkingStylePolicy;
+  customDirectives?: CoThinkingCustomPromptDirectives;
   signal?: AbortSignal;
 }
 
@@ -816,6 +832,7 @@ export interface CoThinkingDialogueRequest {
   activeDocument?: ActiveDocumentPromptContext;
   contextPolicy?: CoThinkingContextPolicy;
   stylePolicy?: CoThinkingStylePolicy;
+  customDirectives?: CoThinkingCustomPromptDirectives;
   signal?: AbortSignal;
 }
 
@@ -929,6 +946,7 @@ export interface BranchArtifactSynthesisRequest {
   customInstruction?: string;
   contextPolicy?: CoThinkingContextPolicy;
   stylePolicy?: CoThinkingStylePolicy;
+  customDirectives?: CoThinkingCustomPromptDirectives;
   signal?: AbortSignal;
 }
 
@@ -953,6 +971,20 @@ export interface ArtifactSynthesizerContribution {
   synthesizeBranchArtifact: (
     req: BranchArtifactSynthesisRequest,
   ) => Promise<BranchArtifactSynthesisResult>;
+}
+
+/**
+ * 23-й порт расширения библиотечных методологических плейбуков (`Lens & Archetype Playbooks`)
+ * для `Lens & Archetype Studio` (Clean Architecture Port).
+ */
+export interface CoThinkingPlaybookPackContribution {
+  id: string;
+  title: string;
+  subtitle: string;
+  categoryLabel?: string;
+  accentColor?: string;
+  lenses: CustomEpistemicLensPreset[];
+  archetypes: CustomCoThinkerArchetypePreset[];
 }
 
 /**
@@ -995,6 +1027,8 @@ export interface MindMapixPlugin {
   voiceTranscribers?: VoiceTranscriberContribution[];
   /** Провайдеры сборки чистовых документов из ветвей карты (Branch -> Document) */
   artifactSynthesizers?: ArtifactSynthesizerContribution[];
+  /** Библиотечные методологические плейбуки (наборы оптик и архетипов) для Lens & Archetype Studio */
+  coThinkingPlaybooks?: CoThinkingPlaybookPackContribution[];
   /** Декларативные карточки настроек плагинов в окне Настроек приложения */
   settingsSections?: SettingsSectionContribution[];
 }

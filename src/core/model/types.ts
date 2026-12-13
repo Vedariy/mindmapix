@@ -454,6 +454,58 @@ export interface MapRootOriginLink {
   createdAt: string;
 }
 
+/**
+ * Пользовательская или библиотечная методологическая оптика из `Lens & Archetype Studio` (Волна 5).
+ */
+export interface CustomEpistemicLensPreset {
+  id: string;
+  name: string;
+  shortLabel: string;
+  badgeEmoji?: string;
+  accentColor: string;
+  /** Системная эпистемическая рамка: под каким углом оптика разбирает ветвь и ищет слепые пятна */
+  anglePrompt: string;
+  /** Опциональные стартовые импульсы для шторки «✦ Диалог у ветви» */
+  starterPrompts?: string[];
+  /** Опциональный идентификатор библиотечного плейбука-источника */
+  sourcePackId?: string;
+  updatedAt: string;
+}
+
+/**
+ * Пользовательский или библиотечный архетип сомыслителя из `Lens & Archetype Studio` (Волна 5).
+ */
+export interface CustomCoThinkerArchetypePreset {
+  id: string;
+  name: string;
+  shortLabel: string;
+  badgeEmoji?: string;
+  color: string;
+  /** Базовый когнитивный класс для совместимости с морфологией и провайдерами */
+  baseArchetype: CoThinkingAgentArchetype;
+  /** Опциональная сцепленная методологическая оптика (встроенная или кастомная) */
+  preferredOpticId?: string;
+  /** Системный характер, критерии синтеза/критики и правила формулирования побегов */
+  personaPrompt: string;
+  /** Темперамент по умолчанию при приглашении в Круг */
+  defaultInitiativeMode?: AgentInitiativeMode;
+  /** Опциональный идентификатор библиотечного плейбука-источника */
+  sourcePackId?: string;
+  updatedAt: string;
+}
+
+/**
+ * Портативный JSON-пакет пресетов оптик и архетипов (`schemaVersion: 1`) для экспорта/импорта и обмена плейбуками.
+ */
+export interface CoThinkingStudioPresetBundle {
+  schemaVersion: 1;
+  bundleTitle: string;
+  description?: string;
+  exportedAt: string;
+  lenses: CustomEpistemicLensPreset[];
+  archetypes: CustomCoThinkerArchetypePreset[];
+}
+
 export interface MapDocument {
   schemaVersion: 1;
   id: string;
@@ -487,6 +539,8 @@ export interface MapDocument {
     themeId?: string;
     /** Политика приватности AI для конкретной карты ('enabled' | 'local-only' | 'air-gapped') */
     aiAccessPolicy?: MapAiAccessPolicy;
+    /** Активная пользовательская или библиотечная оптика из Lens & Archetype Studio для данной карты */
+    activeCustomOpticId?: string | null;
   };
   viewport: {
     x: number;

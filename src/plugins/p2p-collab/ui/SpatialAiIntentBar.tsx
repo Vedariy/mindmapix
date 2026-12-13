@@ -20,6 +20,7 @@ import {
   useAllowedCoThinkingProviders,
 } from '../../../core/plugins/registry';
 import { useAppSettings } from '../../../core/store/appSettingsStore';
+import { useCoThinkingStudioState } from '../../../core/store/coThinkingStudioStore';
 import type { EditorController } from '../../../core/store/editorStore';
 import { openBranchArtifactComposer } from '../branchArtifactStore';
 import { type CollabSessionManager, getCollabSessionForEditor } from '../collabSession';
@@ -34,6 +35,7 @@ import {
 } from '../contextualDialogueStore';
 import { BranchArtifactComposerModal } from './BranchArtifactComposerModal';
 import { ContextualDialogueDrawer } from './ContextualDialogueDrawer';
+import { LensArchetypeStudioModal } from './LensArchetypeStudioModal';
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!target || !(target instanceof HTMLElement)) return false;
@@ -60,6 +62,8 @@ export const SingleNodeSpatialIntentFan: React.FC<SingleNodeSpatialIntentFanProp
   onClosePopup,
 }) => {
   const settings = useAppSettings();
+  const studio = useCoThinkingStudioState();
+  void studio.lenses;
   const allowedProviders = useAllowedCoThinkingProviders(
     doc,
     settings.preferredAiProviderId,
@@ -253,6 +257,8 @@ export const CanvasSpatialAiHud: React.FC<CanvasSpatialAiHudProps> = ({
   onOpenAttachedFiles,
 }) => {
   const settings = useAppSettings();
+  const studio = useCoThinkingStudioState();
+  void studio.lenses;
   const allowedProviders = useAllowedCoThinkingProviders(
     doc,
     settings.preferredAiProviderId,
@@ -333,6 +339,7 @@ export const CanvasSpatialAiHud: React.FC<CanvasSpatialAiHudProps> = ({
         />
       )}
       {showAiControls && <ContextualDialogueDrawer doc={doc} editor={editor} isDark={isDark} />}
+      <LensArchetypeStudioModal editor={editor} isDark={isDark} />
     </>
   );
 };

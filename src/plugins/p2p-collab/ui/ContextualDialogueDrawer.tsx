@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Pin,
   Send,
+  Sliders,
   Sparkles,
   Sprout,
   Square,
@@ -23,6 +24,10 @@ import {
   useAllowedCoThinkingProviders,
 } from '../../../core/plugins/registry';
 import { useAppSettings } from '../../../core/store/appSettingsStore';
+import {
+  openCoThinkingStudioModal,
+  useCoThinkingStudioState,
+} from '../../../core/store/coThinkingStudioStore';
 import { documentTextCacheStore } from '../../../core/store/documentTextCache';
 import type { EditorController } from '../../../core/store/editorStore';
 import { getCollabSessionForEditor } from '../collabSession';
@@ -37,6 +42,7 @@ import {
   sendContextualDialogueMessage,
   setContextualDialogueDraft,
   setDialogueArchetype,
+  setDialogueCustomArchetype,
   toggleDialogueFocusPin,
 } from '../contextualDialogueStore';
 
@@ -59,6 +65,7 @@ export const ContextualDialogueDrawer: React.FC<ContextualDialogueDrawerProps> =
   isDark,
 }) => {
   const settings = useAppSettings();
+  const studio = useCoThinkingStudioState();
   const drawerOpen = useStore(contextualDialogueStore, (s) => s.drawerOpen);
   const draftInput = useStore(contextualDialogueStore, (s) => s.draftInput);
   const busy = useStore(contextualDialogueStore, (s) => s.busy);
@@ -126,17 +133,19 @@ export const ContextualDialogueDrawer: React.FC<ContextualDialogueDrawerProps> =
           'Как объединить эти ветви в более целостную модель?',
           'Какое звено упущено между ними?',
         ]
-      : activeOptic
-        ? [
-            `Разбери эту ветвь через оптику ${activeOptic.shortLabel}`,
-            'Какое неявное допущение или противоречие здесь скрыто?',
-            'Какие 2–3 сильных следующих шага отсюда вырастают?',
-          ]
-        : [
-            'Проверь слабые места и риски этой ветви',
-            'Помоги глубже декомпозировать эту идею',
-            'Какой неочевидный ракурс мы здесь упускаем?',
-          ];
+      : activeOptic?.starterPrompts && activeOptic.starterPrompts.length > 0
+        ? activeOptic.starterPrompts
+        : activeOptic
+          ? [
+              `Разбери эту ветвь через оптику ${activeOptic.shortLabel}`,
+              'Какое неявное допущение или противоречие здесь скрыто?',
+              'Какие 2–3 сильных следующих шага отсюда вырастают?',
+            ]
+          : [
+              'Проверь слабые места и риски этой ветви',
+              'Помоги глубже декомпозировать эту идею',
+              'Какой неочевидный ракурс мы здесь упускаем?',
+            ];
 
   const handleSubmit = () => {
     if (busy || !draftInput.trim()) return;
@@ -194,6 +203,16 @@ export const ContextualDialogueDrawer: React.FC<ContextualDialogueDrawerProps> =
           <span style={{ fontWeight: 700, fontSize: 13.5, flex: 1 }}>
             Диалог у ветви
           </span>
+          <button
+            type="button"
+            data-testid="dialogue-open-studio-btn"
+            className="icon-btn"
+            style={{ width: 26, height: 26 }}
+            title="Открыть Lens & Archetype Studio (кастомные оптики и архетипы)"
+            onClick={() => openCoThinkingStudioModal()}
+          >
+            <Sliders size={13} />
+          </button>
           {thread.messages.length > 0 && (
             <button
               type="button"
@@ -309,19 +328,39 @@ export const ContextualDialogueDrawer: React.FC<ContextualDialogueDrawerProps> =
         {/* Селектор архетипа + прозрачная строка приватности */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
           <select
+            data-testid="dialogue-archetype-select"
             aria-label="Архетип собеседника"
             className="input-control"
-            style={{ height: 26, fontSize: 11.5, padding: '0 7px', width: 'auto' }}
-            value={thread.archetype}
-            onChange={(e) =>
-              setDialogueArchetype(doc.id, e.target.value as CoThinkingAgentArchetype)
+            style={{ height: 26, fontSize: 11.5, padding: '0 7px', width: 'auto', maxWidth: 196 }}
+            value={
+              thread.customArchetypeId &&
+              studio.archetypes.some((a) => a.id === thread.customArchetypeId)
+                ? `custom:${thread.customArchetypeId}`
+                : thread.archetype
             }
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val.startsWith('custom:')) {
+                setDialogueCustomArchetype(doc.id, val.slice('custom:'.length));
+              } else {
+                setDialogueArchetype(doc.id, val as CoThinkingAgentArchetype);
+              }
+            }}
           >
             {ARCHETYPE_OPTIONS.map((opt) => (
               <option key={opt.id} value={opt.id}>
                 ✦ {opt.label}
               </option>
             ))}
+            {studio.archetypes.length > 0 && (
+              <optgroup label="Студия архетипов">
+                {studio.archetypes.map((arch) => (
+                  <option key={arch.id} value={`custom:${arch.id}`}>
+                    {arch.badgeEmoji ?? '🛡'} {arch.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
 
           <span

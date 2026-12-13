@@ -8,10 +8,15 @@ import type {
   MapDocument,
 } from '../../core/model/types';
 import {
+  getRegisteredCoThinkingPlaybooks,
   resolveActiveEpistemicOptic,
   resolveAllowedCoThinkingProviders,
 } from '../../core/plugins/registry';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
+import {
+  buildCustomPromptDirectives,
+  findStudioArchetypePresetById,
+} from '../../core/store/coThinkingStudioStore';
 import { getActiveSplitDocumentForMap } from '../../core/store/documentTextCache';
 import type { EditorController } from '../../core/store/editorStore';
 import { getCollabSessionForEditor } from './collabSession';
@@ -31,6 +36,8 @@ export interface MapDialogueThreadState {
   mapId: string;
   pinnedFocusNodeIds: string[] | null;
   archetype: CoThinkingAgentArchetype;
+  /** Опциональный ID кастомного архетипа из Lens & Archetype Studio (Волна 5) */
+  customArchetypeId?: string | null;
   messages: StoredDialogueMessage[];
 }
 
@@ -72,6 +79,10 @@ function loadPersistedThread(mapId: string): MapDialogueThreadState | null {
         parsed.archetype === 'horizon-projector'
           ? parsed.archetype
           : 'optic-holder',
+      customArchetypeId:
+        typeof parsed.customArchetypeId === 'string' && parsed.customArchetypeId.trim()
+          ? parsed.customArchetypeId.trim()
+          : null,
       messages: parsed.messages.slice(-40),
     };
   } catch {
@@ -184,13 +195,22 @@ export function openContextualDialogue(params: {
   focusNodeIds?: string[];
   pinFocus?: boolean;
   archetype?: CoThinkingAgentArchetype;
+  customArchetypeId?: string | null;
   initialDraft?: string;
 }): void {
   if (!appSettingsStore.state.aiContextualChatEnabled) return;
-  const thread = ensureMapDialogueThread(params.mapId, params.archetype ?? 'optic-holder');
+  const playbooks = getRegisteredCoThinkingPlaybooks();
+  const customPreset = params.customArchetypeId
+    ? findStudioArchetypePresetById(params.customArchetypeId, playbooks)
+    : undefined;
+  const effectiveBaseArchetype = customPreset?.baseArchetype ?? params.archetype;
+  const thread = ensureMapDialogueThread(params.mapId, effectiveBaseArchetype ?? 'optic-holder');
   const nextThread: MapDialogueThreadState = {
     ...thread,
-    ...(params.archetype ? { archetype: params.archetype } : {}),
+    ...(effectiveBaseArchetype ? { archetype: effectiveBaseArchetype } : {}),
+    ...(params.customArchetypeId !== undefined
+      ? { customArchetypeId: params.customArchetypeId }
+      : {}),
     ...(params.pinFocus && params.focusNodeIds && params.focusNodeIds.length > 0
       ? { pinnedFocusNodeIds: [...params.focusNodeIds] }
       : {}),
@@ -241,7 +261,28 @@ export function setDialogueArchetype(
   archetype: CoThinkingAgentArchetype,
 ): void {
   const thread = ensureMapDialogueThread(mapId, archetype);
-  const next: MapDialogueThreadState = { ...thread, archetype };
+  const next: MapDialogueThreadState = { ...thread, archetype, customArchetypeId: null };
+  persistThread(next);
+  contextualDialogueStore.setState((prev) => ({
+    ...prev,
+    threadsByMapId: { ...prev.threadsByMapId, [mapId]: next },
+  }));
+}
+
+export function setDialogueCustomArchetype(
+  mapId: string,
+  customArchetypeId: string | null,
+): void {
+  const playbooks = getRegisteredCoThinkingPlaybooks();
+  const preset = customArchetypeId
+    ? findStudioArchetypePresetById(customArchetypeId, playbooks)
+    : undefined;
+  const thread = ensureMapDialogueThread(mapId, preset?.baseArchetype ?? 'optic-holder');
+  const next: MapDialogueThreadState = {
+    ...thread,
+    archetype: preset?.baseArchetype ?? thread.archetype,
+    customArchetypeId: preset ? preset.id : null,
+  };
   persistThread(next);
   contextualDialogueStore.setState((prev) => ({
     ...prev,
@@ -341,7 +382,17 @@ export async function sendContextualDialogueMessage(params: {
   const provider = allowedProviders[0]!;
   const thread = ensureMapDialogueThread(doc.id);
   const focusNodeIds = resolveEffectiveDialogueFocusIds(doc, params.editor, thread);
+  const playbooks = getRegisteredCoThinkingPlaybooks();
   const activeOptic = resolveActiveEpistemicOptic(doc);
+  const customArch = findStudioArchetypePresetById(thread.customArchetypeId, playbooks);
+  const effectiveOpticId = activeOptic?.opticId ?? customArch?.preferredOpticId;
+  const customDirectives = buildCustomPromptDirectives({
+    customOpticId: activeOptic?.isCustomStudioLens
+      ? activeOptic.opticId
+      : doc.settings.activeCustomOpticId ?? customArch?.preferredOpticId,
+    customArchetypeId: customArch?.id,
+    extraPacks: playbooks,
+  });
 
   const userMsg: StoredDialogueMessage = {
     id: createId({ entity: 'note', origin: 'manual' }),
@@ -404,7 +455,7 @@ export async function sendContextualDialogueMessage(params: {
       const reply = await provider.converseOnField({
         doc,
         archetype: threadWithUser.archetype,
-        opticId: activeOptic?.opticId,
+        opticId: effectiveOpticId,
         focusNodeIds,
         facets: doc.meta.horizon?.facets,
         messages: threadWithUser.messages.map((m) => ({
@@ -414,17 +465,24 @@ export async function sendContextualDialogueMessage(params: {
         activeDocument,
         contextPolicy,
         stylePolicy,
+        ...(customDirectives ? { customDirectives } : {}),
         signal: controller.signal,
       });
       replyText = reply.replyText;
       referencedNodeIds = reply.referencedNodeIds;
-      crystallizedProposals = reply.crystallizedProposals;
+      crystallizedProposals = customArch
+        ? reply.crystallizedProposals.map((p) => ({
+            ...p,
+            authorName: customArch.name,
+            authorColor: customArch.color,
+          }))
+        : reply.crystallizedProposals;
     } else {
       const collab = getCollabSessionForEditor(params.editor);
       const proposals = await provider.invokeOnField({
         doc,
         archetype: threadWithUser.archetype,
-        opticId: activeOptic?.opticId,
+        opticId: effectiveOpticId,
         focusNodeIds,
         facets: doc.meta.horizon?.facets,
         fieldPhase: collab?.store.state.fieldState.phase ?? 'convergence',
@@ -432,9 +490,16 @@ export async function sendContextualDialogueMessage(params: {
         promptNote: cleanText,
         contextPolicy,
         stylePolicy,
+        ...(customDirectives ? { customDirectives } : {}),
         signal: controller.signal,
       });
-      crystallizedProposals = proposals;
+      crystallizedProposals = customArch
+        ? proposals.map((p) => ({
+            ...p,
+            authorName: customArch.name,
+            authorColor: customArch.color,
+          }))
+        : proposals;
       referencedNodeIds = focusNodeIds;
       replyText =
         proposals.length > 0

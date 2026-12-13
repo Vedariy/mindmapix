@@ -13,6 +13,7 @@ import {
   Power,
   Radio,
   ShieldCheck,
+  Sliders,
   Sparkles,
   Sprout,
   Users,
@@ -23,6 +24,10 @@ import { PresenceOrbitGlyph } from '../../../components/common/IntentionGlyphs';
 import type { AgentInitiativeMode, CoThinkingAgentArchetype } from '../../../core/model/types';
 import { useAllowedCoThinkingProviders } from '../../../core/plugins/registry';
 import { useAppSettings } from '../../../core/store/appSettingsStore';
+import {
+  openCoThinkingStudioModal,
+  useCoThinkingStudioState,
+} from '../../../core/store/coThinkingStudioStore';
 import type { CollabSessionManager } from '../collabSession';
 import { openContextualDialogue } from '../contextualDialogueStore';
 import {
@@ -79,6 +84,7 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
   const selectedNodeIds = useStore(collab.editor.store, (s) => s.selectedNodeIds);
   const selectedNodeId = useStore(collab.editor.store, (s) => s.selectedNodeId);
   const { headerUxParadigm, preferredAiProviderId, aiContextualChatEnabled } = useAppSettings();
+  const studio = useCoThinkingStudioState();
   const allowedAgentProviders = useAllowedCoThinkingProviders(doc, preferredAiProviderId);
   const primaryAgentProvider = allowedAgentProviders[0];
   const isInStream = headerUxParadigm === 'instream';
@@ -342,21 +348,36 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                   <Sparkles size={12} color="#8b5cf6" />
                   <span>Сомыслители в круге ({state.activeAgents.length})</span>
                 </span>
-                {aiContextualChatEnabled && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                   <button
                     type="button"
-                    data-testid="collab-open-dialogue-btn"
+                    data-testid="collab-open-studio-btn"
                     className="popup-chip"
                     style={{ fontSize: 10.5, padding: '2px 7px' }}
                     onClick={() => {
-                      openContextualDialogue({ mapId: doc.id });
+                      openCoThinkingStudioModal();
                       setOpen(false);
                     }}
-                    title="Открыть личный контекстный чат «✦ Диалог у ветви» (⌥⇧Space)"
+                    title="Открыть Lens & Archetype Studio (кастомные оптики, архетипы и плейбуки)"
                   >
-                    <MessageSquare size={10} /> Диалог
+                    <Sliders size={10} /> Студия
                   </button>
-                )}
+                  {aiContextualChatEnabled && (
+                    <button
+                      type="button"
+                      data-testid="collab-open-dialogue-btn"
+                      className="popup-chip"
+                      style={{ fontSize: 10.5, padding: '2px 7px' }}
+                      onClick={() => {
+                        openContextualDialogue({ mapId: doc.id });
+                        setOpen(false);
+                      }}
+                      title="Открыть личный контекстный чат «✦ Диалог у ветви» (⌥⇧Space)"
+                    >
+                      <MessageSquare size={10} /> Диалог
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
@@ -385,7 +406,60 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                     </button>
                   );
                 })}
+
+                {studio.archetypes.map((preset) => {
+                  const agentId = `agent-${primaryAgentProvider.id}-custom-${preset.id}`;
+                  const active = state.activeAgents.some((a) => a.agentId === agentId);
+                  return (
+                    <button
+                      key={agentId}
+                      type="button"
+                      data-invite-custom-archetype={preset.id}
+                      className={`popup-chip ${active ? 'active' : ''}`}
+                      style={{ fontSize: 11 }}
+                      title={preset.personaPrompt}
+                      onClick={() => {
+                        if (active) {
+                          collab.removeAgentFromCircle(agentId);
+                        } else {
+                          collab.inviteAgentToCircle({
+                            provider: primaryAgentProvider,
+                            customArchetypeId: preset.id,
+                          });
+                        }
+                      }}
+                    >
+                      {preset.badgeEmoji ? `${preset.badgeEmoji} ` : '✦ '}
+                      {preset.shortLabel}
+                    </button>
+                  );
+                })}
               </div>
+
+              {studio.lenses.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5 }}>
+                  {studio.lenses.map((lens) => {
+                    const isActive = doc.settings.activeCustomOpticId === lens.id;
+                    return (
+                      <button
+                        key={lens.id}
+                        type="button"
+                        data-collab-custom-lens={lens.id}
+                        className={`popup-chip ${isActive ? 'active' : ''}`}
+                        style={{ fontSize: 10.5, padding: '2px 7px' }}
+                        title={`Методологическая оптика: ${lens.name}`}
+                        onClick={() =>
+                          collab.editor.updateSettings({
+                            activeCustomOpticId: isActive ? null : lens.id,
+                          })
+                        }
+                      >
+                        {lens.badgeEmoji ?? '🧭'} {lens.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {state.activeAgents.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 7 }}>

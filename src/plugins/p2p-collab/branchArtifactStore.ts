@@ -5,11 +5,13 @@ import { createId } from '../../core/model/document';
 import { compileSubtreeDeterministicMarkdown } from '../../core/model/horizon';
 import type { AttachedFile, BranchArtifactFormat } from '../../core/model/types';
 import {
+  getRegisteredCoThinkingPlaybooks,
   resolveActiveEpistemicOptic,
   resolveAllowedArtifactSynthesizers,
 } from '../../core/plugins/registry';
 import type { BranchArtifactSynthesisResult } from '../../core/plugins/types';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
+import { buildCustomPromptDirectives } from '../../core/store/coThinkingStudioStore';
 import { cacheDocumentTextExcerptInRam } from '../../core/store/documentTextCache';
 import type { EditorController } from '../../core/store/editorStore';
 import { mapRepository } from '../../io/storage/mapRepository';
@@ -151,12 +153,19 @@ export async function compileBranchArtifactToSplitScreen(params: {
       if (allowedSynthesizers.length > 0) {
         const settings = appSettingsStore.state;
         const activeOptic = resolveActiveEpistemicOptic(doc);
+        const customDirectives = buildCustomPromptDirectives({
+          customOpticId: activeOptic?.isCustomStudioLens
+            ? activeOptic.opticId
+            : doc.settings.activeCustomOpticId,
+          extraPacks: getRegisteredCoThinkingPlaybooks(),
+        });
         synthesized = await allowedSynthesizers[0]!.synthesizeBranchArtifact({
           doc,
           focusNodeIds: effectiveFocus,
           format,
           opticId: activeOptic?.opticId,
           ...(customInstruction ? { customInstruction } : {}),
+          ...(customDirectives ? { customDirectives } : {}),
           contextPolicy: {
             scope: settings.aiContextScope,
             includeNotes: settings.aiIncludeNotes,

@@ -21,6 +21,7 @@ import type {
   BranchArtifactSynthesisResult,
   CoThinkingBeaconRequest,
   CoThinkingContextPolicy,
+  CoThinkingCustomPromptDirectives,
   CoThinkingDialogueReply,
   CoThinkingDialogueRequest,
   CoThinkingStylePolicy,
@@ -295,6 +296,24 @@ function buildStyleInstruction(style?: CoThinkingStylePolicy): string {
   return `${lang} ${density}`;
 }
 
+function buildCustomDirectivesInstruction(
+  directives?: CoThinkingCustomPromptDirectives,
+): string {
+  if (!directives) return '';
+  const parts: string[] = [];
+  if (directives.customArchetypeName && directives.customArchetypePersonaPrompt) {
+    parts.push(
+      `АКТИВНЫЙ КАСТОМНЫЙ АРХЕТИП «${directives.customArchetypeName}»: ${directives.customArchetypePersonaPrompt}`,
+    );
+  }
+  if (directives.customOpticName && directives.customOpticAnglePrompt) {
+    parts.push(
+      `АКТИВНАЯ МЕТОДОЛОГИЧЕСКАЯ ОПТИКА «${directives.customOpticName}»: ${directives.customOpticAnglePrompt}`,
+    );
+  }
+  return parts.length > 0 ? `${parts.join(' ')} ` : '';
+}
+
 export async function invokeLocalCoThinkerField(
   req: CoThinkingBeaconRequest,
   config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
@@ -342,11 +361,13 @@ export async function invokeLocalCoThinkerField(
   }>({
     config,
     systemPrompt:
-      `Ты локальный сомыслитель карты (${req.archetype}). ${intentHint} ${buildStyleInstruction(req.stylePolicy)} ` +
+      `Ты локальный сомыслитель карты (${req.customDirectives?.customArchetypeName ?? req.archetype}). ` +
+      `${buildCustomDirectivesInstruction(req.customDirectives)}${intentHint} ${buildStyleInstruction(req.stylePolicy)} ` +
       'Верни строго JSON {"proposals":[{"morphology":"branch-sprout"|"soil-seed"|"cross-bridge","anchorNodeId":"...","secondaryNodeId":"...","sourceNodeIds":["..."],"title":"...","rationale":"...","childSeeds":["..."]}]} только с реальными id узлов.',
     userPayload: {
       intent: req.intent,
       opticId: req.opticId,
+      ...(req.customDirectives ? { customDirectives: req.customDirectives } : {}),
       promptNote: req.promptNote,
       activeDocument:
         req.contextPolicy?.includeDocuments !== false ? req.activeDocument : undefined,
@@ -393,8 +414,10 @@ export async function invokeLocalCoThinkerField(
       return {
         id: createId({ entity: 'node', origin: 'ai-synthesized' }),
         morphology: effectiveMorph,
-        authorId: `local-${req.archetype}`,
-        authorName: `Локальный (${config.model})`,
+        authorId: `local-${req.customDirectives?.customArchetypeId ?? req.archetype}`,
+        authorName: req.customDirectives?.customArchetypeName
+          ? `${req.customDirectives.customArchetypeName} (${config.model})`
+          : `Локальный (${config.model})`,
         authorKind: 'agent',
         authorArchetype: req.archetype,
         authorColor: '#10b981',
@@ -438,10 +461,11 @@ export async function converseLocalCoThinkerField(
   }>({
     config,
     systemPrompt:
-      `Ты собеседник-сомыслитель у ветви карты (${req.archetype}${req.opticId ? `, оптика ${req.opticId.toUpperCase()}` : ''}). ` +
-      `${buildStyleInstruction(req.stylePolicy)} ` +
+      `Ты собеседник-сомыслитель у ветви карты (${req.customDirectives?.customArchetypeName ?? req.archetype}${req.opticId ? `, оптика ${req.opticId.toUpperCase()}` : ''}). ` +
+      `${buildCustomDirectivesInstruction(req.customDirectives)}${buildStyleInstruction(req.stylePolicy)} ` +
       'Дай содержательный ответ в "replyText" и выдели 1–2 готовых к высадке тезиса в "proposals". Строго JSON {"replyText":"...","referencedNodeIds":["..."],"proposals":[{"title":"...","rationale":"...","morphology":"branch-sprout"|"soil-seed"}]}.',
     userPayload: {
+      ...(req.customDirectives ? { customDirectives: req.customDirectives } : {}),
       activeDocument:
         req.contextPolicy?.includeDocuments !== false ? req.activeDocument : undefined,
       context: serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy),
@@ -619,11 +643,12 @@ export async function synthesizeLocalBranchArtifact(
   }>({
     config,
     systemPrompt:
-      `Ты синтезируешь чистовой Markdown-документ из выбранной ветви карты MindMapix. ${formatInstruction} ${buildStyleInstruction(req.stylePolicy)} ` +
+      `Ты синтезируешь чистовой Markdown-документ из выбранной ветви карты MindMapix. ${buildCustomDirectivesInstruction(req.customDirectives)}${formatInstruction} ${buildStyleInstruction(req.stylePolicy)} ` +
       'Верни строго JSON {"title":"...","markdown":"# ...","referencedNodeIds":["..."]}.',
     userPayload: {
       format: req.format,
       opticId: req.opticId,
+      ...(req.customDirectives ? { customDirectives: req.customDirectives } : {}),
       customInstruction: req.customInstruction,
       structuralBaselineMarkdown: fallback.markdown,
       context: serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy),

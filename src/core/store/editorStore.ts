@@ -96,6 +96,11 @@ import {
   toggleHorizonPossibilityOrbitResonance,
   upsertHorizonParticipantFacet,
 } from '../model/horizon';
+import {
+  type GraftStreamSedimentOutcome,
+  getNodeStreamOriginMeta,
+  graftStreamSedimentIntoDocument,
+} from '../model/streamSedimentation';
 import type {
   AssetMeta,
   AtomicVoiceSeedDraft,
@@ -113,11 +118,13 @@ import type {
   NodeKind,
   NodeLink,
   NodePresentation,
+  PersonalGladeState,
   Point,
   QuadrantSlot,
   Relationship,
   RelationshipAttachments,
   RelationshipStyle,
+  StreamSedimentationDraft,
   WorkspaceViewMode,
   HorizonPossibility,
   HorizonPossibilityState,
@@ -5329,6 +5336,58 @@ export function createEditorStore(initialDoc?: MapDocument) {
         createdSeedIds = seedAtomicBubblesIntoDocument(draft, params);
       });
       return createdSeedIds;
+    },
+
+    graftStreamSediment(params: {
+      draft: StreamSedimentationDraft;
+      targetParentId?: string;
+      activeGlade?: PersonalGladeState | null;
+    }): GraftStreamSedimentOutcome {
+      let outcome: GraftStreamSedimentOutcome = {
+        createdCoreNodeIds: [],
+        createdAmbientNodeIds: [],
+        reinforcedNodeIds: [],
+        createdRelationshipIds: [],
+        gladeMemberIds: [],
+      };
+      if (params.draft.seeds.length === 0) return outcome;
+      applyDocRecipe('Укоренение осадка потока мысли', (draft) => {
+        outcome = graftStreamSedimentIntoDocument(draft, params.draft, {
+          targetParentId: params.targetParentId,
+          activeGlade: params.activeGlade,
+        });
+      });
+      return outcome;
+    },
+
+    promoteStreamOriginFacet(nodeId: string, facetText: string) {
+      const clean = facetText.trim();
+      if (!clean) return;
+      applyDocRecipe('Выбор грани формулировки ядра', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        node.text = clean;
+        if (node.content?.type === 'text') {
+          node.content.text = clean;
+        }
+      });
+    },
+
+    copyStreamOriginToNotes(nodeId: string) {
+      applyDocRecipe('Перенос истока фразы в заметку узла', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        const origin = getNodeStreamOriginMeta(node);
+        if (!origin?.excerpt) return;
+        const escaped = origin.excerpt
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+        const quoteBlock = `<blockquote><p>Исток фразы (#${origin.seq}): «${escaped}»</p></blockquote>`;
+        const prev = node.attachments.notesHtml?.trim() ?? '';
+        if (prev.includes(escaped)) return;
+        node.attachments.notesHtml = prev ? `${prev}\n${quoteBlock}` : quoteBlock;
+      });
     },
 
     upsertRootOriginLink(link: MapRootOriginLink) {

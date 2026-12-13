@@ -38,6 +38,7 @@ import type {
   ResolvedCanvasAttentionMask,
   SettingsSectionContribution,
   SettingsSectionPlacement,
+  SystemOneContribution,
   TemplateContribution,
   ToolbarControlContribution,
   VoiceTranscriberContribution,
@@ -987,6 +988,60 @@ export function useAllowedArtifactSynthesizers(
   return useMemo(() => {
     void configRevision;
     return resolveAllowedArtifactSynthesizers(doc, {
+      plugins,
+      disabledPluginIds: disabledIds,
+      configRevision,
+    });
+  }, [doc, policy, plugins, disabledIds, configRevision]);
+}
+
+export function getRegisteredSystemOneProviders(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): SystemOneContribution[] {
+  const out: SystemOneContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.systemOne) {
+      out.push(...plugin.systemOne);
+    }
+  }
+  return out;
+}
+
+export function resolveAllowedSystemOneProviders(
+  doc: MapDocument,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): SystemOneContribution[] {
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  if (policy === 'air-gapped') {
+    return [];
+  }
+  const all = getRegisteredSystemOneProviders(state).filter((provider) =>
+    provider.isConfigured ? provider.isConfigured() : true,
+  );
+  const filtered =
+    policy === 'local-only'
+      ? all.filter(
+          (provider) => provider.locality === 'loopback' || provider.locality === 'in-browser',
+        )
+      : all;
+
+  const localityRank = (loc: SystemOneContribution['locality']): number => {
+    if (loc === 'remote') return 3;
+    if (loc === 'loopback') return 2;
+    return 1;
+  };
+
+  return [...filtered].sort((a, b) => localityRank(b.locality) - localityRank(a.locality));
+}
+
+export function useAllowedSystemOneProviders(doc: MapDocument): SystemOneContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  const configRevision = useStore(pluginRegistryStore, (s) => s.configRevision ?? 0);
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  return useMemo(() => {
+    void configRevision;
+    return resolveAllowedSystemOneProviders(doc, {
       plugins,
       disabledPluginIds: disabledIds,
       configRevision,

@@ -6,9 +6,11 @@ import { LocalAiSettingsCard } from './LocalAiSettingsCard';
 import {
   converseLocalCoThinkerField,
   crystallizeLocalWeIntention,
+  embedLocalTexts,
   invokeLocalCoThinkerField,
   isLocalCoThinkerConfigured,
   projectLocalHorizonToContext,
+  sedimentLocalThoughtStream,
   suggestLocalHorizonContexts,
   synthesizeLocalBranchArtifact,
 } from './localLlmClient';
@@ -95,6 +97,16 @@ export const localCoThinkerPlugin: MindMapixPlugin = {
       locality: 'loopback',
       isConfigured: () => isLocalCoThinkerConfigured(),
       synthesizeBranchArtifact: (req) => synthesizeLocalBranchArtifact(req),
+    },
+  ],
+  systemOne: [
+    {
+      id: 'local-loopback-system-one',
+      label: 'Локальный контур System 1 (localhost)',
+      locality: 'loopback',
+      isConfigured: () => isLocalCoThinkerConfigured(),
+      sedimentThoughtStream: (req) => sedimentLocalThoughtStream(req),
+      embedTexts: (req) => embedLocalTexts(req),
     },
   ],
   settingsSections: [

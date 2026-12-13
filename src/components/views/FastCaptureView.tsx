@@ -2,12 +2,16 @@ import { useStore } from '@tanstack/react-store';
 import {
   ArrowRight,
   ArrowUpLeft,
+  Check,
   CornerDownLeft,
   Eye,
+  Filter,
   RefreshCw,
   Send,
   Sparkles,
   Target,
+  Waves,
+  X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { estimateTextWidth } from '../../core/geometry/textLayout';
@@ -20,6 +24,11 @@ import {
   computePersonalGladeSeedPosition,
 } from '../../core/model/horizon';
 import {
+  getNodeStreamOriginMeta,
+  sedimentThoughtStreamDeterministic,
+  shouldTreatAsContinuousStream,
+} from '../../core/model/streamSedimentation';
+import {
   CLEAN_V4_PALETTE,
   adaptBranchColorForDark,
   isDarkBackgroundColor,
@@ -28,8 +37,15 @@ import {
   resolveCanvasBackground,
   tintForTheme,
 } from '../../core/model/palettes';
-import type { MapDocument, MindNode, Point } from '../../core/model/types';
+import type {
+  MapDocument,
+  MindNode,
+  PersonalGladeState,
+  Point,
+  StreamSedimentationDraft,
+} from '../../core/model/types';
 import {
+  useAllowedSystemOneProviders,
   useRegisteredFastCaptureAddons,
   useResolvedCanvasAttentionMask,
 } from '../../core/plugins/registry';
@@ -666,12 +682,24 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
   const [recentPopId, setRecentPopId] = useState<string | null>(null);
   const [draftIdea, setDraftIdea] = useState('');
   const [focusFlowMode, setFocusFlowMode] = useState(false);
+  const [coresAndTensionsOnly, setCoresAndTensionsOnly] = useState(false);
+  const [sedimentDraft, setSedimentDraft] = useState<StreamSedimentationDraft | null>(null);
+  const [sedimentBusy, setSedimentBusy] = useState(false);
+  const sedimentAbortRef = useRef<AbortController | null>(null);
+  const sedimentEditedManuallyRef = useRef(false);
+  const allowedSystemOneProviders = useAllowedSystemOneProviders(doc);
   const attentionMask = useResolvedCanvasAttentionMask({
     doc,
     selectedNodeIds,
     viewMode: 'capture',
     captureTargetId,
   });
+
+  useEffect(() => {
+    return () => {
+      sedimentAbortRef.current?.abort();
+    };
+  }, []);
 
   const [pan, setPan] = useState({ x: 0, y: -24 });
   const [zoom, setZoom] = useState(0.95);
@@ -909,10 +937,155 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
     return active;
   }, [focusFlowMode, captureTargetId, doc.nodes]);
 
+  const streamConnectedNodeIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const rel of doc.relationships ?? []) {
+      ids.add(rel.sourceNodeId);
+      ids.add(rel.targetNodeId);
+    }
+    return ids;
+  }, [doc.relationships]);
+
+  const cancelSedimentation = useCallback(() => {
+    sedimentAbortRef.current?.abort();
+    sedimentAbortRef.current = null;
+    setSedimentBusy(false);
+    setSedimentDraft(null);
+    sedimentEditedManuallyRef.current = false;
+  }, []);
+
+  const openStreamSedimentation = useCallback(
+    (rawText: string) => {
+      const cleaned = rawText.trim();
+      const targetId = doc.nodes[captureTargetId] ? captureTargetId : (doc.rootIds[0] ?? '');
+      if (!cleaned || !targetId) return;
+
+      sedimentAbortRef.current?.abort();
+      sedimentEditedManuallyRef.current = false;
+
+      // 1. Мгновенный 0 мс детерминированный разбор — интерфейс никогда не ждёт сеть
+      const baseline = sedimentThoughtStreamDeterministic(cleaned, doc, {
+        targetParentId: targetId,
+      });
+      if (baseline.seeds.length === 0) return;
+      setSedimentDraft(baseline);
+
+      // 2. Если доступен перцептивный контур System 1 (SystemOneContribution), обогащаем разбор
+      const provider = allowedSystemOneProviders.find(
+        (p) => typeof p.sedimentThoughtStream === 'function',
+      );
+      if (!provider?.sedimentThoughtStream) {
+        setSedimentBusy(false);
+        return;
+      }
+
+      const ac = new AbortController();
+      sedimentAbortRef.current = ac;
+      setSedimentBusy(true);
+
+      void provider
+        .sedimentThoughtStream({
+          doc,
+          rawStream: cleaned,
+          targetParentId: targetId,
+          language: 'auto',
+          signal: ac.signal,
+        })
+        .then((refined) => {
+          if (ac.signal.aborted || sedimentEditedManuallyRef.current) return;
+          if (refined.seeds.length > 0) {
+            setSedimentDraft(refined);
+          }
+        })
+        .catch(() => {
+          // Фолбэк уже показан на экране (baseline)
+        })
+        .finally(() => {
+          if (sedimentAbortRef.current === ac) {
+            sedimentAbortRef.current = null;
+            setSedimentBusy(false);
+          }
+        });
+    },
+    [allowedSystemOneProviders, captureTargetId, doc],
+  );
+
+  const commitSedimentDraft = useCallback(() => {
+    if (!sedimentDraft || sedimentDraft.seeds.length === 0) return;
+    const targetId = doc.nodes[captureTargetId] ? captureTargetId : (doc.rootIds[0] ?? '');
+    if (!targetId) return;
+
+    const collabSnap = collabSession?.getSnapshot();
+    const localIdentity = collabSnap?.localParticipant;
+    const localGlade = localIdentity
+      ? collabSnap?.fieldState?.glades[localIdentity.participantId]
+      : undefined;
+    const isRootTarget = targetId === doc.rootIds[0];
+    const useGlade =
+      Boolean(localIdentity && collabSession?.upsertPersonalGlade && isRootTarget) &&
+      (collabSnap?.fieldState?.phase === 'divergence' || Boolean(localGlade));
+
+    let activeGlade: PersonalGladeState | null = null;
+    if (useGlade && localIdentity) {
+      const existingGladesCount = Object.keys(collabSnap?.fieldState?.glades ?? {}).length;
+      const sectorAngleRad =
+        localGlade?.sectorAngleRad ??
+        computeParticipantSectorAngleRad(localIdentity.participantId, existingGladesCount);
+      const validMembers = (localGlade?.memberNodeIds ?? []).filter((id) => Boolean(doc.nodes[id]));
+      activeGlade = {
+        participantId: localIdentity.participantId,
+        participantName: localIdentity.name,
+        color: localIdentity.color,
+        sectorAngleRad,
+        veiled: localGlade?.veiled ?? collabSnap?.fieldState?.phase === 'divergence',
+        memberNodeIds: validMembers,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    const outcome = editor.graftStreamSediment({
+      draft: sedimentDraft,
+      targetParentId: targetId,
+      activeGlade,
+    });
+
+    if (activeGlade && outcome.gladeMemberIds.length > 0) {
+      collabSession?.upsertPersonalGlade?.({
+        participantId: activeGlade.participantId,
+        participantName: activeGlade.participantName,
+        color: activeGlade.color,
+        sectorAngleRad: activeGlade.sectorAngleRad,
+        veiled: activeGlade.veiled,
+        memberNodeIds: Array.from(new Set([...activeGlade.memberNodeIds, ...outcome.gladeMemberIds])),
+      });
+    }
+
+    const lastPopped =
+      outcome.createdCoreNodeIds[outcome.createdCoreNodeIds.length - 1] ??
+      outcome.reinforcedNodeIds[outcome.reinforcedNodeIds.length - 1] ??
+      outcome.createdAmbientNodeIds[outcome.createdAmbientNodeIds.length - 1] ??
+      null;
+    if (lastPopped) {
+      setLastCreatedId(lastPopped);
+      setRecentPopId(lastPopped);
+    }
+
+    cancelSedimentation();
+    setDraftIdea('');
+    captureInputRef.current?.focus();
+  }, [cancelSedimentation, captureTargetId, collabSession, doc, editor, sedimentDraft]);
+
   const submitCapturedIdea = (diveIntoCreated = false) => {
     const cleaned = draftIdea.trim();
     const targetId = doc.nodes[captureTargetId] ? captureTargetId : (doc.rootIds[0] ?? '');
     if (!cleaned || !targetId) return;
+
+    // Бесшовная седиментация: если введена связная лента с операторами сдвига или длинный поток —
+    // вместо одного огромного пузыря открываем Эфирный осадок (`Edit-before-Graft`)
+    if (!diveIntoCreated && shouldTreatAsContinuousStream(cleaned)) {
+      openStreamSedimentation(cleaned);
+      return;
+    }
 
     // В фазе Тихого расхождения (или при активной Личной поляне на корне карты) раскладываем посев в орбитальный сектор участника без столкновения в центре
     const collabSnap = collabSession?.getSnapshot();
@@ -1107,6 +1280,68 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
             );
           })}
 
+          {/* 2b. Полевые связки потока (⚡ но, питает →, ⇒ вывод) и перекрёстные дуги между пузырями */}
+          {(doc.relationships ?? []).map((rel) => {
+            const srcBubble = layout.byId.get(rel.sourceNodeId);
+            const dstBubble = layout.byId.get(rel.targetNodeId);
+            if (!srcBubble || !dstBubble) return null;
+            const p0 = getEffectivePos(srcBubble);
+            const p1 = getEffectivePos(dstBubble);
+            const dx = p1.x - p0.x;
+            const dy = p1.y - p0.y;
+            const dist = Math.max(1, Math.hypot(dx, dy));
+            const nx = -dy / dist;
+            const ny = dx / dist;
+            const bend = Math.min(54, dist * 0.2);
+            const mx = (p0.x + p1.x) * 0.5 + nx * bend;
+            const my = (p0.y + p1.y) * 0.5 + ny * bend;
+            const relColor = rel.color || '#d97706';
+            const maskFactor = attentionMask ? attentionMask.getRelationshipOpacity(rel) : 1;
+            const label = rel.label?.trim();
+
+            return (
+              <g
+                key={`capture-rel-${rel.id}`}
+                data-testid={`capture-shift-link-${rel.id}`}
+                pointerEvents="none"
+                opacity={maskFactor}
+              >
+                <path
+                  d={`M ${p0.x} ${p0.y} Q ${mx} ${my} ${p1.x} ${p1.y}`}
+                  fill="none"
+                  stroke={relColor}
+                  strokeWidth={rel.style?.strokeWidth ?? 2.2}
+                  strokeDasharray={rel.style?.lineStyle === 'dashed' ? '6 4' : undefined}
+                  strokeOpacity={0.82}
+                />
+                {label && (
+                  <g transform={`translate(${(p0.x + 2 * mx + p1.x) * 0.25}, ${(p0.y + 2 * my + p1.y) * 0.25})`}>
+                    <rect
+                      x={-Math.max(26, label.length * 4 + 10)}
+                      y={-10}
+                      width={Math.max(52, label.length * 8 + 20)}
+                      height={20}
+                      rx={10}
+                      fill={isDark ? '#141b29' : '#ffffff'}
+                      stroke={relColor}
+                      strokeWidth={1.3}
+                    />
+                    <text
+                      x={0}
+                      y={3.5}
+                      textAnchor="middle"
+                      fontSize={10.5}
+                      fontWeight={700}
+                      fill={relColor}
+                    >
+                      {label}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })}
+
           {/* 3. Сами пузыри идей (Idea Bubbles) */}
           {layout.bubbles.map((b) => {
             const pos = getEffectivePos(b);
@@ -1114,9 +1349,21 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
             const isTarget = captureTargetId === b.id;
             const isDropTarget = draggingBubble?.dropTargetId === b.id;
             const isPopped = recentPopId === b.id;
-            const dimmed = focusedSet && !focusedSet.has(b.id);
+            const streamMeta = getNodeStreamOriginMeta(b.node);
+            const mass = streamMeta?.mass ?? 1;
+            const isAmbientSeed = streamMeta?.tier === 'ambient';
+            const isCoreOrTension =
+              b.depth === 0 ||
+              mass >= 2 ||
+              streamConnectedNodeIds.has(b.id) ||
+              Boolean(b.node.attachments.icons?.includes('❓'));
+            const dimmedByCoresFilter = coresAndTensionsOnly && !isCoreOrTension;
+            const dimmed = (focusedSet && !focusedSet.has(b.id)) || dimmedByCoresFilter;
+            const baseAmbientFactor = isAmbientSeed && !isSelected && !isTarget ? 0.78 : 1;
             const bubbleOpacity =
-              (dimmed ? 0.2 : 1) * (attentionMask ? attentionMask.getNodeOpacity(b.id) : 1);
+              (dimmed ? 0.18 : baseAmbientFactor) *
+              (attentionMask ? attentionMask.getNodeOpacity(b.id) : 1);
+            const effectiveRadius = b.radius + (mass >= 2 ? Math.min(8, (mass - 1) * 3.5) : 0);
 
             const strokeColor = adaptBranchColorForDark(b.node.style.branchColor, isDark);
             const fill =
@@ -1203,11 +1450,41 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
                 <circle
                   cx={pos.x}
                   cy={pos.y}
-                  r={b.radius}
+                  r={effectiveRadius}
                   fill={fill}
                   stroke={isSelected ? '#38bdf8' : strokeColor}
-                  strokeWidth={b.depth === 0 ? 5.5 : isSelected ? 3.8 : 2.8}
+                  strokeWidth={
+                    b.depth === 0 ? 5.5 : isSelected ? 3.8 : mass >= 2 ? 3.8 : 2.8
+                  }
+                  strokeDasharray={isAmbientSeed ? '5 4' : undefined}
                 />
+
+                {mass >= 2 && (
+                  <g
+                    data-testid={`bubble-mass-badge-${b.id}`}
+                    transform={`translate(${pos.x + effectiveRadius * 0.72}, ${pos.y - effectiveRadius * 0.72})`}
+                    pointerEvents="none"
+                  >
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={12}
+                      fill={strokeColor}
+                      stroke={isDark ? '#0f172a' : '#ffffff'}
+                      strokeWidth={2}
+                    />
+                    <text
+                      x={0}
+                      y={3.5}
+                      textAnchor="middle"
+                      fontSize={10}
+                      fontWeight={800}
+                      fill="#ffffff"
+                    >
+                      ×{mass}
+                    </text>
+                  </g>
+                )}
 
                 {b.depth === 0 && (
                   <circle
@@ -1423,6 +1700,204 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
         </div>
       )}
 
+      {/* Эфирный осадок потока (`Edit-before-Graft` для связной ленты мысли, Волна I) */}
+      {sedimentDraft && (
+        <div
+          data-testid="stream-sediment-hud"
+          className="floating-panel"
+          style={{
+            position: 'fixed',
+            left: '50%',
+            bottom: 118,
+            transform: 'translateX(-50%)',
+            width: 'min(760px, calc(100vw - 28px))',
+            maxHeight: '42vh',
+            overflowY: 'auto',
+            padding: '12px 14px',
+            zIndex: 42,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            border: '1.5px solid rgba(56, 189, 248, 0.45)',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Waves size={14} color="var(--accent)" />
+              <strong style={{ fontSize: 12.5 }}>Осадок потока</strong>
+              <span className="badge" style={{ fontSize: 10.5 }}>
+                {sedimentBusy
+                  ? 'System 1 уточняет…'
+                  : sedimentDraft.assistedBy === 'system1'
+                    ? 'System 1'
+                    : 'Локальный разбор'}
+              </span>
+              {sedimentDraft.links.length > 0 && (
+                <span className="badge" style={{ fontSize: 10.5 }}>
+                  Связок: {sedimentDraft.links.length}
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                data-testid="stream-sediment-commit-btn"
+                className="btn btn-primary"
+                style={{ height: 28, fontSize: 12, padding: '0 10px' }}
+                disabled={sedimentDraft.seeds.length === 0}
+                onClick={commitSedimentDraft}
+              >
+                <Check size={13} />
+                <span>Укоренить ({sedimentDraft.seeds.length})</span>
+              </button>
+              <button
+                type="button"
+                data-testid="stream-sediment-cancel-btn"
+                className="icon-btn"
+                style={{ width: 28, height: 28 }}
+                title="Отменить осадок"
+                onClick={cancelSedimentation}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            {sedimentDraft.seeds.map((seed, idx) => (
+              <div
+                key={seed.tempId}
+                data-testid={`sediment-seed-row-${seed.tempId}`}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '4px 6px',
+                  borderRadius: 8,
+                  background:
+                    seed.tier === 'ambient'
+                      ? 'rgba(148, 163, 184, 0.1)'
+                      : 'rgba(56, 189, 248, 0.08)',
+                }}
+              >
+                <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.65, minWidth: 18 }}>
+                  {idx + 1}.
+                </span>
+                <input
+                  type="text"
+                  className="input-control"
+                  style={{ height: 28, fontSize: 12.5, flex: 1 }}
+                  value={seed.text}
+                  onChange={(e) => {
+                    sedimentEditedManuallyRef.current = true;
+                    const nextVal = e.target.value;
+                    setSedimentDraft((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            seeds: prev.seeds.map((s) =>
+                              s.tempId === seed.tempId ? { ...s, text: nextVal } : s,
+                            ),
+                          }
+                        : null,
+                    );
+                  }}
+                />
+                {seed.matchedExistingNodeId && (
+                  <span
+                    className="badge"
+                    style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}
+                    title={`Усилит существующий узел «${seed.matchedExistingNodeText ?? ''}»`}
+                  >
+                    ×+ повтор
+                  </span>
+                )}
+                {seed.mergedFacets && seed.mergedFacets.length > 0 && (
+                  <span className="badge" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                    ×{1 + seed.mergedFacets.length}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  data-testid={`sediment-tier-toggle-${seed.tempId}`}
+                  className={`popup-chip ${seed.tier === 'core' ? 'active' : ''}`}
+                  style={{ fontSize: 10.5, padding: '2px 7px', whiteSpace: 'nowrap' }}
+                  title="Переключить слой укоренения: в крону дерева или свободным семенем в почву"
+                  onClick={() => {
+                    sedimentEditedManuallyRef.current = true;
+                    setSedimentDraft((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            seeds: prev.seeds.map((s) =>
+                              s.tempId === seed.tempId
+                                ? { ...s, tier: s.tier === 'core' ? 'ambient' : 'core' }
+                                : s,
+                            ),
+                          }
+                        : null,
+                    );
+                  }}
+                >
+                  {seed.tier === 'core' ? 'В крону' : 'В почву'}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 24, height: 24 }}
+                  title="Убрать из осадка"
+                  onClick={() => {
+                    sedimentEditedManuallyRef.current = true;
+                    setSedimentDraft((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            seeds: prev.seeds.filter((s) => s.tempId !== seed.tempId),
+                            links: prev.links.filter(
+                              (l) => l.fromTempId !== seed.tempId && l.toTempId !== seed.tempId,
+                            ),
+                          }
+                        : null,
+                    );
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          {sedimentDraft.links.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, paddingTop: 2 }}>
+              {sedimentDraft.links.map((lk, i) => {
+                const fromSeed = sedimentDraft.seeds.find((s) => s.tempId === lk.fromTempId);
+                const toSeed = sedimentDraft.seeds.find((s) => s.tempId === lk.toTempId);
+                if (!fromSeed || !toSeed) return null;
+                return (
+                  <span
+                    key={`${lk.fromTempId}-${lk.toTempId}-${i}`}
+                    className="badge"
+                    style={{
+                      fontSize: 10.5,
+                      borderColor:
+                        lk.kind === 'tension'
+                          ? '#d97706'
+                          : lk.kind === 'cause'
+                            ? '#0284c7'
+                            : '#059669',
+                    }}
+                  >
+                    {fromSeed.text.slice(0, 22)} <strong>{lk.operatorLabel || lk.kind}</strong>{' '}
+                    {toSeed.text.slice(0, 22)}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Плавающие HUD-панели расширений потока (предпросмотр Эфирных созвездий, живая строка голосового посева) */}
       {fastCaptureAddons.map((addon) =>
         addon.renderFloatingHud ? (
@@ -1487,6 +1962,17 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
                 {addon.renderDockControl(addonCtx)}
               </React.Fragment>
             ))}
+
+            <button
+              type="button"
+              data-testid="fast-capture-cores-filter-btn"
+              className={`popup-chip ${coresAndTensionsOnly ? 'active' : ''}`}
+              onClick={() => setCoresAndTensionsOnly((v) => !v)}
+              title="Высветить только набравшие массу ядра (×2+), вопросы и струны трений (⚡ но)"
+            >
+              <Filter size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+              Ядра и трения
+            </button>
 
             <button
               type="button"
@@ -1568,6 +2054,20 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
               }
             }}
           />
+
+          {draftIdea.trim().length > 0 && (
+            <button
+              type="button"
+              data-testid="fast-capture-sediment-btn"
+              className="btn"
+              style={{ height: 38, fontSize: 12.5, padding: '0 10px', whiteSpace: 'nowrap' }}
+              title="Разобрать связную фразу на ядра, полевые связки (⚡ но / ⇒ вывод) и почву"
+              onClick={() => openStreamSedimentation(draftIdea)}
+            >
+              <Waves size={14} />
+              <span>Осадить</span>
+            </button>
+          )}
 
           <button
             type="button"

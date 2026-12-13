@@ -356,6 +356,69 @@ export interface AtomicVoiceSeedDraft {
   text: string;
 }
 
+/**
+ * Четыре природных оператора сдвига мысли при седиментации непрерывного потока (Волна I Когнитивной физики).
+ */
+export type StreamShiftKind = 'cause' | 'tension' | 'conclusion' | 'question';
+
+/**
+ * Одна из граней формулировки смыслового ядра, накопившаяся при повторах в потоке.
+ */
+export interface StreamOriginFacet {
+  text: string;
+  excerpt?: string;
+  seq: number;
+  addedAt: string;
+}
+
+/**
+ * Метаданные «Истока фразы» и гравитации повторов в `node.pluginData.streamOrigin`.
+ * Не засоряет пользовательскую текстовую заметку `notesHtml` и сохраняется при любых переходах узла.
+ */
+export interface NodeStreamOriginMeta {
+  /** Дословная исходная фраза / контекст рождения узла */
+  excerpt: string;
+  /** Монотонный порядковый шаг рассуждения в карте (основа для Хроно-прошивки) */
+  seq: number;
+  /** Масса повторов ядра (1 = первичное, 2+ = усилено смысловыми повторами) */
+  mass: number;
+  /** Слой укоренения: 'core' (ветвь кроны) или 'ambient' (тихое семя в почве холста) */
+  tier: 'core' | 'ambient';
+  /** Все накопленные формулировки-грани одного ядра */
+  facets: StreamOriginFacet[];
+  /** Контур, выполнивший разбор авторской речи */
+  assistedBy?: 'deterministic' | 'system1';
+}
+
+export interface StreamSedimentSeedDraft {
+  tempId: string;
+  text: string;
+  excerpt: string;
+  seq: number;
+  isQuestion?: boolean;
+  /** Слой назначения при укоренении: 'core' (крона) или 'ambient' (свободное семя в почве) */
+  tier: 'core' | 'ambient';
+  /** Если мысль повторила уже существующий узел карты — ID этого узла для набора массы вместо дубля */
+  matchedExistingNodeId?: string;
+  matchedExistingNodeText?: string;
+  /** Склеенные формулировки-повторы внутри одного потока */
+  mergedFacets?: string[];
+}
+
+export interface StreamSedimentLinkDraft {
+  fromTempId: string;
+  toTempId: string;
+  kind: StreamShiftKind;
+  operatorLabel?: string;
+}
+
+export interface StreamSedimentationDraft {
+  rawStream: string;
+  seeds: StreamSedimentSeedDraft[];
+  links: StreamSedimentLinkDraft[];
+  assistedBy: 'deterministic' | 'system1';
+}
+
 export type BranchArtifactFormat =
   | 'executive-brief'
   | 'rfc-spec'

@@ -40,6 +40,7 @@ import {
   isFreeRootNode,
 } from '../../core/model/document';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
+import { getNodeStreamOriginMeta } from '../../core/model/streamSedimentation';
 import {
   AVAILABLE_FONT_FAMILIES,
   CLEAN_V4_PALETTE,
@@ -2199,6 +2200,88 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 </div>
               ))}
             </div>
+
+            {(() => {
+              const streamOrigin = getNodeStreamOriginMeta(selectedNode);
+              if (!streamOrigin) return null;
+              return (
+                <div className="field-group" data-testid="node-stream-origin-section">
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 6,
+                    }}
+                  >
+                    <span className="field-label">
+                      Исток фразы (#{streamOrigin.seq} · ×{streamOrigin.mass})
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="copy-stream-origin-to-notes-btn"
+                      className="btn"
+                      style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                      disabled={isSingleLocked}
+                      onClick={() => editor.copyStreamOriginToNotes(selectedNode.id)}
+                    >
+                      В заметку
+                    </button>
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--text-secondary)',
+                      lineHeight: 1.45,
+                      padding: '6px 8px',
+                      borderRadius: 8,
+                      background: 'rgba(148, 163, 184, 0.1)',
+                    }}
+                  >
+                    «{streamOrigin.excerpt}»
+                  </div>
+                  {streamOrigin.facets.length > 1 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
+                      <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>
+                        Грани повторов ({streamOrigin.facets.length}):
+                      </span>
+                      {streamOrigin.facets.map((facet, fIdx) => {
+                        const isCurrent =
+                          facet.text.trim().toLowerCase() ===
+                          selectedNode.text.trim().toLowerCase();
+                        return (
+                          <div
+                            key={`${facet.seq}-${fIdx}`}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 6,
+                              fontSize: 11.5,
+                            }}
+                          >
+                            <span style={{ flex: 1 }}>{facet.text}</span>
+                            {!isCurrent && (
+                              <button
+                                type="button"
+                                className="popup-chip"
+                                style={{ fontSize: 10.5, padding: '2px 6px' }}
+                                disabled={isSingleLocked}
+                                onClick={() =>
+                                  editor.promoteStreamOriginFacet(selectedNode.id, facet.text)
+                                }
+                              >
+                                Заголовком
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {selectedNode.attachments.legacyTask && (
               <div className="field-group">

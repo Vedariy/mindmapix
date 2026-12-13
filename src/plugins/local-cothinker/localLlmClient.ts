@@ -6,12 +6,20 @@ import {
   buildDeterministicWeIntentionCandidates,
   compileSubtreeDeterministicMarkdown,
 } from '../../core/model/horizon';
+import {
+  computeNextStreamSeq,
+  sedimentThoughtStreamDeterministic,
+} from '../../core/model/streamSedimentation';
 import type {
   FieldGhostProposal,
   GhostProposalMorphology,
   MapDocument,
   MindNode,
   ParticipantFacet,
+  StreamSedimentLinkDraft,
+  StreamSedimentSeedDraft,
+  StreamSedimentationDraft,
+  StreamShiftKind,
   WeIntentionCandidateDraft,
 } from '../../core/model/types';
 import { notifyPluginConfigChanged } from '../../core/plugins/registry';
@@ -27,6 +35,8 @@ import type {
   CoThinkingStylePolicy,
   HorizonContextSuggestion,
   HorizonProjectionDraft,
+  SystemOneEmbedTextsRequest,
+  SystemOneStreamSedimentRequest,
 } from '../../core/plugins/types';
 import { assertLoopbackHttpUrl, isLoopbackHttpUrl } from './loopbackGuard';
 
@@ -38,7 +48,12 @@ export interface LocalCoThinkerConfig {
   enabled: boolean;
   preset: LocalLlmEnginePreset;
   baseUrl: string;
+  /** Диалоговая модель контура System 2 (рефлексивные сомыслители и Горизонт) */
   model: string;
+  /** Выделенная перцептивно-языковая модель контура System 1 (поток, полевые связки, гравитация повторов). Пусто = использовать `model`. */
+  systemOneModel?: string;
+  /** Опциональная локальная модель эмбеддингов (например, `bge-m3` / `nomic-embed-text`) */
+  embeddingModel?: string;
 }
 
 export const DEFAULT_LOCAL_COTHINKER_CONFIG: LocalCoThinkerConfig = {
@@ -46,6 +61,8 @@ export const DEFAULT_LOCAL_COTHINKER_CONFIG: LocalCoThinkerConfig = {
   preset: 'ollama',
   baseUrl: 'http://127.0.0.1:11434',
   model: 'qwen2.5:7b',
+  systemOneModel: '',
+  embeddingModel: '',
 };
 
 function loadInitialLocalConfig(): LocalCoThinkerConfig {
@@ -68,6 +85,10 @@ function loadInitialLocalConfig(): LocalCoThinkerConfig {
         typeof parsed.model === 'string' && parsed.model.trim()
           ? parsed.model.trim()
           : DEFAULT_LOCAL_COTHINKER_CONFIG.model,
+      systemOneModel:
+        typeof parsed.systemOneModel === 'string' ? parsed.systemOneModel.trim() : '',
+      embeddingModel:
+        typeof parsed.embeddingModel === 'string' ? parsed.embeddingModel.trim() : '',
     };
   } catch {
     return { ...DEFAULT_LOCAL_COTHINKER_CONFIG };
@@ -89,6 +110,14 @@ export function updateLocalCoThinkerConfig(
       baseUrl:
         patch.baseUrl !== undefined ? patch.baseUrl.trim().replace(/\/+$/, '') : prev.baseUrl,
       model: patch.model !== undefined ? patch.model.trim() : prev.model,
+      systemOneModel:
+        patch.systemOneModel !== undefined
+          ? patch.systemOneModel.trim()
+          : (prev.systemOneModel ?? ''),
+      embeddingModel:
+        patch.embeddingModel !== undefined
+          ? patch.embeddingModel.trim()
+          : (prev.embeddingModel ?? ''),
     };
     nextSnapshot = next;
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -107,7 +136,17 @@ export function updateLocalCoThinkerConfig(
 export function isLocalCoThinkerConfigured(
   cfg: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
 ): boolean {
-  return Boolean(cfg.enabled && cfg.model.trim() && isLoopbackHttpUrl(cfg.baseUrl));
+  return Boolean(
+    cfg.enabled &&
+      (cfg.model.trim() || cfg.systemOneModel?.trim()) &&
+      isLoopbackHttpUrl(cfg.baseUrl),
+  );
+}
+
+export function resolveLocalSystemOneModelName(
+  cfg: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+): string {
+  return cfg.systemOneModel?.trim() || cfg.model.trim();
 }
 
 function stripHtmlPlain(html: string | undefined): string | undefined {
@@ -670,4 +709,196 @@ export async function synthesizeLocalBranchArtifact(
     markdown: cleanMarkdown,
     referencedNodeIds: groundedRefs.length > 0 ? groundedRefs : fallback.referencedNodeIds,
   };
+}
+
+/**
+ * Перцептивный контур System 1 (`systemOneModel`) на localhost:
+ * не придумывает идей от себя, а раскладывает живую русскую/естественную речь автора
+ * на смысловые сгустки, полевые сдвиги (`cause` | `tension` | `conclusion`), повторы и шелуху (`ambient`).
+ */
+export async function sedimentLocalThoughtStream(
+  req: SystemOneStreamSedimentRequest,
+  config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+  fetchImpl?: typeof fetch,
+): Promise<StreamSedimentationDraft> {
+  const baseline = sedimentThoughtStreamDeterministic(req.rawStream, req.doc, {
+    targetParentId: req.targetParentId,
+  });
+  const raw = req.rawStream.trim();
+  if (!raw) return baseline;
+
+  const rootSet = new Set(req.doc.rootIds);
+  const existingNodes = Object.values(req.doc.nodes)
+    .filter((n) => !rootSet.has(n.id) && n.text.trim().length > 0)
+    .slice(0, 80)
+    .map((n) => ({ id: n.id, text: n.text.trim() }));
+  const validExistingById = new Map(existingNodes.map((n) => [n.id, n.text]));
+
+  const systemOneConfig: LocalCoThinkerConfig = {
+    ...config,
+    model: resolveLocalSystemOneModelName(config),
+  };
+
+  try {
+    const parsed = await runLocalChatCompletionJson<{
+      seeds?: Array<{
+        tempId?: string;
+        text?: string;
+        excerpt?: string;
+        isQuestion?: boolean;
+        tier?: 'core' | 'ambient';
+        matchedExistingNodeId?: string | null;
+        mergedFacets?: string[];
+      }>;
+      links?: Array<{
+        fromTempId?: string;
+        toTempId?: string;
+        kind?: StreamShiftKind;
+        operatorLabel?: string;
+      }>;
+    }>({
+      config: systemOneConfig,
+      systemPrompt:
+        'Ты перцептивный языковой контур System 1 в MindMapix. НЕ придумывай новых идей от себя. ' +
+        'Разбери живую речь/текст автора (включая русские предлоги компромисса «ценой», «в ущерб», «вразрез», частицы «-то», «да только», «отсюда», «упирается в») ' +
+        'на лаконичные смысловые сгустки (3–8 слов) и полевые связки: kind="cause" (причина), "tension" (противоречие/компромисс), "conclusion" (вывод). ' +
+        'Если сгусток смыслово повторяет узел из existingNodes, укажи matchedExistingNodeId. ' +
+        'Одиночные вскользь брошенные фразы без связок и повторов помечай tier="ambient", ядра и сцепленные узлы — tier="core". ' +
+        'Верни строго JSON {"seeds":[{"tempId":"s1","text":"...","excerpt":"...","isQuestion":false,"tier":"core","matchedExistingNodeId":null,"mergedFacets":[]}],"links":[{"fromTempId":"s1","toTempId":"s2","kind":"tension","operatorLabel":"⚡ но"}]}.',
+      userPayload: {
+        rawStream: raw,
+        existingNodes,
+        language: req.language ?? 'auto',
+      },
+      signal: req.signal,
+      fetchImpl,
+    });
+
+    const startSeq = computeNextStreamSeq(req.doc);
+    const validTempIds = new Set<string>();
+    const seeds: StreamSedimentSeedDraft[] = [];
+
+    for (const item of (parsed.seeds ?? []).slice(0, 16)) {
+      const cleanText = item?.text?.trim();
+      if (!cleanText) continue;
+      const tempId = item.tempId?.trim() || `s${seeds.length + 1}`;
+      if (validTempIds.has(tempId)) continue;
+      validTempIds.add(tempId);
+
+      const matchedId =
+        item.matchedExistingNodeId && validExistingById.has(item.matchedExistingNodeId)
+          ? item.matchedExistingNodeId
+          : undefined;
+      const mergedFacets = Array.isArray(item.mergedFacets)
+        ? item.mergedFacets
+            .filter((f): f is string => typeof f === 'string' && Boolean(f.trim()))
+            .map((f) => f.trim())
+        : undefined;
+
+      seeds.push({
+        tempId,
+        text: cleanText,
+        excerpt: item.excerpt?.trim() || raw,
+        seq: startSeq + seeds.length,
+        ...(item.isQuestion ? { isQuestion: true } : {}),
+        tier: item.tier === 'ambient' ? 'ambient' : 'core',
+        ...(matchedId
+          ? {
+              matchedExistingNodeId: matchedId,
+              matchedExistingNodeText: validExistingById.get(matchedId),
+            }
+          : {}),
+        ...(mergedFacets && mergedFacets.length > 0 ? { mergedFacets } : {}),
+      });
+    }
+
+    if (seeds.length === 0) return baseline;
+
+    const links: StreamSedimentLinkDraft[] = [];
+    for (const rel of parsed.links ?? []) {
+      const fromId = rel?.fromTempId?.trim();
+      const toId = rel?.toTempId?.trim();
+      const kind = rel?.kind;
+      if (
+        !fromId ||
+        !toId ||
+        fromId === toId ||
+        !validTempIds.has(fromId) ||
+        !validTempIds.has(toId)
+      ) {
+        continue;
+      }
+      if (kind !== 'cause' && kind !== 'tension' && kind !== 'conclusion') continue;
+      links.push({
+        fromTempId: fromId,
+        toTempId: toId,
+        kind,
+        ...(rel.operatorLabel?.trim() ? { operatorLabel: rel.operatorLabel.trim() } : {}),
+      });
+    }
+
+    return {
+      rawStream: raw,
+      seeds,
+      links,
+      assistedBy: 'system1',
+    };
+  } catch (err) {
+    if (req.signal?.aborted) throw err;
+    return baseline;
+  }
+}
+
+/**
+ * Локальные векторные эмбеддинги строго через петлевой loopback-контур (`localhost` / `127.0.0.1`).
+ */
+export async function embedLocalTexts(
+  req: SystemOneEmbedTextsRequest,
+  config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+  fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
+): Promise<number[][]> {
+  if (req.texts.length === 0) return [];
+  const safeBase = assertLoopbackHttpUrl(config.baseUrl);
+  const embedModel =
+    config.embeddingModel?.trim() || resolveLocalSystemOneModelName(config);
+  if (!embedModel) return [];
+
+  // 1. OpenAI-совместимый `/v1/embeddings` (Ollama >= 0.1.32, LM Studio, llama.cpp)
+  const openAiRes = await fetchImpl(`${safeBase}/v1/embeddings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: embedModel,
+      input: req.texts,
+    }),
+    signal: req.signal,
+  });
+
+  if (openAiRes.ok) {
+    const data = (await openAiRes.json()) as {
+      data?: Array<{ embedding?: number[] }>;
+    };
+    const vectors = (data.data ?? [])
+      .map((item) => item.embedding)
+      .filter((v): v is number[] => Array.isArray(v) && v.length > 0);
+    if (vectors.length === req.texts.length) {
+      return vectors;
+    }
+  }
+
+  // 2. Fallback для нативного Ollama `/api/embed`
+  const ollamaRes = await fetchImpl(`${safeBase}/api/embed`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: embedModel,
+      input: req.texts,
+    }),
+    signal: req.signal,
+  });
+  if (!ollamaRes.ok) {
+    throw new Error(`HTTP ${ollamaRes.status}`);
+  }
+  const ollamaData = (await ollamaRes.json()) as { embeddings?: number[][] };
+  return Array.isArray(ollamaData.embeddings) ? ollamaData.embeddings : [];
 }

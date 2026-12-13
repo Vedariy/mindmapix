@@ -160,6 +160,55 @@ export const LocalAiSettingsCard: React.FC = () => {
         </button>
       </div>
 
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>
+            Модель System 1 (поток, связки, повторы)
+          </span>
+          {discoveredModels.length > 0 ? (
+            <select
+              aria-label="Модель System 1"
+              data-testid="local-system-one-model-input"
+              className="input-control"
+              value={cfg.systemOneModel ?? ''}
+              onChange={(e) => updateLocalCoThinkerConfig({ systemOneModel: e.target.value })}
+            >
+              <option value="">Как основная ({cfg.model})</option>
+              {discoveredModels.map((m) => (
+                <option key={`s1-${m}`} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="text"
+              aria-label="Модель System 1"
+              data-testid="local-system-one-model-input"
+              className="input-control"
+              placeholder="По умолч. как основная (напр. qwen2.5:1.5b)"
+              value={cfg.systemOneModel ?? ''}
+              onChange={(e) => updateLocalCoThinkerConfig({ systemOneModel: e.target.value })}
+            />
+          )}
+        </label>
+
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>
+            Эмбеддинги (опционально)
+          </span>
+          <input
+            type="text"
+            aria-label="Локальная модель эмбеддингов"
+            data-testid="local-embedding-model-input"
+            className="input-control"
+            placeholder="напр. bge-m3 / nomic-embed-text"
+            value={cfg.embeddingModel ?? ''}
+            onChange={(e) => updateLocalCoThinkerConfig({ embeddingModel: e.target.value })}
+          />
+        </label>
+      </div>
+
       {!urlValid && (
         <div
           data-testid="local-cothinker-loopback-warning"

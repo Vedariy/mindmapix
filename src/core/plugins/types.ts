@@ -35,6 +35,7 @@ import type {
   PersonalGladeState,
   Point,
   Relationship,
+  StreamSedimentationDraft,
   WeIntentionCandidateDraft,
   WorkspaceViewMode,
 } from '../model/types';
@@ -1111,6 +1112,40 @@ export interface CoThinkingPlaybookPackContribution {
   archetypes: CustomCoThinkerArchetypePreset[];
 }
 
+export type SystemOneProviderLocality = 'loopback' | 'in-browser' | 'remote';
+
+export interface SystemOneStreamSedimentRequest {
+  doc: MapDocument;
+  rawStream: string;
+  targetParentId?: string;
+  language?: 'auto' | 'ru' | 'en';
+  signal?: AbortSignal;
+}
+
+export interface SystemOneEmbedTextsRequest {
+  texts: string[];
+  signal?: AbortSignal;
+}
+
+/**
+ * 24-й порт перцептивно-языкового контура `System 1` (Clean Architecture Port).
+ * Качественно отделён от рефлексивных диалоговых агентов `System 2` (`CoThinkingAgentContribution`):
+ * не придумывает идей от себя, а выполняет быстрый разбор живой речи, полевых связок,
+ * семантической гравитации повторов и векторных представлений с соблюдением `doc.settings.aiAccessPolicy`.
+ */
+export interface SystemOneContribution {
+  id: string;
+  label: string;
+  locality?: SystemOneProviderLocality;
+  isConfigured?: () => boolean;
+  /** Перцептивный разбор непрерывной фразы/потока на ядра, полевые связки и повторы */
+  sedimentThoughtStream?: (
+    req: SystemOneStreamSedimentRequest,
+  ) => Promise<StreamSedimentationDraft>;
+  /** Компактные семантические векторы текстов для гравитации повторов и валентностей */
+  embedTexts?: (req: SystemOneEmbedTextsRequest) => Promise<number[][]>;
+}
+
 /**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
@@ -1159,4 +1194,6 @@ export interface MindMapixPlugin {
   coThinkingPlaybooks?: CoThinkingPlaybookPackContribution[];
   /** Декларативные карточки настроек плагинов в окне Настроек приложения */
   settingsSections?: SettingsSectionContribution[];
+  /** Перцептивно-языковые провайдеры контура `System 1` (седиментация речи, эмбеддинги, физика смысла) */
+  systemOne?: SystemOneContribution[];
 }

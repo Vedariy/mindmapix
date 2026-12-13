@@ -7,6 +7,10 @@ import {
 } from '../../core/model/cognitiveGrounding';
 import { createId } from '../../core/model/document';
 import {
+  buildDeterministicCanopySummary,
+  detectDeterministicThesisDrift,
+} from '../../core/model/gardenPulseAndLod';
+import {
   buildDeterministicWeIntentionCandidates,
   compileSubtreeDeterministicMarkdown,
 } from '../../core/model/horizon';
@@ -42,8 +46,11 @@ import type {
   HorizonContextSuggestion,
   HorizonProjectionDraft,
   SystemOneAssumptionCandidate,
+  SystemOneCanopyDriftItem,
+  SystemOneCanopyDriftRequest,
   SystemOneDetectAssumptionsRequest,
   SystemOneEmbedTextsRequest,
+  SystemOneNarrativeGlueRequest,
   SystemOneStreamSedimentRequest,
   SystemOneTensionVectorsRequest,
 } from '../../core/plugins/types';
@@ -1059,5 +1066,147 @@ export async function estimateLocalTensionVectors(
   } catch (err) {
     if (req.signal?.aborted) throw err;
     return fallback;
+  }
+}
+
+/**
+ * Контур System 1 (Волна III): 1-фразовая сводка крон для спутникового Semantic LOD (< 0.40x)
+ * и детектор «Трещины тезиса» (`driftedSuggestedTitle`) через локальную `systemOneModel`.
+ */
+export async function summarizeLocalCanopiesAndDrift(
+  req: SystemOneCanopyDriftRequest,
+  config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+  fetchImpl?: typeof fetch,
+): Promise<SystemOneCanopyDriftItem[]> {
+  const buildFallback = (): SystemOneCanopyDriftItem[] =>
+    req.trunks.map((trunk) => {
+      const detDrift = detectDeterministicThesisDrift(req.doc, trunk.trunkNodeId);
+      return {
+        trunkNodeId: trunk.trunkNodeId,
+        digest: trunk.digest,
+        canopySummary: buildDeterministicCanopySummary(req.doc, trunk.trunkNodeId),
+        ...(detDrift
+          ? {
+              driftedSuggestedTitle: detDrift.suggestedTitle,
+              driftRationale: detDrift.rationale,
+            }
+          : {}),
+      };
+    });
+
+  const sys1Model = resolveLocalSystemOneModelName(config);
+  if (!config.enabled || !sys1Model || !isLoopbackHttpUrl(config.baseUrl) || req.trunks.length === 0) {
+    return buildFallback();
+  }
+
+  const validTrunkMap = new Map(req.trunks.map((t) => [t.trunkNodeId, t]));
+  try {
+    const parsed = await runLocalChatCompletionJson<{
+      items?: Array<{
+        trunkNodeId?: string;
+        canopySummary?: string;
+        driftedSuggestedTitle?: string;
+        driftRationale?: string;
+      }>;
+    }>({
+      config,
+      modelOverride: sys1Model,
+      systemPrompt:
+        'Ты перцептивный компрессор System 1. Для каждой ветви сожми дочерние мысли в 1 читаемую фразу (до 9 слов) без выдумок. ' +
+        'Если дочерние узлы явно переросли или опровергли старый заголовок trunkTitle — заполни driftedSuggestedTitle и driftRationale. ' +
+        'Верни строго JSON {"items":[{"trunkNodeId":"...","canopySummary":"...","driftedSuggestedTitle":"...","driftRationale":"..."}]}.',
+      userPayload: {
+        language: req.language ?? 'auto',
+        trunks: req.trunks.slice(0, 24),
+      },
+      signal: req.signal,
+      fetchImpl,
+    });
+
+    const out: SystemOneCanopyDriftItem[] = [];
+    for (const raw of parsed.items ?? []) {
+      const tid = raw.trunkNodeId?.trim();
+      const src = tid ? validTrunkMap.get(tid) : undefined;
+      if (!src) continue;
+      const summary =
+        raw.canopySummary?.trim() || buildDeterministicCanopySummary(req.doc, src.trunkNodeId);
+      out.push({
+        trunkNodeId: src.trunkNodeId,
+        digest: src.digest,
+        canopySummary: summary,
+        ...(raw.driftedSuggestedTitle?.trim()
+          ? {
+              driftedSuggestedTitle: raw.driftedSuggestedTitle.trim(),
+              driftRationale:
+                raw.driftRationale?.trim() || 'Дочерние ветви сместили смысл старого заголовка',
+            }
+          : {}),
+      });
+    }
+    return out.length > 0 ? out : buildFallback();
+  } catch (err) {
+    if (req.signal?.aborted) throw err;
+    return buildFallback();
+  }
+}
+
+/**
+ * Контур System 1 (Волна III): бессубъектная языковая склейка переходов между станциями `Маршрута рассказа`
+ * без добавления новых фактов от лица ИИ.
+ */
+export async function glueLocalNarrativeThread(
+  req: SystemOneNarrativeGlueRequest,
+  config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+  fetchImpl?: typeof fetch,
+): Promise<Record<string, string>> {
+  const buildFallback = (): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (let i = 1; i < req.stations.length; i++) {
+      const st = req.stations[i]!;
+      out[st.nodeId] =
+        st.relationFromPrev ||
+        (i === req.stations.length - 1
+          ? 'В качестве итогового вывода:'
+          : 'Переходя к следующему звену мысли:');
+    }
+    return out;
+  };
+
+  const sys1Model = resolveLocalSystemOneModelName(config);
+  if (!config.enabled || !sys1Model || !isLoopbackHttpUrl(config.baseUrl) || req.stations.length < 2) {
+    return buildFallback();
+  }
+
+  const validIds = new Set(req.stations.slice(1).map((s) => s.nodeId));
+  try {
+    const parsed = await runLocalChatCompletionJson<{
+      transitions?: Array<{ nodeId?: string; phrase?: string }>;
+    }>({
+      config,
+      modelOverride: sys1Model,
+      systemPrompt:
+        'Ты бессубъектный редактор связок System 1. Напиши короткую естественную фразу-переход (3–8 слов) перед каждой станцией начиная со 2-й, ' +
+        'не выдумывая новых тезисов. Верни строго JSON {"transitions":[{"nodeId":"...","phrase":"..."}]}.',
+      userPayload: {
+        language: req.language ?? 'auto',
+        threadTitle: req.threadTitle,
+        stations: req.stations.slice(0, 32),
+      },
+      signal: req.signal,
+      fetchImpl,
+    });
+
+    const out: Record<string, string> = {};
+    for (const item of parsed.transitions ?? []) {
+      const nid = item.nodeId?.trim();
+      const phrase = item.phrase?.trim();
+      if (nid && validIds.has(nid) && phrase) {
+        out[nid] = phrase;
+      }
+    }
+    return Object.keys(out).length > 0 ? out : buildFallback();
+  } catch (err) {
+    if (req.signal?.aborted) throw err;
+    return buildFallback();
   }
 }

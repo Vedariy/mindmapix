@@ -30,6 +30,7 @@ import type {
   FieldParticipantKind,
   MapAiAccessPolicy,
   MapDocument,
+  MapSummary,
   MindNode,
   ParticipantFacet,
   PersonalGladeState,
@@ -374,6 +375,8 @@ export interface PluginEditorContext {
   onSproutForkVariant?: (parentNodeId: string, variantId: string) => Promise<void> | void;
   /** Передать набор узлов карты в поверхность Горизонта (`✧ Горизонт`) */
   onSendNodesToHorizon?: (nodeIds: string[]) => void;
+  /** Список сводок локальных карт пространства для многоуровневого `rollupSubmapPulse` */
+  availableMaps?: MapSummary[];
 }
 
 export type ToolbarControlPlacement = 'header-lens' | 'epistemic-optic' | 'creation-dock';
@@ -1166,11 +1169,49 @@ export interface SystemOneTensionVectorsRequest {
   signal?: AbortSignal;
 }
 
+export interface SystemOneCanopyTrunkInput {
+  trunkNodeId: string;
+  trunkTitle: string;
+  digest: string;
+  childTexts: string[];
+  hasTensionWithParent?: boolean;
+}
+
+export interface SystemOneCanopyDriftRequest {
+  doc: MapDocument;
+  trunks: SystemOneCanopyTrunkInput[];
+  language?: 'auto' | 'ru' | 'en';
+  signal?: AbortSignal;
+}
+
+export interface SystemOneCanopyDriftItem {
+  trunkNodeId: string;
+  digest: string;
+  /** 1-фразовая сжатая сводка кроны для спутникового Semantic LOD (< 0.40x) */
+  canopySummary: string;
+  /** Опциональная «Трещина тезиса»: если дети переросли или опровергли старый заголовок */
+  driftedSuggestedTitle?: string;
+  driftRationale?: string;
+}
+
+export interface SystemOneNarrativeGlueRequest {
+  doc: MapDocument;
+  threadTitle: string;
+  stations: Array<{
+    nodeId: string;
+    headline: string;
+    relationFromPrev?: string;
+  }>;
+  language?: 'auto' | 'ru' | 'en';
+  signal?: AbortSignal;
+}
+
 /**
  * 24-й порт перцептивно-языкового контура `System 1` (Clean Architecture Port).
  * Качественно отделён от рефлексивных диалоговых агентов `System 2` (`CoThinkingAgentContribution`):
  * не придумывает идей от себя, а выполняет быстрый разбор живой речи, полевых связок,
- * семантической гравитации повторов, пред-подсветку допущений, пред-разметку векторов Полюсов
+ * семантической гравитации повторов, пред-подсветку допущений, пред-разметку векторов Полюсов,
+ * сводки кроны на высоте зума, детекцию дрейфа заголовка, бессубъектную склейку переходов рассказа
  * и векторных представлений с соблюдением `doc.settings.aiAccessPolicy`.
  */
 export interface SystemOneContribution {
@@ -1192,6 +1233,14 @@ export interface SystemOneContribution {
   estimateTensionVectors?: (
     req: SystemOneTensionVectorsRequest,
   ) => Promise<Record<string, TensionPoleVector[]>>;
+  /** Сжатие 1-фразовых сводок крон для Semantic LOD и детектор дрейфа заголовка родителя (Волна III) */
+  summarizeCanopiesAndDrift?: (
+    req: SystemOneCanopyDriftRequest,
+  ) => Promise<SystemOneCanopyDriftItem[]>;
+  /** Бессубъектная языковая склейка переходов между станциями `Маршрута рассказа` (Волна III) */
+  glueNarrativeThread?: (
+    req: SystemOneNarrativeGlueRequest,
+  ) => Promise<Record<string, string>>;
 }
 
 /**

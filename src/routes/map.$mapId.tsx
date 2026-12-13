@@ -23,6 +23,7 @@ import {
   type FilePreviewRequest,
   FilePreviewSplitPane,
 } from '../components/viewer/FilePreviewSplitPane';
+import { NarrativeThreadSplitPane } from '../components/viewer/NarrativeThreadSplitPane';
 import { ReferenceMapSplitPane } from '../components/viewer/ReferenceMapSplitPane';
 import {
   VISUAL_VIEWPORT_ZOOM_THRESHOLD,
@@ -365,6 +366,7 @@ function MapEditorRoutePage(): React.ReactElement {
   const editingNodeId = useStore(editor.store, (s) => s.editingNodeId);
   const viewport = useStore(editor.store, (s) => s.doc.viewport);
   const viewMode = useStore(editor.store, (s) => s.doc.settings.viewMode ?? 'organic');
+  const narrativeSplitOpen = useStore(editor.store, (s) => s.narrativeSplitOpen);
   const activeProjectionOpticId = useStore(editor.store, (s) => s.activeProjectionOpticId);
   const toolbarControls = useRegisteredToolbarControls();
   const activeProjectionStageOptic = React.useMemo(() => {
@@ -673,11 +675,15 @@ function MapEditorRoutePage(): React.ReactElement {
     [editor, navigate, queryClient],
   );
 
-  const handleOpenReferenceSplit = useCallback((req: ReferenceMapSplitRequest) => {
-    setFilePreview(null);
-    setInspectorOpen(false);
-    setReferenceSplit(req);
-  }, []);
+  const handleOpenReferenceSplit = useCallback(
+    (req: ReferenceMapSplitRequest) => {
+      setFilePreview(null);
+      setInspectorOpen(false);
+      editor.setNarrativeSplitOpen(false);
+      setReferenceSplit(req);
+    },
+    [editor],
+  );
 
   const handleExtractSubmap = useCallback(
     async (nodeId: string, clearChildren: boolean) => {
@@ -1386,10 +1392,21 @@ function MapEditorRoutePage(): React.ReactElement {
                   if (next) {
                     setFilePreview(null);
                     setReferenceSplit(null);
+                    editor.setNarrativeSplitOpen(false);
                   }
                   return next;
                 })
               }
+              narrativeSplitOpen={narrativeSplitOpen}
+              onToggleNarrativeSplit={() => {
+                const next = !editor.store.state.narrativeSplitOpen;
+                if (next) {
+                  setInspectorOpen(false);
+                  setFilePreview(null);
+                  setReferenceSplit(null);
+                }
+                editor.setNarrativeSplitOpen(next);
+              }}
               onToggleOutline={() =>
                 setOutlineOpen((v) => {
                   const next = !v;
@@ -1535,7 +1552,7 @@ function MapEditorRoutePage(): React.ReactElement {
               onExitProjection: () => editor.setActiveProjectionOptic(null),
             })
           ) : viewMode === 'radial' && !presenting ? (
-            <RadialMapView editor={editor} />
+            <RadialMapView editor={editor} availableMaps={allMaps} />
           ) : viewMode === 'capture' && !presenting ? (
             <FastCaptureView editor={editor} collabSession={collabSession} />
           ) : (
@@ -1546,17 +1563,20 @@ function MapEditorRoutePage(): React.ReactElement {
               onOpenInspectorTab={(tab) => {
                 setFilePreview(null);
                 setReferenceSplit(null);
+                editor.setNarrativeSplitOpen(false);
                 setInspectorOpen(true);
                 setInspectorTab(tab);
               }}
               onOpenAttachedFiles={(files, activeIndex, sourceLabel) => {
                 setReferenceSplit(null);
+                editor.setNarrativeSplitOpen(false);
                 handleOpenAttachedFiles(files, activeIndex, sourceLabel);
               }}
               onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
               onPickHorizonRootNode={handlePickHorizonRootNode}
               onSproutForkVariant={handleSproutForkVariant}
               onSendNodesToHorizon={handleSendNodesToHorizon}
+              availableMaps={allMaps}
             />
           )}
 
@@ -1653,6 +1673,45 @@ function MapEditorRoutePage(): React.ReactElement {
                 void handleOpenLinkedMap(srcMapId, focusId)
               }
               onClose={() => setReferenceSplit(null)}
+            />
+          </>
+        )}
+
+        {!filePreview && !referenceSplit && narrativeSplitOpen && !presenting && (
+          <>
+            <div
+              className="editor-split-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Изменить ширину панели маршрута рассказа"
+              onPointerDown={startSplitResize}
+            />
+            <NarrativeThreadSplitPane
+              editor={editor}
+              widthPercent={splitWidthPct}
+              isDark={shellIsDark}
+              onStartPresentation={() => {
+                if (viewMode === 'radial' || viewMode === 'capture') {
+                  editor.setViewMode('organic');
+                }
+                setPresenting(true);
+              }}
+              onOpenSourceAnchor={(anchor) => {
+                const curDoc = editor.store.state.doc;
+                const owner = anchor.ownerNodeId
+                  ? curDoc.nodes[anchor.ownerNodeId]
+                  : Object.values(curDoc.nodes).find((n) =>
+                      (n.attachments.attachedFiles ?? []).some((f) => f.assetId === anchor.assetId),
+                    );
+                const files = owner?.attachments.attachedFiles ?? [];
+                const idx = files.findIndex((f) => f.assetId === anchor.assetId);
+                if (files.length > 0 && idx >= 0) {
+                  editor.setNarrativeSplitOpen(false);
+                  handleOpenAttachedFiles(files, idx, owner?.text);
+                }
+              }}
+              onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
+              onClose={() => editor.setNarrativeSplitOpen(false)}
             />
           </>
         )}

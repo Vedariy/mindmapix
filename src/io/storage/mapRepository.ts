@@ -4,6 +4,7 @@ import {
   migrateLegacyStickyLeafletsInDocument,
   resolveEffectiveMapTitle,
 } from '../../core/model/document';
+import { computeLocalMapPulseCounters } from '../../core/model/gardenPulseAndLod';
 import { resolveActiveGoalLabel } from '../../core/model/horizon';
 import {
   DEFAULT_WORKSPACE_ID,
@@ -239,6 +240,8 @@ export function buildMapSummary(doc: MapDocument): MapSummary {
     ),
   );
 
+  const pulseCounters = computeLocalMapPulseCounters(doc);
+
   return {
     id: doc.id,
     title: resolveEffectiveMapTitle(doc),
@@ -255,6 +258,16 @@ export function buildMapSummary(doc: MapDocument): MapSummary {
     ...(activeHorizonCount > 0 ? { horizonCount: activeHorizonCount } : {}),
     ...(rootSourceMapIds.length > 0 ? { rootSourceMapIds } : {}),
     ...(sproutedMapIds.length > 0 ? { sproutedMapIds } : {}),
+    ...(pulseCounters.tensionCount > 0 ? { tensionCount: pulseCounters.tensionCount } : {}),
+    ...(pulseCounters.openQuestionCount > 0
+      ? { openQuestionCount: pulseCounters.openQuestionCount }
+      : {}),
+    ...(pulseCounters.unverifiedAssumptionCount > 0
+      ? { unverifiedAssumptionCount: pulseCounters.unverifiedAssumptionCount }
+      : {}),
+    ...(pulseCounters.linkedSubmapIds.length > 0
+      ? { linkedSubmapIds: pulseCounters.linkedSubmapIds }
+      : {}),
     previewSvg: renderPreviewSvg(doc),
   };
 }

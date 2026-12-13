@@ -521,8 +521,9 @@ function doesNodeIntersectMarquee(
 export function findCanvasObjectsInRect(
   doc: MapDocument,
   rect: WorldRect,
+  allowedVisibleIds?: readonly string[],
 ): { nodeIds: string[]; relIds: string[] } {
-  const visibleIds = getVisibleNodeIds(doc);
+  const visibleIds = allowedVisibleIds ? Array.from(allowedVisibleIds) : getVisibleNodeIds(doc);
   const visibleSet = new Set(visibleIds);
   const nodeIds: string[] = [];
   const relIds: string[] = [];

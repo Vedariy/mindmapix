@@ -609,6 +609,10 @@ export function setHorizonSpotlightNodeIds(nodeIds: readonly string[] | null): v
   horizonSpotlightStore.setState(() => ({ nodeIds: next }));
 }
 
+export function getHorizonSpotlightNodeIds(): string[] {
+  return horizonSpotlightStore.state.nodeIds;
+}
+
 export function useHorizonSpotlightNodeIds(): string[] {
   return useStore(horizonSpotlightStore, (s) => s.nodeIds);
 }

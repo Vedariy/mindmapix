@@ -14,6 +14,7 @@ import type {
   MapHorizonMeta,
   MapRootOriginLink,
   MindNode,
+  NarrativeThread,
   ParticipantFacet,
   PersonalGladeState,
   Relationship,
@@ -42,6 +43,11 @@ interface OrderedHorizonPossibilityRecord {
 interface OrderedRootOriginRecord {
   order: number;
   link: MapRootOriginLink;
+}
+
+interface OrderedNarrativeThreadRecord {
+  order: number;
+  thread: NarrativeThread;
 }
 
 const NODE_FIELDS: Array<keyof MindNode> = [
@@ -158,6 +164,23 @@ export function writeMapDocumentIntoYDoc(
       if (!jsonEqual(yRootOrigins.get(oid), rec)) {
         yRootOrigins.set(oid, structuredClone(rec));
       }
+    }
+
+    // 1c. Гранулярная CRDT-синхронизация маршрутов рассказа (`narrativeThreads` по `thread.id`)
+    const yNarrativeThreads = ydoc.getMap<OrderedNarrativeThreadRecord>('narrativeThreads');
+    const threads = doc.meta.narrativeThreads ?? [];
+    const threadById = new Map(threads.map((thread, idx) => [thread.id, { order: idx, thread }]));
+    for (const tid of Array.from(yNarrativeThreads.keys())) {
+      if (!threadById.has(tid)) yNarrativeThreads.delete(tid);
+    }
+    for (const [tid, rec] of threadById.entries()) {
+      if (!jsonEqual(yNarrativeThreads.get(tid), rec)) {
+        yNarrativeThreads.set(tid, structuredClone(rec));
+      }
+    }
+    if (yMeta.get('activeNarrativeThreadId') !== doc.meta.activeNarrativeThreadId) {
+      if (!doc.meta.activeNarrativeThreadId) yMeta.delete('activeNarrativeThreadId');
+      else yMeta.set('activeNarrativeThreadId', doc.meta.activeNarrativeThreadId);
     }
 
     // 2. Shared Settings (исключая локальные viewport и viewMode)
@@ -418,6 +441,23 @@ export function materializeMapDocumentFromYDoc(
     rootOrigins = originRecords.map((r) => r.link);
   }
 
+  const yNarrativeThreads = ydoc.getMap<OrderedNarrativeThreadRecord>('narrativeThreads');
+  let narrativeThreads: NarrativeThread[] | undefined;
+  if (yNarrativeThreads.size > 0) {
+    const threadRecords: OrderedNarrativeThreadRecord[] = [];
+    yNarrativeThreads.forEach((rec) => {
+      if (rec && rec.thread) threadRecords.push(structuredClone(rec));
+    });
+    threadRecords.sort(
+      (a, b) =>
+        a.order - b.order ||
+        a.thread.createdAt.localeCompare(b.thread.createdAt) ||
+        a.thread.id.localeCompare(b.thread.id),
+    );
+    narrativeThreads = threadRecords.map((r) => r.thread);
+  }
+  const activeNarrativeThreadId = yMeta.get('activeNarrativeThreadId') as string | undefined;
+
   const now = new Date().toISOString();
   return migrateLegacyStickyLeafletsInDocument({
     schemaVersion: 1,
@@ -433,6 +473,8 @@ export function materializeMapDocumentFromYDoc(
       ...(yMeta.get('parentNodeId') ? { parentNodeId: yMeta.get('parentNodeId') as string } : {}),
       ...(horizon ? { horizon } : {}),
       ...(rootOrigins ? { rootOrigins } : {}),
+      ...(narrativeThreads ? { narrativeThreads } : {}),
+      ...(activeNarrativeThreadId ? { activeNarrativeThreadId } : {}),
     },
     settings: {
       backgroundColor: (ySettings.get('backgroundColor') as string) || '#ffffff',
@@ -601,6 +643,7 @@ export function bindYDocToEditorStore(params: {
     ydoc.getMap('horizonFacets'),
     ydoc.getMap('horizonPossibilities'),
     ydoc.getMap('rootOrigins'),
+    ydoc.getMap('narrativeThreads'),
     ydoc.getMap('settings'),
     ydoc.getArray('rootIds'),
     ydoc.getMap('nodes'),

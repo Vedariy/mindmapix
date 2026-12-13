@@ -107,6 +107,12 @@ import {
   normalizeForkMetadataAfterChildRemoval,
 } from '../model/decisionForks';
 import {
+  buildChronologicalNarrativeThread,
+  buildHorizonGoalNarrativeThread,
+  rebindNarrativeThreadsForSubmapPortal,
+  sanitizeNarrativeThread,
+} from '../model/narrativeThreads';
+import {
   TENSION_POLES_NAMESPACE,
   createPolesFromTensionRelationship,
   estimateTensionVectorsDeterministic,
@@ -126,11 +132,13 @@ import type {
   FieldParticipantKind,
   MapDocument,
   MindNode,
+  NarrativeThread,
   NodeForkGroupMeta,
   NodeGroundingMeta,
   NodeKind,
   NodeLink,
   NodePresentation,
+  NodeThesisDriftDraft,
   PersonalGladeState,
   Point,
   QuadrantSlot,
@@ -259,6 +267,18 @@ export interface EditorState {
   assumptionStressTestNodeId: string | null;
   /** Строго локальный просмотр граней развилок `parentNodeId -> variantId | '__compare__'` (0 Undo, 0 Yjs) */
   localPreviewVariantByNodeId: Record<string, string>;
+  /** Строго локальный флаг оптики тепловизора «Пульс сада» (0 Undo, 0 Yjs) */
+  gardenPulseOpticActive: boolean;
+  /** Локальный флаг оптического Semantic LOD камеры (по умолчанию true, ≠ node.collapsed) */
+  semanticLodEnabled: boolean;
+  /** Локальный кэш 1-фразовых сводок крон от System 1 (`trunkNodeId -> summary`) */
+  canopySummariesByNodeId: Record<string, string>;
+  /** Локальный кэш обнаруженных «Трещин тезиса» от System 1 (`nodeId -> draft`) */
+  thesisDriftsByNodeId: Record<string, NodeThesisDriftDraft>;
+  /** Открыта ли правая двусторонняя панель `Маршрута рассказа` (`Split-Screen`) */
+  narrativeSplitOpen: boolean;
+  /** Активен ли режим росчерка по узлам (`1 → 2 → 3`) для набора станций маршрута */
+  narrativeStrokePicking: boolean;
   past: HistoryEntry[];
   future: HistoryEntry[];
   collabCanUndo: boolean;
@@ -805,6 +825,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
     groundingOpticActive: false,
     assumptionStressTestNodeId: null,
     localPreviewVariantByNodeId: {},
+    gardenPulseOpticActive: false,
+    semanticLodEnabled: true,
+    canopySummariesByNodeId: {},
+    thesisDriftsByNodeId: {},
+    narrativeSplitOpen: false,
+    narrativeStrokePicking: false,
     past: [],
     future: [],
     collabCanUndo: false,
@@ -1086,6 +1112,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
         groundingOpticActive: false,
         assumptionStressTestNodeId: null,
         localPreviewVariantByNodeId: {},
+        gardenPulseOpticActive: false,
+        semanticLodEnabled: prev.semanticLodEnabled,
+        canopySummariesByNodeId: {},
+        thesisDriftsByNodeId: {},
+        narrativeSplitOpen: false,
+        narrativeStrokePicking: false,
         past: [],
         future: [],
         collabCanUndo: prev.collabCanUndo,
@@ -2990,6 +3022,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
             }
           };
           collect(nodeId);
+          rebindNarrativeThreadsForSubmapPortal(draft, nodeId, toDelete);
           node.childrenIds = [];
           node.collapsed = false;
           for (const id of toDelete) {
@@ -3068,6 +3101,11 @@ export function createEditorStore(initialDoc?: MapDocument) {
         if (parentIdBeforeDelete && draft.nodes[parentIdBeforeDelete]) {
           normalizeForkMetadataAfterChildRemoval(draft, parentIdBeforeDelete);
         }
+        if (draft.meta.narrativeThreads) {
+          draft.meta.narrativeThreads = draft.meta.narrativeThreads.map((t) =>
+            sanitizeNarrativeThread(draft, t),
+          );
+        }
         if (draft.boundaries) {
           draft.boundaries = draft.boundaries.filter((b) => !deletedSet.has(b.nodeId));
         }
@@ -3135,6 +3173,11 @@ export function createEditorStore(initialDoc?: MapDocument) {
             if (draft.nodes[pid]) {
               normalizeForkMetadataAfterChildRemoval(draft, pid);
             }
+          }
+          if (draft.meta.narrativeThreads) {
+            draft.meta.narrativeThreads = draft.meta.narrativeThreads.map((t) =>
+              sanitizeNarrativeThread(draft, t),
+            );
           }
           if (draft.boundaries) {
             draft.boundaries = draft.boundaries.filter((b) => !deletedSet.has(b.nodeId));
@@ -6004,6 +6047,217 @@ export function createEditorStore(initialDoc?: MapDocument) {
         createdPair = [childA.id, childB.id];
       });
       return createdPair;
+    },
+
+    // =========================================================================
+    // Волна III Когнитивной физики: Semantic LOD, Пульс сада и Маршрут рассказа
+    // =========================================================================
+
+    setGardenPulseOpticActive(active: boolean) {
+      store.setState((prev) =>
+        prev.gardenPulseOpticActive === active ? prev : { ...prev, gardenPulseOpticActive: active },
+      );
+    },
+
+    setSemanticLodEnabled(enabled: boolean) {
+      store.setState((prev) =>
+        prev.semanticLodEnabled === enabled ? prev : { ...prev, semanticLodEnabled: enabled },
+      );
+    },
+
+    cacheCanopySummariesAndDrifts(params: {
+      summaries?: Record<string, string>;
+      drifts?: Record<string, NodeThesisDriftDraft | null>;
+    }) {
+      store.setState((prev) => {
+        const nextSummaries = { ...prev.canopySummariesByNodeId, ...(params.summaries ?? {}) };
+        const nextDrifts = { ...prev.thesisDriftsByNodeId };
+        if (params.drifts) {
+          for (const [nid, d] of Object.entries(params.drifts)) {
+            if (d) nextDrifts[nid] = d;
+            else delete nextDrifts[nid];
+          }
+        }
+        return {
+          ...prev,
+          canopySummariesByNodeId: nextSummaries,
+          thesisDriftsByNodeId: nextDrifts,
+        };
+      });
+    },
+
+    applyThesisDriftTitle(nodeId: string, newTitle: string) {
+      const clean = newTitle.trim();
+      if (!clean || !store.state.doc.nodes[nodeId]) return;
+      this.updateNodeText(nodeId, clean);
+      store.setState((prev) => {
+        if (!(nodeId in prev.thesisDriftsByNodeId)) return prev;
+        const nextDrifts = { ...prev.thesisDriftsByNodeId };
+        delete nextDrifts[nodeId];
+        return { ...prev, thesisDriftsByNodeId: nextDrifts };
+      });
+    },
+
+    setNarrativeSplitOpen(open: boolean) {
+      store.setState((prev) =>
+        prev.narrativeSplitOpen === open && (open || !prev.narrativeStrokePicking)
+          ? prev
+          : {
+              ...prev,
+              narrativeSplitOpen: open,
+              narrativeStrokePicking: open ? prev.narrativeStrokePicking : false,
+            },
+      );
+    },
+
+    setNarrativeStrokePicking(picking: boolean) {
+      store.setState((prev) =>
+        prev.narrativeStrokePicking === picking
+          ? prev
+          : {
+              ...prev,
+              narrativeSplitOpen: picking ? true : prev.narrativeSplitOpen,
+              narrativeStrokePicking: picking,
+            },
+      );
+    },
+
+    createNarrativeThread(params?: {
+      title?: string;
+      stationNodeIds?: string[];
+      sourceKind?: NarrativeThread['sourceKind'];
+    }): NarrativeThread {
+      const now = new Date().toISOString();
+      const curDoc = store.state.doc;
+      const count = (curDoc.meta.narrativeThreads?.length ?? 0) + 1;
+      const initialStations = (params?.stationNodeIds ?? []).filter((id) => Boolean(curDoc.nodes[id]));
+      const thread: NarrativeThread = {
+        id: createId({ entity: 'generic', origin: 'manual' }),
+        title: params?.title?.trim() || `Маршрут рассказа ${count}`,
+        stationNodeIds: Array.from(new Set(initialStations)),
+        sourceKind: params?.sourceKind ?? 'manual',
+        createdAt: now,
+        updatedAt: now,
+      };
+      applyDocRecipe('Создание маршрута рассказа', (draft) => {
+        draft.meta.narrativeThreads = [...(draft.meta.narrativeThreads ?? []), thread];
+        draft.meta.activeNarrativeThreadId = thread.id;
+      });
+      return thread;
+    },
+
+    createChronologicalNarrativeThread(title?: string): NarrativeThread {
+      const thread = buildChronologicalNarrativeThread(store.state.doc, title);
+      applyDocRecipe('Авто-сборка маршрута по хронологии мысли', (draft) => {
+        draft.meta.narrativeThreads = [...(draft.meta.narrativeThreads ?? []), thread];
+        draft.meta.activeNarrativeThreadId = thread.id;
+      });
+      return thread;
+    },
+
+    createHorizonGoalNarrativeThread(possibilityId?: string): NarrativeThread {
+      const thread = buildHorizonGoalNarrativeThread(store.state.doc, possibilityId);
+      applyDocRecipe('Сборка маршрута рассказа от Цели Горизонта', (draft) => {
+        draft.meta.narrativeThreads = [...(draft.meta.narrativeThreads ?? []), thread];
+        draft.meta.activeNarrativeThreadId = thread.id;
+      });
+      return thread;
+    },
+
+    setActiveNarrativeThread(threadId: string | null) {
+      applyDocRecipe('Выбор активного маршрута рассказа', (draft) => {
+        draft.meta.activeNarrativeThreadId = threadId ?? undefined;
+      });
+    },
+
+    renameNarrativeThread(threadId: string, title: string) {
+      const clean = title.trim();
+      if (!clean) return;
+      applyDocRecipe('Переименование маршрута рассказа', (draft) => {
+        const list = draft.meta.narrativeThreads;
+        if (!list) return;
+        const now = new Date().toISOString();
+        draft.meta.narrativeThreads = list.map((t) =>
+          t.id === threadId ? { ...t, title: clean, updatedAt: now } : t,
+        );
+      });
+    },
+
+    deleteNarrativeThread(threadId: string) {
+      applyDocRecipe('Удаление маршрута рассказа', (draft) => {
+        const list = (draft.meta.narrativeThreads ?? []).filter((t) => t.id !== threadId);
+        draft.meta.narrativeThreads = list.length > 0 ? list : undefined;
+        if (draft.meta.activeNarrativeThreadId === threadId) {
+          draft.meta.activeNarrativeThreadId = list[0]?.id ?? undefined;
+        }
+      });
+    },
+
+    toggleNarrativeStation(threadId: string, nodeId: string) {
+      if (!store.state.doc.nodes[nodeId]) return;
+      applyDocRecipe('Обновление станций маршрута рассказа', (draft) => {
+        const list = draft.meta.narrativeThreads;
+        if (!list) return;
+        const now = new Date().toISOString();
+        draft.meta.narrativeThreads = list.map((t) => {
+          if (t.id !== threadId) return t;
+          const exists = t.stationNodeIds.includes(nodeId);
+          const nextStations = exists
+            ? t.stationNodeIds.filter((id) => id !== nodeId)
+            : [...t.stationNodeIds, nodeId];
+          return sanitizeNarrativeThread(draft, {
+            ...t,
+            stationNodeIds: nextStations,
+            updatedAt: now,
+          });
+        });
+      });
+    },
+
+    reorderNarrativeStations(threadId: string, fromIndex: number, toIndex: number) {
+      applyDocRecipe('Перестановка станций маршрута рассказа', (draft) => {
+        const list = draft.meta.narrativeThreads;
+        if (!list) return;
+        const now = new Date().toISOString();
+        draft.meta.narrativeThreads = list.map((t) => {
+          if (t.id !== threadId) return t;
+          const clean = sanitizeNarrativeThread(draft, t);
+          if (
+            fromIndex < 0 ||
+            toIndex < 0 ||
+            fromIndex >= clean.stationNodeIds.length ||
+            toIndex >= clean.stationNodeIds.length ||
+            fromIndex === toIndex
+          ) {
+            return clean;
+          }
+          const copy = [...clean.stationNodeIds];
+          const [moved] = copy.splice(fromIndex, 1);
+          copy.splice(toIndex, 0, moved!);
+          return {
+            ...clean,
+            stationNodeIds: copy,
+            updatedAt: now,
+          };
+        });
+      });
+    },
+
+    setNarrativeTransitions(threadId: string, transitionsByNodeId: Record<string, string>) {
+      applyDocRecipe('Обновление языковых связок маршрута рассказа', (draft) => {
+        const list = draft.meta.narrativeThreads;
+        if (!list) return;
+        const now = new Date().toISOString();
+        draft.meta.narrativeThreads = list.map((t) =>
+          t.id === threadId
+            ? sanitizeNarrativeThread(draft, {
+                ...t,
+                transitionsByNodeId: { ...(t.transitionsByNodeId ?? {}), ...transitionsByNodeId },
+                updatedAt: now,
+              })
+            : t,
+        );
+      });
     },
   };
 }

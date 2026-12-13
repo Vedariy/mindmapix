@@ -57,10 +57,11 @@ import {
   getDescendantCount,
   getNextPaletteColor,
   getSubtreeIds,
-  getVisibleNodeIds,
   isFramelessPresentationNode,
   isFreeRootNode,
 } from '../../core/model/document';
+import { resolveSemanticLodState } from '../../core/model/gardenPulseAndLod';
+import { getValidNarrativeThreads } from '../../core/model/narrativeThreads';
 import { isTensionRelationship } from '../../core/model/tensionPoles';
 import {
   adaptBranchColorForDark,
@@ -242,6 +243,7 @@ interface MindMapCanvasProps {
   onPickHorizonRootNode?: (nodeId: string) => boolean;
   onSproutForkVariant?: (parentNodeId: string, variantId: string) => Promise<void> | void;
   onSendNodesToHorizon?: (nodeIds: string[]) => void;
+  availableMaps?: import('../../core/model/types').MapSummary[];
 }
 
 function computeMoveNodeForbiddenIds(doc: MapDocument, dragNodeIds: string[]): Set<string> {
@@ -340,6 +342,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onPickHorizonRootNode,
   onSproutForkVariant,
   onSendNodesToHorizon,
+  availableMaps,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -440,6 +443,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     editor.store,
     (s) => s.localPreviewVariantByNodeId,
   );
+  const semanticLodEnabled = useStore(editor.store, (s) => s.semanticLodEnabled);
+  const canopySummariesByNodeId = useStore(editor.store, (s) => s.canopySummariesByNodeId);
+  const lodVisibleIdsRef = useRef<string[]>([]);
   const [editingDraft, setEditingDraft] = useState<{ nodeId: string; text: string } | null>(null);
   const [relEditText, setRelEditText] = useState('');
   const relInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -883,7 +889,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         }
         const worldRect = normalizeWorldRect(dragState.startWorld, world);
         const curDoc = editor.store.state.doc;
-        const hits = findCanvasObjectsInRect(curDoc, worldRect);
+        const hits = findCanvasObjectsInRect(curDoc, worldRect, lodVisibleIdsRef.current);
         const nextNodeIds = combineMarqueeIds(dragState.baseNodeIds, hits.nodeIds, dragState.mode);
         const nextRelIds = combineMarqueeIds(dragState.baseRelIds, hits.relIds, dragState.mode);
         editor.setSelectedObjects({ nodeIds: nextNodeIds, relIds: nextRelIds });
@@ -1178,7 +1184,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           const endWorld = clientToWorld(e.clientX, e.clientY);
           const worldRect = normalizeWorldRect(dragState.startWorld, endWorld);
           const curDoc = editor.store.state.doc;
-          const hits = findCanvasObjectsInRect(curDoc, worldRect);
+          const hits = findCanvasObjectsInRect(curDoc, worldRect, lodVisibleIdsRef.current);
           const nextNodeIds = combineMarqueeIds(
             dragState.baseNodeIds,
             hits.nodeIds,
@@ -1422,10 +1428,29 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
   }, [dragState, editor, canvasOverlays, cancelEmptySpaceHold, createStickyNoteAtWorldPoint]);
 
-  const visibleIds = useMemo(
-    () => getVisibleNodeIds(doc, localPreviewVariantByNodeId),
-    [doc, localPreviewVariantByNodeId],
+  const semanticLod = useMemo(
+    () =>
+      resolveSemanticLodState(doc, {
+        zoom: doc.viewport.zoom,
+        uiControlScale: appSettings.uiControlScale,
+        enabled: semanticLodEnabled,
+        editingNodeId,
+        selectedNodeIds,
+        localPreviewByNodeId: localPreviewVariantByNodeId,
+        canopySummariesByNodeId,
+      }),
+    [
+      doc,
+      appSettings.uiControlScale,
+      semanticLodEnabled,
+      editingNodeId,
+      selectedNodeIds,
+      localPreviewVariantByNodeId,
+      canopySummariesByNodeId,
+    ],
   );
+  const visibleIds = semanticLod.lodVisibleNodeIds;
+  lodVisibleIdsRef.current = visibleIds;
   const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
   const collapsedHiddenFreeByHost = useMemo(
     () =>
@@ -1491,6 +1516,26 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
     // Если активен режим добора питающих веток-корней на Горизонт — переключаем узел в списке корней
     if (onPickHorizonRootNode?.(nodeId)) {
+      return;
+    }
+
+    // Если активен режим росчерка маршрута рассказа (`1 → 2 → 3`) — переключаем станцию
+    if (editor.store.state.narrativeStrokePicking) {
+      const stDoc = editor.store.state.doc;
+      const validThreads = getValidNarrativeThreads(stDoc);
+      const activeId =
+        stDoc.meta.activeNarrativeThreadId &&
+        validThreads.some((t) => t.id === stDoc.meta.activeNarrativeThreadId)
+          ? stDoc.meta.activeNarrativeThreadId
+          : validThreads[0]?.id;
+      if (activeId) {
+        editor.toggleNarrativeStation(activeId, nodeId);
+      } else {
+        editor.createNarrativeThread({
+          title: 'Маршрут росчерком',
+          stationNodeIds: [nodeId],
+        });
+      }
       return;
     }
 
@@ -3070,6 +3115,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   ? { ...node, text: editingDraft.text }
                   : node;
               const { width: w, height: h } = computeCentralDimensions(measureNode);
+              const rot = node.geometry.rotation ?? 0;
               const x = node.geometry.x - w / 2;
               const y = node.geometry.y - h / 2;
               const coverUrl = node.attachments.centralImageAssetId
@@ -3101,6 +3147,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   key={`central-${id}`}
                   data-node-id={id}
                   opacity={attentionMask ? attentionMask.getNodeOpacity(id) : undefined}
+                  transform={
+                    Math.abs(rot) >= 0.05
+                      ? `rotate(${rot.toFixed(1)}, ${node.geometry.x.toFixed(1)}, ${node.geometry.y.toFixed(1)})`
+                      : undefined
+                  }
                   onPointerEnter={() => enterNodeHover(id)}
                   onPointerLeave={() => scheduleLeaveNodeHover(id)}
                   onPointerDown={(e) => startNodeMove(id, e)}
@@ -4373,14 +4424,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 : computeBoxDimensions(hostNode, doc);
             const cx = hostNode.geometry.x;
             const cy = hostNode.geometry.y;
-            const rot = hostNode.kind === 'box' ? (hostNode.geometry.rotation ?? 0) : 0;
+            const rot = hostNode.geometry.rotation ?? 0;
             const rotRad = (rot * Math.PI) / 180;
             const halfW = dims.width / 2 + 4;
             const halfH = dims.height / 2 + 4;
             const handleSize = 10 * ctrlInvZoom;
             const rotStemTopY = -halfH - 24 * ctrlInvZoom;
             const rotKnobR = 7.5 * ctrlInvZoom;
-            const canRotate = hostNode.kind === 'box';
+            const canRotate = hostNode.kind === 'box' || hostNode.kind === 'central';
             const fullImageAssetId = resolveNodeFullImageAssetId(hostNode);
             const proportionalByDefault =
               hostNode.presentation === 'frameless-media' ||
@@ -4850,6 +4901,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     onOpenInspectorTab,
                     onSproutForkVariant,
                     onSendNodesToHorizon,
+                    availableMaps,
                   })}
               </React.Fragment>
             ) : null,
@@ -5438,6 +5490,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               onOpenInspectorTab,
               onSproutForkVariant,
               onSendNodesToHorizon,
+              availableMaps,
             })}
           </React.Fragment>
         ) : null,

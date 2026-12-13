@@ -12,6 +12,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileText,
   FolderOpen,
   GraduationCap,
   Grid3X3,
@@ -128,6 +129,8 @@ interface EditorToolbarsProps {
   onToggleHorizon?: () => void;
   onToggleRootsPopover?: () => void;
   onSendNodesToHorizon?: (nodeIds: string[]) => void;
+  onToggleNarrativeSplit?: () => void;
+  narrativeSplitOpen?: boolean;
   onStartPresentation: () => void;
   onNavigateDashboard: () => void;
   onCreateNewMap: () => void;
@@ -169,6 +172,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   onToggleHorizon,
   onToggleRootsPopover,
   onSendNodesToHorizon,
+  onToggleNarrativeSplit,
+  narrativeSplitOpen = false,
   onStartPresentation,
   onNavigateDashboard,
   onCreateNewMap,
@@ -291,6 +296,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   const zoom = useStore(editor.store, (s) => s.doc.viewport.zoom);
   const activeProjectionOpticId = useStore(editor.store, (s) => s.activeProjectionOpticId);
   const groundingOpticActive = useStore(editor.store, (s) => s.groundingOpticActive);
+  const gardenPulseOpticActive = useStore(editor.store, (s) => s.gardenPulseOpticActive);
   const uiIsDark = useResolvedUiDark();
   const toolbarControls = useRegisteredToolbarControls();
   const headerLensControls = useMemo(
@@ -313,7 +319,14 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   );
   const activeEpistemicOptics = useMemo(
     () => epistemicOpticControls.filter((c) => c.opticMeta?.isActive(doc, editor)),
-    [epistemicOpticControls, doc, editor, activeProjectionOpticId, groundingOpticActive],
+    [
+      epistemicOpticControls,
+      doc,
+      editor,
+      activeProjectionOpticId,
+      groundingOpticActive,
+      gardenPulseOpticActive,
+    ],
   );
   const effectiveDark =
     uiIsDark ||
@@ -1785,6 +1798,23 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           </span>
                           <span className="dropdown-shortcut">F5</span>
                         </button>
+
+                        {onToggleNarrativeSplit && (
+                          <button
+                            type="button"
+                            data-testid="open-narrative-split-btn"
+                            className={`dropdown-item ${narrativeSplitOpen ? 'is-active-optic' : ''}`}
+                            onClick={() => {
+                              setManifestMenuOpen(false);
+                              onToggleNarrativeSplit();
+                            }}
+                          >
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <FileText size={15} style={{ flexShrink: 0 }} /> Маршрут рассказа (Split-Screen)
+                            </span>
+                            <span className="dropdown-shortcut">Нить</span>
+                          </button>
+                        )}
 
                         <div className="dropdown-divider" />
                         <div className="dropdown-section-caption">Сохранение среды</div>

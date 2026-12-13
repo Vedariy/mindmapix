@@ -14,6 +14,7 @@ import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoom
 import { blurActiveExternalTextControl } from '../common/blurActiveTextControl';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
 import { getDescendantCount, getEffectiveVisibleChildrenIds } from '../../core/model/document';
+import { computeGardenPulseTree } from '../../core/model/gardenPulseAndLod';
 import {
   adaptBranchColorForDark,
   isDarkBackgroundColor,
@@ -22,7 +23,7 @@ import {
   resolveCanvasBackground,
   tintForTheme,
 } from '../../core/model/palettes';
-import type { MindNode } from '../../core/model/types';
+import type { MapSummary, MindNode } from '../../core/model/types';
 import { useResolvedCanvasAttentionMask } from '../../core/plugins/registry';
 import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
@@ -88,9 +89,10 @@ function annularSectorPath(
 
 interface RadialMapViewProps {
   editor: EditorController;
+  availableMaps?: MapSummary[];
 }
 
-export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
+export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor, availableMaps = [] }) => {
   const doc = useStore(editor.store, (s) => s.doc);
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
@@ -98,6 +100,21 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
   const localPreviewVariantByNodeId = useStore(
     editor.store,
     (s) => s.localPreviewVariantByNodeId,
+  );
+  const thesisDriftsByNodeId = useStore(editor.store, (s) => s.thesisDriftsByNodeId);
+  const summariesById = useMemo(() => {
+    const m = new Map<string, MapSummary>();
+    for (const s of availableMaps) m.set(s.id, s);
+    return m;
+  }, [availableMaps]);
+  const gardenPulse = useMemo(
+    () =>
+      computeGardenPulseTree(doc, {
+        summariesById,
+        localPreviewByNodeId: localPreviewVariantByNodeId,
+        thesisDriftsByNodeId,
+      }),
+    [doc, summariesById, localPreviewVariantByNodeId, thesisDriftsByNodeId],
   );
   const selectedSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
 
@@ -399,7 +416,20 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
               sec.node.collapsed && sec.node.childrenIds.length > 0
                 ? getDescendantCount(doc, sec.node.id)
                 : 0;
-            const rawText = hiddenCount > 0 ? `${sec.node.text} (+${hiddenCount})` : sec.node.text;
+            const pulseSig = gardenPulse[sec.node.id];
+            const pulseTags: string[] = [];
+            if (pulseSig) {
+              if (pulseSig.subtreeTensions > 0) pulseTags.push(`⚡${pulseSig.subtreeTensions}`);
+              if (pulseSig.subtreeQuestions > 0) pulseTags.push(`?${pulseSig.subtreeQuestions}`);
+              if (pulseSig.subtreeAssumptions > 0) pulseTags.push(`⚠${pulseSig.subtreeAssumptions}`);
+              if (pulseSig.thesisDrift) pulseTags.push('△');
+            }
+            const pulseSuffix =
+              sec.depth === 1 && pulseTags.length > 0 ? ` [${pulseTags.join(' ')}]` : '';
+            const rawText =
+              hiddenCount > 0
+                ? `${sec.node.text} (+${hiddenCount})${pulseSuffix}`
+                : `${sec.node.text}${pulseSuffix}`;
             const label =
               rawText.length > maxChars
                 ? rawText.slice(0, maxChars - 1) + '…'
@@ -409,6 +439,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
               <g
                 key={sec.node.id}
                 className="radial-sector"
+                data-radial-heat={pulseSig?.heatScore ?? 0}
                 opacity={attentionMask ? attentionMask.getNodeOpacity(sec.node.id) : undefined}
                 style={{ cursor: 'pointer' }}
                 onClick={(e) => {
@@ -430,8 +461,20 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
                 <path
                   d={d}
                   fill={fill}
-                  stroke={isSelected ? '#38bdf8' : secColor}
-                  strokeWidth={isSelected ? 3.5 : 1.8}
+                  stroke={
+                    isSelected
+                      ? '#38bdf8'
+                      : (pulseSig?.subtreeTensions ?? 0) > 0 || pulseSig?.thesisDrift
+                        ? '#f59e0b'
+                        : secColor
+                  }
+                  strokeWidth={
+                    isSelected
+                      ? 3.5
+                      : (pulseSig?.heatScore ?? 0) >= 3
+                        ? 2.8
+                        : 1.8
+                  }
                 />
                 {arcLength > 22 && label && (
                   <text

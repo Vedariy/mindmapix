@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { Scale, ShieldCheck } from 'lucide-react';
+import { Activity, Scale, ShieldCheck } from 'lucide-react';
 import { computeAssumptionStressTestImpact } from '../../core/model/cognitiveGrounding';
 import type { MindMapixPlugin } from '../../core/plugins/types';
+import {
+  GardenPulseAndNarrativeWorldOverlay,
+  GardenPulseHudOverlay,
+} from './ui/GardenPulseAndNarrativeOverlays';
 import {
   CognitivePhysicsInspectorSection,
   CognitivePhysicsWorldOverlay,
@@ -36,8 +40,35 @@ export const cognitivePhysicsPlugin: MindMapixPlugin = {
         onToggle: ({ editor }) => {
           const next = !editor.store.state.groundingOpticActive;
           editor.setGroundingOpticActive(next);
-          if (next && editor.store.state.activeProjectionOpticId === 'tension-poles') {
-            editor.setActiveProjectionOptic(null);
+          if (next) {
+            editor.setGardenPulseOpticActive(false);
+            if (editor.store.state.activeProjectionOpticId === 'tension-poles') {
+              editor.setActiveProjectionOptic(null);
+            }
+          }
+        },
+      },
+      render: () => null,
+    },
+    {
+      id: 'garden-pulse-optic',
+      placement: 'epistemic-optic',
+      opticMeta: {
+        shortLabel: 'Пульс сада',
+        title: 'Пульс сада · Восходящий тепловизор и дрейф тезиса',
+        description:
+          'Поднимает сигналы ⚡ трений, ? вопросов и порталов Sub-maps 🗺️, проверяет дрейф заголовков и управляет Semantic LOD',
+        accentColor: '#f59e0b',
+        icon: <Activity size={14} />,
+        isActive: (_doc, editor) => Boolean(editor?.store.state.gardenPulseOpticActive),
+        onToggle: ({ editor }) => {
+          const next = !editor.store.state.gardenPulseOpticActive;
+          editor.setGardenPulseOpticActive(next);
+          if (next) {
+            editor.setGroundingOpticActive(false);
+            if (editor.store.state.activeProjectionOpticId === 'tension-poles') {
+              editor.setActiveProjectionOptic(null);
+            }
           }
         },
       },
@@ -107,8 +138,18 @@ export const cognitivePhysicsPlugin: MindMapixPlugin = {
   canvasOverlays: [
     {
       id: 'cognitive-physics-canvas-overlay',
-      renderWorldOverlay: (ctx) => <CognitivePhysicsWorldOverlay {...ctx} />,
-      renderHudOverlay: (ctx) => <GroundingHudOverlay {...ctx} />,
+      renderWorldOverlay: (ctx) => (
+        <>
+          <GardenPulseAndNarrativeWorldOverlay {...ctx} />
+          <CognitivePhysicsWorldOverlay {...ctx} />
+        </>
+      ),
+      renderHudOverlay: (ctx) => (
+        <>
+          <GroundingHudOverlay {...ctx} />
+          <GardenPulseHudOverlay {...ctx} />
+        </>
+      ),
     },
   ],
   inspectorSections: [

@@ -9,11 +9,13 @@ import {
   detectLocalAssumptions,
   embedLocalTexts,
   estimateLocalTensionVectors,
+  glueLocalNarrativeThread,
   invokeLocalCoThinkerField,
   isLocalCoThinkerConfigured,
   projectLocalHorizonToContext,
   sedimentLocalThoughtStream,
   suggestLocalHorizonContexts,
+  summarizeLocalCanopiesAndDrift,
   synthesizeLocalBranchArtifact,
 } from './localLlmClient';
 
@@ -111,6 +113,8 @@ export const localCoThinkerPlugin: MindMapixPlugin = {
       embedTexts: (req) => embedLocalTexts(req),
       detectAssumptions: (req) => detectLocalAssumptions(req),
       estimateTensionVectors: (req) => estimateLocalTensionVectors(req),
+      summarizeCanopiesAndDrift: (req) => summarizeLocalCanopiesAndDrift(req),
+      glueNarrativeThread: (req) => glueLocalNarrativeThread(req),
     },
   ],
   settingsSections: [

@@ -517,6 +517,53 @@ export interface TensionPolesDocMeta {
   updatedAt?: string;
 }
 
+/**
+ * Сигнал дрейфа заголовка родительской ветки («Трещина тезиса», Волна III):
+ * дочерние узлы внутри ветки переросли или опровергли старый заголовок родителя.
+ * Обновляется строго через `Edit-before-Graft` в 1 клик.
+ */
+export interface NodeThesisDriftDraft {
+  suggestedTitle: string;
+  rationale: string;
+  digest: string;
+}
+
+/**
+ * Восходящий эпистемический пульс узла (`Пульс сада`, Шаг 3 Волны III).
+ */
+export interface NodePulseSignal {
+  nodeId: string;
+  directTensions: number;
+  subtreeTensions: number;
+  directQuestions: number;
+  subtreeQuestions: number;
+  directAssumptions: number;
+  subtreeAssumptions: number;
+  /** Свежие побеги круга / недавнего потока внутри поддерева */
+  recentSprouts: number;
+  /** Суммарный вес тепла ветки для приоритета анти-перекрытия капсул LOD и радара 360° */
+  heatScore: number;
+  thesisDrift?: NodeThesisDriftDraft | null;
+}
+
+/**
+ * Именованный линейный маршрут сквозь пространственный Сад (`Маршрут рассказа`, Шаг 5 Волны III).
+ * Синхронизируется гранулярно по `thread.id` в отдельном `Y.Map` (`narrativeThreads`),
+ * сохраняя инвариант единой правды: каждый абзац жёстко сцеплен со своим узлом-станцией.
+ */
+export interface NarrativeThread {
+  id: string;
+  title: string;
+  /** Упорядоченные ID узлов-станций маршрута */
+  stationNodeIds: string[];
+  /** Бессубъектные языковые связки переходов к станции (`stationNodeId -> фраза-переход`) */
+  transitionsByNodeId?: Record<string, string>;
+  sourceKind?: 'manual' | 'stream-chronology' | 'horizon-goal';
+  sourcePossibilityId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type BranchArtifactFormat =
   | 'executive-brief'
   | 'rfc-spec'
@@ -685,6 +732,10 @@ export interface MapDocument {
     horizon?: MapHorizonMeta;
     /** Питающие корни из других интеллектуальных пространств (микориза знаний) */
     rootOrigins?: MapRootOriginLink[];
+    /** Множественные именованные маршруты рассказа поверх Сада (Волна III, гранулярный CRDT) */
+    narrativeThreads?: NarrativeThread[];
+    /** Текущий активный маршрут рассказа для Split-Screen и облёта F5 */
+    activeNarrativeThreadId?: string | null;
   };
   settings: {
     backgroundColor: string;
@@ -737,6 +788,12 @@ export interface MapSummary {
   rootSourceMapIds?: string[];
   /** ID карт, проросших из Горизонта этой карты */
   sproutedMapIds?: string[];
+  /** Прямые локальные счётчики эпистемического пульса своей карты (без каскадных чтений БД) */
+  tensionCount?: number;
+  openQuestionCount?: number;
+  unverifiedAssumptionCount?: number;
+  /** Прямые порталы `Sub-maps 🗺️` из узлов этой карты для рекурсивного `rollupSubmapPulse` */
+  linkedSubmapIds?: string[];
   previewSvg?: string;
 }
 

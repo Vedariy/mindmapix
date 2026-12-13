@@ -14,6 +14,7 @@ import type {
 import { resolveAllowedVoiceTranscribers } from '../../core/plugins/registry';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
+import { bumpOnboardingSignal } from '../../core/store/onboardingStore';
 import { getCollabSessionForEditor } from './collabSession';
 
 export const CONSTELLATION_PALETTE = [
@@ -75,6 +76,10 @@ export const fastCaptureWave3Store = new Store<FastCaptureWave3StoreState>({
   constellationErrorByMapId: {},
   constellationsByMapId: {},
   voiceByMapId: {},
+});
+
+fastCaptureWave3Store.subscribe(() => {
+  bumpOnboardingSignal();
 });
 
 interface ActiveVoiceSessionHandle {

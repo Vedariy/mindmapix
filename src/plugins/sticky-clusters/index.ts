@@ -151,12 +151,7 @@ export const stickyClustersPlugin: MindMapixPlugin = {
         }),
       renderHudOverlay: ({ doc, editor, isDark }) =>
         React.createElement(StickyHudOverlay, { doc, editor, isDark }),
-      onCanvasBackgroundDoubleClick: ({ doc, editor, worldPoint, event }) => {
-        const meta = getStickyDocData(doc);
-        // Двойной клик с Alt создаёт листок всегда; без Alt — при включённом режиме «Листки»
-        if (!meta.quickDropMode && !event.altKey) {
-          return false;
-        }
+      onCanvasBackgroundDoubleClick: ({ editor, worldPoint }) => {
         createStickyLeaflet(editor, { worldPos: worldPoint, startEdit: true });
         return true;
       },

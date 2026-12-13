@@ -70,6 +70,10 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
       badge: 'AQAL Canvas · 4 квадранта и радар',
       accentColor: '#7c3aed',
       icon: 'sparkles',
+      emoji: '🧭',
+      category: 'problem-and-conflict',
+      complexity: 'professional',
+      audienceLabel: 'Системный разбор · 15 мин',
       initialViewMode: 'organic',
       preserveTemplateTheme: true,
       createBundle: createAqalWorkspaceTemplateBundle,
@@ -81,6 +85,10 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
       badge: 'AQAL 2.0 · 63 практики и Event Storming',
       accentColor: '#6e2585',
       icon: 'compass',
+      emoji: '🏛️',
+      category: 'science-and-invention',
+      complexity: 'research',
+      audienceLabel: 'ВУЗ, R&D и стратегия',
       initialViewMode: 'organic',
       preserveTemplateTheme: true,
       createBundle: createAqalThinkingMapBundle,
@@ -91,9 +99,54 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
       badge: 'AQAL 2.0 Radial · сектора и кольца',
       accentColor: '#0088ce',
       icon: 'disc',
+      emoji: '🌐',
+      category: 'science-and-invention',
+      complexity: 'research',
+      audienceLabel: 'Панорама 360° · 63 практики',
       initialViewMode: 'radial',
       preserveTemplateTheme: true,
       createBundle: createAqalThinkingMapBundle,
+    },
+  ],
+  onboardingTracks: [
+    {
+      id: 'aqal-2min',
+      title: 'Разбор без слепых пятен (AQAL за 2 минуты)',
+      subtitle: '4 квадранта (Я · Мы · Оно · Они), радар баланса и 63 практики',
+      emoji: '🧭',
+      estimatedDurationLabel: '2 мин',
+      order: 40,
+      steps: [
+        {
+          id: 'enable-aqal-optic',
+          title: '1. Включите интегральную оптику AQAL',
+          instruction:
+            'Откройте центральное меню «🧭 Оптика ▾» (или кнопку AQAL) и включите 4-квадрантный компас на текущей карте.',
+          beacon: 'optics-trigger',
+          isCompleted: ({ doc }) => Boolean(getAqalDocMeta(doc).enabled),
+        },
+        {
+          id: 'balance-two-quadrants',
+          title: '2. Заполните хотя бы 2 разных квадранта',
+          instruction:
+            'Кликните по пустому сектору на Радаре баланса слева внизу → «+ Ветка» (или перетащите ветки в разные углы компаса Я / Мы / Оно / Они).',
+          isCompleted: ({ doc, editingNodeId }) => {
+            if (!getAqalDocMeta(doc).enabled || editingNodeId !== null) return false;
+            const metrics = computeAqalBalanceMetrics(doc);
+            const populated = AQAL_QUADRANTS_ORDER.filter(
+              (q) => (metrics.byQuadrant[q]?.nodeCount ?? 0) > 0,
+            ).length;
+            return populated >= 2;
+          },
+        },
+        {
+          id: 'open-practice-or-guide',
+          title: '3. Откройте практикум или шпаргалку сбоку',
+          instruction:
+            'Выделите ветку → «⚡ Практика / Кентавр…» → «📖 Открыть практикум сбоку» (или нажмите Alt + G → «Шпаргалка сбоку»).',
+          isCompleted: ({ hasOpenedSplitPreview }) => hasOpenedSplitPreview,
+        },
+      ],
     },
   ],
   toolbarControls: [

@@ -9,7 +9,7 @@ import {
   RotateCw,
   Trash2,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoomGuard';
 import { blurActiveExternalTextControl } from '../common/blurActiveTextControl';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
@@ -92,6 +92,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
   const doc = useStore(editor.store, (s) => s.doc);
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
+  const storeEditingNodeId = useStore(editor.store, (s) => s.editingNodeId);
   const selectedSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
 
   const [focusRootId, setFocusRootId] = useState<string>(doc.rootIds[0] ?? '');
@@ -100,23 +101,71 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
   const [panning, setPanning] = useState<{ lastX: number; lastY: number } | null>(null);
   const [editingText, setEditingText] = useState<{ nodeId: string; value: string } | null>(null);
   const radialEditWrapRef = useRef<HTMLDivElement | null>(null);
+  const radialInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingSelectRadialIdRef = useRef<string | null>(null);
   const editingTextRef = useRef<{ nodeId: string; value: string } | null>(null);
   const radialEditHandledRef = useRef(false);
   editingTextRef.current = editingText;
 
-  useEffect(() => {
-    if (editingText?.nodeId) {
+  const beginRadialNodeEdit = useCallback(
+    (nodeId: string) => {
+      const target = editor.store.state.doc.nodes[nodeId];
+      if (!target || target.locked) return;
+      editor.startEditing(nodeId);
+      const next = { nodeId, value: target.text };
       radialEditHandledRef.current = false;
-    }
-  }, [editingText?.nodeId]);
+      pendingSelectRadialIdRef.current = nodeId;
+      editingTextRef.current = next;
+      setEditingText(next);
+    },
+    [editor],
+  );
 
-  const commitRadialEditingText = useCallback(() => {
+  useEffect(() => {
+    if (!storeEditingNodeId) {
+      editingTextRef.current = null;
+      setEditingText(null);
+      return;
+    }
+    const target = doc.nodes[storeEditingNodeId];
+    if (!target) return;
+    setEditingText((prev) => {
+      if (prev?.nodeId === storeEditingNodeId) return prev;
+      const next = { nodeId: storeEditingNodeId, value: target.text };
+      radialEditHandledRef.current = false;
+      pendingSelectRadialIdRef.current = storeEditingNodeId;
+      editingTextRef.current = next;
+      return next;
+    });
+  }, [storeEditingNodeId, doc.nodes]);
+
+  useLayoutEffect(() => {
+    const el = radialInputRef.current;
+    if (!el || !editingText || pendingSelectRadialIdRef.current !== editingText.nodeId) return;
+    pendingSelectRadialIdRef.current = null;
+    el.focus({ preventScroll: true });
+    el.select();
+  }, [editingText]);
+
+  const dismissRadialEditingText = useCallback(() => {
+    if (radialEditHandledRef.current) return;
+    const cur = editingTextRef.current;
+    if (!cur) return;
+    radialEditHandledRef.current = true;
+    editingTextRef.current = null;
+    editor.setEditingNodeDraft(cur.nodeId, cur.value);
+    editor.dismissActiveEditing();
+    setEditingText(null);
+  }, [editor]);
+
+  const confirmRadialEditingText = useCallback(() => {
     if (radialEditHandledRef.current) return;
     const cur = editingTextRef.current;
     if (!cur) return;
     radialEditHandledRef.current = true;
     editingTextRef.current = null;
     editor.updateNodeText(cur.nodeId, cur.value);
+    editor.stopEditing();
     setEditingText(null);
   }, [editor]);
 
@@ -126,11 +175,11 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
       if (ev.target instanceof Node && radialEditWrapRef.current?.contains(ev.target)) {
         return;
       }
-      commitRadialEditingText();
+      dismissRadialEditingText();
     };
     window.addEventListener('pointerdown', onWindowPointerDownCapture, true);
     return () => window.removeEventListener('pointerdown', onWindowPointerDownCapture, true);
-  }, [editingText, commitRadialEditingText]);
+  }, [editingText, dismissRadialEditingText]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const attentionMask = useResolvedCanvasAttentionMask({
     doc,
@@ -364,7 +413,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
                 }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
-                  setEditingText({ nodeId: sec.node.id, value: sec.node.text });
+                  beginRadialNodeEdit(sec.node.id);
                 }}
               >
                 <path
@@ -411,7 +460,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                setEditingText({ nodeId: centerNode.id, value: centerNode.text });
+                beginRadialNodeEdit(centerNode.id);
               }}
             >
               <circle
@@ -531,7 +580,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
           <button
             type="button"
             className="icon-btn"
-            onClick={() => editor.addChildNode(selectedNode.id, 'organic', { startEdit: false })}
+            onClick={() => editor.addChildNode(selectedNode.id, 'organic')}
           >
             <Plus size={15} /> Сектор
           </button>
@@ -565,7 +614,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
           <button
             type="button"
             className="icon-btn"
-            onClick={() => setEditingText({ nodeId: selectedNode.id, value: selectedNode.text })}
+            onClick={() => beginRadialNodeEdit(selectedNode.id)}
           >
             <Edit3 size={15} /> Текст
           </button>
@@ -591,27 +640,31 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
           onPointerDown={(e) => e.stopPropagation()}
         >
           <input
+            ref={radialInputRef}
             type="text"
             className="inline-editor-textarea"
             autoFocus
             value={editingText.value}
             onChange={(e) => {
-              const next = { ...editingText, value: e.target.value };
+              const val = e.target.value;
+              const next = { ...editingText, value: val };
               editingTextRef.current = next;
               setEditingText(next);
+              editor.setEditingNodeDraft(editingText.nodeId, val);
             }}
             onBlur={() => {
-              commitRadialEditingText();
+              dismissRadialEditingText();
             }}
             onKeyDown={(e) => {
               e.stopPropagation();
               if (e.key === 'Enter') {
                 e.preventDefault();
-                commitRadialEditingText();
+                confirmRadialEditingText();
               } else if (e.key === 'Escape') {
                 e.preventDefault();
                 radialEditHandledRef.current = true;
                 editingTextRef.current = null;
+                editor.cancelEditing();
                 setEditingText(null);
               }
             }}

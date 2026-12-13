@@ -546,109 +546,149 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
             </div>
           )}
 
-          {/* Фазы поля, Личная поляна, Со-фокус Spotlight и режим присутствия */}
-          {(isCircleEngaged || Boolean(localGlade) || state.proposals.length > 0) && (
-            <div className="field-group" data-testid="cothinking-field-controls">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span className="field-label" style={{ margin: 0 }}>
-                  Фаза поля и территория
-                </span>
+          {/* Фазы поля, Личная поляна, Студия линз, Со-фокус Spotlight и режим присутствия */}
+          <div className="field-group" data-testid="cothinking-field-controls">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+              <span className="field-label" style={{ margin: 0 }}>
+                Фаза поля и территория
+              </span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 {remainingPhaseSec !== null && (
                   <span className="badge" style={{ fontSize: 10.5 }}>
                     ⏱ {formatCountdown(remainingPhaseSec)}
                   </span>
                 )}
-              </div>
-
-              <div style={{ display: 'flex', gap: 5, marginTop: 4 }}>
-                <button
-                  type="button"
-                  data-phase-btn="convergence"
-                  className={`popup-chip ${
-                    state.fieldState.phase === 'convergence' ? 'active' : ''
-                  }`}
-                  style={{ flex: 1, fontSize: 11, justifyContent: 'center' }}
-                  onClick={() => collab.setFieldPhase('convergence', null)}
-                  title="Общий круг: завесы полян поднимаются, идеи связываются в единую модель"
-                >
-                  Общий круг
-                </button>
-                <button
-                  type="button"
-                  data-phase-btn="divergence"
-                  className={`popup-chip ${
-                    state.fieldState.phase === 'divergence' ? 'active' : ''
-                  }`}
-                  style={{ flex: 1, fontSize: 11, justifyContent: 'center' }}
-                  onClick={() => {
-                    collab.setFieldPhase('divergence', 12 * 60);
-                    collab.ensurePersonalGlade({ veiled: true });
-                  }}
-                  title="Тихое расхождение: 12-минутный спринт на орбитальных Личных полянах под завесой черновика"
-                >
-                  Поляны · 12м
-                </button>
-              </div>
-
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 5 }}>
-                <button
-                  type="button"
-                  data-testid="toggle-personal-glade-btn"
-                  className={`popup-chip ${localGlade ? 'active' : ''}`}
-                  style={{ fontSize: 11 }}
-                  onClick={() =>
-                    collab.ensurePersonalGlade({
-                      veiled: localGlade ? !localGlade.veiled : true,
-                    })
-                  }
-                  title="Орбитальная Личная поляна и мягкая завеса черновика"
-                >
-                  <Sprout size={11} />{' '}
-                  {localGlade
-                    ? localGlade.veiled
-                      ? 'Поляна: Завеса'
-                      : 'Поляна: Открыта'
-                    : 'Моя поляна'}
-                </button>
-
-                {isNetworkActive && (
+                {!primaryAgentProvider && (
                   <button
                     type="button"
-                    data-testid="share-my-spotlight-btn"
-                    className={`popup-chip ${isSharingMySpotlight ? 'active' : ''}`}
-                    style={{ fontSize: 11 }}
-                    onClick={handleToggleShareMySpotlight}
-                    title="Пригласить участников в семантический луч Spotlight на выбранных ветвях без перехвата их камеры"
+                    data-testid="collab-open-studio-btn"
+                    className="popup-chip"
+                    style={{ fontSize: 10.5, padding: '2px 7px' }}
+                    onClick={() => {
+                      openCoThinkingStudioModal();
+                      setOpen(false);
+                    }}
+                    title="Открыть Студию линз и архетипов (кастомные оптики, архетипы и плейбуки)"
                   >
-                    <Eye size={11} /> {isSharingMySpotlight ? 'В моём луче' : 'Позвать в луч'}
-                  </button>
-                )}
-
-                {isNetworkActive && (
-                  <button
-                    type="button"
-                    data-testid="toggle-presence-mode-btn"
-                    className={`popup-chip ${
-                      state.presenceDisplayMode === 'live-cursors' ? 'active' : ''
-                    }`}
-                    style={{ fontSize: 11 }}
-                    onClick={() =>
-                      collab.setPresenceDisplayMode(
-                        state.presenceDisplayMode === 'biomorphic-locus'
-                          ? 'live-cursors'
-                          : 'biomorphic-locus',
-                      )
-                    }
-                    title="По умолчанию включён спокойный биоморфный локус без мелькания стрелок мыши"
-                  >
-                    {state.presenceDisplayMode === 'biomorphic-locus'
-                      ? 'Локус: Тихий'
-                      : 'Курсоры: Вкл'}
+                    <Sliders size={10} /> Студия
                   </button>
                 )}
               </div>
             </div>
-          )}
+
+            <div style={{ display: 'flex', gap: 5, marginTop: 4 }}>
+              <button
+                type="button"
+                data-phase-btn="convergence"
+                className={`popup-chip ${
+                  state.fieldState.phase === 'convergence' ? 'active' : ''
+                }`}
+                style={{ flex: 1, fontSize: 11, justifyContent: 'center' }}
+                onClick={() => collab.setFieldPhase('convergence', null)}
+                title="Общий круг: завесы полян поднимаются, идеи связываются в единую модель"
+              >
+                Общий круг
+              </button>
+              <button
+                type="button"
+                data-phase-btn="divergence"
+                className={`popup-chip ${
+                  state.fieldState.phase === 'divergence' ? 'active' : ''
+                }`}
+                style={{ flex: 1, fontSize: 11, justifyContent: 'center' }}
+                onClick={() => {
+                  collab.setFieldPhase('divergence', 12 * 60);
+                  collab.ensurePersonalGlade({ veiled: true });
+                }}
+                title="Тихое расхождение: 12-минутный спринт на орбитальных Личных полянах под завесой черновика"
+              >
+                Поляны · 12м
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 5 }}>
+              <button
+                type="button"
+                data-testid="toggle-personal-glade-btn"
+                className={`popup-chip ${localGlade ? 'active' : ''}`}
+                style={{ fontSize: 11 }}
+                onClick={() =>
+                  collab.ensurePersonalGlade({
+                    veiled: localGlade ? !localGlade.veiled : true,
+                  })
+                }
+                title="Орбитальная Личная поляна и мягкая завеса черновика"
+              >
+                <Sprout size={11} />{' '}
+                {localGlade
+                  ? localGlade.veiled
+                    ? 'Поляна: Завеса'
+                    : 'Поляна: Открыта'
+                  : 'Моя поляна'}
+              </button>
+
+              {isNetworkActive && (
+                <button
+                  type="button"
+                  data-testid="share-my-spotlight-btn"
+                  className={`popup-chip ${isSharingMySpotlight ? 'active' : ''}`}
+                  style={{ fontSize: 11 }}
+                  onClick={handleToggleShareMySpotlight}
+                  title="Пригласить участников в семантический луч Spotlight на выбранных ветвях без перехвата их камеры"
+                >
+                  <Eye size={11} /> {isSharingMySpotlight ? 'В моём луче' : 'Позвать в луч'}
+                </button>
+              )}
+
+              {isNetworkActive && (
+                <button
+                  type="button"
+                  data-testid="toggle-presence-mode-btn"
+                  className={`popup-chip ${
+                    state.presenceDisplayMode === 'live-cursors' ? 'active' : ''
+                  }`}
+                  style={{ fontSize: 11 }}
+                  onClick={() =>
+                    collab.setPresenceDisplayMode(
+                      state.presenceDisplayMode === 'biomorphic-locus'
+                        ? 'live-cursors'
+                        : 'biomorphic-locus',
+                    )
+                  }
+                  title="По умолчанию включён спокойный биоморфный локус без мелькания стрелок мыши"
+                >
+                  {state.presenceDisplayMode === 'biomorphic-locus'
+                    ? 'Локус: Тихий'
+                    : 'Курсоры: Вкл'}
+                </button>
+              )}
+            </div>
+
+            {!primaryAgentProvider && studio.lenses.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5 }}>
+                {studio.lenses.map((lens) => {
+                  const isActive = doc.settings.activeCustomOpticId === lens.id;
+                  return (
+                    <button
+                      key={lens.id}
+                      type="button"
+                      data-collab-custom-lens={lens.id}
+                      className={`popup-chip ${isActive ? 'active' : ''}`}
+                      style={{ fontSize: 10.5, padding: '2px 7px' }}
+                      title={`Методологическая оптика: ${lens.name}`}
+                      onClick={() =>
+                        collab.editor.updateSettings({
+                          activeCustomOpticId: isActive ? null : lens.id,
+                        })
+                      }
+                    >
+                      {lens.badgeEmoji ?? '🧭'} {lens.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           {!isNetworkActive ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

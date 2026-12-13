@@ -80,6 +80,7 @@ import type {
 } from '../../core/model/types';
 import {
   isDedicatedMapArchiveFileName,
+  useRegisteredCanvasCreateItems,
   useRegisteredCanvasOverlays,
   useRegisteredNodeGizmos,
   useResolvedCanvasAttentionMask,
@@ -102,6 +103,7 @@ import {
 import { getCachedAssetObjectUrl } from '../../io/storage/mapRepository';
 import { blurActiveExternalTextControl } from '../common/blurActiveTextControl';
 import { BranchTargetGizmo } from './BranchTargetGizmo';
+import { CanvasCreatePad, CanvasHoldProgressRing } from './CanvasCreatePad';
 import { ControlPointsOverlay } from './ControlPointsOverlay';
 import { ContentUnitWorldSvg } from './FallbackRepresentationSvg';
 import { InlineEditor } from './InlineEditor';
@@ -319,6 +321,12 @@ function combineMarqueeIds(
   return out;
 }
 
+const EMPTY_SPACE_HOLD_DELAY_MS = 380;
+const EMPTY_SPACE_HOLD_RING_DELAY_MS = 130;
+const EMPTY_SPACE_HOLD_DRIFT_PX = 6;
+const TOUCH_DOUBLE_TAP_MAX_DELAY_MS = 300;
+const TOUCH_DOUBLE_TAP_MAX_DIST_PX = 20;
+
 export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   editor,
   collabSession,
@@ -331,6 +339,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const canvasOverlays = useRegisteredCanvasOverlays();
+  const canvasCreateItems = useRegisteredCanvasCreateItems();
   const nodeGizmos = useRegisteredNodeGizmos();
   const subscribePinnedGizmo = useCallback(
     (listener: () => void) => {
@@ -371,6 +380,42 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const [cursorWorld, setCursorWorld] = useState<Point>({ x: 0, y: 0 });
   const [directFrameHoverId, setDirectFrameHoverId] = useState<string | null>(null);
   const [quickLookNodeId, setQuickLookNodeId] = useState<string | null>(null);
+  const [createPadState, setCreatePadState] = useState<{
+    worldPoint: Point;
+    clientPoint: Point;
+    localPoint: Point;
+    containerWidth: number;
+    containerHeight: number;
+  } | null>(null);
+  const [holdProgressPoint, setHoldProgressPoint] = useState<Point | null>(null);
+  const emptySpaceHoldRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    localPoint: Point;
+    worldPoint: Point;
+    ringTimerId: number | null;
+    openTimerId: number | null;
+  } | null>(null);
+  const suppressContextMenuUntilRef = useRef<number>(0);
+  const lastEmptyDoubleCreateTsRef = useRef<number>(0);
+  const lastTouchBgTapRef = useRef<{ ts: number; clientX: number; clientY: number } | null>(null);
+
+  const cancelEmptySpaceHold = useCallback(() => {
+    const cur = emptySpaceHoldRef.current;
+    if (cur) {
+      if (cur.ringTimerId !== null) window.clearTimeout(cur.ringTimerId);
+      if (cur.openTimerId !== null) window.clearTimeout(cur.openTimerId);
+      emptySpaceHoldRef.current = null;
+    }
+    setHoldProgressPoint(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelEmptySpaceHold();
+    };
+  }, [cancelEmptySpaceHold]);
   const [selectedImageRef, setSelectedImageRef] = useState<{
     nodeId: string;
     imageId: string;
@@ -549,6 +594,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [connectingSourceId, quickLookNodeId]);
 
+  useEffect(() => {
+    if (effectivePanMode) {
+      cancelEmptySpaceHold();
+    }
+  }, [effectivePanMode, cancelEmptySpaceHold]);
+
   const clientToWorld = (clientX: number, clientY: number): Point => {
     const rect = svgRef.current?.getBoundingClientRect();
     const localX = clientX - (rect?.left ?? 0);
@@ -560,6 +611,60 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
   };
 
+  const createStickyNoteAtWorldPoint = useCallback(
+    (
+      worldPoint: Point,
+      mouseEvent?: React.MouseEvent<SVGSVGElement>,
+      bypassDedup = false,
+    ) => {
+      const now = Date.now();
+      if (!bypassDedup && now - lastEmptyDoubleCreateTsRef.current < 80) {
+        return;
+      }
+      lastEmptyDoubleCreateTsRef.current = now;
+      cancelEmptySpaceHold();
+      setCreatePadState(null);
+
+      const curDoc = editor.store.state.doc;
+      const curIsDark =
+        isDarkThemeId(curDoc.settings.themeId) ||
+        isDarkBackgroundColor(curDoc.settings.backgroundColor);
+
+      const syntheticEvent =
+        mouseEvent ??
+        ({
+          altKey: false,
+          shiftKey: false,
+          ctrlKey: false,
+          metaKey: false,
+          stopPropagation: () => {},
+          preventDefault: () => {},
+        } as unknown as React.MouseEvent<SVGSVGElement>);
+
+      for (const ov of canvasOverlays) {
+        const handled = ov.onCanvasBackgroundDoubleClick?.({
+          doc: curDoc,
+          editor,
+          isDark: curIsDark,
+          worldPoint,
+          event: syntheticEvent,
+          onOpenAttachedFiles,
+          onOpenInspectorTab,
+        });
+        if (handled) {
+          return;
+        }
+      }
+
+      editor.addFreeNode({
+        position: worldPoint,
+        presentation: 'sticky-note',
+        startEdit: true,
+      });
+    },
+    [cancelEmptySpaceHold, canvasOverlays, editor, onOpenAttachedFiles, onOpenInspectorTab],
+  );
+
   useEffect(() => {
     const el = svgRef.current;
     if (!el) return;
@@ -568,6 +673,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       if (shouldAllowBrowserPinchZoomOut(e)) {
         return;
       }
+      cancelEmptySpaceHold();
+      setCreatePadState(null);
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const localX = e.clientX - rect.left;
@@ -600,6 +707,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     });
 
     const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length >= 2) {
+        cancelEmptySpaceHold();
+      }
       if (e.touches.length === 3) {
         e.preventDefault();
         const c = getThreeTouchesCentroid(e.touches);
@@ -658,6 +768,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     const onTouchPointerDown = (e: PointerEvent) => {
       if (e.pointerType !== 'touch') return;
       activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouchPointersRef.current.size >= 2) {
+        cancelEmptySpaceHold();
+      }
       if (activeTouchPointersRef.current.size === 3 && !threeFingerTouchRef.current?.active) {
         const c = computePointerCentroid(activeTouchPointersRef.current);
         if (editor.store.state.activeTransaction) {
@@ -750,8 +863,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           e.clientX - dragState.startClientX,
           e.clientY - dragState.startClientY,
         );
+        if (emptySpaceHoldRef.current && screenDist > EMPTY_SPACE_HOLD_DRIFT_PX) {
+          cancelEmptySpaceHold();
+        }
         if (!dragState.moved && screenDist < 3) {
           return;
+        }
+        if (screenDist > EMPTY_SPACE_HOLD_DRIFT_PX) {
+          cancelEmptySpaceHold();
         }
         const worldRect = normalizeWorldRect(dragState.startWorld, world);
         const curDoc = editor.store.state.doc;
@@ -1042,6 +1161,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       }
 
       if (dragState.type === 'marquee') {
+        const wasStationaryTouchHoldCandidate =
+          e.pointerType === 'touch' && emptySpaceHoldRef.current !== null && !dragState.moved;
+        cancelEmptySpaceHold();
+
         if (dragState.moved) {
           const endWorld = clientToWorld(e.clientX, e.clientY);
           const worldRect = normalizeWorldRect(dragState.startWorld, endWorld);
@@ -1067,6 +1190,22 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           editor.selectNode(null);
           for (const ov of canvasOverlays) {
             ov.onCanvasBackgroundClearSelection?.();
+          }
+          if (wasStationaryTouchHoldCandidate) {
+            const now = Date.now();
+            const prevTap = lastTouchBgTapRef.current;
+            if (
+              prevTap &&
+              now - prevTap.ts <= TOUCH_DOUBLE_TAP_MAX_DELAY_MS &&
+              Math.hypot(e.clientX - prevTap.clientX, e.clientY - prevTap.clientY) <=
+                TOUCH_DOUBLE_TAP_MAX_DIST_PX
+            ) {
+              lastTouchBgTapRef.current = null;
+              setDragState(null);
+              createStickyNoteAtWorldPoint(clientToWorld(e.clientX, e.clientY));
+              return;
+            }
+            lastTouchBgTapRef.current = { ts: now, clientX: e.clientX, clientY: e.clientY };
           }
         }
         setDragState(null);
@@ -1255,17 +1394,24 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       }
     };
 
+    const onPointerCancel = () => {
+      cancelEmptySpaceHold();
+      setDragState(null);
+    };
+
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
     window.addEventListener('keydown', onKeyChange);
     window.addEventListener('keyup', onKeyChange);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
       window.removeEventListener('keydown', onKeyChange);
       window.removeEventListener('keyup', onKeyChange);
     };
-  }, [dragState, editor, canvasOverlays]);
+  }, [dragState, editor, canvasOverlays, cancelEmptySpaceHold, createStickyNoteAtWorldPoint]);
 
   const visibleIds = useMemo(() => getVisibleNodeIds(doc), [doc]);
   const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
@@ -1319,7 +1465,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   }, [doc.nodes, doc.settings.branchThickness, doc.settings.viewMode, visibleIds, branchCurves]);
 
   const startNodeMove = (nodeId: string, e: React.PointerEvent) => {
-    editor.commitActiveEditing();
+    editor.dismissActiveEditing();
     blurActiveExternalTextControl(e.target);
     if (e.button === 1 || effectivePanMode) {
       setDragState({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY });
@@ -1987,7 +2133,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           if (e.button === 1 || (e.button === 0 && effectivePanMode)) {
             e.preventDefault();
             e.stopPropagation();
-            editor.commitActiveEditing();
+            editor.dismissActiveEditing();
             blurActiveExternalTextControl(e.target);
             setPopupNodeId(null);
             collabSession?.onManualViewportInteraction();
@@ -2047,7 +2193,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         onPointerLeave={() => {
           collabSession?.publishAwareness({ cursorWorld: null });
         }}
+        onContextMenu={(e) => {
+          if (Date.now() < suppressContextMenuUntilRef.current) {
+            e.preventDefault();
+          }
+        }}
         onDoubleClick={(e) => {
+          if (spacePressed) return;
           const targetEl = e.target as Element;
           const isBgTarget =
             e.target === svgRef.current ||
@@ -2055,21 +2207,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             targetEl.getAttribute?.('data-gizmo-hover-bridge') === 'true';
           if (isBgTarget) {
             const worldPoint = clientToWorld(e.clientX, e.clientY);
-            for (const ov of canvasOverlays) {
-              const handled = ov.onCanvasBackgroundDoubleClick?.({
-                doc,
-                editor,
-                isDark: isDarkTheme,
-                worldPoint,
-                event: e,
-                onOpenAttachedFiles,
-                onOpenInspectorTab,
-              });
-              if (handled) {
-                e.stopPropagation();
-                break;
-              }
-            }
+            createStickyNoteAtWorldPoint(worldPoint, e);
+            e.stopPropagation();
           }
         }}
         onPointerDown={(e) => {
@@ -2077,6 +2216,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             threeFingerTouchRef.current?.active ||
             threeFingerPointerRef.current?.active
           ) {
+            cancelEmptySpaceHold();
             return;
           }
           if (e.button === 0 && !effectivePanMode) {
@@ -2086,7 +2226,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               targetEl.id === 'canvas-bg-rect' ||
               targetEl.getAttribute?.('data-gizmo-hover-bridge') === 'true';
             if (isBgTarget) {
-              editor.commitActiveEditing();
+              setCreatePadState(null);
+              editor.dismissActiveEditing();
               blurActiveExternalTextControl(e.target);
               setPopupNodeId(null);
               if (connectingSourceId) {
@@ -2124,6 +2265,61 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 baseRelIds: [...st.selectedRelIds],
                 moved: false,
               });
+
+              cancelEmptySpaceHold();
+              if (
+                !isMod &&
+                !e.shiftKey &&
+                !e.altKey &&
+                activeTouchPointersRef.current.size <= 1
+              ) {
+                const containerRect =
+                  containerRef.current?.getBoundingClientRect() ??
+                  svgRef.current?.getBoundingClientRect();
+                const localPoint: Point = {
+                  x: e.clientX - (containerRect?.left ?? 0),
+                  y: e.clientY - (containerRect?.top ?? 0),
+                };
+                const containerWidth =
+                  (containerRect?.width && containerRect.width > 0
+                    ? containerRect.width
+                    : containerRef.current?.clientWidth) || 1280;
+                const containerHeight =
+                  (containerRect?.height && containerRect.height > 0
+                    ? containerRect.height
+                    : containerRef.current?.clientHeight) || 800;
+                const clientPoint: Point = { x: e.clientX, y: e.clientY };
+
+                const ringTimerId = window.setTimeout(() => {
+                  setHoldProgressPoint(localPoint);
+                }, EMPTY_SPACE_HOLD_RING_DELAY_MS);
+
+                const openTimerId = window.setTimeout(() => {
+                  emptySpaceHoldRef.current = null;
+                  setHoldProgressPoint(null);
+                  setDragState((prev) =>
+                    prev?.type === 'marquee' && !prev.moved ? null : prev,
+                  );
+                  suppressContextMenuUntilRef.current = Date.now() + 700;
+                  setCreatePadState({
+                    worldPoint: startWorld,
+                    clientPoint,
+                    localPoint,
+                    containerWidth,
+                    containerHeight,
+                  });
+                }, EMPTY_SPACE_HOLD_DELAY_MS);
+
+                emptySpaceHoldRef.current = {
+                  pointerId: e.pointerId,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  localPoint,
+                  worldPoint: startWorld,
+                  ringTimerId,
+                  openTimerId,
+                };
+              }
             }
           }
         }}
@@ -5043,6 +5239,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             editor.updateNodeText(nodeId, text);
             editor.stopEditing();
           }}
+          onDismiss={(nodeId, text) => {
+            editor.setEditingNodeDraft(nodeId, text);
+            setEditingDraft(null);
+            editor.dismissActiveEditing();
+          }}
           onCancel={() => {
             setEditingDraft(null);
             editor.cancelEditing();
@@ -5187,6 +5388,39 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             })}
           </React.Fragment>
         ) : null,
+      )}
+
+      {/* Индикатор заряда удержания и Пульт Создания на пустом пространстве холста */}
+      {holdProgressPoint && (
+        <CanvasHoldProgressRing
+          localX={holdProgressPoint.x}
+          localY={holdProgressPoint.y}
+          durationMs={EMPTY_SPACE_HOLD_DELAY_MS - EMPTY_SPACE_HOLD_RING_DELAY_MS}
+          isDark={isDarkTheme}
+        />
+      )}
+
+      {createPadState && (
+        <CanvasCreatePad
+          doc={doc}
+          editor={editor}
+          isDark={isDarkTheme}
+          worldPoint={createPadState.worldPoint}
+          clientPoint={createPadState.clientPoint}
+          localPoint={createPadState.localPoint}
+          containerWidth={createPadState.containerWidth}
+          containerHeight={createPadState.containerHeight}
+          pluginItems={canvasCreateItems}
+          onCreateCentralIdea={(pt) => {
+            editor.addCentralIdea(pt);
+          }}
+          onCreateStickyNote={(pt) => {
+            createStickyNoteAtWorldPoint(pt, undefined, true);
+          }}
+          onOpenAttachedFiles={onOpenAttachedFiles}
+          onOpenInspectorTab={onOpenInspectorTab}
+          onClose={() => setCreatePadState(null)}
+        />
       )}
 
       {/* Полноразмерный просмотр изображения узла (Quick Look) */}

@@ -915,8 +915,18 @@ export function createEditorStore(initialDoc?: MapDocument) {
     viewportAnimFrameId = window.requestAnimationFrame(step);
   };
 
-  let activeNodeDraft: { nodeId: string; text: string; dirty: boolean } | null = null;
-  let activeRelDraft: { relId: string; text: string; dirty: boolean } | null = null;
+  let activeNodeDraft: {
+    nodeId: string;
+    initialText: string;
+    text: string;
+    dirty: boolean;
+  } | null = null;
+  let activeRelDraft: {
+    relId: string;
+    initialText: string;
+    text: string;
+    dirty: boolean;
+  } | null = null;
   let flushingInlineDraft = false;
 
   const clearActiveInlineDrafts = () => {
@@ -1060,7 +1070,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
     selectNode(nodeId: string | null) {
       const cur = store.state;
       if ((cur.editingNodeId && cur.editingNodeId !== nodeId) || cur.editingRelId) {
-        this.commitActiveEditing();
+        this.dismissActiveEditing();
       }
       store.setState((prev) => ({
         ...prev,
@@ -1075,7 +1085,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     toggleNodeSelection(nodeId: string) {
       if (store.state.editingNodeId || store.state.editingRelId) {
-        this.commitActiveEditing();
+        this.dismissActiveEditing();
       }
       store.setState((prev) => {
         if (!prev.doc.nodes[nodeId]) return prev;
@@ -1102,7 +1112,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
       options?: { orderMode?: 'visual' | 'tree'; additive?: boolean },
     ) {
       if (store.state.editingNodeId || store.state.editingRelId) {
-        this.commitActiveEditing();
+        this.dismissActiveEditing();
       }
       store.setState((prev) => {
         if (!prev.doc.nodes[targetNodeId]) return prev;
@@ -1172,7 +1182,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     setSelectedNodes(nodeIds: string[], primaryId?: string | null) {
       if (store.state.editingNodeId || store.state.editingRelId) {
-        this.commitActiveEditing();
+        this.dismissActiveEditing();
       }
       store.setState((prev) => {
         const valid = Array.from(new Set(nodeIds.filter((id) => Boolean(prev.doc.nodes[id]))));
@@ -1198,7 +1208,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
       primaryNodeId?: string | null;
     }) {
       if (store.state.editingNodeId || store.state.editingRelId) {
-        this.commitActiveEditing();
+        this.dismissActiveEditing();
       }
       store.setState((prev) => {
         const validNodes = Array.from(
@@ -1235,7 +1245,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     selectAllVisible() {
       if (store.state.editingNodeId || store.state.editingRelId) {
-        this.commitActiveEditing();
+        this.dismissActiveEditing();
       }
       store.setState((prev) => {
         const visibleNodes = getVisibleNodeIds(prev.doc);
@@ -1262,7 +1272,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
     selectRelationship(relId: string | null, additive = false) {
       const cur = store.state;
       if (cur.editingNodeId || (cur.editingRelId && (additive || cur.editingRelId !== relId))) {
-        this.commitActiveEditing();
+        this.dismissActiveEditing();
       }
       store.setState((prev) => {
         if (!relId) {
@@ -1308,7 +1318,15 @@ export function createEditorStore(initialDoc?: MapDocument) {
       }
       const target = store.state.doc.nodes[nodeId];
       if (!target || target.locked) return;
-      activeNodeDraft = { nodeId, text: target.text, dirty: false };
+      const canDeleteIfUntouched =
+        isFreshlyCreated &&
+        (target.kind !== 'central' || store.state.doc.rootIds.length > 1);
+      activeNodeDraft = {
+        nodeId,
+        initialText: target.text,
+        text: target.text,
+        dirty: false,
+      };
       activeRelDraft = null;
       store.setState((prev) => ({
         ...prev,
@@ -1318,7 +1336,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         selectedRelIds: [],
         editingNodeId: nodeId,
         editingRelId: null,
-        freshlyCreatedNodeId: isFreshlyCreated ? nodeId : null,
+        freshlyCreatedNodeId: canDeleteIfUntouched ? nodeId : null,
       }));
       this.ensureNodeVisible(nodeId, {
         includeInlineEditor: true,
@@ -1329,12 +1347,18 @@ export function createEditorStore(initialDoc?: MapDocument) {
     startEditingRelationship(relId: string) {
       const cur = store.state;
       if (cur.editingNodeId || (cur.editingRelId && cur.editingRelId !== relId)) {
-        this.commitActiveEditing();
+        this.dismissActiveEditing();
       }
       const rel = store.state.doc.relationships?.find((r) => r.id === relId);
       if (!rel) return;
+      const baseLabel = rel.label ?? '';
       activeNodeDraft = null;
-      activeRelDraft = { relId, text: rel.label ?? '', dirty: false };
+      activeRelDraft = {
+        relId,
+        initialText: baseLabel,
+        text: baseLabel,
+        dirty: false,
+      };
       store.setState((prev) => ({
         ...prev,
         selectedNodeId: null,
@@ -1351,10 +1375,15 @@ export function createEditorStore(initialDoc?: MapDocument) {
       if (store.state.editingNodeId !== nodeId) return;
       if (!activeNodeDraft || activeNodeDraft.nodeId !== nodeId) {
         const baseText = store.state.doc.nodes[nodeId]?.text ?? '';
-        activeNodeDraft = { nodeId, text, dirty: text !== baseText };
+        activeNodeDraft = {
+          nodeId,
+          initialText: baseText,
+          text,
+          dirty: text !== baseText,
+        };
       } else {
         activeNodeDraft.text = text;
-        activeNodeDraft.dirty = true;
+        activeNodeDraft.dirty = text !== activeNodeDraft.initialText;
       }
     },
 
@@ -1363,11 +1392,54 @@ export function createEditorStore(initialDoc?: MapDocument) {
       if (!activeRelDraft || activeRelDraft.relId !== relId) {
         const baseLabel =
           store.state.doc.relationships?.find((r) => r.id === relId)?.label ?? '';
-        activeRelDraft = { relId, text, dirty: text !== baseLabel };
+        activeRelDraft = {
+          relId,
+          initialText: baseLabel,
+          text,
+          dirty: text !== baseLabel,
+        };
       } else {
         activeRelDraft.text = text;
-        activeRelDraft.dirty = true;
+        activeRelDraft.dirty = text !== activeRelDraft.initialText;
       }
+    },
+
+    /**
+     * Завершает активное инлайн-редактирование при уходе фокуса (клик на пустом месте холста,
+     * выбор другого объекта, панорамирование, смена режима):
+     * - если редактировался только что созданный узел/ветка/блок/идея/заметка и его контент НЕ был изменён
+     *   (остался текст-заглушка или пустая строка) — такой элемент удаляется без засорения Undo (`cancelEditing()`);
+     * - во всех остальных случаях изменённый текст синхронно применяется (равносильно `Enter`).
+     */
+    dismissActiveEditing() {
+      if (flushingInlineDraft) return;
+      const st = store.state;
+      if (
+        st.editingNodeId &&
+        st.freshlyCreatedNodeId === st.editingNodeId &&
+        st.doc.nodes[st.editingNodeId]
+      ) {
+        const currentNode = st.doc.nodes[st.editingNodeId]!;
+        if (!isNonTextContent(currentNode.content)) {
+          const matchingDraft =
+            activeNodeDraft && activeNodeDraft.nodeId === st.editingNodeId
+              ? activeNodeDraft
+              : null;
+          const initialTrimmed = (
+            matchingDraft ? matchingDraft.initialText : currentNode.text
+          ).trim();
+          const currentTrimmed = (matchingDraft ? matchingDraft.text : currentNode.text).trim();
+          const hasMeaningfulEdit =
+            Boolean(matchingDraft?.dirty) &&
+            currentTrimmed.length > 0 &&
+            currentTrimmed !== initialTrimmed;
+          if (!hasMeaningfulEdit) {
+            this.cancelEditing();
+            return;
+          }
+        }
+      }
+      this.commitActiveEditing();
     },
 
     /**
@@ -1793,7 +1865,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
       });
     },
 
-    addCentralIdea(position?: Point, text = 'Новая идея'): string {
+    addCentralIdea(position?: Point, text?: string): string {
+      const isDefaultPlaceholder = text === undefined;
+      const resolvedText = text ?? 'Новая идея';
       let createdId = '';
       applyDocRecipe('Добавление центральной идеи', (draft) => {
         const bbox = computeMapBoundingBox(draft, 40);
@@ -1804,7 +1878,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         const palette = draft.settings.palette;
         const color = palette[draft.rootIds.length % Math.max(1, palette.length)] ?? '#0088ce';
         const node = createCentralNode({
-          text,
+          text: resolvedText,
           x: pos.x,
           y: pos.y,
           branchColor: color,
@@ -1815,7 +1889,10 @@ export function createEditorStore(initialDoc?: MapDocument) {
         reanchorFreeNodesInDraft(draft, { onlyOrphaned: false });
       });
       if (createdId) {
-        this.startEditing(createdId);
+        this.startEditing(
+          createdId,
+          isDefaultPlaceholder && store.state.doc.rootIds.length > 1,
+        );
       }
       return createdId;
     },
@@ -4458,7 +4535,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     cleanUpLayout() {
       if (store.state.editingNodeId || store.state.editingRelId) {
-        this.commitActiveEditing();
+        this.dismissActiveEditing();
       }
       applyDocRecipe('Авто-выравнивание карты', (draft) => {
         applySmartLayoutInPlace(draft);
@@ -4467,7 +4544,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     setViewMode(viewMode: WorkspaceViewMode) {
       if (store.state.editingNodeId || store.state.editingRelId) {
-        this.commitActiveEditing();
+        this.dismissActiveEditing();
       }
       applyDocRecipe(
         'Переключение режима отображения',

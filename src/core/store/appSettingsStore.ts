@@ -13,6 +13,16 @@ export type AiContextScope = 'focus-subtree' | 'neighborhood';
 export type AiResponseLanguage = 'auto' | 'ru' | 'en';
 export type AiNodeDensity = 'concise' | 'detailed';
 
+export interface ComfortModeRestoreSnapshot {
+  uiControlScale: number;
+  canvasControlScale: number;
+  fastToolbarShowLabels: boolean;
+  headerUxParadigm: HeaderUxParadigm;
+}
+
+export const COMFORT_MODE_UI_SCALE = 1.35;
+export const COMFORT_MODE_CANVAS_SCALE = 1.55;
+
 export const DEFAULT_FAST_TOOLBAR_ACTIONS: string[] = [
   'number-nodes',
   'toggle-boundary',
@@ -64,6 +74,10 @@ export interface AppSettings {
   aiNodeDensity: AiNodeDensity;
   /** Дефолтный темперамент агентов при приглашении в «⚭ Круг» */
   aiDefaultInitiativeMode: AgentInitiativeMode;
+  /** Сохранённый снимок размеров для точного возврата при выключении «Крупного спокойного режима» */
+  comfortModeRestore: ComfortModeRestoreSnapshot | null;
+  /** Показывать ли однократные ненавязчивые контекстные микро-подсказки по мере роста карты (Just-in-Time Whispers) */
+  onboardingWhispersEnabled: boolean;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -100,6 +114,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   aiResponseLanguage: 'auto',
   aiNodeDensity: 'concise',
   aiDefaultInitiativeMode: 'reflective',
+  comfortModeRestore: null,
+  onboardingWhispersEnabled: true,
 };
 
 const STORAGE_KEY = 'mindmapix:appSettings:v1';
@@ -260,6 +276,28 @@ function sanitizeSettings(raw: Partial<AppSettings> | null | undefined): AppSett
       s.aiDefaultInitiativeMode === 'sparring'
         ? s.aiDefaultInitiativeMode
         : DEFAULT_APP_SETTINGS.aiDefaultInitiativeMode,
+    comfortModeRestore:
+      s.comfortModeRestore &&
+      typeof s.comfortModeRestore === 'object' &&
+      Number.isFinite(Number(s.comfortModeRestore.uiControlScale)) &&
+      Number.isFinite(Number(s.comfortModeRestore.canvasControlScale))
+        ? {
+            uiControlScale:
+              Math.round(clamp(Number(s.comfortModeRestore.uiControlScale), 0.9, 1.4, 1.15) * 20) /
+              20,
+            canvasControlScale:
+              Math.round(
+                clamp(Number(s.comfortModeRestore.canvasControlScale), 0.85, 1.8, 1.25) * 20,
+              ) / 20,
+            fastToolbarShowLabels: Boolean(s.comfortModeRestore.fastToolbarShowLabels),
+            headerUxParadigm:
+              s.comfortModeRestore.headerUxParadigm === 'classic' ? 'classic' : 'instream',
+          }
+        : null,
+    onboardingWhispersEnabled:
+      typeof s.onboardingWhispersEnabled === 'boolean'
+        ? s.onboardingWhispersEnabled
+        : DEFAULT_APP_SETTINGS.onboardingWhispersEnabled,
   };
 }
 
@@ -318,6 +356,70 @@ export function resetAppSettings(): void {
 
 export function useAppSettings(): AppSettings {
   return useStore(appSettingsStore, (s) => s);
+}
+
+/**
+ * Поверх существующих шкал `uiControlScale` / `canvasControlScale` проверяет,
+ * включён ли «Крупный спокойный режим» (для детей младших классов и старшего поколения 60+):
+ * крупные элементы управления + текстовые подписи в нижнем доке.
+ */
+export function isComfortErgonomicMode(
+  settings: Pick<AppSettings, 'uiControlScale' | 'canvasControlScale' | 'fastToolbarShowLabels'>,
+): boolean {
+  return (
+    settings.uiControlScale >= 1.3 - 0.01 &&
+    settings.canvasControlScale >= 1.5 - 0.01 &&
+    settings.fastToolbarShowLabels === true
+  );
+}
+
+export function enableComfortErgonomicMode(): void {
+  const cur = appSettingsStore.state;
+  if (isComfortErgonomicMode(cur)) return;
+  updateAppSettings({
+    comfortModeRestore: {
+      uiControlScale: cur.uiControlScale,
+      canvasControlScale: cur.canvasControlScale,
+      fastToolbarShowLabels: cur.fastToolbarShowLabels,
+      headerUxParadigm: cur.headerUxParadigm,
+    },
+    uiControlScale: COMFORT_MODE_UI_SCALE,
+    canvasControlScale: COMFORT_MODE_CANVAS_SCALE,
+    fastToolbarShowLabels: true,
+    headerUxParadigm: 'instream',
+  });
+}
+
+export function toggleComfortErgonomicMode(): boolean {
+  const cur = appSettingsStore.state;
+  if (isComfortErgonomicMode(cur)) {
+    const restore = cur.comfortModeRestore;
+    const shouldUseRestore =
+      restore &&
+      !(
+        restore.uiControlScale >= 1.3 - 0.01 &&
+        restore.canvasControlScale >= 1.5 - 0.01 &&
+        restore.fastToolbarShowLabels === true
+      );
+    updateAppSettings({
+      uiControlScale: shouldUseRestore
+        ? restore.uiControlScale
+        : DEFAULT_APP_SETTINGS.uiControlScale,
+      canvasControlScale: shouldUseRestore
+        ? restore.canvasControlScale
+        : DEFAULT_APP_SETTINGS.canvasControlScale,
+      fastToolbarShowLabels: shouldUseRestore
+        ? restore.fastToolbarShowLabels
+        : DEFAULT_APP_SETTINGS.fastToolbarShowLabels,
+      headerUxParadigm: shouldUseRestore
+        ? restore.headerUxParadigm
+        : DEFAULT_APP_SETTINGS.headerUxParadigm,
+      comfortModeRestore: null,
+    });
+    return false;
+  }
+  enableComfortErgonomicMode();
+  return true;
 }
 
 export function getSystemPrefersDark(): boolean {

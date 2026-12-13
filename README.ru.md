@@ -17,6 +17,8 @@
   &nbsp;·&nbsp;
   <a href="./docs/user-guide.md">📖 Руководство (Get Started)</a>
   &nbsp;·&nbsp;
+  <a href="./docs/guides/README.md">🧭 Жизненные гайды (6–85+)</a>
+  &nbsp;·&nbsp;
   <a href="#ключевые-возможности">✨ Возможности</a>
   &nbsp;·&nbsp;
   <a href="#быстрый-старт">⚡ Быстрый старт</a>
@@ -131,6 +133,7 @@ pnpm signaling       # Опциональный автономный WebSocket-�
   - `map-importers` — импортёры MindManager (`.mmap`) и ThinkIt (`.mytx`)
   - `file-viewers` — Split-Screen просмотрщики `.md`, `.docx`/`.docs`, `.txt`, `.pdf`
   - `aqal-methodology` — рабочий режим AQAL Workspace 2.0 (4-квадрантный компас, радар слепых пятен, Cynefin, 63 практикума с Кентавр-промптами и диалектический синтез)
+  - `scenario-guides` — 15 интерактивных жизненных и профессиональных карт-гайдов и 7 тематических книг (от домашки первоклассника, быта, сада и семейных мемуаров 60+ до Круга со-мышления, разбора первоисточников, голосового посева, ТРИЗ-изобретений и университетской науки) со встроенными `Split-Screen` шпаргалками и витриной живых онбордингов (`Alt + G`)
   - `markdown-export` — экспорт карты и привязанных кластеров заметок в GitHub-Flavored Markdown (`.md`)
 
 Любой плагин можно включать и отключать на лету в **Настройках приложения → Модульные плагины** (`Cmd/Ctrl + ,`).
@@ -140,6 +143,7 @@ pnpm signaling       # Опциональный автономный WebSocket-�
 ## Документация
 
 - **[Полное руководство пользователя и Get Started (`docs/user-guide.md`)](./docs/user-guide.md)** · **[English Version](./docs/user-guide.en.md)**
+- **[Библиотека жизненных, учебных и профессиональных гайдов (`docs/guides/README.md`)](./docs/guides/README.md)** — сценарии для всех возрастов (`6–85+`), ремёсел, бизнеса, разрешения конфликтов и 7 направлений ВУЗов
 - [Архитектура Контекстно-Адаптивного Пульта Узла и 2D-Вращения Кроны Веток (`docs/adaptive-gizmo-and-canopy-rotation.md`)](./docs/adaptive-gizmo-and-canopy-rotation.md)
 - [Интегральная карта способов мышления AQAL 2.0](./docs/aqal-thinking-map.md) и [Библиотека из 63 практикумов](./docs/methodologies/README.md)
 - [Спецификация P2P WebRTC + Yjs E2EE коллаборации](./docs/p2p-webrtc-collaboration-spec.md)

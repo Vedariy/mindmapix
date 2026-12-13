@@ -225,8 +225,8 @@ export const StickyToolbarControl: React.FC<{
         aria-pressed={active}
         title={
           active
-            ? 'Режим заметок-листков включён: двойной клик по пустому фону бросает листок (нажмите, чтобы выключить)'
-            : 'Включить режим заметок-листков (двойной клик по пустому фону создаёт листок; Alt + двойной клик работает всегда)'
+            ? 'Режим заметок-листков включён (двойной щелчок по пустому холсту создаёт заметку; удержание — Пульт создания)'
+            : 'Заметки-листки (двойной щелчок по пустому месту холста создаёт заметку всегда; удержание — Пульт создания)'
         }
       >
         <StickyNote size={16} color={active ? '#eab308' : undefined} />
@@ -264,7 +264,7 @@ export function getStickyCreationMenuItems(
       label: 'Заметка',
       badge: notesCount > 0 ? notesCount : undefined,
       accentColor: '#eab308',
-      title: 'Добавить свободную заметку-листок (или Alt + двойной клик по холсту)',
+      title: 'Добавить свободную заметку-листок (или двойной щелчок по пустому месту холста)',
       icon: <StickyNote size={16} color="#eab308" />,
       onCreate: () => {
         const pos = pickSmartStickyDropSpot(doc, editor.store.state.selectedNodeId);

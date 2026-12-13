@@ -6,9 +6,11 @@ import {
   Compass,
   CornerDownRight,
   Disc3,
+  Eye,
   FileUp,
   FolderPlus,
   Globe,
+  GraduationCap,
   LayoutGrid,
   List,
   Moon,
@@ -33,9 +35,20 @@ import {
   useSupportedImportAccept,
 } from '../../core/plugins/registry';
 import {
+  isComfortErgonomicMode,
+  toggleComfortErgonomicMode,
   toggleUiDarkAppearance,
+  useAppSettings,
   useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
+import {
+  ARCHIVE_MIGRATION_TRACK_ID,
+  CORE_BASICS_TRACK_ID,
+  dismissOnboardingWelcomeBanner,
+  markFirstBlankMapQuestOffered,
+  startOnboardingTrack,
+  useOnboardingState,
+} from '../../core/store/onboardingStore';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
 import { importImxArchive } from '../../io/imx/imxImporter';
 import {
@@ -57,6 +70,11 @@ import {
 } from '../../io/queries/mapQueries';
 import { mapRepository } from '../../io/storage/mapRepository';
 import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
+import {
+  GUIDE_CATEGORY_CHIPS,
+  type GuideFilterCategoryId,
+  formatComplexityBadge,
+} from '../guides/guideCategories';
 import { AppSettingsModal } from '../settings/AppSettingsModal';
 
 const ACTIVE_WORKSPACE_STORAGE_KEY = 'mindmapix-active-workspace-v1';
@@ -98,7 +116,7 @@ const BUNDLED_IMX_SAMPLES: BundledSample[] = [
 ];
 
 interface DashboardViewProps {
-  onOpenMap: (mapId: string) => void;
+  onOpenMap: (mapId: string, options?: { openRootGuideInSplit?: boolean }) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
@@ -141,9 +159,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const [exportingBackup, setExportingBackup] = useState(false);
   const [loadingSample, setLoadingSample] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guideCategory, setGuideCategory] = useState<GuideFilterCategoryId>('all');
+  const migrationImportPendingRef = useRef(false);
 
+  const appSettings = useAppSettings();
+  const onboarding = useOnboardingState();
+  const comfortActive = isComfortErgonomicMode(appSettings);
   const uiIsDark = useResolvedUiDark();
   const pluginTemplates = useRegisteredTemplates();
+  const filteredPluginTemplates = useMemo(
+    () =>
+      guideCategory === 'all'
+        ? pluginTemplates
+        : pluginTemplates.filter((tpl) => tpl.category === guideCategory),
+    [pluginTemplates, guideCategory],
+  );
   const importAccept = useSupportedImportAccept();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -277,9 +307,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       if (restoredBackupSummary) {
         setStatusMsg(restoredBackupSummary);
       } else if (lastId) {
+        if (migrationImportPendingRef.current) {
+          migrationImportPendingRef.current = false;
+          startOnboardingTrack(ARCHIVE_MIGRATION_TRACK_ID, { resetTrackSteps: true });
+        }
         onOpenMap(lastId);
       }
     } catch (err) {
+      migrationImportPendingRef.current = false;
       setErrorMsg(err instanceof Error ? err.message : 'Ошибка импорта файла');
     }
   };
@@ -329,7 +364,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   };
 
   const handleCreateBlankMap = async () => {
+    const isVeryFirstVisit =
+      !isLoading &&
+      maps.length === 0 &&
+      !onboarding.firstBlankMapQuestOffered &&
+      !onboarding.completedTrackIds.includes(CORE_BASICS_TRACK_ID);
+    if (isVeryFirstVisit) {
+      markFirstBlankMapQuestOffered();
+      startOnboardingTrack(CORE_BASICS_TRACK_ID, { resetTrackSteps: true });
+    }
     const doc = await createMapMutation.mutateAsync({
+      withStarterBranches: false,
+      workspaceId: targetWorkspaceId,
+    });
+    onOpenMap(doc.id);
+  };
+
+  const handleStartInteractivePractice = async () => {
+    markFirstBlankMapQuestOffered();
+    startOnboardingTrack(CORE_BASICS_TRACK_ID, { resetTrackSteps: true });
+    const doc = await createMapMutation.mutateAsync({
+      title: 'Моя первая живая карта',
       withStarterBranches: false,
       workspaceId: targetWorkspaceId,
     });
@@ -770,6 +825,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
 
               <button
                 type="button"
+                data-testid="dashboard-comfort-mode-toggle"
+                className={`btn comfort-mode-pill ${comfortActive ? 'btn-primary' : ''}`}
+                style={{ height: 36, padding: '0 11px', fontSize: 12.5 }}
+                onClick={() => toggleComfortErgonomicMode()}
+                aria-pressed={comfortActive}
+                title="Укрупнить элементы управления и включить текстовые подписи кнопок (удобно детям и старшему поколению 60+)"
+              >
+                <Eye size={15} />
+                <span>👓 Крупный режим</span>
+              </button>
+
+              <button
+                type="button"
                 className="btn"
                 style={{ height: 36, padding: '0 12px', fontSize: 13 }}
                 onClick={() => fileInputRef.current?.click()}
@@ -786,10 +854,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                 style={{ height: 36, padding: '0 12px', fontSize: 13 }}
                 onClick={() => setStarterManualOpen(!starterOpen)}
                 aria-expanded={starterOpen}
-                title={starterOpen ? 'Скрыть шаблоны и примеры' : 'Создать по шаблону или открыть пример'}
+                title={
+                  starterOpen
+                    ? 'Скрыть шаблоны, гайды и примеры'
+                    : 'Открыть жизненные гайды, шаблоны и примеры'
+                }
               >
                 <Sparkles size={15} />
-                <span>Шаблоны</span>
+                <span>Шаблоны и гайды</span>
               </button>
 
               <button
@@ -833,6 +905,83 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
             </div>
           )}
 
+          {/* Спокойная полоса первого входа (без блокирующих модалок): выбор комфортного ритма + живая практика за 60 сек */}
+          {!isLoading &&
+            maps.length === 0 &&
+            !onboarding.welcomeBannerDismissed &&
+            !onboarding.completedTrackIds.includes(CORE_BASICS_TRACK_ID) && (
+              <section
+                className="dash-welcome-strip"
+                data-testid="dashboard-welcome-onboarding-strip"
+                aria-label="Быстрый старт и настройка комфорта"
+              >
+                <div className="dash-welcome-copy">
+                  <div className="dash-welcome-title">
+                    🌱 Добро пожаловать в живой сад мыслей (без аккаунтов и облаков)
+                  </div>
+                  <div className="dash-welcome-desc">
+                    Выберите удобный масштаб экрана или пройдите 5 базовых движений руками на своей
+                    первой карте за одну минуту.
+                  </div>
+                </div>
+
+                <div className="dash-welcome-actions">
+                  <button
+                    type="button"
+                    data-testid="welcome-comfort-toggle-btn"
+                    className={`btn ${comfortActive ? 'btn-primary' : ''}`}
+                    style={{ height: 34, padding: '0 11px', fontSize: 12.5 }}
+                    onClick={() => toggleComfortErgonomicMode()}
+                  >
+                    <Eye size={14} />
+                    <span>
+                      {comfortActive
+                        ? '👓 Крупный режим включён'
+                        : '👓 Крупно и просто (детям и 60+)'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="welcome-migration-import-btn"
+                    className="btn"
+                    style={{ height: 34, padding: '0 11px', fontSize: 12.5 }}
+                    onClick={() => {
+                      migrationImportPendingRef.current = true;
+                      fileInputRef.current?.click();
+                    }}
+                    title="Импортировать архивы iMindMap (.imx), MindManager (.mmap) или ThinkIt (.mytx) с коротким туром адаптации"
+                  >
+                    <FileUp size={14} />
+                    <span>Перевезти архив (.imx / .mmap)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="welcome-start-practice-btn"
+                    className="btn btn-primary"
+                    style={{ height: 34, padding: '0 14px', fontSize: 13 }}
+                    disabled={createMapMutation.isPending}
+                    onClick={() => void handleStartInteractivePractice()}
+                  >
+                    <GraduationCap size={15} />
+                    <span>Живая практика за 60 сек</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="welcome-dismiss-btn"
+                    className="dash-icon-btn"
+                    onClick={() => dismissOnboardingWelcomeBanner()}
+                    title="Скрыть приветственную полосу"
+                    aria-label="Скрыть приветственную полосу"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </section>
+            )}
+
           {/* Сворачиваемая галерея: по умолчанию открыта только при первом визите, а при наличии карт вызывается по кнопке «Шаблоны» */}
           {starterOpen && (
             <section className="dash-starter-shelf" aria-label="Шаблоны и примеры">
@@ -845,7 +994,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     className={`dash-starter-tab ${starterTab === 'templates' ? 'active' : ''}`}
                     onClick={() => setStarterTab('templates')}
                   >
-                    Создать по шаблону
+                    Создать по шаблону и гайду ({pluginTemplates.length + 2})
                   </button>
                   <button
                     type="button"
@@ -872,82 +1021,128 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               </div>
 
               {starterTab === 'templates' ? (
-                <div className="dash-starter-grid">
-                  <button
-                    type="button"
-                    className="dash-starter-card"
-                    disabled={createMapMutation.isPending}
-                    onClick={() => void handleCreateBlankMap()}
-                  >
+                <>
+                  {pluginTemplates.length > 0 && (
                     <div
-                      className="dash-starter-icon"
-                      style={{ background: 'rgba(2, 132, 199, 0.14)', color: '#0284c7' }}
+                      className="guide-category-chip-bar"
+                      role="group"
+                      aria-label="Фильтр гайдов по жизненным задачам"
+                      style={{ marginBottom: 10 }}
                     >
-                      <Plus size={18} />
+                      {GUIDE_CATEGORY_CHIPS.map((chip) => (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          data-dashboard-guide-category={chip.id}
+                          className={`popup-chip guide-category-chip ${
+                            guideCategory === chip.id ? 'active' : ''
+                          }`}
+                          onClick={() => setGuideCategory(chip.id)}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
                     </div>
-                    <div className="dash-starter-meta">
-                      <div className="dash-starter-title">Чистый холст</div>
-                      <div className="dash-starter-desc">Органическая карта с нуля</div>
-                    </div>
-                    <span className="dash-starter-verb">Создать</span>
-                  </button>
+                  )}
 
-                  <button
-                    type="button"
-                    className="dash-starter-card"
-                    disabled={createMapMutation.isPending}
-                    onClick={() => void handleCreateFastCapture()}
-                  >
-                    <div
-                      className="dash-starter-icon"
-                      style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}
-                    >
-                      <Zap size={17} />
-                    </div>
-                    <div className="dash-starter-meta">
-                      <div className="dash-starter-title">Набросать идеи</div>
-                      <div className="dash-starter-desc">Быстрый сбор мыслей · Fast Capture</div>
-                    </div>
-                    <span className="dash-starter-verb">Создать</span>
-                  </button>
+                  <div className="dash-starter-grid">
+                    {guideCategory === 'all' && (
+                      <>
+                        <button
+                          type="button"
+                          className="dash-starter-card"
+                          disabled={createMapMutation.isPending}
+                          onClick={() => void handleCreateBlankMap()}
+                        >
+                          <div
+                            className="dash-starter-icon"
+                            style={{ background: 'rgba(2, 132, 199, 0.14)', color: '#0284c7' }}
+                          >
+                            <Plus size={18} />
+                          </div>
+                          <div className="dash-starter-meta">
+                            <div className="dash-starter-title">Чистый холст</div>
+                            <div className="dash-starter-desc">Органическая карта с нуля</div>
+                          </div>
+                          <span className="dash-starter-verb">Создать</span>
+                        </button>
 
-                  {pluginTemplates.map((tpl) => {
-                    const IconComponent =
-                      tpl.icon === 'disc' ? Disc3 : tpl.icon === 'sparkles' ? Sparkles : Compass;
-                    const accent = tpl.accentColor ?? '#0284c7';
-                    return (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        className="dash-starter-card"
-                        disabled={createMapMutation.isPending}
-                        onClick={async () => {
-                          const doc = await createMapMutation.mutateAsync({
-                            template: tpl.id,
-                            initialViewMode: tpl.initialViewMode,
-                            workspaceId: targetWorkspaceId,
-                          });
-                          onOpenMap(doc.id);
-                        }}
-                      >
-                        <div
-                          className="dash-starter-icon"
-                          style={{
-                            background: 'var(--surface-muted)',
-                            color: accent,
+                        <button
+                          type="button"
+                          className="dash-starter-card"
+                          disabled={createMapMutation.isPending}
+                          onClick={() => void handleCreateFastCapture()}
+                        >
+                          <div
+                            className="dash-starter-icon"
+                            style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}
+                          >
+                            <Zap size={17} />
+                          </div>
+                          <div className="dash-starter-meta">
+                            <div className="dash-starter-title">Набросать идеи</div>
+                            <div className="dash-starter-desc">Быстрый сбор мыслей · Fast Capture</div>
+                          </div>
+                          <span className="dash-starter-verb">Создать</span>
+                        </button>
+                      </>
+                    )}
+
+                    {filteredPluginTemplates.map((tpl) => {
+                      const IconComponent =
+                        tpl.icon === 'disc' ? Disc3 : tpl.icon === 'sparkles' ? Sparkles : Compass;
+                      const accent = tpl.accentColor ?? '#0284c7';
+                      const complexityMeta = formatComplexityBadge(tpl.complexity);
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          data-template-card={tpl.id}
+                          className="dash-starter-card"
+                          disabled={createMapMutation.isPending}
+                          onClick={async () => {
+                            const doc = await createMapMutation.mutateAsync({
+                              template: tpl.id,
+                              initialViewMode: tpl.initialViewMode,
+                              workspaceId: targetWorkspaceId,
+                            });
+                            onOpenMap(doc.id, {
+                              openRootGuideInSplit: Boolean(tpl.autoOpenRootAttachmentInSplit),
+                            });
                           }}
                         >
-                          <IconComponent size={17} />
-                        </div>
-                        <div className="dash-starter-meta">
-                          <div className="dash-starter-title">{tpl.label}</div>
-                          <div className="dash-starter-desc">{tpl.badge}</div>
-                        </div>
-                        <span className="dash-starter-verb">Создать</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                          <div
+                            className="dash-starter-icon"
+                            style={{
+                              background: 'var(--surface-muted)',
+                              color: accent,
+                              fontSize: tpl.emoji ? 18 : undefined,
+                            }}
+                          >
+                            {tpl.emoji ? (
+                              <span aria-hidden="true">{tpl.emoji}</span>
+                            ) : (
+                              <IconComponent size={17} />
+                            )}
+                          </div>
+                          <div className="dash-starter-meta">
+                            <div className="dash-starter-title">{tpl.label}</div>
+                            <div className="dash-starter-desc">{tpl.badge}</div>
+                            {(tpl.audienceLabel || complexityMeta) && (
+                              <div className="dash-starter-subpill">
+                                {complexityMeta ? `${complexityMeta.dot} ` : ''}
+                                {tpl.audienceLabel ?? complexityMeta?.label}
+                              </div>
+                            )}
+                          </div>
+                          <span className="dash-starter-verb">
+                            {tpl.autoOpenRootAttachmentInSplit ? 'Гайд →' : 'Создать'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               ) : (
                 <div className="dash-starter-grid">
                   <button

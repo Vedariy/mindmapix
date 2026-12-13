@@ -138,23 +138,29 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
 
     expect(findRegisteredTemplate('aqal')).toBeDefined();
     expect(findRegisteredTemplate('aqal-canvas')).toBeDefined();
-    expect(getRegisteredTemplates().length).toBe(3);
+    expect(findRegisteredTemplate('guide-kids-homework')).toBeDefined();
+    expect(findRegisteredTemplate('guide-cothinking-circle-session')).toBeDefined();
+    expect(getRegisteredTemplates().length).toBe(18);
     expect(getActiveCollabProvider()?.id).toBe('webrtc-yjs-e2ee');
     expect(getRegisteredExporters().some((e) => e.id === 'markdown-gfm')).toBe(true);
 
-    // Отключаем AQAL и P2P — ядро продолжает работать автономно без единой ошибки
+    // Отключаем AQAL, Гайды и P2P — ядро продолжает работать автономно без единой ошибки
     setPluginEnabled('aqal-methodology', false);
+    setPluginEnabled('scenario-guides', false);
     setPluginEnabled('p2p-collab', false);
 
     expect(findRegisteredTemplate('aqal')).toBeUndefined();
+    expect(findRegisteredTemplate('guide-kids-homework')).toBeUndefined();
     expect(getRegisteredTemplates()).toHaveLength(0);
     expect(getActiveCollabProvider()).toBeNull();
 
     // Включаем обратно
     setPluginEnabled('aqal-methodology', true);
+    setPluginEnabled('scenario-guides', true);
     setPluginEnabled('p2p-collab', true);
 
     expect(findRegisteredTemplate('aqal')).toBeDefined();
+    expect(findRegisteredTemplate('guide-kids-homework')).toBeDefined();
     expect(getActiveCollabProvider()?.id).toBe('webrtc-yjs-e2ee');
   });
 

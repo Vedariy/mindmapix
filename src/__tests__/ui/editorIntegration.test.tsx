@@ -2961,7 +2961,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(manifestBtn.querySelector('.intention-menu-label')).toBeNull();
   });
 
-  it('применяет изменённый текст (как по Enter) при клике на пустом месте во всех режимах (узлы, новые ветки, связи, заголовок карты, Пузыри, Радиус), а отменяет только по Esc', async () => {
+  it('применяет изменённый текст (как по Enter) при клике на пустом месте во всех режимах, но удаляет только что созданный узел/ветку/блок/идею/заметку, если контент не был изменён', async () => {
     const setReactControlValue = (
       el: HTMLInputElement | HTMLTextAreaElement,
       nextValue: string,
@@ -3059,6 +3059,90 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(editor.store.state.editingNodeId).toBeNull();
     expect(editor.store.state.doc.nodes[freshId]?.text).toBe('Новая ветка кликом');
 
+    // 2b. Только что созданные элементы БЕЗ изменения контента при клике на пустом месте (или уходе фокуса на другой узел) ДОЛЖНЫ УДАЛЯТЬСЯ без засорения Undo:
+    // (а) Органическая ветка с нетронутым «Новая ветка»
+    const historyBeforeUntouched = editor.store.state.past.length;
+    let untouchedBranchId = '';
+    await act(async () => {
+      untouchedBranchId = editor.addChildNode(branchA, 'organic')!;
+    });
+    expect(editor.store.state.doc.nodes[untouchedBranchId]).toBeDefined();
+    await act(async () => {
+      bgRect.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(editor.store.state.editingNodeId).toBeNull();
+    expect(editor.store.state.doc.nodes[untouchedBranchId]).toBeUndefined();
+    expect(editor.store.state.past.length).toBe(historyBeforeUntouched);
+
+    // (б) Ветка-блок с нетронутым «Новый блок»
+    let untouchedBoxId = '';
+    await act(async () => {
+      untouchedBoxId = editor.addChildNode(branchA, 'box')!;
+    });
+    expect(editor.store.state.doc.nodes[untouchedBoxId]).toBeDefined();
+    await act(async () => {
+      bgRect.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(editor.store.state.doc.nodes[untouchedBoxId]).toBeUndefined();
+    expect(editor.store.state.past.length).toBe(historyBeforeUntouched);
+
+    // (в) Новая вторая центральная идея с нетронутым «Новая идея»
+    let untouchedCentralId = '';
+    await act(async () => {
+      untouchedCentralId = editor.addCentralIdea();
+    });
+    expect(editor.store.state.doc.rootIds).toHaveLength(2);
+    await act(async () => {
+      bgRect.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(editor.store.state.doc.nodes[untouchedCentralId]).toBeUndefined();
+    expect(editor.store.state.doc.rootIds).toEqual([rootId]);
+    expect(editor.store.state.past.length).toBe(historyBeforeUntouched);
+
+    // (г) Новая свободная заметка-листок без введённого текста
+    let untouchedFreeId = '';
+    await act(async () => {
+      untouchedFreeId = editor.addFreeNode({
+        position: { x: 320, y: 210 },
+        presentation: 'sticky-note',
+        startEdit: true,
+      });
+    });
+    expect(editor.store.state.doc.nodes[untouchedFreeId]).toBeDefined();
+    await act(async () => {
+      bgRect.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(editor.store.state.doc.nodes[untouchedFreeId]).toBeUndefined();
+    expect(editor.store.state.past.length).toBe(historyBeforeUntouched);
+
+    // (д) Свежесозданная ветка, в которой ввели текст и стёрли обратно в пустую строку, либо кликнули другой узел без изменения «Новая ветка»
+    let erasedFreshId = '';
+    await act(async () => {
+      erasedFreshId = editor.addChildNode(branchA, 'organic')!;
+    });
+    const erasedTa = container.querySelector('textarea.inline-editor-textarea') as HTMLTextAreaElement;
+    await act(async () => {
+      setReactControlValue(erasedTa, '   ');
+      bgRect.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(editor.store.state.doc.nodes[erasedFreshId]).toBeUndefined();
+
+    let switchedAwayFreshId = '';
+    await act(async () => {
+      switchedAwayFreshId = editor.addSiblingNode(branchA)!;
+    });
+    expect(editor.store.state.doc.nodes[switchedAwayFreshId]).toBeDefined();
+    await act(async () => {
+      editor.selectNode(branchB);
+    });
+    expect(editor.store.state.doc.nodes[switchedAwayFreshId]).toBeUndefined();
+    expect(editor.store.state.selectedNodeId).toBe(branchB);
+
     // 3. Редактируем один узел и сразу кликаем/выбираем другой узел -> текст первого применяется
     await act(async () => {
       editor.startEditing(branchB);
@@ -3146,7 +3230,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(container.querySelector('.inline-editor-overlay')).toBeNull();
     expect(editor.store.state.doc.nodes[branchB]!.text).toBe('Пузырь сохранён кликом');
 
-    // 7. Режим «Радиус» (RadialMapView): клик на пустом месте сохраняет текст сектора, Esc отменяет
+    // 7. Режим «Радиус» (RadialMapView): клик на пустом месте сохраняет текст существующего сектора, но удаляет только что добавленный «+ Сектор» без изменения текста
     await act(async () => {
       editor.selectNode(branchB);
       root.render(<RadialMapView editor={editor} />);
@@ -3170,6 +3254,26 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
     expect(container.querySelector('.inline-editor-overlay')).toBeNull();
     expect(editor.store.state.doc.nodes[branchB]!.text).toBe('Сектор сохранён кликом');
+
+    await act(async () => {
+      editor.selectNode(branchB);
+    });
+    const childrenBeforeRadialAdd = editor.store.state.doc.nodes[branchB]!.childrenIds.length;
+    const addSectorBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('Сектор'),
+    )!;
+    expect(addSectorBtn).toBeDefined();
+    await act(async () => {
+      addSectorBtn.click();
+    });
+    expect(editor.store.state.doc.nodes[branchB]!.childrenIds.length).toBe(childrenBeforeRadialAdd + 1);
+    expect(container.querySelector('.inline-editor-overlay input.inline-editor-textarea')).not.toBeNull();
+    await act(async () => {
+      radialSvg.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(container.querySelector('.inline-editor-overlay')).toBeNull();
+    expect(editor.store.state.doc.nodes[branchB]!.childrenIds.length).toBe(childrenBeforeRadialAdd);
   });
 
   it('поддерживает нейроэргономическую архитектуру шапки InStream (Триада, Оптики O(1), Орбита Соприсутствия ⚭, физика тишины, затихание при вводе) и переключение Classic <-> InStream', async () => {

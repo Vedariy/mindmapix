@@ -1,5 +1,18 @@
 import { useStore } from '@tanstack/react-store';
-import { Blocks, Lock, Monitor, Moon, RotateCcw, Settings, ShieldCheck, Sparkles, Sun, X } from 'lucide-react';
+import {
+  Blocks,
+  Eye,
+  GraduationCap,
+  Lock,
+  Monitor,
+  Moon,
+  RotateCcw,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  X,
+} from 'lucide-react';
 import React, { useEffect } from 'react';
 import {
   AVAILABLE_FONT_FAMILIES,
@@ -25,11 +38,18 @@ import {
   type HeaderUxParadigm,
   type IntentionGlyphLabelMode,
   type UiAppearanceMode,
+  isComfortErgonomicMode,
   resetAppSettings,
+  toggleComfortErgonomicMode,
   updateAppSettings,
   useAppSettings,
   useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
+import {
+  CORE_BASICS_TRACK_ID,
+  resetAllOnboardingProgress,
+  startOnboardingTrack,
+} from '../../core/store/onboardingStore';
 import type { EditorController } from '../../core/store/editorStore';
 import {
   EmergenceGlyph,
@@ -326,6 +346,38 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
                 В тёмном режиме панели, инспектор и светлые карты мягко адаптируются под тёмный
                 сланец без изменения сохранённых цветов документа.
+              </div>
+            </div>
+
+            <div className="field-group" style={{ marginTop: 4 }}>
+              <div className="comfort-settings-banner">
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                    👓 Крупный спокойный режим (детям и 60+)
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: 'var(--text-secondary)',
+                      lineHeight: 1.35,
+                      marginTop: 2,
+                    }}
+                  >
+                    Одним кликом укрупняет кнопки и элементы на холсте, включает текстовые подписи в
+                    нижнем доке и убирает лишний шум шапки.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-comfort-mode-toggle"
+                  className={`btn ${isComfortErgonomicMode(settings) ? 'btn-primary' : ''}`}
+                  style={{ height: 34, padding: '0 12px', fontSize: 12.5, flexShrink: 0 }}
+                  onClick={() => toggleComfortErgonomicMode()}
+                  aria-pressed={isComfortErgonomicMode(settings)}
+                >
+                  <Eye size={14} />
+                  <span>{isComfortErgonomicMode(settings) ? 'Включён' : 'Включить'}</span>
+                </button>
               </div>
             </div>
 
@@ -681,6 +733,59 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                 onChange={(e) => updateAppSettings({ showSelectionHints: e.target.checked })}
               />
             </label>
+
+            <label className="app-settings-toggle-row">
+              <div>
+                <div className="app-settings-toggle-title">
+                  Контекстные микро-подсказки при освоении механик
+                </div>
+                <div className="app-settings-toggle-desc">
+                  Однократные тихие подсказки по мере роста вашей карты (например, про 2D-вращение
+                  широкой кроны ↺ или чтение вложений в Split-Screen)
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="settings-whispers-toggle"
+                checked={settings.onboardingWhispersEnabled}
+                onChange={(e) =>
+                  updateAppSettings({ onboardingWhispersEnabled: e.target.checked })
+                }
+              />
+            </label>
+
+            <div className="comfort-settings-banner" style={{ marginTop: 6 }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                  🎓 Интерактивное обучение («Руки помнят»)
+                </div>
+                <div
+                  style={{
+                    fontSize: 11.5,
+                    color: 'var(--text-secondary)',
+                    lineHeight: 1.35,
+                    marginTop: 2,
+                  }}
+                >
+                  Сбросить пройденные треки и однократные подсказки и запустить живую практику на
+                  холсте.
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="settings-restart-onboarding-btn"
+                className="btn"
+                style={{ height: 32, padding: '0 11px', fontSize: 12, flexShrink: 0 }}
+                onClick={() => {
+                  resetAllOnboardingProgress();
+                  startOnboardingTrack(CORE_BASICS_TRACK_ID, { resetTrackSteps: true });
+                  onClose();
+                }}
+              >
+                <GraduationCap size={14} />
+                <span>Пройти заново</span>
+              </button>
+            </div>
 
             <label className="app-settings-toggle-row">
               <div>

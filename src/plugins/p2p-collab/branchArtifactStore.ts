@@ -14,6 +14,7 @@ import { appSettingsStore } from '../../core/store/appSettingsStore';
 import { buildCustomPromptDirectives } from '../../core/store/coThinkingStudioStore';
 import { cacheDocumentTextExcerptInRam } from '../../core/store/documentTextCache';
 import type { EditorController } from '../../core/store/editorStore';
+import { bumpOnboardingSignal } from '../../core/store/onboardingStore';
 import { mapRepository } from '../../io/storage/mapRepository';
 
 export interface BranchArtifactComposerState {
@@ -39,6 +40,10 @@ export const INITIAL_BRANCH_ARTIFACT_COMPOSER_STATE: BranchArtifactComposerState
 export const branchArtifactComposerStore = new Store<BranchArtifactComposerState>(
   INITIAL_BRANCH_ARTIFACT_COMPOSER_STATE,
 );
+
+branchArtifactComposerStore.subscribe(() => {
+  bumpOnboardingSignal();
+});
 
 let activeArtifactAbort: AbortController | null = null;
 

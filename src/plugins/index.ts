@@ -11,11 +11,13 @@ import { mapImportersPlugin } from './map-importers';
 import { markdownExportPlugin } from './markdown-export';
 import { mediaContentPlugin } from './media-content';
 import { p2pCollabPlugin } from './p2p-collab';
+import { scenarioGuidesPlugin } from './scenario-guides';
 import { stickyClustersPlugin } from './sticky-clusters';
 
 export const BUILTIN_PLUGINS: MindMapixPlugin[] = [
   p2pCollabPlugin,
   localCoThinkerPlugin,
+  scenarioGuidesPlugin,
   aqalMethodologyPlugin,
   attentionSoundscapesPlugin,
   stickyClustersPlugin,

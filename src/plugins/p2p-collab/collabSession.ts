@@ -46,6 +46,7 @@ import {
 } from '../../core/store/coThinkingStudioStore';
 import { getActiveSplitDocumentForMap } from '../../core/store/documentTextCache';
 import type { EditorController } from '../../core/store/editorStore';
+import { bumpOnboardingSignal } from '../../core/store/onboardingStore';
 import { getCachedAssetBytes, mapRepository } from '../../io/storage/mapRepository';
 import {
   type RoomCredentials,
@@ -277,6 +278,7 @@ export class CollabSessionManager {
     this.store.subscribe(() => {
       sessionByDocIdRegistry.set(this.editor.store.state.doc.id, this);
       bumpFieldLensRevision();
+      bumpOnboardingSignal();
     });
   }
 

@@ -18,6 +18,7 @@ interface InlineEditorProps {
   isDarkTheme?: boolean;
   onDraftChange?: (nodeId: string, draftText: string) => void;
   onCommit: (nodeId: string, nextText: string) => void;
+  onDismiss?: (nodeId: string, currentText: string) => void;
   onCancel: () => void;
   onCommitAndAddChild: (nodeId: string, nextText: string) => void;
 }
@@ -28,6 +29,7 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
   isDarkTheme = false,
   onDraftChange,
   onCommit,
+  onDismiss,
   onCancel,
   onCommitAndAddChild,
 }) => {
@@ -293,10 +295,18 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
           setDraft(nextValue);
           onDraftChange?.(node.id, nextValue);
         }}
-        onBlur={() => {
+        onBlur={(e) => {
           if (handledRef.current) return;
+          const relatedEl = e.relatedTarget as Element | null;
+          if (relatedEl?.closest?.('.sticky-dock-add-btn')) {
+            return;
+          }
           handledRef.current = true;
-          onCommit(node.id, draft);
+          if (onDismiss) {
+            onDismiss(node.id, draft);
+          } else {
+            onCommit(node.id, draft);
+          }
         }}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.code === 'KeyS') {

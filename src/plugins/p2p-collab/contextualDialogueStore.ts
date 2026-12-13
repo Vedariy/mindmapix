@@ -19,6 +19,7 @@ import {
 } from '../../core/store/coThinkingStudioStore';
 import { getActiveSplitDocumentForMap } from '../../core/store/documentTextCache';
 import type { EditorController } from '../../core/store/editorStore';
+import { bumpOnboardingSignal } from '../../core/store/onboardingStore';
 import { getCollabSessionForEditor } from './collabSession';
 
 const DIALOGUE_STORAGE_PREFIX = 'mindmapix:personal-dialogue-v1:';
@@ -127,6 +128,10 @@ export const contextualDialogueStore = new Store<ContextualDialogueStoreState>({
     focusNodeIds: [],
     draft: '',
   },
+});
+
+contextualDialogueStore.subscribe(() => {
+  bumpOnboardingSignal();
 });
 
 export function ensureMapDialogueThread(

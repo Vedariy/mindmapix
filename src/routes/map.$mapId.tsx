@@ -3,7 +3,10 @@ import { createRoute, useNavigate } from '@tanstack/react-router';
 import { useStore } from '@tanstack/react-store';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MindMapCanvas } from '../components/canvas/MindMapCanvas';
+import { ScenarioGuidesModal } from '../components/guides/ScenarioGuidesModal';
 import { HistoryDrawer } from '../components/history/HistoryDrawer';
+import { ContextualWhisperToast } from '../components/onboarding/ContextualWhisperToast';
+import { InteractiveOnboardingHud } from '../components/onboarding/InteractiveOnboardingHud';
 import { HorizonSurfaceSheet } from '../components/horizon/HorizonSurfaceSheet';
 import {
   type ReferenceMapSplitRequest,
@@ -51,6 +54,7 @@ import type {
   CollabSessionPort,
   CollabSessionSnapshot,
   ExporterContribution,
+  OnboardingBeaconTarget,
 } from '../core/plugins/types';
 import { useAppSettings, useResolvedUiDark } from '../core/store/appSettingsStore';
 import {
@@ -85,6 +89,7 @@ import { rootRoute } from './__root';
 export interface MapEditorSearch {
   focus?: string;
   panel?: 'style' | 'content';
+  guide?: string;
 }
 
 export const mapEditorRoute = createRoute({
@@ -93,6 +98,7 @@ export const mapEditorRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): MapEditorSearch => ({
     focus: typeof search.focus === 'string' ? search.focus : undefined,
     panel: search.panel === 'content' || search.panel === 'style' ? search.panel : undefined,
+    guide: typeof search.guide === 'string' ? search.guide : undefined,
   }),
   component: MapEditorRoutePage,
 });
@@ -169,6 +175,12 @@ function MapEditorRoutePage(): React.ReactElement {
   const [snapshotsRevision, setSnapshotsRevision] = useState(0);
   const lastAutoSnapshotAtRef = useRef<number>(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [guidesOpen, setGuidesOpen] = useState(false);
+  const [hasOpenedSplitPreview, setHasOpenedSplitPreview] = useState(false);
+  const [activeOnboardingBeacon, setActiveOnboardingBeacon] =
+    useState<OnboardingBeaconTarget | null>(null);
+  const [pulsedWhisperBeacon, setPulsedWhisperBeacon] =
+    useState<OnboardingBeaconTarget | null>(null);
   const [presenting, setPresenting] = useState(false);
   const [spacePressed, setSpacePressed] = useState(false);
   const [linkedDiskFileName, setLinkedDiskFileName] = useState<string | null>(null);
@@ -237,6 +249,7 @@ function MapEditorRoutePage(): React.ReactElement {
     (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => {
       if (files.length === 0) return;
       setInspectorOpen(false);
+      setHasOpenedSplitPreview(true);
       setFilePreview({ files, activeIndex, sourceLabel });
     },
     [],
@@ -397,7 +410,22 @@ function MapEditorRoutePage(): React.ReactElement {
     lastAutoSnapshotAtRef.current = 0;
     editor.loadDocument(bundle.document);
 
-    if (search.focus && bundle.document.nodes[search.focus]) {
+    if (search.guide === '1') {
+      const rootWithGuide = bundle.document.rootIds
+        .map((rid) => bundle.document.nodes[rid])
+        .find((n) => (n?.attachments.attachedFiles?.length ?? 0) > 0);
+      if (rootWithGuide && rootWithGuide.attachments.attachedFiles) {
+        setReferenceSplit(null);
+        handleOpenAttachedFiles(rootWithGuide.attachments.attachedFiles, 0, rootWithGuide.text);
+      }
+      requestAnimationFrame(() => {
+        const leftPaneW = Math.max(
+          360,
+          Math.round(window.innerWidth * (1 - splitWidthPct / 100)),
+        );
+        editor.fitToViewport(leftPaneW, window.innerHeight);
+      });
+    } else if (search.focus && bundle.document.nodes[search.focus]) {
       const targetNode = bundle.document.nodes[search.focus]!;
       editor.selectNode(search.focus);
       requestAnimationFrame(() => {
@@ -413,7 +441,7 @@ function MapEditorRoutePage(): React.ReactElement {
         editor.fitToViewport(window.innerWidth, window.innerHeight);
       });
     }
-  }, [bundle, editor, search.focus]);
+  }, [bundle, editor, handleOpenAttachedFiles, search.focus, search.guide, splitWidthPct]);
 
   // Автоподключение к комнате совместной работы через порт плагина при наличии приглашения в URL
   useEffect(() => {
@@ -822,6 +850,12 @@ function MapEditorRoutePage(): React.ReactElement {
           if (next) setOutlineOpen(false);
           return next;
         });
+        return;
+      }
+
+      if (!mod && e.altKey && !e.shiftKey && e.code === 'KeyG') {
+        e.preventDefault();
+        setGuidesOpen((v) => !v);
         return;
       }
 
@@ -1266,6 +1300,7 @@ function MapEditorRoutePage(): React.ReactElement {
     <div
       className="editor-shell"
       data-theme={shellIsDark ? 'dark' : undefined}
+      data-onboarding-beacon={activeOnboardingBeacon ?? pulsedWhisperBeacon ?? undefined}
       onDragOver={(e) => e.preventDefault()}
       onDrop={async (e) => {
         e.preventDefault();
@@ -1381,6 +1416,7 @@ function MapEditorRoutePage(): React.ReactElement {
                 editor.fitToViewport(w, h);
               }}
               onOpenSettings={() => setSettingsOpen(true)}
+              onOpenGuides={() => setGuidesOpen(true)}
             />
           )}
 
@@ -1484,6 +1520,27 @@ function MapEditorRoutePage(): React.ReactElement {
               onExtractSubmap={(nid, clear) => void handleExtractSubmap(nid, clear)}
               onSendNodesToHorizon={handleSendNodesToHorizon}
             />
+          )}
+
+          {!presenting && (
+            <>
+              <InteractiveOnboardingHud
+                editor={editor}
+                hasOpenedSplitPreview={hasOpenedSplitPreview}
+                collabSnapshot={collabSnapshot}
+                onActiveBeaconChange={setActiveOnboardingBeacon}
+              />
+              <ContextualWhisperToast
+                editor={editor}
+                hasOpenedSplitPreview={hasOpenedSplitPreview}
+                onPulseBeacon={(beacon) => {
+                  setPulsedWhisperBeacon(beacon);
+                  window.setTimeout(() => {
+                    setPulsedWhisperBeacon((cur) => (cur === beacon ? null : cur));
+                  }, 4200);
+                }}
+              />
+            </>
           )}
         </div>
 
@@ -1610,6 +1667,29 @@ function MapEditorRoutePage(): React.ReactElement {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         editor={editor}
+      />
+
+      <ScenarioGuidesModal
+        open={guidesOpen}
+        currentDocId={editor.store.state.doc.id}
+        creatingMap={createMapMutation.isPending}
+        onClose={() => setGuidesOpen(false)}
+        onOpenFilesInSplit={(files, activeIndex = 0, sourceLabel) => {
+          setReferenceSplit(null);
+          handleOpenAttachedFiles(files, activeIndex, sourceLabel);
+        }}
+        onCreateMapFromGuide={async (tpl) => {
+          const created = await createMapMutation.mutateAsync({
+            template: tpl.id,
+            initialViewMode: tpl.initialViewMode,
+            workspaceId: docWorkspaceId,
+          });
+          void navigate({
+            to: '/map/$mapId',
+            params: { mapId: created.id },
+            search: tpl.autoOpenRootAttachmentInSplit ? { guide: '1' } : {},
+          });
+        }}
       />
     </div>
   );

@@ -1,5 +1,6 @@
 import { useStore } from '@tanstack/react-store';
 import {
+  BookOpen,
   Check,
   ChevronDown,
   ChevronsDownUp,
@@ -9,8 +10,10 @@ import {
   CornerLeftUp,
   Disc3,
   Download,
+  Eye,
   EyeOff,
   FolderOpen,
+  GraduationCap,
   Grid3X3,
   History,
   ListTree,
@@ -46,11 +49,17 @@ import type { ExporterContribution } from '../../core/plugins/types';
 import {
   type UiAppearanceMode,
   applyDocumentUiThemeAttribute,
+  isComfortErgonomicMode,
   resolveUiIsDark,
+  toggleComfortErgonomicMode,
   updateAppSettings,
   useAppSettings,
   useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
+import {
+  CORE_BASICS_TRACK_ID,
+  startOnboardingTrack,
+} from '../../core/store/onboardingStore';
 import type { EditorController } from '../../core/store/editorStore';
 import {
   EmergenceGlyph,
@@ -135,6 +144,7 @@ interface EditorToolbarsProps {
   onExportOpml: () => void;
   onFitScreen: () => void;
   onOpenSettings?: () => void;
+  onOpenGuides?: () => void;
 }
 
 export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
@@ -175,6 +185,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   onExportOpml,
   onFitScreen,
   onOpenSettings,
+  onOpenGuides,
 }) => {
   const [emergenceMenuOpen, setEmergenceMenuOpen] = useState(false);
   const [manifestMenuOpen, setManifestMenuOpen] = useState(false);
@@ -681,6 +692,35 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             <Plus size={15} style={{ flexShrink: 0 }} /> Новая карта
                           </span>
                         </button>
+                        {onOpenGuides && (
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setWsMenuOpen(false);
+                              onOpenGuides();
+                            }}
+                          >
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <BookOpen size={15} style={{ flexShrink: 0 }} /> Гайды и жизненные
+                              рецепты…
+                            </span>
+                            <span className="dropdown-shortcut">⌥G</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setWsMenuOpen(false);
+                            startOnboardingTrack(CORE_BASICS_TRACK_ID, { resetTrackSteps: true });
+                          }}
+                        >
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <GraduationCap size={15} style={{ flexShrink: 0 }} /> Живая практика
+                            (60 сек)…
+                          </span>
+                        </button>
                         <button
                           type="button"
                           className="dropdown-item"
@@ -964,6 +1004,35 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                           <Plus size={15} style={{ flexShrink: 0 }} /> Новая карта
+                        </span>
+                      </button>
+                      {onOpenGuides && (
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setEmergenceMenuOpen(false);
+                            onOpenGuides();
+                          }}
+                        >
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <BookOpen size={15} style={{ flexShrink: 0 }} /> Гайды и жизненные
+                            рецепты…
+                          </span>
+                          <span className="dropdown-shortcut">⌥G</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="dropdown-item"
+                        onClick={() => {
+                          setEmergenceMenuOpen(false);
+                          startOnboardingTrack(CORE_BASICS_TRACK_ID, { resetTrackSteps: true });
+                        }}
+                      >
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <GraduationCap size={15} style={{ flexShrink: 0 }} /> Живая практика
+                          (60 сек)…
                         </span>
                       </button>
                       <button
@@ -1352,6 +1421,26 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           </button>
                         );
                       })}
+                      {onOpenGuides && (
+                        <>
+                          <div className="dropdown-divider" />
+                          <button
+                            type="button"
+                            data-testid="optics-open-guides-btn"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setOpticsMenuOpen(false);
+                              onOpenGuides();
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                              <BookOpen size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                              <span>Подобрать рецепт под жизненную задачу…</span>
+                            </span>
+                            <span className="dropdown-shortcut">⌥G</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1528,6 +1617,21 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
                     <button
                       type="button"
+                      data-testid="toolbar-comfort-mode-item"
+                      className="dropdown-item"
+                      onClick={() => {
+                        toggleComfortErgonomicMode();
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        <Eye size={15} />
+                        <span>Крупный спокойный режим (детям и 60+)</span>
+                      </span>
+                      {isComfortErgonomicMode(appSettings) && <span className="badge">Вкл</span>}
+                    </button>
+
+                    <button
+                      type="button"
                       className="dropdown-item zen-autohide-toggle-item"
                       onClick={() => {
                         const next = !autoHideEnabled;
@@ -1544,6 +1648,26 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       </span>
                       {autoHideEnabled && <span className="badge">Вкл</span>}
                     </button>
+
+                    {onOpenGuides && (
+                      <>
+                        <div className="dropdown-divider" />
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setAppearanceMenuOpen(false);
+                            onOpenGuides();
+                          }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <BookOpen size={15} />
+                            <span>Гайды и жизненные рецепты…</span>
+                          </span>
+                          <span className="dropdown-shortcut">⌥G</span>
+                        </button>
+                      </>
+                    )}
 
                     {onOpenSettings && (
                       <>

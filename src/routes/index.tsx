@@ -13,11 +13,11 @@ function IndexRoutePage(): React.ReactElement {
   const navigate = useNavigate();
   return (
     <DashboardView
-      onOpenMap={(mapId) => {
+      onOpenMap={(mapId, options) => {
         void navigate({
           to: '/map/$mapId',
           params: { mapId },
-          search: {},
+          search: options?.openRootGuideInSplit ? { guide: '1' } : {},
         });
       }}
     />

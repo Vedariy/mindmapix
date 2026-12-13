@@ -52,6 +52,19 @@ import {
   LensArchetypeStudioSettingsSection,
   LensArchetypeStudioWorkspace,
 } from './ui/LensArchetypeStudioModal';
+import {
+  CENTAUR_DOCUMENTS_VOICE_TRACK_ID,
+  COTHINKING_CIRCLE_TRACK_ID,
+  COTHINKING_ONBOARDING_TRACKS,
+  STUDIO_LENSES_PRIVACY_TRACK_ID,
+} from './cothinkingOnboardingTracks';
+
+export {
+  CENTAUR_DOCUMENTS_VOICE_TRACK_ID,
+  COTHINKING_CIRCLE_TRACK_ID,
+  COTHINKING_ONBOARDING_TRACKS,
+  STUDIO_LENSES_PRIVACY_TRACK_ID,
+};
 
 export { CollabSessionManager } from './collabSession';
 export * from './branchArtifactStore';
@@ -701,4 +714,5 @@ export const p2pCollabPlugin: MindMapixPlugin = {
       ),
     },
   ],
+  onboardingTracks: COTHINKING_ONBOARDING_TRACKS,
 };

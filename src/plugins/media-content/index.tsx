@@ -2,7 +2,7 @@
 
 import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
-import { Film, ImageIcon, Link2, Type, Volume2, X } from 'lucide-react';
+import { Film, FolderOpen, ImageIcon, Link2, Type, Volume2, X } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { BUILTIN_FALLBACK_ICON_SPECS } from '../../core/geometry/fallbackVisuals';
 import {
@@ -1272,6 +1272,208 @@ function buildStandaloneFreeNodeGlyphSvg(params: {
   return `<g class="${cssClass}" data-free-node-glyph="${icon}"><rect x="${(-badgeSize / 2).toFixed(1)}" y="${(badgeCy - badgeSize / 2).toFixed(1)}" width="${badgeSize}" height="${badgeSize}" rx="14" fill="${bg}" stroke="${escapeXml(accentColor)}" stroke-width="1.6" /><g transform="translate(0, ${badgeCy.toFixed(1)}) scale(${iconScale})">${iconParts.join('')}</g>${labelSvg}</g>`;
 }
 
+export async function ingestExternalFilesOntoCanvas(params: {
+  doc: MapDocument;
+  editor: EditorController;
+  files: File[];
+  worldPoint: Point;
+  targetNodeId: string | null;
+  source: 'drop' | 'paste' | 'picker';
+}): Promise<boolean> {
+  const { doc, editor, files, worldPoint, targetNodeId, source } = params;
+  let handledCount = 0;
+  const canAttachToTargetTreeNode = Boolean(
+    targetNodeId &&
+      doc.nodes[targetNodeId] &&
+      !doc.nodes[targetNodeId]!.locked &&
+      !isFreeRootNode(doc, targetNodeId),
+  );
+  // Если на момент Paste выбран свободный узел — размещаем новые свободные узлы рядом с ним в кластер
+  let lastCreatedFreeId: string | null =
+    source === 'paste' && targetNodeId && isFreeRootNode(doc, targetNodeId)
+      ? targetNodeId
+      : null;
+
+  for (let idx = 0; idx < files.length; idx++) {
+    const file = files[idx]!;
+    const unit = await ingestFileToContentUnit(doc.id, file, {
+      forFreeNode: true,
+    });
+    if (!unit) continue;
+
+    handledCount += 1;
+    const allAssetMetas = [unit.assetMeta, ...(unit.extraAssetMetas ?? [])];
+    const hasMeaningfulName =
+      Boolean(file.name?.trim()) && !isGenericClipboardAutoName(file.name);
+    const shouldAttachFileRecord = unit.content.type === 'file' || hasMeaningfulName;
+    const attachedFiles: AttachedFile[] | undefined = shouldAttachFileRecord
+      ? [
+          {
+            id: createId({
+              entity: 'attachment',
+              pluginId: MEDIA_CONTENT_PLUGIN_ID,
+              origin: 'manual',
+            }),
+            assetId: unit.assetMeta.id,
+            name: file.name?.trim() || unit.assetMeta.originalName || 'file',
+            mimeType: unit.assetMeta.mimeType,
+            byteSize: unit.assetMeta.byteSize,
+          },
+        ]
+      : undefined;
+    const idContentType =
+      unit.content.type === 'file' &&
+      inferFileGlyphIcon(file.name, unit.assetMeta.mimeType) === 'archive'
+        ? 'archive'
+        : unit.content.type;
+    const presentation = inferFreeNodePresentation(
+      unit.content,
+      unit.fallbackRepresentation,
+      false,
+    );
+
+    if (canAttachToTargetTreeNode && targetNodeId) {
+      editor.addChildNode(targetNodeId, 'box', {
+        content: unit.content,
+        fallbackRepresentation: unit.fallbackRepresentation,
+        presentation,
+        assetMetas: allAssetMetas,
+        attachedFiles,
+        idHint: {
+          entity: 'node',
+          pluginId: MEDIA_CONTENT_PLUGIN_ID,
+          origin: 'manual',
+          contentType: idContentType,
+        },
+        startEdit: false,
+      });
+    } else {
+      const liveDoc = editor.store.state.doc;
+      let targetPos: Point = {
+        x: worldPoint.x + (idx % 3) * 168,
+        y: worldPoint.y + Math.floor(idx / 3) * 124,
+      };
+
+      if (lastCreatedFreeId && liveDoc.nodes[lastCreatedFreeId]) {
+        const refNode = liveDoc.nodes[lastCreatedFreeId]!;
+        const newDims = computeBoxDimensions(
+          {
+            ...refNode,
+            text: unit.fallbackRepresentation.text ?? '',
+            content: unit.content,
+            fallbackRepresentation: unit.fallbackRepresentation,
+            presentation,
+            geometry: {
+              ...refNode.geometry,
+              width: undefined,
+              height: undefined,
+              userSized: false,
+            },
+          },
+          liveDoc,
+        );
+        const existingBoxes = getFreeRootIds(liveDoc)
+          .map((fid) => {
+            const n = liveDoc.nodes[fid];
+            if (!n) return null;
+            const d = computeBoxDimensions(n, liveDoc);
+            return {
+              id: fid,
+              x: n.geometry.x,
+              y: n.geometry.y,
+              width: d.width,
+              height: d.height,
+            };
+          })
+          .filter(
+            (b): b is { id: string; x: number; y: number; width: number; height: number } =>
+              Boolean(b),
+          );
+        const boxEdgeGap = (
+          a: { x: number; y: number; width: number; height: number },
+          b: { x: number; y: number; width: number; height: number },
+        ) =>
+          Math.hypot(
+            Math.max(0, Math.abs(a.x - b.x) - (a.width + b.width) * 0.5),
+            Math.max(0, Math.abs(a.y - b.y) - (a.height + b.height) * 0.5),
+          );
+
+        const clusterBoxes = existingBoxes.filter((b) => b.id === lastCreatedFreeId);
+        const visitedIds = new Set<string>([lastCreatedFreeId]);
+        const queue = [...clusterBoxes];
+        while (queue.length > 0) {
+          const cur = queue.shift()!;
+          for (const other of existingBoxes) {
+            if (!visitedIds.has(other.id) && boxEdgeGap(cur, other) <= 92) {
+              visitedIds.add(other.id);
+              clusterBoxes.push(other);
+              queue.push(other);
+            }
+          }
+        }
+
+        const candidates: Point[] = [];
+        for (const member of clusterBoxes) {
+          const stepX = (member.width + newDims.width) * 0.5 + 16;
+          const stepY = (member.height + newDims.height) * 0.5 + 16;
+          candidates.push(
+            { x: member.x + stepX, y: member.y },
+            { x: member.x, y: member.y + stepY },
+            { x: member.x - stepX, y: member.y },
+            { x: member.x, y: member.y - stepY },
+            { x: member.x + stepX, y: member.y + stepY * 0.6 },
+            { x: member.x - stepX, y: member.y + stepY * 0.6 },
+          );
+        }
+        const validCandidate = candidates.find((pt) => {
+          const cand = { x: pt.x, y: pt.y, width: newDims.width, height: newDims.height };
+          const noOverlap = existingBoxes.every((ex) => boxEdgeGap(cand, ex) >= 12);
+          const linksToCluster = clusterBoxes.some((mb) => boxEdgeGap(cand, mb) <= 82);
+          return noOverlap && linksToCluster;
+        });
+        if (validCandidate) {
+          targetPos = {
+            x: Math.round(validCandidate.x * 10) / 10,
+            y: Math.round(validCandidate.y * 10) / 10,
+          };
+        } else {
+          const lastMb = clusterBoxes[clusterBoxes.length - 1] ?? {
+            x: refNode.geometry.x,
+            y: refNode.geometry.y,
+            width: 140,
+            height: 60,
+          };
+          targetPos = {
+            x: Math.round((lastMb.x + (lastMb.width + newDims.width) * 0.5 + 16) * 10) / 10,
+            y: Math.round(lastMb.y * 10) / 10,
+          };
+        }
+      }
+
+      const createdId = editor.addFreeNode({
+        position: targetPos,
+        content: unit.content,
+        fallbackRepresentation: unit.fallbackRepresentation,
+        presentation,
+        assetMetas: allAssetMetas,
+        attachedFiles,
+        idHint: {
+          entity: 'node',
+          pluginId: MEDIA_CONTENT_PLUGIN_ID,
+          origin: 'manual',
+          traits: ['free'],
+          contentType: idContentType,
+        },
+        startEdit: false,
+      });
+      if (createdId) {
+        lastCreatedFreeId = createdId;
+      }
+    }
+  }
+  return handledCount > 0;
+}
+
 export const mediaContentPlugin: MindMapixPlugin = {
   id: MEDIA_CONTENT_PLUGIN_ID,
   name: 'Polymorphic Media Content (Image, Audio, Video, Archives & Files)',
@@ -1845,6 +2047,64 @@ export const mediaContentPlugin: MindMapixPlugin = {
       },
     },
   ],
+  canvasCreateItems: [
+    {
+      id: 'media-photo',
+      label: 'Фото',
+      subtitle: 'Изображение с диска',
+      category: 'media',
+      order: 30,
+      accentColor: '#0ea5e9',
+      icon: <ImageIcon size={18} color="#0ea5e9" />,
+      resolveCapability: ({ doc }) => ({
+        available: doc.settings.viewMode !== 'radial',
+        reason: 'Свободные фото-узлы доступны на органическом холсте',
+        hideWhenUnavailable: true,
+      }),
+      filePicker: {
+        accept: 'image/*',
+        multiple: true,
+        onFilesSelected: async (files, ctx) => {
+          await ingestExternalFilesOntoCanvas({
+            doc: ctx.doc,
+            editor: ctx.editor,
+            files,
+            worldPoint: ctx.worldPoint,
+            targetNodeId: null,
+            source: 'picker',
+          });
+        },
+      },
+    },
+    {
+      id: 'media-file-resource',
+      label: 'Файловый ресурс',
+      subtitle: 'Файл, архив, документ',
+      category: 'media',
+      order: 40,
+      accentColor: '#8b5cf6',
+      icon: <FolderOpen size={18} color="#8b5cf6" />,
+      resolveCapability: ({ doc }) => ({
+        available: doc.settings.viewMode !== 'radial',
+        reason: 'Свободные файловые узлы доступны на органическом холсте',
+        hideWhenUnavailable: true,
+      }),
+      filePicker: {
+        accept: '*/*',
+        multiple: true,
+        onFilesSelected: async (files, ctx) => {
+          await ingestExternalFilesOntoCanvas({
+            doc: ctx.doc,
+            editor: ctx.editor,
+            files,
+            worldPoint: ctx.worldPoint,
+            targetNodeId: null,
+            source: 'picker',
+          });
+        },
+      },
+    },
+  ],
   canvasOverlays: [
     {
       id: 'media-content-drop-and-player-hud',
@@ -1857,194 +2117,15 @@ export const mediaContentPlugin: MindMapixPlugin = {
         worldPoint,
         targetNodeId,
         source,
-      }) => {
-        let handledCount = 0;
-        const canAttachToTargetTreeNode = Boolean(
-          targetNodeId &&
-            doc.nodes[targetNodeId] &&
-            !doc.nodes[targetNodeId]!.locked &&
-            !isFreeRootNode(doc, targetNodeId),
-        );
-        // Если на момент Paste выбран свободный узел — размещаем новые свободные узлы рядом с ним в кластер
-        let lastCreatedFreeId: string | null =
-          source === 'paste' && targetNodeId && isFreeRootNode(doc, targetNodeId)
-            ? targetNodeId
-            : null;
-
-        for (let idx = 0; idx < files.length; idx++) {
-          const file = files[idx]!;
-          const unit = await ingestFileToContentUnit(doc.id, file, {
-            forFreeNode: true,
-          });
-          if (!unit) continue;
-
-          handledCount += 1;
-          const allAssetMetas = [unit.assetMeta, ...(unit.extraAssetMetas ?? [])];
-          const hasMeaningfulName =
-            Boolean(file.name?.trim()) && !isGenericClipboardAutoName(file.name);
-          const shouldAttachFileRecord = unit.content.type === 'file' || hasMeaningfulName;
-          const attachedFiles: AttachedFile[] | undefined = shouldAttachFileRecord
-            ? [
-                {
-                  id: createId({
-                    entity: 'attachment',
-                    pluginId: MEDIA_CONTENT_PLUGIN_ID,
-                    origin: 'manual',
-                  }),
-                  assetId: unit.assetMeta.id,
-                  name: file.name?.trim() || unit.assetMeta.originalName || 'file',
-                  mimeType: unit.assetMeta.mimeType,
-                  byteSize: unit.assetMeta.byteSize,
-                },
-              ]
-            : undefined;
-          const idContentType =
-            unit.content.type === 'file' &&
-            inferFileGlyphIcon(file.name, unit.assetMeta.mimeType) === 'archive'
-              ? 'archive'
-              : unit.content.type;
-          const presentation = inferFreeNodePresentation(
-            unit.content,
-            unit.fallbackRepresentation,
-            false,
-          );
-
-          if (canAttachToTargetTreeNode && targetNodeId) {
-            editor.addChildNode(targetNodeId, 'box', {
-              content: unit.content,
-              fallbackRepresentation: unit.fallbackRepresentation,
-              presentation,
-              assetMetas: allAssetMetas,
-              attachedFiles,
-              idHint: {
-                entity: 'node',
-                pluginId: MEDIA_CONTENT_PLUGIN_ID,
-                origin: 'manual',
-                contentType: idContentType,
-              },
-              startEdit: false,
-            });
-          } else {
-            const liveDoc = editor.store.state.doc;
-            let targetPos: Point = {
-              x: worldPoint.x + (idx % 3) * 168,
-              y: worldPoint.y + Math.floor(idx / 3) * 124,
-            };
-
-            if (lastCreatedFreeId && liveDoc.nodes[lastCreatedFreeId]) {
-              const refNode = liveDoc.nodes[lastCreatedFreeId]!;
-              const newDims = computeBoxDimensions(
-                {
-                  ...refNode,
-                  text: unit.fallbackRepresentation.text ?? '',
-                  content: unit.content,
-                  fallbackRepresentation: unit.fallbackRepresentation,
-                  presentation,
-                  geometry: {
-                    ...refNode.geometry,
-                    width: undefined,
-                    height: undefined,
-                    userSized: false,
-                  },
-                },
-                liveDoc,
-              );
-              const existingBoxes = getFreeRootIds(liveDoc)
-                .map((fid) => {
-                  const n = liveDoc.nodes[fid];
-                  if (!n) return null;
-                  const d = computeBoxDimensions(n, liveDoc);
-                  return { id: fid, x: n.geometry.x, y: n.geometry.y, width: d.width, height: d.height };
-                })
-                .filter(
-                  (b): b is { id: string; x: number; y: number; width: number; height: number } =>
-                    Boolean(b),
-                );
-              const boxEdgeGap = (
-                a: { x: number; y: number; width: number; height: number },
-                b: { x: number; y: number; width: number; height: number },
-              ) =>
-                Math.hypot(
-                  Math.max(0, Math.abs(a.x - b.x) - (a.width + b.width) * 0.5),
-                  Math.max(0, Math.abs(a.y - b.y) - (a.height + b.height) * 0.5),
-                );
-
-              // Собираем связную компоненту кластера вокруг refNode, чтобы уложить элемент вплотную без перекрытий
-              const clusterBoxes = existingBoxes.filter((b) => b.id === lastCreatedFreeId);
-              const visitedIds = new Set<string>([lastCreatedFreeId]);
-              const queue = [...clusterBoxes];
-              while (queue.length > 0) {
-                const cur = queue.shift()!;
-                for (const other of existingBoxes) {
-                  if (!visitedIds.has(other.id) && boxEdgeGap(cur, other) <= 92) {
-                    visitedIds.add(other.id);
-                    clusterBoxes.push(other);
-                    queue.push(other);
-                  }
-                }
-              }
-
-              const candidates: Point[] = [];
-              for (const member of clusterBoxes) {
-                const stepX = (member.width + newDims.width) * 0.5 + 16;
-                const stepY = (member.height + newDims.height) * 0.5 + 16;
-                candidates.push(
-                  { x: member.x + stepX, y: member.y },
-                  { x: member.x, y: member.y + stepY },
-                  { x: member.x - stepX, y: member.y },
-                  { x: member.x, y: member.y - stepY },
-                  { x: member.x + stepX, y: member.y + stepY * 0.6 },
-                  { x: member.x - stepX, y: member.y + stepY * 0.6 },
-                );
-              }
-              const validCandidate = candidates.find((pt) => {
-                const cand = { x: pt.x, y: pt.y, width: newDims.width, height: newDims.height };
-                const noOverlap = existingBoxes.every((ex) => boxEdgeGap(cand, ex) >= 12);
-                const linksToCluster = clusterBoxes.some((mb) => boxEdgeGap(cand, mb) <= 82);
-                return noOverlap && linksToCluster;
-              });
-              if (validCandidate) {
-                targetPos = {
-                  x: Math.round(validCandidate.x * 10) / 10,
-                  y: Math.round(validCandidate.y * 10) / 10,
-                };
-              } else {
-                const lastMb = clusterBoxes[clusterBoxes.length - 1] ?? {
-                  x: refNode.geometry.x,
-                  y: refNode.geometry.y,
-                  width: 140,
-                  height: 60,
-                };
-                targetPos = {
-                  x: Math.round((lastMb.x + (lastMb.width + newDims.width) * 0.5 + 16) * 10) / 10,
-                  y: Math.round(lastMb.y * 10) / 10,
-                };
-              }
-            }
-
-            const createdId = editor.addFreeNode({
-              position: targetPos,
-              content: unit.content,
-              fallbackRepresentation: unit.fallbackRepresentation,
-              presentation,
-              assetMetas: allAssetMetas,
-              attachedFiles,
-              idHint: {
-                entity: 'node',
-                pluginId: MEDIA_CONTENT_PLUGIN_ID,
-                origin: 'manual',
-                traits: ['free'],
-                contentType: idContentType,
-              },
-              startEdit: false,
-            });
-            if (createdId) {
-              lastCreatedFreeId = createdId;
-            }
-          }
-        }
-        return handledCount > 0;
-      },
+      }) =>
+        ingestExternalFilesOntoCanvas({
+          doc,
+          editor,
+          files,
+          worldPoint,
+          targetNodeId,
+          source,
+        }),
     },
   ],
   inspectorSections: [

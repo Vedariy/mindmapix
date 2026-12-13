@@ -25,12 +25,14 @@ import type {
   FastCaptureAddonContribution,
   FilePreviewAssistantContribution,
   FileViewerContribution,
+  GuideBookContribution,
   HorizonProjectorContribution,
   InspectorSectionContribution,
   MapImporterContribution,
   MindMapixPlugin,
   NodeGizmoContribution,
   NodeGizmoRendererContribution,
+  OnboardingTrackContribution,
   OutlineFilterContribution,
   QuickActionContribution,
   ResolvedCanvasAttentionMask,
@@ -175,6 +177,30 @@ export function findRegisteredTemplate(
   );
 }
 
+export function getRegisteredGuideBooks(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): GuideBookContribution[] {
+  const out: GuideBookContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.guideBooks) {
+      out.push(...plugin.guideBooks);
+    }
+  }
+  return out;
+}
+
+export function getRegisteredOnboardingTracks(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): OnboardingTrackContribution[] {
+  const out: OnboardingTrackContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.onboardingTracks) {
+      out.push(...plugin.onboardingTracks);
+    }
+  }
+  return out.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+}
+
 export function getRegisteredExporters(
   state: PluginRegistryState = pluginRegistryStore.state,
 ): ExporterContribution[] {
@@ -302,6 +328,24 @@ export function useRegisteredTemplates(): TemplateContribution[] {
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   return useMemo(
     () => getRegisteredTemplates({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function useRegisteredGuideBooks(): GuideBookContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredGuideBooks({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function useRegisteredOnboardingTracks(): OnboardingTrackContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredOnboardingTracks({ plugins, disabledPluginIds: disabledIds }),
     [plugins, disabledIds],
   );
 }

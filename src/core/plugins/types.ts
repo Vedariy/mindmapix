@@ -28,6 +28,7 @@ import type {
   FallbackRepresentation,
   FieldGhostProposal,
   FieldParticipantKind,
+  MapAiAccessPolicy,
   MapDocument,
   MindNode,
   ParticipantFacet,
@@ -46,12 +47,23 @@ export interface GeneratedTemplateBundle {
   assetBlobs: Record<string, Uint8Array>;
 }
 
+export type TemplateCategory =
+  | 'quickstart'
+  | 'learning'
+  | 'life-and-family'
+  | 'creativity-and-crafts'
+  | 'work-and-business'
+  | 'problem-and-conflict'
+  | 'science-and-invention';
+
+export type TemplateComplexityTier = 'beginner' | 'everyday' | 'professional' | 'research';
+
 /**
- * Порт расширения шаблонов и методологических карт (Dashboard 1-Click Templates).
+ * Порт расширения шаблонов и методологических карт (Dashboard 1-Click Templates & Interactive Guides).
  * Ядро (MIT) вызывает фабрику шаблона через этот контракт, не зная деталей реализации плагина.
  */
 export interface TemplateContribution {
-  /** Уникальный идентификатор карточки шаблона (например, `aqal` или `aqal-radial`) */
+  /** Уникальный идентификатор карточки шаблона (например, `aqal` или `guide-school-homework`) */
   id: string;
   /** Дополнительные псевдонимы ID для программного создания карты */
   aliases?: string[];
@@ -63,12 +75,124 @@ export interface TemplateContribution {
   accentColor?: string;
   /** Семантический тип иконки */
   icon?: 'compass' | 'disc' | 'sparkles';
+  /** Наглядный эмодзи-символ сценария (для детей, старшего поколения и бытовых рецептов) */
+  emoji?: string;
+  /** Тематическая рубрика витрины шаблонов и гайдов */
+  category?: TemplateCategory;
+  /** Ступень когнитивной сложности (от интуитивного старта за 60 сек до научного исследования) */
+  complexity?: TemplateComplexityTier;
+  /** Короткая метка аудитории и времени (например, «1–4 класс · 5 мин» или «60+ · Крупно и просто») */
+  audienceLabel?: string;
+  /** Рекомендуется ли предложить «Крупный спокойный режим» при запуске этого сценария */
+  recommendsComfortMode?: boolean;
+  /** Заголовок встроенной Markdown-шпаргалки для чтения в Split-Screen без создания новой карты */
+  guideTitle?: string;
+  /** Текст пошаговой Markdown-шпаргалки сценария */
+  guideMarkdown?: string;
+  /** Автоматически открыть прикреплённый к корневому узлу файл-путеводитель в Split-Screen после создания карты */
+  autoOpenRootAttachmentInSplit?: boolean;
+  /** Опциональное имя файла сопутствующей книги (`docs/guides/*.md`) для открытия во второй вкладке Split-Screen */
+  companionBookFile?: string;
+  /** Опциональный ID связанного трека живого онбординга для быстрого запуска практики по сценарию */
+  recommendedTrackId?: string;
   /** Начальный режим отображения после создания */
   initialViewMode?: WorkspaceViewMode;
   /** Сохранить авторскую палитру и тему шаблона вместо перезаписи глобальной темой по умолчанию */
   preserveTemplateTheme?: boolean;
   /** Фабрика документа и бинарных вложений */
   createBundle: () => GeneratedTemplateBundle;
+}
+
+/**
+ * Порт справочных книг и тематических путеводителей (`docs/guides/*.md`),
+ * доступных для чтения в правой панели `Split-Screen` прямо во время работы над картой.
+ */
+export interface GuideBookContribution {
+  id: string;
+  title: string;
+  subtitle: string;
+  emoji: string;
+  category: TemplateCategory;
+  audienceLabel: string;
+  fileName: string;
+  markdown: string;
+}
+
+export type OnboardingBeaconTarget =
+  | 'central-node'
+  | 'gizmo-add-organic'
+  | 'gizmo-fold'
+  | 'gizmo-rotate'
+  | 'gizmo-menu'
+  | 'view-switcher'
+  | 'clean-up'
+  | 'optics-trigger'
+  | 'attention-cocoon'
+  | 'horizon-compass'
+  | 'presence-orbit';
+
+export interface OnboardingBaselineSnapshot {
+  rootId: string | null;
+  rootInitialText: string;
+  initialNodeCount: number;
+  initialCollapsedCount: number;
+  initialRelationshipCount: number;
+  initialFreeNodeCount: number;
+  initialRotatedNodeCount: number;
+  initialViewMode: WorkspaceViewMode;
+  initialCleanUpTick: number;
+  initialAttachmentCount: number;
+  initialHorizonIntention: string;
+  initialHorizonFacetCount: number;
+  initialPersonalGladeCount: number;
+  initialProposalCount: number;
+  initialFieldPhase: CoThinkingFieldPhase;
+  initialActiveCustomOpticId: string | null;
+  initialAiAccessPolicy: MapAiAccessPolicy;
+  initialStudioLensCount: number;
+  initialStudioArchetypeCount: number;
+}
+
+export interface OnboardingStepCheckContext {
+  doc: MapDocument;
+  baseline: OnboardingBaselineSnapshot;
+  editingNodeId: string | null;
+  selectedNodeId: string | null;
+  hasOpenedSplitPreview: boolean;
+  visitedViewModes: ReadonlySet<WorkspaceViewMode>;
+  cleanUpTick: number;
+  activeAttentionSpotlight: boolean;
+  collabSnapshot?: CollabSessionSnapshot | null;
+  signalTick?: number;
+}
+
+export interface OnboardingStepDescriptor {
+  id: string;
+  title: string;
+  /** Инструкция в стандартном режиме */
+  instruction: string;
+  /** Адаптированная тёплая инструкция при активном «👓 Крупном спокойном режиме» (детям и 60+) */
+  comfortInstruction?: string;
+  /** Целевой элемент для мягкого биоморфного маяка на холсте или в шапке (без затемнения экрана) */
+  beacon?: OnboardingBeaconTarget;
+  /** Опциональный ID плагина: если плагин выключен, шаг автоматически пропускается */
+  requiredPluginId?: string;
+  /** Реактивная проверка автоматического зачёта шага по реальному действию пользователя */
+  isCompleted: (ctx: OnboardingStepCheckContext) => boolean;
+}
+
+/**
+ * 20-й порт расширения треков интерактивного онбординга (Clean Architecture Port).
+ * Позволяет плагинам подключать обучающие мини-квесты с реактивным авто-зачётом живых действий.
+ */
+export interface OnboardingTrackContribution {
+  id: string;
+  title: string;
+  subtitle: string;
+  emoji: string;
+  estimatedDurationLabel: string;
+  order?: number;
+  steps: OnboardingStepDescriptor[];
 }
 
 /**
@@ -1001,6 +1125,10 @@ export interface MindMapixPlugin {
   /** Опциональный провайдер генерации идентификаторов сущностей */
   idGenerator?: IdGeneratorFn;
   templates?: TemplateContribution[];
+  /** Полнотекстовые справочные книги и сценарные путеводители для чтения в Split-Screen */
+  guideBooks?: GuideBookContribution[];
+  /** Интерактивные треки обучения живым действием (Learning-by-Doing) */
+  onboardingTracks?: OnboardingTrackContribution[];
   exporters?: ExporterContribution[];
   importers?: MapImporterContribution[];
   fileViewers?: FileViewerContribution[];

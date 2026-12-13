@@ -3,6 +3,8 @@
 import { registerPlugins } from '../core/plugins/registry';
 import type { MindMapixPlugin } from '../core/plugins/types';
 import { aqalMethodologyPlugin } from './aqal-methodology';
+import { attentionSoundscapesPlugin } from './attention-soundscapes';
+import { branchRotationPlugin } from './branch-rotation';
 import { fileViewersPlugin } from './file-viewers';
 import { mapImportersPlugin } from './map-importers';
 import { markdownExportPlugin } from './markdown-export';
@@ -13,7 +15,9 @@ import { stickyClustersPlugin } from './sticky-clusters';
 export const BUILTIN_PLUGINS: MindMapixPlugin[] = [
   p2pCollabPlugin,
   aqalMethodologyPlugin,
+  attentionSoundscapesPlugin,
   stickyClustersPlugin,
+  branchRotationPlugin,
   mediaContentPlugin,
   markdownExportPlugin,
   fileViewersPlugin,

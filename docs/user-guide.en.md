@@ -12,7 +12,7 @@ Welcome to **`mindmapix`** — a private, **Local-First** organic mind map edito
 2. [Get Started: Launch & Your First Mind Map in 5 Minutes](#2-get-started-launch--your-first-mind-map-in-5-minutes)
 3. [Dashboard, Workspaces & Library Management](#3-dashboard-workspaces--library-management)
 4. [4 Synchronized Thinking Modes (Views)](#4-4-synchronized-thinking-modes-views)
-5. [Working with Nodes, 5-Orb Gizmo, Tree Folding, Alt-Relinking & Sticky Leaflets](#5-working-with-nodes-5-orb-gizmo-tree-folding-alt-relinking--sticky-leaflets)
+5. [Working with Nodes, Context-Adaptive Gizmo, 2D Canopy Rotation, Tree Folding, Alt-Relinking & Sticky Leaflets](#5-working-with-nodes-context-adaptive-gizmo-2d-canopy-rotation-tree-folding-alt-relinking--sticky-leaflets)
 6. [Rich Node Content, Split-Screen Document Reader & Nested Sub-maps](#6-rich-node-content-split-screen-document-reader--nested-sub-maps)
 7. [First-Class Relationships (Cross-Branch Links)](#7-first-class-relationships-cross-branch-links)
 8. [AQAL Workspace 2.0 Integral Mode & 63 Centaur Playbooks](#8-aqal-workspace-20-integral-mode--63-centaur-playbooks)
@@ -108,21 +108,24 @@ Frictionless, non-judgmental idea capture before hierarchy gets in the way:
 - Drag any bubble *onto another bubble* to reparent an entire idea cluster.
 - Toggle **`Focus Flow`** to dim unrelated clusters, and click **`To Map →`** when finished to lay out all captured bubbles into a clean Organic Mind Map.
 
-### 4.5. Customizable Fast Toolbar & Zen Main-Toolbar Auto-Hide
-Maximize canvas space while keeping your favorite commands one click away:
-- **Fast Toolbar:** A floating quick-action dock (bottom-center by default). Click the sliders button on the dock to pin or unpin actions (branches, boxes, `Clean Up`, tree folding, `1.2.3.` numbering, view modes, Outline, `AQAL` compass, etc.), reorder buttons with `←` / `→`, toggle text labels, or move the dock to **Bottom / Left / Top**.
+### 4.5. Contextual Fast Toolbar with Fused Shelves, `+` Creation Menu & Zen Auto-Hide
+Maximize canvas space while showing only tools that make domain sense right now:
+- **Contextual Fast Toolbar:** A floating dock (bottom-center by default):
+  - **Branded `+` Creation Button:** Hovering reveals an upward fused child shelf (*Organic Branch*, *Box*, *Central Idea*, *Sticky Note*), and creating any item automatically pans/centers the viewport so the new object and inline editor are always 100% visible on screen.
+  - **Fused Contextual Shelves:** Selecting multiple objects or activating a tool grows its contextual sub-panel directly out of the active icon's silhouette.
+  - **Smart Action Applicability:** Tools appear dynamically only when meaningful (`1. 2. 3.` numbering and `↻/↺` sibling reorder when ≥ 2 same-rank nodes are selected, `Pin`/`Lock` when nodes are selected, `Cloud Boundary` on non-central branches).
 - **Zen Auto-Hide via Right Brand Logo:** Click the `mindmapix` logo button at the far right of the top toolbar to unpin and hide the main toolbar into a compact corner badge. Hovering over the top-right logo smoothly reveals the full toolbar whenever needed, and clicking the logo again pins it back permanently.
 
 ---
 
-## 5. Working with Nodes, 5-Orb Gizmo, Tree Folding, Alt-Relinking & Sticky Leaflets
+## 5. Working with Nodes, Context-Adaptive Gizmo, 2D Canopy Rotation, Tree Folding, Alt-Relinking & Sticky Leaflets
 
-Hovering or selecting any node in `Organic` or `Speed` view reveals the **5-Orb Branch Target Gizmo** at its outward tip:
+Hovering or selecting any node in `Organic` or `Speed` view reveals the **Context-Adaptive Branch Target Gizmo** at its outward tip (with a seamless hover hit-bridge that keeps the gizmo steady during diagonal cursor motion):
 
-1. **Blue Move Orb (Arrows):** Drag to reposition the branch and its entire subtree freely (crossing the central root automatically mirrors the subtree; holding `Alt` detaches the branch to relink its parent or convert a leaf node into a sticky note).
-2. **Red-Orange `+` Orb (Organic):** Click or drag outward to grow a new organic child branch.
-3. **Yellow Box `+` Orb (Box):** Click or drag outward to create a child Box node.
-4. **Top Grey `•••` Orb (Context Popup):** Opens the **3×3 Quick Tool Grid**:
+1. **Blue Move Orb (`Move` / Central Hub):** Drag to reposition the branch and its entire subtree freely (crossing the central root automatically mirrors the subtree; holding `Alt` detaches the branch to relink its parent or convert a leaf node into a sticky note; displays a `🔒` lock icon when the node is locked).
+2. **Red-Orange `+` Orb (`Organic`):** Click or drag outward to grow a new organic child branch (automatically hidden on `🔒` locked nodes).
+3. **Yellow Box `+` Orb (`Box`):** Click or drag outward to create a child Box node.
+4. **Grey `•••` Orb (`Context Popup`):** Opens the **3×3 Quick Tool Grid** (plus contextual plugin strips):
    - **(1,1) Yellow:** Convert an organic branch into a `Box` node (or vice versa).
    - **(1,2) Lime:** Draw a cross-branch **Relationship** arrow to another node.
    - **(1,3) Blue:** Show / hide cubic Bezier control handles.
@@ -132,10 +135,35 @@ Hovering or selecting any node in `Organic` or `Speed` view reveals the **5-Orb 
    - **(3,1) Indigo:** Inline edit node text (`F2`).
    - **(3,2) Terracotta (Brush):** Swatch palette, central/box shape picker, Bold/Italic, Fold/Unfold (`+N`), `📌 Pin`, and `🔒 Lock`.
    - **(3,3) Pink (Attachments):** Quick emoji icons (`⭐`, `💡`, `🔥`, `✅`, `⚠️`, etc.) and jump to Notes / Files.
-5. **Bottom Symmetrical `−` / `+N` Orb (Fold / Unfold):** Appears on every node with children — folds or unfolds the subtree in 1 click (`Alt + Click` recursively folds/unfolds all nested sub-branches).
+5. **Symmetrical `−` / `+N` Orb (`Fold / Unfold`):** Appears on every node with children — folds or unfolds the subtree in 1 click (`Alt + Click` recursively folds/unfolds all nested sub-branches).
+6. **Adaptive Plugin Slots & Attention Budget:**
+   - On classic mindmap tree nodes, all 5 baseline MindMapix orbs are protected (`reservedCore`), while up to **2** contextual plugin orbs appear in the inner diagonal pockets:
+     - on an **expanded branch with children** — the teal **`↺` Rotate Canopy** orb (`branch-rotation`);
+     - on a **freeform sticky note** — the amber **`+🗒` Spawn Cluster Neighbor** orb (`sticky-clusters`).
+   - If more than 2 plugin actions apply to the same node simultaneously, the gizmo never becomes cluttered — extra actions automatically flow into the top strip of the `•••` popup (indicated by a `+k` badge on `•••`).
+
+### 2D Branch Canopy Rotation (`↺` · `branch-rotation` Plugin)
+When a branch grows a wide horizontal fan of sub-branches that collides with neighbors while plenty of open canvas space sits above or below, rotate its entire child canopy in full 2D:
+- **Interactive Drag on `↺` with Live Protractor Compass HUD:** Drag the teal `↺` orb around the branch tip (pulling your cursor further out from the hub increases angular precision):
+  - the branch junction itself and any free sticky notes on the canvas stay in place, while all children, grandchildren, branch images, and the gizmo's own orientation rotate smoothly around the branch tip — and **the incoming parent stem automatically bends around the back of the junction** so its arrival stays strictly perpendicular to the rotated canopy fan without ever slicing across child branches;
+  - **magnetic snapping (`±4.5°`)** locks cleanly onto the 8 compass directions (`0°`, `±45°`, `±90°` Up/Down, `±135°`, `180°`) and the branch's natural horizontal angle;
+  - hold **`Shift`** for strict **`15°`** increments, **`Alt` / `⌘`** for freehand sub-degree precision, or press **`Esc`** to cancel mid-drag. Releasing the pointer commits the entire rotation as **1 single Undo step**.
+- **Quick Clicks & Orientation Presets:**
+  - **Single Click on `↺`** — step **`+45°`** clockwise (**`Shift + Click`** — step **`−45°`** counter-clockwise);
+  - **`Alt + Click` or Double-Click on `↺`** — reset canopy back to natural horizontal orientation;
+  - inside the **`•••` popup**, use the one-click preset strip: **`↺ −45°`**, **`↑ Up`**, **`↓ Down`**, **`↻ +45°`**, and **`Reset`**.
+- **Seamless Editing & 2D Canopy Untangling (`MagicWand`):** Pressing **`Tab`** on a rotated branch spawns new children further along the rotated growth vector (e.g., upward), **`Enter`** fans siblings laterally perpendicular to the growth angle, and **`Clean Up / SmartLayout`** recursively formats every nested canopy in its own 2D frame, unfolds self-crossing backward stem loops, and separates 2D subtree + Bezier contours across siblings, hemispheres, and `MultiMaps` while preserving intentional canopy rotations.
+
+### Marquee Selection, Pro Panning & Smart Clipboard Paste (`Cmd/Ctrl + V`)
+- **Marquee Selection by Default:** Drag with the **Left Mouse Button (LMB)** on empty canvas space to box-select branches, blocks, relationships, and sticky notes (`Shift` / `Cmd/Ctrl` adds or toggles selection).
+- **Editor-Standard Panning:** Pan freely with the **Middle Mouse Button (MMB)**, a **three-finger gesture** on trackpad/touchscreen, two-finger trackpad scroll, or **`Space + LMB Drag`**.
+- **3-State Context-Aware Paste (`Cmd/Ctrl + V`):**
+  1. **Tree node / branch selected:** Pasted text, URLs, or images immediately attach as a new **`Box` child branch** of the selected node.
+  2. **Free sticky note selected:** Pasted content lands in the nearest free slot next to that note, growing or forming an **organic cluster**.
+  3. **Nothing selected:** Pasted content spawns directly **at your mouse cursor** (when hovering over the visible canvas) or at the **center of the visible canvas** (when the cursor is outside the viewport or over a toolbar).
 
 ### Tree Folding & Level Navigation
-- **Direct On-Canvas Junction Controls:** Expanded branches display a compact **`−`** circle right at their fork junction, while folded branches (and folded Central Ideas in `MultiMaps`) display an outward **`+N`** pill showing hidden descendant count. Hold `Alt + Click` for recursive subtree folding.
+- **Direct On-Canvas Junction Controls:** Expanded branches display a calm, neutral **4-dot gizmo rosette** right at their fork junction by default (hovering or clicking opens the full node gizmo), and **holding `Alt`** instantly transforms every junction rosette into a **`−`** fold tool (`Alt + Click` folds the branch, `Alt + Shift + Click` folds recursively). Folded branches (and folded Central Ideas in `MultiMaps`) display an outward **`+N`** pill showing hidden descendant count.
 - **1-Click & Keyboard Tree Levels:** Use the Tree Folding menu next to `Clean Up` in the top toolbar, the **`Lv. 1` · `Lv. 2` · `Lv. 3` · `All`** bar in the Outline Drawer, or press **`Alt + 1..4`** to fold the map to Level `1..4` and **`Alt + 0`** to expand all.
 - **Smart Selection Lifting:** If a deeply nested selected node becomes hidden inside a folded ancestor, selection automatically lifts to the nearest visible ancestor.
 
@@ -313,7 +341,7 @@ Press **`Cmd/Ctrl + ,`** (or click the gear icon in the top-right toolbar):
 - **UI & Canvas Control Scaling:** One-click presets (`Compact`, `Large`, `Extra Large`) plus independent sliders for toolbar/panel icons (90%–140%) and on-canvas gizmos/badges/handles (85%–180%).
 - **Canvas & Grid:** Choose `Dots`, `Lines`, or `No Grid`, with separate light/dark opacity, grid step, and dot radius sliders.
 - **New Map Defaults & Navigation:** Default theme, default branch curve steepness, initial view mode, default font family, auto-save debounce delay, zoom sensitivity, and automatic `C2 → P3` tangent subtree flipping.
-- **Modular Plugins (`Plugin Registry`):** Enable or disable any built-in `Apache-2.0` plugin (`p2p-collab`, `sticky-clusters`, `map-importers`, `file-viewers`, `aqal-methodology`, `markdown-export`) at runtime — the MIT core adapts immediately without reloading.
+- **Modular Plugins (`Plugin Registry`):** Enable or disable any built-in `Apache-2.0` plugin (`p2p-collab`, `branch-rotation`, `sticky-clusters`, `media-content`, `map-importers`, `file-viewers`, `aqal-methodology`, `markdown-export`) at runtime — the MIT core adapts immediately without reloading (for example, disabling `branch-rotation` hides the `↺` orb while keeping already-rotated canopies rendered and exportable).
 
 ---
 
@@ -342,7 +370,10 @@ Press **`Cmd/Ctrl + ,`** (or click the gear icon in the top-right toolbar):
 | `Alt + L` | Lock / unlock node against edits |
 | `Alt + 1` / `2` / `3` / `4` *(Fast Capture + AQAL)* | Target bubble stream into `UL` / `UR` / `LR` / `LL` quadrant |
 | `Delete` or `Backspace` | Delete selected nodes, sticky leaflets, and/or relationships |
-| `Space + Drag` / Mouse Wheel | Pan canvas (`Cmd/Ctrl + Wheel` to zoom) |
+| `LMB Drag` *(on empty canvas)* | Marquee box selection across branches, boxes, relationships, and sticky notes |
+| `Middle Mouse Drag (MMB)` / `3-Finger Drag` / `Space + LMB` | Pan canvas (`Cmd/Ctrl + Wheel` to zoom) |
+| `Cmd/Ctrl + V` | Smart context paste: into `Box` child branch (if tree node selected), adjacent cluster slot (if sticky note selected), or under cursor on visible canvas |
+| `Drag / Click ↺ Orb` *(on expanded parent branch)* | Smooth 2D canopy rotation with compass HUD (`Shift` `15°`, `Alt/⌘` freehand) / Click `+45°` (`Shift+Click` `−45°`, `Alt+Click` or double-click reset) |
 | `F` or `Cmd/Ctrl + 0` | Fit entire map to viewport |
 | `Cmd/Ctrl + Z` / `Cmd/Ctrl + Shift + Z` (`Cmd+Y`) | Undo / Redo (150+ steps; isolated per user in `Live P2P`) |
 | `Alt + H` | Toggle History drawer (session action timeline + persistent version snapshots) |

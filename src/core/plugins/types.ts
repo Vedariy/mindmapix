@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: MIT
 
 import type React from 'react';
+import type {
+  GizmoClickModifiers,
+  GizmoIntentDescriptor,
+  GizmoSemanticSlot,
+  NodeGizmoOrbContext,
+  NodeGizmoOrbLocalOffset,
+  NodeGizmoRendererContribution,
+  NodeGizmoRendererProps,
+  NodeInteractionProfile,
+  ResolvedNodeGizmoModel,
+} from '../gizmo/types';
 import type { IdGeneratorFn } from '../model/idGenerator';
 import type {
   AttachedFile,
@@ -163,7 +174,29 @@ export interface PluginEditorContext {
   onOpenInspectorTab?: (tab: 'style' | 'content') => void;
 }
 
-export type ToolbarControlPlacement = 'header-lens' | 'creation-dock';
+export type ToolbarControlPlacement = 'header-lens' | 'epistemic-optic' | 'creation-dock';
+
+/**
+ * Декларативный паспорт методологической оптики мышления (AQAL, ТРИЗ, Лиминальное мышление,
+ * 6 шляп де Боно и др.), позволяющий сворачивать произвольное число оптик в единый O(1)
+ * мультиплексор «Оптика ▾» на центральном острове шапки в режиме InStream.
+ */
+export interface EpistemicOpticDescriptor {
+  /** Краткое имя для активной пилюли в центре шапки (например, 'AQAL', 'ТРИЗ', '6 Шляп') */
+  shortLabel: string;
+  /** Полное название методологической оптики для каталога */
+  title: string;
+  /** Пояснение, что именно подсвечивает или структурирует эта оптика */
+  description?: string;
+  /** Фирменный акцентный цвет активной оптики */
+  accentColor?: string;
+  /** Опциональная кастомная иконка (14–16px) */
+  icon?: React.ReactNode;
+  /** Активна ли данная оптика на текущем документе */
+  isActive: (doc: MapDocument) => boolean;
+  /** Переключить активность оптики на текущем документе */
+  onToggle: (ctx: PluginEditorContext) => void;
+}
 
 /**
  * Описание контекстной панели инструмента в нижнем доке:
@@ -214,6 +247,8 @@ export interface CreationMenuItemDescriptor {
 export interface ToolbarControlContribution {
   id: string;
   placement?: ToolbarControlPlacement;
+  /** Декларативное описание методологической оптики для мультиплексора центрального острова */
+  opticMeta?: EpistemicOpticDescriptor;
   render: (ctx: PluginEditorContext) => React.ReactNode;
   /** Элементы создания для объединённой брендированной кнопки «+» в нижнем доке */
   getCreationMenuItems?: (ctx: PluginEditorContext) => CreationMenuItemDescriptor[];
@@ -322,6 +357,59 @@ export interface InspectorSectionContribution {
   ) => React.ReactNode;
 }
 
+export type {
+  GizmoClickModifiers,
+  GizmoIntentDescriptor,
+  GizmoSemanticSlot,
+  NodeGizmoOrbContext,
+  NodeGizmoOrbLocalOffset,
+  NodeGizmoRendererContribution,
+  NodeGizmoRendererProps,
+  NodeInteractionProfile,
+  ResolvedNodeGizmoModel,
+};
+
+/**
+ * Порт расширения сценариев контекстного пульта узла на холсте.
+ * Поддерживает как декларативное описание сценария (`resolveIntent` с семантическим слотом, тоном и пиктограммой `renderGlyph`,
+ * совместимое с любыми сменными UI-скинами пульта и автоматическим перетеканием в меню «•••»),
+ * так и низкоуровневый SVG-рендеринг `renderOrb`.
+ */
+export interface NodeGizmoContribution {
+  id: string;
+  label?: string;
+  /** Приоритет попадания в бюджет видимых сфер пульта (выше — важнее) */
+  priority?: number;
+  /** Предпочитаемый адаптивный слот пульта ('inner-upper' | 'inner-lower' | 'outward-aux') */
+  preferredSlot?: GizmoSemanticSlot;
+  /** Радиус кнопки в локальных единицах пульта для расчёта бесшовного hover hit-bridge */
+  hitRadius?: number;
+  /** Определяет, осмысленен ли данный сценарий для текущего узла и его контекстного профиля */
+  isApplicable: (ctx: {
+    doc: MapDocument;
+    node: MindNode;
+    profile: NodeInteractionProfile;
+  }) => boolean;
+  /**
+   * Декларативный резолвер интента (рекомендуемый способ): отделяет сценарий и жесты от раскладки и UI-скина пульта.
+   */
+  resolveIntent?: (
+    ctx: NodeGizmoOrbContext,
+  ) => Omit<GizmoIntentDescriptor, 'id' | 'reservedCore'> | null;
+  /**
+   * Опциональная подписка на активную drag-сессию плагина + возврат ID удерживаемого узла,
+   * чтобы пульт оставался видимым на узле во время выноса курсора далеко по дуге.
+   */
+  subscribePinnedNodeId?: (listener: () => void) => () => void;
+  getPinnedNodeId?: () => string | null;
+  /** Выполнение действия одним кликом (для низкоуровневого режима и overflow-полосы меню «•••») */
+  onExecute?: (ctx: NodeGizmoOrbContext, modifiers: GizmoClickModifiers) => void;
+  /** Низкоуровневое переопределение локального смещения (для обратной совместимости с renderOrb) */
+  resolveLocalOffset?: (ctx: NodeGizmoOrbContext) => NodeGizmoOrbLocalOffset;
+  /** Низкоуровневый SVG-рендеринг кнопки в локальных координатах (0, 0) */
+  renderOrb?: (ctx: NodeGizmoOrbContext) => React.ReactNode;
+}
+
 /**
  * Динамический чип фильтрации в панели «Структура и поиск» (OutlineDrawer).
  */
@@ -421,6 +509,91 @@ export interface ContentHandlerContribution {
   }) => string | null;
 }
 
+export interface CanvasAttentionMaskInput {
+  doc: MapDocument;
+  selectedNodeIds: string[];
+  hoveredNodeId?: string | null;
+  editingNodeId?: string | null;
+  viewMode: WorkspaceViewMode;
+  captureTargetId?: string | null;
+}
+
+/**
+ * Результат расчёта визуальной маски внимания (Spotlight / Subtree Dimming) для активного холста.
+ * Значения прозрачности лежат в диапазоне (0..1], где 1 — полный фокус, < 1 — мягкое периферийное приглушение.
+ */
+export interface ResolvedCanvasAttentionMask {
+  /** Семантический идентификатор активного оптического профиля */
+  profileId: string;
+  /** Акцентный цвет ореола и маркеров фокуса */
+  accentColor: string;
+  /** Базовый уровень прозрачности дальней периферии */
+  peripheralOpacity: number;
+  /** Узлы-якоря текущего намерения карты */
+  anchorNodeIds: ReadonlySet<string>;
+  /** Корневые узлы активного луча фокуса */
+  focusRootIds: ReadonlySet<string>;
+  /** Возвращает целевую прозрачность (0..1] для узла дерева или свободного узла холста */
+  getNodeOpacity: (nodeId: string) => number;
+  /** Возвращает целевую прозрачность (0..1] для входящей ветви узла `parent -> nodeId` */
+  getBranchOpacity: (nodeId: string) => number;
+  /** Возвращает целевую прозрачность (0..1] для перекрёстной связи `Relationship` */
+  getRelationshipOpacity: (rel: Relationship) => number;
+  /** Возвращает целевую прозрачность (0..1] для облачной границы поддерева `Boundary` */
+  getBoundaryOpacity: (nodeId: string) => number;
+}
+
+/**
+ * Порт расширения визуальной фокусировки внимания на холсте (Spotlight / Subtree & Intention Lens).
+ * Позволяет плагинам управлять оптикой внимания на всех живых поверхностях (Organic, Speed, Radial, Fast Capture)
+ * без нарушения правила зависимостей Clean Architecture (MIT Core не зависит от плагинов).
+ */
+export interface CanvasAttentionLensContribution {
+  id: string;
+  priority?: number;
+  /** Подписка на внешнее реактивное состояние линзы внимания */
+  subscribe: (listener: () => void) => () => void;
+  /** Ревизия/снимок внешнего состояния для `useSyncExternalStore` */
+  getRevision: () => string | number;
+  /** Вычисляет маску внимания для текущего состояния документа и выделения, либо `null`, если приглушение выключено */
+  resolveAttentionMask: (ctx: CanvasAttentionMaskInput) => ResolvedCanvasAttentionMask | null;
+}
+
+export interface HorizonContextSuggestion {
+  contextSurface: string;
+  rationale?: string;
+}
+
+export interface HorizonProjectionDraft {
+  contextSurface: string;
+  title: string;
+  summary?: string;
+  /** ID узлов исходной карты, питающих данную возможность */
+  sourceNodeIds: string[];
+  /** Вопросы-семена или опорные концепты для посева при проращивании новой карты */
+  suggestedSeeds?: string[];
+}
+
+/**
+ * Абстрактный порт провайдера контекстных проекций и синтеза Горизонта (Clean Architecture Port).
+ * Позволяет подключать внешние аналитические или когнитивные движки без зависимости ядра от их реализации.
+ */
+export interface HorizonProjectorContribution {
+  id: string;
+  label: string;
+  suggestContextSurfaces?: (ctx: {
+    doc: MapDocument;
+    focusNodeIds?: string[];
+    signal?: AbortSignal;
+  }) => Promise<HorizonContextSuggestion[]>;
+  projectKnowledgeToContext: (ctx: {
+    doc: MapDocument;
+    targetContext: string;
+    focusNodeIds?: string[];
+    signal?: AbortSignal;
+  }) => Promise<HorizonProjectionDraft[]>;
+}
+
 /**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
@@ -442,8 +615,14 @@ export interface MindMapixPlugin {
   collabProvider?: CollabProviderContribution;
   toolbarControls?: ToolbarControlContribution[];
   canvasOverlays?: CanvasOverlayContribution[];
+  attentionLenses?: CanvasAttentionLensContribution[];
   inspectorSections?: InspectorSectionContribution[];
   outlineFilters?: OutlineFilterContribution[];
   fastCaptureAddons?: FastCaptureAddonContribution[];
   quickActions?: QuickActionContribution[];
+  nodeGizmos?: NodeGizmoContribution[];
+  /** Сменные UI/UX-рендереры (скины/раскладки) контекстного пульта узла */
+  nodeGizmoRenderers?: NodeGizmoRendererContribution[];
+  /** Провайдеры контекстной проекции знаний на поверхность Горизонта */
+  horizonProjectors?: HorizonProjectorContribution[];
 }

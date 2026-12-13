@@ -157,6 +157,9 @@ export function createStickyLeaflet(
     );
   }
   editor.commitTransaction(label);
+  if (createdId) {
+    editor.ensureNodeVisible(createdId, { requireMountedCanvas: true });
+  }
 
   stopEditingSticky();
   selectStickyNote(null);
@@ -649,6 +652,9 @@ export function crystallizeStickyLeafletsToBranch(
     { inTransaction: true },
   );
   editor.commitTransaction(label);
+  if (createdOrAttachedIds[0]) {
+    editor.ensureNodeVisible(createdOrAttachedIds[0], { requireMountedCanvas: true });
+  }
 
   stopEditingSticky();
   if (!clone) {

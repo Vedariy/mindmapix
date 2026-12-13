@@ -1,10 +1,13 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
 import { createChildNode, createEmptyMapDocument, createId } from '../../core/model/document';
+import { sproutProjectedMap } from '../../core/model/horizon';
 import { MAP_THEME_PRESETS, tintForTheme } from '../../core/model/palettes';
 import { createSubmapFromNode } from '../../core/model/submap';
 import {
   DEFAULT_WORKSPACE_ID,
+  type HorizonPossibility,
   type MapDocument,
+  type SeedPlantingMode,
   type Workspace,
   type WorkspaceViewMode,
 } from '../../core/model/types';
@@ -311,6 +314,29 @@ export function useExtractSubtreeToSubmapMutation() {
         assetBlobs: bundle.assetBlobs,
       });
       return bundle.document;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+    },
+  });
+}
+
+export function useSproutProjectedMapMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      sourceDoc: MapDocument;
+      possibility: HorizonPossibility;
+      targetWorkspaceId?: string;
+      plantingMode?: SeedPlantingMode;
+    }) => {
+      const result = sproutProjectedMap(params);
+      await mapRepository.saveMap(result.document, {});
+      queryClient.setQueryData(mapQueryKeys.detail(result.document.id), {
+        document: result.document,
+        assetBlobs: {},
+      });
+      return result;
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });

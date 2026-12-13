@@ -4,6 +4,7 @@ import {
   migrateLegacyStickyLeafletsInDocument,
   resolveEffectiveMapTitle,
 } from '../../core/model/document';
+import { resolveActiveGoalLabel } from '../../core/model/horizon';
 import {
   DEFAULT_WORKSPACE_ID,
   type MapDocument,
@@ -219,6 +220,25 @@ export function getCachedAssetBytes(
 }
 
 export function buildMapSummary(doc: MapDocument): MapSummary {
+  const goal = resolveActiveGoalLabel(doc);
+  const intentionLabel = doc.meta.horizon?.intention?.trim() || undefined;
+  const possibilities = doc.meta.horizon?.possibilities ?? [];
+  const activeHorizonCount = possibilities.filter((p) => p.state !== 'dormant').length;
+  const sproutedMapIds = Array.from(
+    new Set(
+      possibilities
+        .map((p) => p.spawnedMapId)
+        .filter((id): id is string => Boolean(id && id.trim())),
+    ),
+  );
+  const rootSourceMapIds = Array.from(
+    new Set(
+      (doc.meta.rootOrigins ?? [])
+        .map((r) => r.sourceMapId)
+        .filter((id): id is string => Boolean(id && id.trim())),
+    ),
+  );
+
   return {
     id: doc.id,
     title: resolveEffectiveMapTitle(doc),
@@ -230,6 +250,11 @@ export function buildMapSummary(doc: MapDocument): MapSummary {
     workspaceId: doc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID,
     parentMapId: doc.meta.parentMapId,
     parentNodeId: doc.meta.parentNodeId,
+    ...(goal?.label ? { activeFocusLabel: goal.label } : {}),
+    ...(intentionLabel ? { intentionLabel } : {}),
+    ...(activeHorizonCount > 0 ? { horizonCount: activeHorizonCount } : {}),
+    ...(rootSourceMapIds.length > 0 ? { rootSourceMapIds } : {}),
+    ...(sproutedMapIds.length > 0 ? { sproutedMapIds } : {}),
     previewSvg: renderPreviewSvg(doc),
   };
 }

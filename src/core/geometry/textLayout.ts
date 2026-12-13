@@ -19,6 +19,9 @@ import {
   evalCubic,
   evalCubicTangent,
   getNodeExitDirection,
+  getTargetCanopyArrivalTurnAngle,
+  hasExplicitGrowthAngle,
+  isNonHorizontalGrowthAngle,
 } from './bezier';
 import {
   getCalloutTailHeight,
@@ -29,7 +32,41 @@ import {
 import { evalBranchWidthAt, getBranchWidths } from './taperedPolygon';
 
 export function isLeftHemisphere(curve: CubicBezier): boolean {
-  return curve.p3.x < curve.p0.x;
+  const dx = curve.p3.x - curve.p0.x;
+  if (Math.abs(dx) > 0.5) {
+    return dx < 0;
+  }
+  const midDx = (curve.c1.x + curve.c2.x) * 0.5 - curve.p0.x;
+  return midDx < -0.5;
+}
+
+/**
+ * Единое правило выбора стороны и направления чтения SVG `<textPath>` на органической ветке:
+ * - `false` → чтение от родителя к кончику (p0 → p3), нормаль текста `(tan.y, -tan.x)`;
+ * - `true`  → реверс пути (p3 → p0), чтобы левые и нисходящие ветви не переворачивались вверх ногами.
+ *
+ * Внутри вертикально ориентированных крон (±90°, |cos(parentAngle)| <= 0.38) все сиблинги веера
+ * сохраняют единое направление чтения снизу вверх (стандарт ISO 128), чтобы соседние ветви слева
+ * и справа от вертикальной оси не переворачивались на 180° друг относительно друга и не сталкивали
+ * свои подписи лицом к лицу в один межветвевой зазор.
+ */
+export function resolveOrganicTextLeftSide(
+  curve: CubicBezier,
+  midShelfTan: Point,
+  parentGrowthAngle?: number,
+): boolean {
+  if (
+    isNonHorizontalGrowthAngle(parentGrowthAngle) &&
+    Math.abs(Math.cos(parentGrowthAngle!)) <= 0.38 &&
+    Math.abs(midShelfTan.x) <= 0.72
+  ) {
+    return Math.sin(parentGrowthAngle!) > 0;
+  }
+  const readingProj = 0.94 * midShelfTan.x - 0.34 * midShelfTan.y;
+  if (Math.abs(readingProj) > 0.04) {
+    return readingProj < 0;
+  }
+  return isLeftHemisphere(curve);
 }
 
 export function computeTextPathD(curve: CubicBezier): string {
@@ -47,11 +84,17 @@ export function computeTextPathD(curve: CubicBezier): string {
 export interface OrganicTextGuide {
   pathD: string;
   startOffsetPx: number;
+  shelfLength: number;
+  runwayLen: number;
+  tStart: number;
+  tEnd: number;
 }
 
 /**
  * Строит направляющую для <textPath> строго НАД верхним контуром сужающейся ветки
  * (с учётом толщины w(t)/2 + зазор), за пределами овала Центральной идеи и вдали от узла веера дочерних веток.
+ * На крутых S-коленах с длинным текстом адаптивно расширяет полку [tStart, tEnd] вдоль реальной кривой ветки,
+ * чтобы первые/последние буквы никогда не свисали в пустоту за кончик ветки p3.
  */
 export function computeOrganicTextGuide(
   node: MindNode,
@@ -62,16 +105,36 @@ export function computeOrganicTextGuide(
   nodesMap?: Record<string, MindNode>,
 ): OrganicTextGuide {
   const { startWidth, endWidth } = getBranchWidths(parent, branchThickness, nodesMap);
-  const leftSide = isLeftHemisphere(curve);
+  const hasExpandedFoldAtTip = node.childrenIds.length > 0 && !node.collapsed;
+  const hasArrivalBend = getTargetCanopyArrivalTurnAngle(node, parent) > 0.45;
 
-  let tStart = 0.16;
-  const tEnd = parent.kind === 'central' ? 0.94 : 0.96;
+  let minTStart = 0.08;
+  let preferredTStart = 0.16;
+  const preferredTEnd = hasArrivalBend
+    ? 0.80
+    : parent.kind === 'central'
+      ? hasExpandedFoldAtTip
+        ? 0.93
+        : 0.965
+      : hasExpandedFoldAtTip
+        ? 0.94
+        : 0.975;
+  const maxTEnd = hasArrivalBend
+    ? 0.90
+    : parent.kind === 'central'
+      ? hasExpandedFoldAtTip
+        ? 0.95
+        : 0.992
+      : hasExpandedFoldAtTip
+        ? 0.955
+        : 0.994;
 
   if (parent.kind === 'central') {
+    const centralDims = computeCentralDimensions(parent);
     const cx = parent.geometry.x;
     const cy = parent.geometry.y;
-    const rx = (parent.geometry.width ?? 220) * 0.5 + 16;
-    const ry = (parent.geometry.height ?? 124) * 0.5 + 12;
+    const rx = centralDims.width * 0.5 + 16;
+    const ry = centralDims.height * 0.5 + 12;
 
     let foundExit = 0.24;
     for (let step = 1; step <= 36; step++) {
@@ -85,74 +148,174 @@ export function computeOrganicTextGuide(
         break;
       }
     }
-    tStart = Math.min(0.66, Math.max(0.18, foundExit));
+    minTStart = Math.min(0.66, Math.max(0.16, foundExit));
+    preferredTStart = minTStart;
   } else {
-    // На крутых S-коленах под-веток пропускаем вертикальный участок изгиба,
-    // чтобы текст ложился на пологую «полку» для комфортного чтения без залома букв
-    const dy = Math.abs(curve.p3.y - curve.p0.y);
-    if (dy > 16) {
-      let shelfT = 0.48;
-      for (let step = 0; step <= 18; step++) {
-        const candT = 0.16 + (0.34 * step) / 18;
-        const tan = evalCubicTangent(curve, candT);
-        const slope = Math.abs(tan.y) / Math.max(0.18, Math.abs(tan.x));
-        if (slope <= 0.58) {
-          shelfT = candT;
-          break;
+    // Отступаем от кружка сворачивания «−» родительской ветки в точке p0 (~16 px)
+    let junctionClearT = 0.08;
+    for (let step = 1; step <= 18; step++) {
+      const candT = 0.05 + (0.35 * step) / 18;
+      const pt = evalCubic(curve, candT);
+      if (Math.hypot(pt.x - curve.p0.x, pt.y - curve.p0.y) >= 16) {
+        junctionClearT = candT;
+        break;
+      }
+    }
+    minTStart = Math.max(0.08, junctionClearT);
+    preferredTStart = Math.max(0.16, minTStart);
+
+    // Если ветка сама изгибается на входе в повёрнутую крону, размещаем текст на прямом среднем участке ствола
+    // до финального радиуса поворота у p3; иначе на S-коленах под-веток ищем пологую верхнюю полку
+    if (hasArrivalBend) {
+      preferredTStart = Math.max(preferredTStart, 0.24);
+    } else {
+      if (parent.childrenIds.length >= 2) {
+        // В многоветочных веерах выносим короткие/средние подписи из узкого горла расхождения у хаба p0
+        // на единый внешний радиальный пояс веера (длинные фразы автоматически раскрываются к minTStart ниже)
+        preferredTStart = Math.max(preferredTStart, parent.childrenIds.length >= 3 ? 0.38 : 0.28);
+      }
+      const rotAngle = parent.geometry.growthAngle;
+      if (isNonHorizontalGrowthAngle(rotAngle)) {
+        const ux = Math.cos(rotAngle!);
+        const uy = Math.sin(rotAngle!);
+        const dx = curve.p3.x - curve.p0.x;
+        const dy = curve.p3.y - curve.p0.y;
+        const dLateral = Math.abs(-dx * uy + dy * ux);
+        if (dLateral > 16) {
+          let shelfT = 0.48;
+          for (let step = 0; step <= 18; step++) {
+            const candT = 0.16 + (0.34 * step) / 18;
+            const tan = evalCubicTangent(curve, candT);
+            const tanAlong = Math.abs(tan.x * ux + tan.y * uy);
+            const tanLateral = Math.abs(-tan.x * uy + tan.y * ux);
+            const slope = tanLateral / Math.max(0.18, tanAlong);
+            if (slope <= 0.58) {
+              shelfT = candT;
+              break;
+            }
+          }
+          preferredTStart = Math.max(preferredTStart, shelfT);
+        }
+      } else {
+        const dy = Math.abs(curve.p3.y - curve.p0.y);
+        if (dy > 16) {
+          let shelfT = 0.48;
+          for (let step = 0; step <= 18; step++) {
+            const candT = 0.16 + (0.34 * step) / 18;
+            const tan = evalCubicTangent(curve, candT);
+            const slope = Math.abs(tan.y) / Math.max(0.18, Math.abs(tan.x));
+            if (slope <= 0.58) {
+              shelfT = candT;
+              break;
+            }
+          }
+          preferredTStart = Math.max(preferredTStart, shelfT);
         }
       }
-      tStart = shelfT;
     }
   }
 
-  const samplesCount = 16;
-  const rawShelfPoints: Point[] = [];
+  const midShelfTan = evalCubicTangent(curve, (preferredTStart + preferredTEnd) * 0.5);
+  const parentGrowthAngle = parent.kind !== 'central' ? parent.geometry.growthAngle : undefined;
+  const effectiveLeftSide = resolveOrganicTextLeftSide(curve, midShelfTan, parentGrowthAngle);
+
+  const samplesCount = 18;
   const textClearance = 6.5;
 
-  for (let i = 0; i <= samplesCount; i++) {
-    const u = i / samplesCount;
-    const t = tStart + (tEnd - tStart) * u;
-    const basePt = evalCubic(curve, t);
-    const tan = evalCubicTangent(curve, t);
+  const sampleShelf = (
+    rawT0: number,
+    rawT1: number,
+  ): { orderedShelf: Point[]; shelfLength: number; t0: number; t1: number } => {
+    const t1 = Math.max(0.2, Math.min(0.996, rawT1));
+    const t0 = Math.max(0.04, Math.min(rawT0, t1 - 0.05));
+    const rawShelfPoints: Point[] = [];
 
-    // Касательная в направлении чтения слева направо
-    const readTx = leftSide ? -tan.x : tan.x;
-    const readTy = leftSide ? -tan.y : tan.y;
+    for (let i = 0; i <= samplesCount; i++) {
+      const u = i / samplesCount;
+      const t = t0 + (t1 - t0) * u;
+      const basePt = evalCubic(curve, t);
+      const tan = evalCubicTangent(curve, t);
 
-    // Вектор «строго вверх» от линии чтения в экранных координатах (Y вниз)
-    let upX = readTy;
-    let upY = -readTx;
-    if (upY > 0) {
-      upX = -upX;
-      upY = -upY;
+      // Касательная в направлении чтения (без переворота текста вверх ногами)
+      const readTx = effectiveLeftSide ? -tan.x : tan.x;
+      const readTy = effectiveLeftSide ? -tan.y : tan.y;
+
+      // Нормаль стороны глифа SVG <textPath> (непрерывная вдоль всей полки без разрывов на вертикали)
+      const upX = readTy;
+      const upY = -readTx;
+
+      const halfWidth = evalBranchWidthAt(startWidth, endWidth, t) * 0.5;
+      const offset = halfWidth + textClearance;
+
+      rawShelfPoints.push({
+        x: basePt.x + upX * offset,
+        y: basePt.y + upY * offset,
+      });
     }
 
-    const halfWidth = evalBranchWidthAt(startWidth, endWidth, t) * 0.5;
-    const offset = halfWidth + textClearance;
+    const orderedShelf = effectiveLeftSide ? [...rawShelfPoints].reverse() : rawShelfPoints;
+    let shelfLength = 0;
+    for (let i = 1; i < orderedShelf.length; i++) {
+      shelfLength += Math.hypot(
+        orderedShelf[i]!.x - orderedShelf[i - 1]!.x,
+        orderedShelf[i]!.y - orderedShelf[i - 1]!.y,
+      );
+    }
 
-    rawShelfPoints.push({
-      x: basePt.x + upX * offset,
-      y: basePt.y + upY * offset,
-    });
+    return { orderedShelf, shelfLength, t0, t1 };
+  };
+
+  const labelText = (displayLabel ?? node.text).trim();
+  const rawTextWidth = estimateTextWidth(
+    labelText,
+    node.style.fontSize,
+    node.style.fontFamily,
+    node.style.bold,
+    node.style.italic,
+  );
+  // Компенсируем посимвольную раскладку SVG <textPath> без лигатурного кернинга на выпуклых дугах (+4.5%)
+  const effectiveTextWidth = rawTextWidth > 0 ? Math.ceil(rawTextWidth * 1.045) : 0;
+  const tipPad = hasExpandedFoldAtTip ? 6 : 5;
+  const innerPad = 5;
+  const neededShelfLen = effectiveTextWidth + tipPad + innerPad;
+
+  let chosen = sampleShelf(preferredTStart, preferredTEnd);
+  if (
+    effectiveTextWidth > 0 &&
+    chosen.shelfLength < neededShelfLen &&
+    (preferredTStart > minTStart + 0.005 || preferredTEnd < maxTEnd - 0.005)
+  ) {
+    const maxExpanded = sampleShelf(minTStart, maxTEnd);
+    if (maxExpanded.shelfLength <= neededShelfLen) {
+      chosen = maxExpanded;
+    } else {
+      let lo = 0;
+      let hi = 1;
+      let best = maxExpanded;
+      for (let iter = 0; iter < 5; iter++) {
+        const mid = (lo + hi) * 0.5;
+        const candT0 = preferredTStart + mid * (minTStart - preferredTStart);
+        const candT1 = preferredTEnd + mid * (maxTEnd - preferredTEnd);
+        const cand = sampleShelf(candT0, candT1);
+        if (cand.shelfLength >= neededShelfLen) {
+          best = cand;
+          hi = mid;
+        } else {
+          lo = mid;
+        }
+      }
+      chosen = best;
+    }
   }
 
-  // Упорядочиваем точки полки слева направо
-  const orderedShelf = leftSide ? [...rawShelfPoints].reverse() : rawShelfPoints;
+  const { orderedShelf, shelfLength, t0: tStart, t1: tEnd } = chosen;
 
-  let shelfLength = 0;
-  for (let i = 1; i < orderedShelf.length; i++) {
-    shelfLength += Math.hypot(
-      orderedShelf[i]!.x - orderedShelf[i - 1]!.x,
-      orderedShelf[i]!.y - orderedShelf[i - 1]!.y,
-    );
-  }
-
-  // Добавляем внешний касательный «карман» 140px со стороны кончика ветки,
-  // чтобы SVG <textPath> никогда не отрезал крайние буквы на компактных импортированных ветках
+  // Внешний касательный «карман» 140px со стороны кончика ветки не даёт SVG <textPath>
+  // отрезать крайние глифы на экстремально коротких вручную сжатых/импортированных ветках
   const runwayLen = 140;
   const fullPoints: Point[] = [];
 
-  if (leftSide) {
+  if (effectiveLeftSide) {
     const pFirst = orderedShelf[0]!;
     const pSecond = orderedShelf[1] ?? { x: pFirst.x + 1, y: pFirst.y };
     const dx = pFirst.x - pSecond.x;
@@ -182,31 +345,37 @@ export function computeOrganicTextGuide(
     pathParts.push(`L ${f(fullPoints[i]!.x)} ${f(fullPoints[i]!.y)}`);
   }
 
-  const labelText = (displayLabel ?? node.text).trim();
-  const textWidth = estimateTextWidth(
-    labelText,
-    node.style.fontSize,
-    node.style.fontFamily,
-    node.style.bold,
-    node.style.italic,
-  );
-
   let startOffsetPx: number;
-  if (leftSide) {
-    // Полка занимает интервал [runwayLen, runwayLen + shelfLength], где правый край — граница центра/веера
+  if (effectiveLeftSide) {
+    // Видимая ветка занимает интервал [runwayLen (внешний кончик p3), runwayLen + shelfLength (внутренний край у родителя)]
     const idealCenter = runwayLen + shelfLength * 0.5;
-    const maxSafeCenter = runwayLen + shelfLength - textWidth * 0.5 - 4;
-    startOffsetPx = Math.max(textWidth * 0.5 + 4, Math.min(idealCenter, maxSafeCenter));
+    const minTipSafeCenter = runwayLen + effectiveTextWidth * 0.5 + tipPad;
+    const maxInnerSafeCenter = runwayLen + shelfLength - effectiveTextWidth * 0.5 - innerPad;
+    if (minTipSafeCenter <= maxInnerSafeCenter) {
+      startOffsetPx = Math.max(minTipSafeCenter, Math.min(idealCenter, maxInnerSafeCenter));
+    } else {
+      const maxHardInner = runwayLen + shelfLength - effectiveTextWidth * 0.5 - 1;
+      startOffsetPx = Math.max(effectiveTextWidth * 0.5 + 4, maxHardInner);
+    }
   } else {
-    // Полка занимает интервал [0, shelfLength], где 0 — граница центра/веера
+    // Видимая ветка занимает интервал [0 (внутренний край у родителя), shelfLength (внешний кончик p3)]
     const idealCenter = shelfLength * 0.5;
-    const minSafeCenter = textWidth * 0.5 + 4;
-    startOffsetPx = Math.max(idealCenter, minSafeCenter);
+    const minInnerSafeCenter = effectiveTextWidth * 0.5 + innerPad;
+    const maxTipSafeCenter = shelfLength - effectiveTextWidth * 0.5 - tipPad;
+    if (minInnerSafeCenter <= maxTipSafeCenter) {
+      startOffsetPx = Math.max(minInnerSafeCenter, Math.min(idealCenter, maxTipSafeCenter));
+    } else {
+      startOffsetPx = Math.max(effectiveTextWidth * 0.5 + 1, idealCenter);
+    }
   }
 
   return {
     pathD: pathParts.join(' '),
     startOffsetPx,
+    shelfLength,
+    runwayLen,
+    tStart,
+    tEnd,
   };
 }
 
@@ -598,26 +767,33 @@ export function computeDisplayBranchCurve(
 export function adjustOrganicBranchLengthForText(
   doc: MapDocument,
   nodeId: string,
-  options?: { shrinkToFit?: boolean },
+  options?: { shrinkToFit?: boolean; moveDescendants?: boolean },
 ): void {
   const node = doc.nodes[nodeId];
   if (!node || node.kind !== 'organic' || !node.parentId) return;
   const parent = doc.nodes[node.parentId];
   if (!parent) return;
 
+  const initialNodeX = node.geometry.x;
+  const initialNodeY = node.geometry.y;
   const curve = computeBranchCurve(
     node,
     parent,
     doc.settings.organicness,
     doc.settings.branchSteepness,
   );
+  const iconPrefix = node.attachments.icons?.length
+    ? node.attachments.icons.join('') + ' '
+    : '';
+  const displayLabel = `${iconPrefix}${node.text}`;
   const rawTextWidth = estimateTextWidth(
-    node.text,
+    displayLabel,
     node.style.fontSize,
     node.style.fontFamily,
     node.style.bold,
     node.style.italic,
   );
+  const effectiveTextWidth = rawTextWidth > 0 ? Math.ceil(rawTextWidth * 1.045) : 0;
   const mediaWidth = isNonTextContent(node.content)
     ? measureNonTextContentUnit({
         doc,
@@ -626,61 +802,115 @@ export function adjustOrganicBranchLengthForText(
         surface: 'node-organic',
       }).width + 12
     : 0;
-  const textWidth = Math.max(rawTextWidth, mediaWidth);
+  const textWidth = Math.max(effectiveTextWidth, mediaWidth);
 
-  const currentDx = Math.abs(curve.p3.x - curve.p0.x);
-  const dy = Math.abs(curve.p3.y - curve.p0.y);
+  const rotatedParentAngle =
+    parent.kind !== 'central' && isNonHorizontalGrowthAngle(parent.geometry.growthAngle)
+      ? parent.geometry.growthAngle!
+      : undefined;
 
-  let requiredDx: number;
-  if (parent.kind === 'central') {
-    const centralCoverX = (parent.geometry.width ?? 220) * 0.5 + 14;
-    requiredDx = Math.max(158, centralCoverX + textWidth + 36);
+  let dirX: number;
+  let dirY: number;
+  let currentAlong: number;
+  let lateralSpan: number;
+
+  if (rotatedParentAngle !== undefined) {
+    dirX = Math.cos(rotatedParentAngle);
+    dirY = Math.sin(rotatedParentAngle);
+    const rawDx = curve.p3.x - curve.p0.x;
+    const rawDy = curve.p3.y - curve.p0.y;
+    currentAlong = Math.max(0, rawDx * dirX + rawDy * dirY);
+    lateralSpan = Math.abs(-rawDx * dirY + rawDy * dirX);
   } else {
-    // Резервируем горизонтальный вылет под S-колено отдельно от самой текстовой полки,
-    // чтобы длинные подписи на ветках с большим dy никогда не зажимались в вертикальный спуск
-    const elbowReserveX = Math.min(82, dy * 0.36 + 18);
-    requiredDx = Math.max(92, elbowReserveX + textWidth + 28);
+    dirX = getNodeExitDirection(doc, nodeId);
+    dirY = 0;
+    currentAlong = Math.abs(curve.p3.x - curve.p0.x);
+    lateralSpan = Math.abs(curve.p3.y - curve.p0.y);
+  }
+
+  let requiredAlong: number;
+  if (parent.kind === 'central') {
+    const centralCoverX = computeCentralDimensions(parent).width * 0.5 + 16;
+    requiredAlong = Math.max(158, centralCoverX + textWidth + 36);
+  } else {
+    // Резервируем компактный продольный вылет под S-колено (точная длина полки ниже доверяется прямой проверке computeOrganicTextGuide),
+    // чтобы крайние короткие ветки широких вееров («AI», «Task», «Vote») не вытягивались в длинные «хлысты»
+    const elbowReserve = Math.min(82, lateralSpan * 0.24 + 18);
+    requiredAlong = Math.max(92, elbowReserve + textWidth + 30);
   }
 
   if (doc.settings.viewMode === 'speed') {
     const pill = computeSpeedPillMetrics(doc, node);
     const stemReserve =
       parent.kind === 'central'
-        ? (parent.geometry.width ?? 220) * 0.5 + 50
-        : Math.max(46, Math.min(82, dy * 0.34 + 34));
-    requiredDx = Math.max(requiredDx, stemReserve + pill.pillW);
+        ? computeCentralDimensions(parent).width * 0.5 + 50
+        : Math.max(46, Math.min(82, lateralSpan * 0.34 + 34));
+    requiredAlong = Math.max(requiredAlong, stemReserve + pill.pillW);
   }
 
-  // На ветках с кастомными контрольными точками проверяем и общую дуговую длину
-  let deltaX = 0;
-  if (currentDx < requiredDx) {
-    deltaX = requiredDx - currentDx;
+  let deltaAlong = 0;
+  if (currentAlong < requiredAlong) {
+    deltaAlong = requiredAlong - currentAlong;
   } else if (
     options?.shrinkToFit &&
     !node.pinned &&
     !node.geometry.controlPoints &&
     !doc.meta.sourceImxVersion &&
-    currentDx > requiredDx + 14
+    currentAlong > requiredAlong + 14
   ) {
-    deltaX = requiredDx - currentDx;
+    deltaAlong = requiredAlong - currentAlong;
   } else {
     const currentLength = estimateCurveLength(curve, 20);
     const minArc = parent.kind === 'central' ? 168 : 92;
     if (currentLength < minArc) {
-      deltaX = minArc - currentLength;
+      deltaAlong = minArc - currentLength;
     }
   }
 
-  if (Math.abs(deltaX) < 0.5) return;
+  if (Math.abs(deltaAlong) >= 0.5) {
+    node.geometry.x += dirX * deltaAlong;
+    node.geometry.y += dirY * deltaAlong;
+  }
 
-  const signX = getNodeExitDirection(doc, nodeId);
-  node.geometry.x += signX * deltaX;
+  // Прямая сверка с длиной видимой текстовой полки computeOrganicTextGuide:
+  // гарантирует, что при любом поперечном разносе весь текст умещается строго вдоль полки ветки
+  if (doc.settings.viewMode !== 'speed' && !isNonTextContent(node.content) && effectiveTextWidth > 0) {
+    const minShelfRequired = effectiveTextWidth + 16;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const checkCurve = computeBranchCurve(
+        node,
+        parent,
+        doc.settings.organicness,
+        doc.settings.branchSteepness,
+      );
+      const guide = computeOrganicTextGuide(
+        node,
+        parent,
+        checkCurve,
+        doc.settings.branchThickness,
+        displayLabel,
+        doc.nodes,
+      );
+      const deficit = minShelfRequired - guide.shelfLength;
+      if (deficit <= 0.5) break;
+      const extraAlong = Math.ceil(deficit * 1.32 + 4);
+      node.geometry.x += dirX * extraAlong;
+      node.geometry.y += dirY * extraAlong;
+    }
+  }
+
+  const appliedDx = node.geometry.x - initialNodeX;
+  const appliedDy = node.geometry.y - initialNodeY;
+  if ((Math.abs(appliedDx) < 0.5 && Math.abs(appliedDy) < 0.5) || options?.moveDescendants === false) {
+    return;
+  }
 
   const descendantIds = getSubtreeIds(doc, nodeId, false);
   for (const childId of descendantIds) {
     const descendant = doc.nodes[childId];
     if (descendant && !descendant.pinned && !descendant.locked) {
-      descendant.geometry.x += signX * deltaX;
+      descendant.geometry.x += appliedDx;
+      descendant.geometry.y += appliedDy;
     }
   }
 }
@@ -756,6 +986,26 @@ export function computeMapBoundingBox(doc: MapDocument, padding = 80): BoundingB
   }
 
   const visibleSet = new Set(visibleIds);
+  for (const id of visibleIds) {
+    const node = doc.nodes[id];
+    if (!node?.parentId || !visibleSet.has(node.parentId)) continue;
+    if (!node.geometry.controlPoints && !hasExplicitGrowthAngle(node.geometry.growthAngle)) {
+      continue;
+    }
+    const parent = doc.nodes[node.parentId];
+    if (!parent) continue;
+    const curve = computeBranchCurve(
+      node,
+      parent,
+      doc.settings.organicness,
+      doc.settings.branchSteepness,
+    );
+    const pA = evalCubic(curve, 0.35);
+    const pB = evalCubic(curve, 0.72);
+    includeRect(pA.x, pA.y, 36, 36);
+    includeRect(pB.x, pB.y, 36, 36);
+  }
+
   for (const rel of doc.relationships ?? []) {
     if (!visibleSet.has(rel.sourceNodeId) || !visibleSet.has(rel.targetNodeId)) continue;
     const src = doc.nodes[rel.sourceNodeId];

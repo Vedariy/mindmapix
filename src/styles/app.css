@@ -1283,14 +1283,40 @@ textarea {
   gap: 10px;
   pointer-events: none;
   transition:
-    opacity 0.18s ease,
+    opacity 0.22s ease,
+    filter 0.22s ease,
     transform 0.18s ease;
 }
 
-.editor-top-rail.is-visible > .floating-panel {
+.editor-top-rail.is-visible > .floating-panel,
+.editor-top-rail.is-visible .topbar-right-cluster > .floating-panel {
   position: relative;
   z-index: 1;
   pointer-events: auto;
+}
+
+/* Кинетическое затихание периферии в режиме InStream:
+   пока пользователь печатает в ветке или ведёт кривую на холсте, шапка мягко снижает контраст без сдвига геометрии */
+.editor-top-rail.is-visible.is-kinetically-quieted {
+  opacity: 0.46;
+  filter: saturate(0.72);
+}
+
+.editor-top-rail.is-visible.is-kinetically-quieted:hover,
+.editor-top-rail.is-visible.is-kinetically-quieted:focus-within {
+  opacity: 1;
+  filter: none;
+}
+
+/* Фазовый резонанс в режиме быстрого сбора мыслей (Поток / Пузыри) */
+.editor-top-rail.is-instream[data-view-phase='capture'] .instream-memory-trigger,
+.editor-top-rail.is-instream[data-view-phase='capture'] .instream-projection-trigger {
+  opacity: 0.72;
+}
+
+.editor-top-rail.is-instream[data-view-phase='capture'] .instream-memory-trigger:hover,
+.editor-top-rail.is-instream[data-view-phase='capture'] .instream-projection-trigger:hover {
+  opacity: 1;
 }
 
 /* Непрерывный hover-мост во всю ширину экрана в режиме автоскрытия:
@@ -1496,6 +1522,172 @@ textarea {
   font-weight: 650;
 }
 
+.topbar-right-cluster {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  pointer-events: none;
+}
+
+/* Ортогональная круглая микро-капсула Соприсутствия (⚭ Круг / Live P2P), отделённая воздухом от Проекций */
+.topbar-presence-orbit {
+  border-radius: 999px;
+  padding: 4px 5px;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.topbar-presence-orbit .collab-trigger-btn.is-instream-orbit {
+  border-radius: 999px;
+  height: calc(28px * var(--ui-control-scale, 1.15));
+  min-width: calc(28px * var(--ui-control-scale, 1.15));
+  padding: 0 calc(6px * var(--ui-control-scale, 1.15));
+  color: var(--text-secondary);
+}
+
+.topbar-presence-orbit .collab-trigger-btn.is-instream-orbit:hover {
+  color: var(--text-primary);
+}
+
+.topbar-presence-orbit .collab-trigger-btn.is-instream-orbit.live-active {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+/* Биомодальный кокон внимания [👁 · 🎧] в режиме InStream */
+.instream-attention-cocoon {
+  border-radius: 999px;
+  padding: 1px 2px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(148, 163, 184, 0.06);
+}
+
+.instream-attention-cocoon .icon-btn {
+  border-radius: 999px;
+}
+
+.instream-space-name {
+  max-width: 118px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 560;
+  color: var(--text-secondary);
+}
+
+.instream-crumb-slash {
+  color: var(--text-muted);
+  opacity: 0.45;
+  font-size: 13px;
+  user-select: none;
+  margin: 0 1px;
+}
+
+/* Встроенная в левый позвоночник капсула активной Цели Горизонта (без второй висячей строки) */
+.instream-inline-horizon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 224px;
+  height: calc(28px * var(--ui-control-scale, 1.15));
+  padding: 0 4px 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-muted);
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.instream-inline-horizon-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.instream-inline-horizon-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: calc(11.5px * var(--ui-control-scale, 1.15));
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  min-width: 0;
+}
+
+.instream-horizon-goal-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 158px;
+}
+
+.instream-inline-horizon-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.instream-inline-horizon-collapse:hover {
+  background: rgba(148, 163, 184, 0.2);
+  color: var(--text-primary);
+}
+
+/* Вкладки переключения «Структура | История» внутри единого левого ящика пространственной памяти */
+.spatial-memory-drawer-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.spatial-memory-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.spatial-memory-tab:hover {
+  color: var(--text-primary);
+}
+
+.spatial-memory-tab.active {
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
 .topbar-right {
   justify-self: end;
   min-width: 0;
@@ -1521,8 +1713,142 @@ textarea {
   height: calc(16px * var(--ui-control-scale, 1.15));
 }
 
-.file-menu-compact-icon {
-  display: none;
+.editor-top-rail .icon-btn > svg.intention-glyph-svg {
+  width: calc(17.5px * var(--ui-control-scale, 1.15));
+  height: calc(17.5px * var(--ui-control-scale, 1.15));
+  overflow: visible;
+}
+
+.editor-top-rail .icon-btn > svg.intention-chevron-svg {
+  width: calc(10.5px * var(--ui-control-scale, 1.15));
+  height: calc(10.5px * var(--ui-control-scale, 1.15));
+  opacity: 0.62;
+}
+
+.editor-top-rail .intention-menu-trigger {
+  gap: 5px;
+  padding: 0 calc(6.5px * var(--ui-control-scale, 1.15));
+}
+
+.dropdown-section-caption {
+  padding: 5px 10px 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+/* Микровзаимодействия кастомных глифов намерений (Разворачивание <-> Кристаллизация) */
+.mmx-intention-glyph path,
+.mmx-intention-glyph circle,
+.mmx-intention-glyph ellipse,
+.mmx-intention-glyph rect,
+.mmx-intention-glyph g {
+  transition:
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease;
+}
+
+/* 1. Топология графа (topology) */
+.intention-menu-trigger:hover .mmx-g-branch-up,
+.intention-menu-trigger.active .mmx-g-branch-up,
+.glyph-family-card:hover .mmx-g-branch-up {
+  transform-origin: 5.2px 12px;
+  transform: rotate(-6deg) translateX(0.5px);
+}
+.intention-menu-trigger:hover .mmx-g-branch-mid,
+.intention-menu-trigger.active .mmx-g-branch-mid,
+.glyph-family-card:hover .mmx-g-branch-mid {
+  transform: translateX(1px);
+}
+.intention-menu-trigger:hover .mmx-g-branch-dn,
+.intention-menu-trigger.active .mmx-g-branch-dn,
+.glyph-family-card:hover .mmx-g-branch-dn {
+  transform-origin: 5.2px 12px;
+  transform: rotate(6deg) translateX(0.5px);
+}
+.intention-menu-trigger:hover .mmx-g-crystal,
+.intention-menu-trigger.active .mmx-g-crystal,
+.glyph-family-card:hover .mmx-g-crystal {
+  transform-origin: 12px 12px;
+  transform: scale(0.93);
+}
+.intention-menu-trigger:hover .mmx-g-struts,
+.intention-menu-trigger.active .mmx-g-struts,
+.glyph-family-card:hover .mmx-g-struts {
+  opacity: 1;
+}
+
+/* 2. Семя и Мембрана (biomorphic) */
+.intention-menu-trigger:hover .mmx-g-shoot-1,
+.intention-menu-trigger.active .mmx-g-shoot-1,
+.glyph-family-card:hover .mmx-g-shoot-1 {
+  transform-origin: 9.8px 14.2px;
+  transform: rotate(-5deg) scale(1.06);
+}
+.intention-menu-trigger:hover .mmx-g-shoot-2,
+.intention-menu-trigger.active .mmx-g-shoot-2,
+.glyph-family-card:hover .mmx-g-shoot-2 {
+  transform-origin: 9.8px 14.2px;
+  transform: rotate(6deg) scale(1.05);
+}
+.intention-menu-trigger:hover .mmx-g-shell,
+.intention-menu-trigger.active .mmx-g-shell,
+.glyph-family-card:hover .mmx-g-shell {
+  transform-origin: 9.4px 12px;
+  transform: scale(0.94);
+}
+.intention-menu-trigger:hover .mmx-g-proj,
+.intention-menu-trigger.active .mmx-g-proj,
+.glyph-family-card:hover .mmx-g-proj {
+  transform: translateX(1.2px);
+}
+
+/* 3. Портал и Линза (portal) */
+.intention-menu-trigger:hover .mmx-g-petal-l,
+.intention-menu-trigger.active .mmx-g-petal-l,
+.glyph-family-card:hover .mmx-g-petal-l {
+  transform-origin: 10.5px 19.5px;
+  transform: rotate(-7deg);
+}
+.intention-menu-trigger:hover .mmx-g-petal-r,
+.intention-menu-trigger.active .mmx-g-petal-r,
+.glyph-family-card:hover .mmx-g-petal-r {
+  transform-origin: 13.5px 19.5px;
+  transform: rotate(7deg);
+}
+.intention-menu-trigger:hover .mmx-g-seed,
+.intention-menu-trigger.active .mmx-g-seed,
+.glyph-family-card:hover .mmx-g-seed {
+  transform: translateY(-1.3px);
+}
+
+/* 4. Орбита и Поток (orbit) */
+.intention-menu-trigger:hover .mmx-g-spiral,
+.intention-menu-trigger.active .mmx-g-spiral,
+.glyph-family-card:hover .mmx-g-spiral {
+  transform-origin: 11.5px 12.5px;
+  transform: rotate(16deg) scale(1.03);
+}
+.intention-menu-trigger:hover .mmx-g-orbit,
+.intention-menu-trigger.active .mmx-g-orbit,
+.glyph-family-card:hover .mmx-g-orbit {
+  transform-origin: 10.8px 12.8px;
+  transform: rotate(7deg);
+}
+.intention-menu-trigger:hover .mmx-g-escape,
+.intention-menu-trigger.active .mmx-g-escape,
+.glyph-family-card:hover .mmx-g-escape {
+  transform: translate(1.2px, -0.9px);
+}
+
+/* Компас Горизонта */
+.intention-menu-trigger:hover .mmx-g-hstar,
+.intention-menu-trigger.active .mmx-g-hstar,
+.glyph-family-card:hover .mmx-g-hstar {
+  transform: translateY(-1.3px);
 }
 
 .icon-btn {
@@ -1579,13 +1905,15 @@ textarea {
   }
 }
 
-@media (max-width: 940px) {
-  .file-menu-label,
-  .hide-on-narrow-pane {
+@media (max-width: 1020px) {
+  .intention-menu-label {
     display: none;
   }
-  .file-menu-compact-icon {
-    display: inline-block;
+}
+
+@media (max-width: 940px) {
+  .hide-on-narrow-pane {
+    display: none;
   }
 }
 
@@ -1623,13 +1951,15 @@ textarea {
   }
 }
 
-@container map-pane (max-width: 920px) {
-  .file-menu-label,
-  .hide-on-narrow-pane {
+@container map-pane (max-width: 1000px) {
+  .intention-menu-label {
     display: none;
   }
-  .file-menu-compact-icon {
-    display: inline-block;
+}
+
+@container map-pane (max-width: 920px) {
+  .hide-on-narrow-pane {
+    display: none;
   }
 }
 
@@ -4580,3 +4910,365 @@ textarea {
   color: var(--text-muted);
   flex-shrink: 0;
 }
+
+/* ======================== ATTENTION SPOTLIGHT & INTENTION LENS ======================== */
+.canvas-stage[data-spotlight-active='true'] [data-node-id],
+.canvas-stage[data-spotlight-active='true'] [data-branch-node-id],
+.canvas-stage[data-spotlight-active='true'] .relationship-edge,
+.canvas-stage[data-spotlight-active='true'] .relationship-overlay,
+.canvas-stage[data-spotlight-active='true'] .cloud-boundary-path,
+.canvas-stage[data-spotlight-active='true'] .branch-image-item,
+.canvas-stage[data-spotlight-active='true'] [data-sticky-cluster],
+.radial-sector,
+.capture-bubble-node {
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes intentionOrbitPulse {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 0.98;
+  }
+}
+
+.intention-anchor-ring {
+  animation: intentionOrbitPulse 3.6s ease-in-out infinite;
+}
+
+/* ======================== HORIZON, INTENTION & ROOT LINEAGE ======================== */
+
+.horizon-compass-trigger {
+  position: relative;
+  opacity: 0.72;
+}
+
+.horizon-compass-trigger:hover,
+.horizon-compass-trigger.active,
+.horizon-compass-trigger.has-horizon-activity {
+  opacity: 1;
+}
+
+.horizon-activity-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.65);
+}
+
+.roots-lineage-pill {
+  gap: 5px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 1100px) {
+  .roots-pill-label {
+    display: none;
+  }
+}
+
+@container map-pane (max-width: 1080px) {
+  .roots-pill-label {
+    display: none;
+  }
+}
+
+.horizon-focus-strip {
+  pointer-events: auto;
+  align-self: flex-start;
+  margin-left: 12px;
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 3px 6px 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+  backdrop-filter: blur(12px);
+  font-size: 12px;
+}
+
+.horizon-focus-strip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 1px 2px;
+  font-size: 12px;
+}
+
+.horizon-focus-spark {
+  color: var(--accent);
+  font-size: 12.5px;
+  flex-shrink: 0;
+}
+
+.horizon-focus-prefix {
+  color: var(--text-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.horizon-focus-label {
+  font-weight: 620;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.horizon-focus-collapse-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.horizon-focus-collapse-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text-primary);
+}
+
+.horizon-surface-sheet,
+.horizon-roots-popover {
+  position: absolute;
+  top: var(--editor-hud-bottom, 64px);
+  left: var(--editor-left-hud-offset, 16px);
+  width: min(392px, calc(100% - 28px));
+  max-height: calc(100% - var(--editor-hud-bottom, 64px) - 76px);
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 16px;
+}
+
+.horizon-roots-popover {
+  width: min(356px, calc(100% - 28px));
+}
+
+.horizon-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.horizon-header-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.horizon-sheet-body {
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.horizon-section {
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.horizon-field-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.horizon-input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 31px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.horizon-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.horizon-text-link {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.horizon-text-link:hover {
+  text-decoration: underline;
+}
+
+.horizon-active-goal-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+}
+
+.horizon-context-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.horizon-root-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.horizon-root-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+}
+
+.horizon-root-tag button {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 1px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.horizon-root-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.horizon-root-tag-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.horizon-empty-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 10px;
+  border-radius: 10px;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.horizon-context-group-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+.horizon-card {
+  padding: 9px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.horizon-card:hover {
+  border-color: var(--accent);
+}
+
+.horizon-card.is-focused {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.horizon-card.is-sprouted {
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.horizon-card.is-dormant {
+  opacity: 0.58;
+}
+
+.horizon-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.horizon-sprout-drawer {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.reference-map-seed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--surface-panel);
+  border-top: 1px solid var(--border-subtle);
+}
+
+

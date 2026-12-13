@@ -4,8 +4,15 @@ import { computeRelationshipCurve } from '../geometry/annotations';
 import {
   absControlPointToRel,
   evalCubic,
+  getEffectiveNodeGrowthAngle,
+  getNaturalNodeGrowthAngle,
   getNodeExitDirection,
+  getOutwardGizmoAnchor,
+  hasExplicitGrowthAngle,
+  isNonHorizontalGrowthAngle,
   mirrorNodeOwnAttachmentsAndCurve,
+  normalizeAngleRad,
+  quantizeGrowthAngleRad,
   relControlPointToAbs,
 } from '../geometry/bezier';
 import { type BoxRolePresetId, getBoxRolePreset } from '../geometry/boxShapes';
@@ -21,6 +28,7 @@ import {
   computeDisplayBranchCurve,
   computeMapBoundingBox,
   computeSpeedPillMetrics,
+  estimateTextWidth,
 } from '../geometry/textLayout';
 import {
   getEligibleBoundaryTargetIds,
@@ -31,7 +39,10 @@ import {
   alignSubtreeToExitDirection,
   applySmartLayoutInPlace,
   computeNewChildPlacement,
+  computeNodeWorldBounds2D,
   measureVisibleSubtreeBoundsY,
+  measureVisibleSubtreeLateralBounds,
+  mirrorSubtreeAcrossX,
   rebalanceSimpleLeafSiblingsFan,
   reorderSiblingNodesInPlace,
   resolveCartesianQuadrant,
@@ -93,6 +104,9 @@ import type {
   RelationshipAttachments,
   RelationshipStyle,
   WorkspaceViewMode,
+  HorizonPossibility,
+  HorizonPossibilityState,
+  MapRootOriginLink,
 } from '../model/types';
 
 enablePatches();
@@ -141,6 +155,8 @@ export function computeDocumentDiffSummary(
         a.style.boxShape !== b.style.boxShape ||
         Math.abs(a.geometry.x - b.geometry.x) > 1 ||
         Math.abs(a.geometry.y - b.geometry.y) > 1 ||
+        Math.abs((a.geometry.growthAngle ?? 0) - (b.geometry.growthAngle ?? 0)) > 0.01 ||
+        (a.geometry.growthAngle !== undefined) !== (b.geometry.growthAngle !== undefined) ||
         (a.attachments.notesHtml ?? '') !== (b.attachments.notesHtml ?? '')
       ) {
         modifiedNodes += 1;
@@ -210,7 +226,34 @@ export interface EditorState {
 
 const MAX_HISTORY_STEPS = 150;
 
-export function resolveVisibleCanvasLocalCenter(): Point {
+export interface VisibleCanvasLocalRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+  centerX: number;
+  centerY: number;
+}
+
+export function resolveVisibleCanvasLocalRect(): VisibleCanvasLocalRect {
+  let fullW = 1280;
+  let fullH = 800;
+  let visLeft = 0;
+  let visRight = fullW;
+  let visTop = 0;
+  let visBottom = fullH;
+  let measuredTopChrome = false;
+  let measuredBottomChrome = false;
+
+  if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+    fullW = window.innerWidth;
+    fullH = window.innerHeight;
+    visRight = fullW;
+    visBottom = fullH;
+  }
+
   if (typeof document !== 'undefined') {
     const stage =
       document.querySelector<SVGSVGElement>('svg.canvas-stage') ??
@@ -218,8 +261,13 @@ export function resolveVisibleCanvasLocalCenter(): Point {
     if (stage) {
       const rect = stage.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        let visLeft = rect.left;
-        let visRight = rect.right;
+        fullW = rect.width;
+        fullH = rect.height;
+        let absLeft = rect.left;
+        let absRight = rect.right;
+        let absTop = rect.top;
+        let absBottom = rect.bottom;
+
         const leftDrawers = document.querySelectorAll<HTMLElement>(
           '.outline-drawer, .history-drawer, .fast-toolbar-anchor.dock-left',
         );
@@ -229,12 +277,13 @@ export function resolveVisibleCanvasLocalCenter(): Point {
             r.width > 0 &&
             r.height > 0 &&
             r.left <= rect.left + 40 &&
-            r.right > visLeft &&
-            visRight - r.right >= 200
+            r.right > absLeft &&
+            absRight - r.right >= 200
           ) {
-            visLeft = r.right;
+            absLeft = r.right;
           }
         }
+
         const rightDrawers = document.querySelectorAll<HTMLElement>('.inspector-drawer');
         for (const el of rightDrawers) {
           const r = el.getBoundingClientRect();
@@ -242,26 +291,168 @@ export function resolveVisibleCanvasLocalCenter(): Point {
             r.width > 0 &&
             r.height > 0 &&
             r.right >= rect.right - 40 &&
-            r.left < visRight &&
-            r.left - visLeft >= 200
+            r.left < absRight &&
+            r.left - absLeft >= 200
           ) {
-            visRight = r.left;
+            absRight = r.left;
           }
         }
-        return {
-          x: (visLeft + visRight) * 0.5 - rect.left,
-          y: rect.height * 0.5,
-        };
-      }
-      if (stage.clientWidth > 0 && stage.clientHeight > 0) {
-        return { x: stage.clientWidth * 0.5, y: stage.clientHeight * 0.5 };
+
+        const topToolbars = document.querySelectorAll<HTMLElement>(
+          '.editor-topbar, .main-toolbar',
+        );
+        for (const el of topToolbars) {
+          const r = el.getBoundingClientRect();
+          if (
+            r.width > 0 &&
+            r.height > 0 &&
+            r.top <= rect.top + 36 &&
+            r.bottom > absTop &&
+            r.bottom - rect.top <= 130 &&
+            absBottom - r.bottom >= 180
+          ) {
+            absTop = r.bottom;
+            measuredTopChrome = true;
+          }
+        }
+
+        const bottomDocks = document.querySelectorAll<HTMLElement>(
+          '.fast-toolbar-anchor.dock-bottom .fast-toolbar-bar',
+        );
+        for (const el of bottomDocks) {
+          const r = el.getBoundingClientRect();
+          if (
+            r.width > 0 &&
+            r.height > 0 &&
+            r.bottom >= rect.bottom - 48 &&
+            r.top < absBottom &&
+            rect.bottom - r.top <= 140 &&
+            r.top - absTop >= 180
+          ) {
+            absBottom = r.top;
+            measuredBottomChrome = true;
+          }
+        }
+
+        visLeft = absLeft - rect.left;
+        visRight = absRight - rect.left;
+        visTop = absTop - rect.top;
+        visBottom = absBottom - rect.top;
+      } else if (stage.clientWidth > 0 && stage.clientHeight > 0) {
+        fullW = stage.clientWidth;
+        fullH = stage.clientHeight;
+        visRight = fullW;
+        visBottom = fullH;
       }
     }
   }
-  if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
-    return { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
+
+  const padX = Math.min(28, Math.max(12, Math.round((visRight - visLeft) * 0.03)));
+  const topInset = measuredTopChrome ? 18 : Math.min(64, Math.max(20, Math.round(fullH * 0.08)));
+  const bottomInset = measuredBottomChrome
+    ? 18
+    : Math.min(72, Math.max(20, Math.round(fullH * 0.09)));
+
+  const safeLeft = visLeft + padX;
+  const safeRight = Math.max(safeLeft + 120, visRight - padX);
+  const safeTop = visTop + topInset;
+  const safeBottom = Math.max(safeTop + 96, visBottom - bottomInset);
+
+  return {
+    left: safeLeft,
+    top: safeTop,
+    right: safeRight,
+    bottom: safeBottom,
+    width: safeRight - safeLeft,
+    height: safeBottom - safeTop,
+    centerX: (visLeft + visRight) * 0.5,
+    centerY: fullH * 0.5,
+  };
+}
+
+export function resolveVisibleCanvasLocalCenter(): Point {
+  const r = resolveVisibleCanvasLocalRect();
+  return { x: r.centerX, y: r.centerY };
+}
+
+function computeNodeScreenEnvelope(
+  doc: MapDocument,
+  node: MindNode,
+  includeInlineEditor: boolean,
+): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+  const zoom = doc.viewport.zoom > 0 ? doc.viewport.zoom : 1;
+  const vpX = doc.viewport.x;
+  const vpY = doc.viewport.y;
+
+  const wb = computeNodeWorldBounds2D(doc, node);
+  const isFree = isFreeRootNode(doc, node.id);
+  const exitDir = node.parentId ? getNodeExitDirection(doc, node.id) : 1;
+  // Запас на кончике под 4-кнопочный пульт управления узлом дерева (BranchTargetGizmo)
+  const gizmoPadLeft = !isFree && exitDir === -1 ? 26 : 4;
+  const gizmoPadRight = !isFree && exitDir === 1 ? 26 : 4;
+  let left = wb.minX * zoom + vpX - gizmoPadLeft;
+  let right = wb.maxX * zoom + vpX + gizmoPadRight;
+  let top = wb.minY * zoom + vpY - 6;
+  let bottom = wb.maxY * zoom + vpY + 6;
+
+  if (includeInlineEditor) {
+    const isFrameless = isFramelessPresentationNode(node);
+    const isSpeedPill = node.kind === 'organic' && doc.settings.viewMode === 'speed';
+
+    if (isFrameless) {
+      const dims = computeBoxDimensions(node, doc);
+      const edCenterX = node.geometry.x * zoom + vpX;
+      const edCenterY = (node.geometry.y + dims.height * 0.5 + 12) * zoom + vpY;
+      left = Math.min(left, edCenterX - 98);
+      right = Math.max(right, edCenterX + 98);
+      top = Math.min(top, edCenterY - 24);
+      bottom = Math.max(bottom, edCenterY + 24);
+    } else if (node.kind === 'organic' && !isSpeedPill) {
+      let edWorldX = node.geometry.x;
+      let edWorldY = node.geometry.y;
+      if (node.parentId && doc.nodes[node.parentId]) {
+        const curve = computeDisplayBranchCurve(doc, node, doc.nodes[node.parentId]!);
+        const mid = evalCubic(curve, 0.58);
+        edWorldX = mid.x;
+        edWorldY = mid.y - 18;
+      }
+      const fontSizePx = Math.max(13, Math.min(28, Math.round(node.style.fontSize * zoom)));
+      const sampleText = node.text || 'Новая ветка';
+      const maxParaW = sampleText
+        .split('\n')
+        .reduce(
+          (acc, ln) =>
+            Math.max(
+              acc,
+              estimateTextWidth(
+                ln || ' ',
+                fontSizePx,
+                node.style.fontFamily,
+                node.style.bold,
+                node.style.italic,
+              ),
+            ),
+          0,
+        );
+      const edW = Math.max(184, Math.min(480, Math.ceil(maxParaW + 42)));
+      const edH = Math.max(46, Math.ceil(fontSizePx * 1.65 + 20));
+      const edScreenX = edWorldX * zoom + vpX;
+      const edScreenY = edWorldY * zoom + vpY;
+      left = Math.min(left, edScreenX - edW * 0.5);
+      right = Math.max(right, edScreenX + edW * 0.5);
+      top = Math.min(top, edScreenY - edH * 0.5);
+      bottom = Math.max(bottom, edScreenY + edH * 0.5);
+    }
   }
-  return { x: 640, y: 400 };
+
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width: Math.max(1, right - left),
+    height: Math.max(1, bottom - top),
+  };
 }
 
 export function resolveNodeVisualCenter(doc: MapDocument, node: MindNode): Point {
@@ -644,6 +835,90 @@ export function createEditorStore(initialDoc?: MapDocument) {
     });
   };
 
+  let viewportAnimFrameId: number | null = null;
+  const cancelViewportAnim = () => {
+    if (
+      viewportAnimFrameId !== null &&
+      typeof window !== 'undefined' &&
+      typeof window.cancelAnimationFrame === 'function'
+    ) {
+      window.cancelAnimationFrame(viewportAnimFrameId);
+      viewportAnimFrameId = null;
+    }
+  };
+
+  const applyViewportImmediate = (viewport: { x: number; y: number; zoom: number }) => {
+    const clampedZoom = Math.max(0.12, Math.min(4, viewport.zoom));
+    store.setState((prev) => ({
+      ...prev,
+      doc: {
+        ...prev.doc,
+        viewport: {
+          x: viewport.x,
+          y: viewport.y,
+          zoom: clampedZoom,
+        },
+      },
+    }));
+  };
+
+  const animateViewportTo = (
+    endX: number,
+    endY: number,
+    zoom: number,
+    animate?: boolean,
+  ) => {
+    cancelViewportAnim();
+    const startVp = { ...store.state.doc.viewport };
+    const shouldAnimate =
+      (animate ?? true) &&
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function' &&
+      !(typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent));
+
+    if (!shouldAnimate) {
+      applyViewportImmediate({ x: endX, y: endY, zoom });
+      return;
+    }
+
+    const durationMs = 220;
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const elapsed = Math.min(1, (now - t0) / durationMs);
+      const ease = 1 - Math.pow(1 - elapsed, 3);
+      applyViewportImmediate({
+        x: startVp.x + (endX - startVp.x) * ease,
+        y: startVp.y + (endY - startVp.y) * ease,
+        zoom,
+      });
+      if (elapsed < 1) {
+        viewportAnimFrameId = window.requestAnimationFrame(step);
+      } else {
+        viewportAnimFrameId = null;
+      }
+    };
+    viewportAnimFrameId = window.requestAnimationFrame(step);
+  };
+
+  let activeNodeDraft: { nodeId: string; text: string; dirty: boolean } | null = null;
+  let activeRelDraft: { relId: string; text: string; dirty: boolean } | null = null;
+  let flushingInlineDraft = false;
+
+  const clearActiveInlineDrafts = () => {
+    activeNodeDraft = null;
+    activeRelDraft = null;
+  };
+
+  const clearEditingStateOnly = () => {
+    store.setState((prev) =>
+      prev.editingNodeId === null &&
+      prev.editingRelId === null &&
+      prev.freshlyCreatedNodeId === null
+        ? prev
+        : { ...prev, editingNodeId: null, editingRelId: null, freshlyCreatedNodeId: null },
+    );
+  };
+
   return {
     store,
 
@@ -701,6 +976,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     loadDocument(nextDoc: MapDocument) {
+      clearActiveInlineDrafts();
       const migrated = migrateLegacyStickyLeafletsInDocument(nextDoc);
       const firstRoot = migrated.rootIds[0] ?? null;
       store.setState((prev) => ({
@@ -735,6 +1011,10 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     selectNode(nodeId: string | null) {
+      const cur = store.state;
+      if ((cur.editingNodeId && cur.editingNodeId !== nodeId) || cur.editingRelId) {
+        this.commitActiveEditing();
+      }
       store.setState((prev) => ({
         ...prev,
         selectedNodeId: nodeId,
@@ -747,6 +1027,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     toggleNodeSelection(nodeId: string) {
+      if (store.state.editingNodeId || store.state.editingRelId) {
+        this.commitActiveEditing();
+      }
       store.setState((prev) => {
         if (!prev.doc.nodes[nodeId]) return prev;
         const exists = prev.selectedNodeIds.includes(nodeId);
@@ -771,6 +1054,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
       targetNodeId: string,
       options?: { orderMode?: 'visual' | 'tree'; additive?: boolean },
     ) {
+      if (store.state.editingNodeId || store.state.editingRelId) {
+        this.commitActiveEditing();
+      }
       store.setState((prev) => {
         if (!prev.doc.nodes[targetNodeId]) return prev;
         const anchorId = prev.selectionAnchorId ?? prev.selectedNodeId;
@@ -838,6 +1124,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     setSelectedNodes(nodeIds: string[], primaryId?: string | null) {
+      if (store.state.editingNodeId || store.state.editingRelId) {
+        this.commitActiveEditing();
+      }
       store.setState((prev) => {
         const valid = Array.from(new Set(nodeIds.filter((id) => Boolean(prev.doc.nodes[id]))));
         const primary =
@@ -861,6 +1150,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
       relIds: string[];
       primaryNodeId?: string | null;
     }) {
+      if (store.state.editingNodeId || store.state.editingRelId) {
+        this.commitActiveEditing();
+      }
       store.setState((prev) => {
         const validNodes = Array.from(
           new Set(params.nodeIds.filter((id) => Boolean(prev.doc.nodes[id]))),
@@ -895,6 +1187,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     selectAllVisible() {
+      if (store.state.editingNodeId || store.state.editingRelId) {
+        this.commitActiveEditing();
+      }
       store.setState((prev) => {
         const visibleNodes = getVisibleNodeIds(prev.doc);
         const visibleSet = new Set(visibleNodes);
@@ -918,6 +1213,10 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     selectRelationship(relId: string | null, additive = false) {
+      const cur = store.state;
+      if (cur.editingNodeId || (cur.editingRelId && (additive || cur.editingRelId !== relId))) {
+        this.commitActiveEditing();
+      }
       store.setState((prev) => {
         if (!relId) {
           return prev.selectedRelIds.length === 0 && prev.editingRelId === null
@@ -956,8 +1255,14 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     startEditing(nodeId: string, isFreshlyCreated = false) {
+      const cur = store.state;
+      if ((cur.editingNodeId && cur.editingNodeId !== nodeId) || cur.editingRelId) {
+        this.commitActiveEditing();
+      }
       const target = store.state.doc.nodes[nodeId];
       if (!target || target.locked) return;
+      activeNodeDraft = { nodeId, text: target.text, dirty: false };
+      activeRelDraft = null;
       store.setState((prev) => ({
         ...prev,
         selectedNodeId: nodeId,
@@ -968,11 +1273,21 @@ export function createEditorStore(initialDoc?: MapDocument) {
         editingRelId: null,
         freshlyCreatedNodeId: isFreshlyCreated ? nodeId : null,
       }));
+      this.ensureNodeVisible(nodeId, {
+        includeInlineEditor: true,
+        requireMountedCanvas: true,
+      });
     },
 
     startEditingRelationship(relId: string) {
-      const exists = Boolean(store.state.doc.relationships?.some((r) => r.id === relId));
-      if (!exists) return;
+      const cur = store.state;
+      if (cur.editingNodeId || (cur.editingRelId && cur.editingRelId !== relId)) {
+        this.commitActiveEditing();
+      }
+      const rel = store.state.doc.relationships?.find((r) => r.id === relId);
+      if (!rel) return;
+      activeNodeDraft = null;
+      activeRelDraft = { relId, text: rel.label ?? '', dirty: false };
       store.setState((prev) => ({
         ...prev,
         selectedNodeId: null,
@@ -985,17 +1300,70 @@ export function createEditorStore(initialDoc?: MapDocument) {
       }));
     },
 
+    setEditingNodeDraft(nodeId: string, text: string) {
+      if (store.state.editingNodeId !== nodeId) return;
+      if (!activeNodeDraft || activeNodeDraft.nodeId !== nodeId) {
+        const baseText = store.state.doc.nodes[nodeId]?.text ?? '';
+        activeNodeDraft = { nodeId, text, dirty: text !== baseText };
+      } else {
+        activeNodeDraft.text = text;
+        activeNodeDraft.dirty = true;
+      }
+    },
+
+    setEditingRelationshipDraft(relId: string, text: string) {
+      if (store.state.editingRelId !== relId) return;
+      if (!activeRelDraft || activeRelDraft.relId !== relId) {
+        const baseLabel =
+          store.state.doc.relationships?.find((r) => r.id === relId)?.label ?? '';
+        activeRelDraft = { relId, text, dirty: text !== baseLabel };
+      } else {
+        activeRelDraft.text = text;
+        activeRelDraft.dirty = true;
+      }
+    },
+
+    /**
+     * Синхронно применяет любой активный черновик текста узла или связи (равносильно нажатию Enter)
+     * и завершает режим инлайн-редактирования. Отмена без применения выполняется только через `cancelEditing()` (Esc).
+     */
+    commitActiveEditing() {
+      if (flushingInlineDraft) return;
+      const nodeDraft = activeNodeDraft;
+      const relDraft = activeRelDraft;
+      activeNodeDraft = null;
+      activeRelDraft = null;
+
+      if (nodeDraft || relDraft) {
+        flushingInlineDraft = true;
+        try {
+          const st = store.state;
+          if (nodeDraft && st.editingNodeId === nodeDraft.nodeId && st.doc.nodes[nodeDraft.nodeId]) {
+            const currentNode = st.doc.nodes[nodeDraft.nodeId]!;
+            if (nodeDraft.dirty && nodeDraft.text !== currentNode.text) {
+              this.updateNodeText(nodeDraft.nodeId, nodeDraft.text);
+            }
+          }
+          if (relDraft && st.editingRelId === relDraft.relId) {
+            const currentRel = st.doc.relationships?.find((r) => r.id === relDraft.relId);
+            if (currentRel && relDraft.dirty && relDraft.text.trim() !== (currentRel.label ?? '')) {
+              this.updateRelationshipLabel(relDraft.relId, relDraft.text);
+            }
+          }
+        } finally {
+          flushingInlineDraft = false;
+        }
+      }
+
+      clearEditingStateOnly();
+    },
+
     stopEditing() {
-      store.setState((prev) =>
-        prev.editingNodeId === null &&
-        prev.editingRelId === null &&
-        prev.freshlyCreatedNodeId === null
-          ? prev
-          : { ...prev, editingNodeId: null, editingRelId: null, freshlyCreatedNodeId: null },
-      );
+      this.commitActiveEditing();
     },
 
     cancelEditing() {
+      clearActiveInlineDrafts();
       const { editingNodeId, freshlyCreatedNodeId, collabActive, past, doc } = store.state;
       if (editingNodeId && freshlyCreatedNodeId === editingNodeId && doc.nodes[editingNodeId]) {
         const targetNode = doc.nodes[editingNodeId]!;
@@ -1033,15 +1401,18 @@ export function createEditorStore(initialDoc?: MapDocument) {
         }
 
         // В режиме P2P коллаборации (или если после создания были ещё патчи) удаляем узел штатно
-        this.stopEditing();
+        clearEditingStateOnly();
         this.deleteNode(editingNodeId);
         return;
       }
 
-      this.stopEditing();
+      clearEditingStateOnly();
     },
 
     beginTransaction(label: string) {
+      if ((activeNodeDraft?.dirty || activeRelDraft?.dirty) && !store.state.activeTransaction) {
+        this.commitActiveEditing();
+      }
       store.setState((prev) => ({
         ...prev,
         activeTransaction: prev.activeTransaction ?? {
@@ -1102,6 +1473,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     undo() {
+      clearActiveInlineDrafts();
       if (externalUndoAdapter) {
         externalUndoAdapter.undo();
         return;
@@ -1128,6 +1500,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     redo() {
+      clearActiveInlineDrafts();
       if (externalUndoAdapter) {
         externalUndoAdapter.redo();
         return;
@@ -1158,6 +1531,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
      * `past.length` — текущее, `past.length + future.length` — самый свежий шаг Redo).
      */
     jumpToHistoryIndex(targetPastLength: number) {
+      clearActiveInlineDrafts();
       if (externalUndoAdapter) return;
       store.setState((prev) => {
         const total = prev.past.length + prev.future.length;
@@ -1209,6 +1583,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
      * и сохраняет идентификатор карты, пространство, иерархию подкарт и текущий viewport).
      */
     restoreDocumentSnapshot(snapshotDoc: MapDocument, label?: string) {
+      clearActiveInlineDrafts();
       const cloned = migrateLegacyStickyLeafletsInDocument(structuredClone(snapshotDoc));
       applyDocRecipe(label ? `Восстановление: ${label}` : 'Восстановление версии из истории', (draft) => {
         draft.rootIds = cloned.rootIds;
@@ -1234,18 +1609,8 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     setViewport(viewport: { x: number; y: number; zoom: number }) {
-      const clampedZoom = Math.max(0.12, Math.min(4, viewport.zoom));
-      store.setState((prev) => ({
-        ...prev,
-        doc: {
-          ...prev.doc,
-          viewport: {
-            x: viewport.x,
-            y: viewport.y,
-            zoom: clampedZoom,
-          },
-        },
-      }));
+      cancelViewportAnim();
+      applyViewportImmediate(viewport);
     },
 
     panBy(dx: number, dy: number) {
@@ -1284,33 +1649,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
       const zoom = startVp.zoom > 0 ? startVp.zoom : 1;
       const endX = center.x - worldPoint.x * zoom;
       const endY = center.y - worldPoint.y * zoom;
-
-      const shouldAnimate =
-        (options?.animate ?? true) &&
-        typeof window !== 'undefined' &&
-        typeof window.requestAnimationFrame === 'function' &&
-        !(typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent));
-
-      if (!shouldAnimate) {
-        this.setViewport({ x: endX, y: endY, zoom });
-        return;
-      }
-
-      const durationMs = 240;
-      const t0 = performance.now();
-      const step = (now: number) => {
-        const elapsed = Math.min(1, (now - t0) / durationMs);
-        const ease = 1 - Math.pow(1 - elapsed, 3);
-        this.setViewport({
-          x: startVp.x + (endX - startVp.x) * ease,
-          y: startVp.y + (endY - startVp.y) * ease,
-          zoom,
-        });
-        if (elapsed < 1) {
-          window.requestAnimationFrame(step);
-        }
-      };
-      window.requestAnimationFrame(step);
+      animateViewportTo(endX, endY, zoom, options?.animate);
     },
 
     centerOnNode(
@@ -1322,6 +1661,74 @@ export function createEditorStore(initialDoc?: MapDocument) {
       if (!node) return;
       const visualCenter = resolveNodeVisualCenter(curDoc, node);
       this.centerOnWorldPoint(visualCenter, options);
+    },
+
+    /**
+     * Сдвигает камеру на минимально необходимое расстояние ТОЛЬКО если объект (вместе с полем ввода текста,
+     * когда он редактируется) выходит за границы безопасной видимой зоны холста или перекрыт панелями.
+     */
+    ensureNodeVisible(
+      nodeId: string,
+      options?: {
+        animate?: boolean;
+        includeInlineEditor?: boolean;
+        localRect?: VisibleCanvasLocalRect;
+        requireMountedCanvas?: boolean;
+      },
+    ): boolean {
+      if (
+        options?.requireMountedCanvas &&
+        !options?.localRect &&
+        (typeof document === 'undefined' || document.querySelector('svg.canvas-stage') === null)
+      ) {
+        return false;
+      }
+
+      const curDoc = store.state.doc;
+      const node = curDoc.nodes[nodeId];
+      if (!node) return false;
+
+      const safe = options?.localRect ?? resolveVisibleCanvasLocalRect();
+      const includeEditor =
+        options?.includeInlineEditor ?? store.state.editingNodeId === nodeId;
+      const env = computeNodeScreenEnvelope(curDoc, node, includeEditor);
+
+      let panDx = 0;
+      let panDy = 0;
+
+      if (env.width <= safe.width) {
+        if (env.left < safe.left) {
+          panDx = safe.left - env.left;
+        } else if (env.right > safe.right) {
+          panDx = safe.right - env.right;
+        }
+      } else if (env.left > safe.left || env.right < safe.right) {
+        panDx = safe.centerX - (env.left + env.right) * 0.5;
+      }
+
+      if (env.height <= safe.height) {
+        if (env.top < safe.top) {
+          panDy = safe.top - env.top;
+        } else if (env.bottom > safe.bottom) {
+          panDy = safe.bottom - env.bottom;
+        }
+      } else if (env.top > safe.top || env.bottom < safe.bottom) {
+        panDy = safe.centerY - (env.top + env.bottom) * 0.5;
+      }
+
+      if (Math.abs(panDx) < 0.5 && Math.abs(panDy) < 0.5) {
+        return false;
+      }
+
+      const startVp = curDoc.viewport;
+      const zoom = startVp.zoom > 0 ? startVp.zoom : 1;
+      animateViewportTo(
+        Math.round((startVp.x + panDx) * 10) / 10,
+        Math.round((startVp.y + panDy) * 10) / 10,
+        zoom,
+        options?.animate,
+      );
+      return true;
     },
 
     setMapTitle(title: string) {
@@ -1465,6 +1872,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
           this.startEditing(createdId, initialText.trim().length === 0);
         } else if (options.select !== false) {
           this.selectNode(createdId);
+          if (!options.inTransaction) {
+            this.ensureNodeVisible(createdId, {
+              includeInlineEditor: false,
+              requireMountedCanvas: true,
+            });
+          }
         }
       }
       return createdId;
@@ -1633,6 +2046,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
               attachParent.kind === 'central'
                 ? resolveCartesianQuadrant(node.geometry, attachParent.geometry)
                 : undefined;
+            if (
+              attachParent.kind !== 'central' &&
+              hasExplicitGrowthAngle(attachParent.geometry.growthAngle)
+            ) {
+              node.geometry.growthAngle = attachParent.geometry.growthAngle;
+            }
 
             // Ветка, ведущая к узлу, наследует цвет родительской ветки, сохраняя вид и размер самого узла
             node.style.branchColor = nextBranchColor;
@@ -1702,6 +2121,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
             node.geometry.controlPoints = undefined;
             node.geometry.quadrantSlot = undefined;
             node.geometry.capturePos = undefined;
+            node.geometry.growthAngle = undefined;
 
             const wasOrganic = node.kind === 'organic';
             const isRich = isNonTextContent(node.content);
@@ -1952,7 +2372,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
               node.style.textColor = '#0f172a';
             }
           } else {
-            const sw = FREE_NOTE_TONE_PALETTE[tone];
+            const sw = FREE_NOTE_TONE_PALETTE[tone] ?? FREE_NOTE_TONE_PALETTE.amber;
             node.style.branchColor = sw.stroke;
             if (node.kind === 'box' && !isFramelessPresentationNode(node)) {
               node.style.fillColor = sw.fill;
@@ -2032,6 +2452,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
         if (options?.quadrantSlot && parent.kind === 'central') {
           child.geometry.quadrantSlot = options.quadrantSlot;
         }
+        if (parent.kind !== 'central' && hasExplicitGrowthAngle(parent.geometry.growthAngle)) {
+          child.geometry.growthAngle = parent.geometry.growthAngle;
+        }
         if (options?.notesHtml) {
           child.attachments.notesHtml = options.notesHtml;
         }
@@ -2077,6 +2500,10 @@ export function createEditorStore(initialDoc?: MapDocument) {
           this.startEditing(createdId, !options?.text && !options?.content);
         } else {
           this.selectNode(createdId);
+          this.ensureNodeVisible(createdId, {
+            includeInlineEditor: false,
+            requireMountedCanvas: true,
+          });
         }
       }
       return createdId || null;
@@ -2118,25 +2545,55 @@ export function createEditorStore(initialDoc?: MapDocument) {
         if (!parent) return;
 
         const kind = kindOverride ?? (ref.kind === 'box' ? 'box' : 'organic');
-        const refBounds = measureVisibleSubtreeBoundsY(draft, ref.id);
         const gap = parent.kind === 'central' ? 22 : 14;
         const newTopPad = kind === 'box' ? 32 : 34;
         const newBottomPad = kind === 'box' ? 32 : 20;
-        const nextY = placeAbove
-          ? Math.round(refBounds.minY - gap - newBottomPad)
-          : Math.round(refBounds.maxY + gap + newTopPad);
+
+        let nextX = ref.geometry.x;
+        let nextY: number;
+
+        if (parent.kind !== 'central' && isNonHorizontalGrowthAngle(parent.geometry.growthAngle)) {
+          const angle = parent.geometry.growthAngle!;
+          const ux = Math.cos(angle);
+          const uy = Math.sin(angle);
+          const latAxis: Point = { x: -uy, y: ux };
+          const grandParent = parent.parentId ? draft.nodes[parent.parentId] : undefined;
+          const origin = getOutwardGizmoAnchor(parent, grandParent);
+          const refAlong = Math.max(
+            kind === 'box' ? 160 : 120,
+            (ref.geometry.x - origin.x) * ux + (ref.geometry.y - origin.y) * uy,
+          );
+          const refLatBounds = measureVisibleSubtreeLateralBounds(draft, ref.id, origin, latAxis);
+          const nextLat = placeAbove
+            ? refLatBounds.minLat - gap - newBottomPad
+            : refLatBounds.maxLat + gap + newTopPad;
+          nextX = Math.round(origin.x + ux * refAlong + latAxis.x * nextLat);
+          nextY = Math.round(origin.y + uy * refAlong + latAxis.y * nextLat);
+        } else {
+          const refBounds = measureVisibleSubtreeBoundsY(draft, ref.id);
+          nextY = placeAbove
+            ? Math.round(refBounds.minY - gap - newBottomPad)
+            : Math.round(refBounds.maxY + gap + newTopPad);
+        }
 
         const child = createChildNode({
           doc: draft,
           parentId: parent.id,
           kind,
-          x: ref.geometry.x,
+          x: nextX,
           y: nextY,
           branchColor: parent.kind === 'central' ? undefined : ref.style.branchColor,
           boxShape: kind === 'box' && ref.kind === 'box' ? ref.style.boxShape : undefined,
         });
         if (parent.kind === 'central' && ref.geometry.quadrantSlot !== undefined) {
           child.geometry.quadrantSlot = ref.geometry.quadrantSlot;
+        }
+        if (
+          parent.kind !== 'central' &&
+          (hasExplicitGrowthAngle(ref.geometry.growthAngle) ||
+            hasExplicitGrowthAngle(parent.geometry.growthAngle))
+        ) {
+          child.geometry.growthAngle = ref.geometry.growthAngle ?? parent.geometry.growthAngle;
         }
         createdId = child.id;
         draft.nodes[child.id] = child;
@@ -2167,6 +2624,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     updateNodeText(nodeId: string, text: string) {
+      if (activeNodeDraft?.nodeId === nodeId) {
+        activeNodeDraft = null;
+      }
       if (store.state.freshlyCreatedNodeId === nodeId && text.trim().length === 0) {
         this.cancelEditing();
         return;
@@ -2410,6 +2870,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
       }
 
       const wasFreeRoot = isFreeRootNode(state.doc, nodeId);
+      if (activeNodeDraft && getSubtreeIds(state.doc, nodeId, true).includes(activeNodeDraft.nodeId)) {
+        activeNodeDraft = null;
+      }
       let nextSelected: string | null = target.parentId;
 
       applyDocRecipe(wasFreeRoot ? 'Удаление свободного узла' : 'Удаление ветки', (draft) => {
@@ -2461,6 +2924,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
         return;
       }
 
+      if (activeNodeDraft) {
+        const allSubtreeIds = new Set(topIds.flatMap((id) => getSubtreeIds(currentDoc, id, true)));
+        if (allSubtreeIds.has(activeNodeDraft.nodeId)) {
+          activeNodeDraft = null;
+        }
+      }
       const allFreeRoots = topIds.every((id) => isFreeRootNode(currentDoc, id));
       let nextSelected: string | null = null;
       applyDocRecipe(
@@ -2666,6 +3135,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     updateRelationshipLabel(relId: string, label: string) {
+      if (activeRelDraft?.relId === relId) {
+        activeRelDraft = null;
+      }
       applyDocRecipe('Подпись связи', (draft) => {
         const rel = draft.relationships?.find((r) => r.id === relId);
         if (rel) {
@@ -3164,10 +3636,17 @@ export function createEditorStore(initialDoc?: MapDocument) {
               }
             }
 
-            if (parent && appSettingsStore.state.autoFlipSubtreeOnDrag) {
+            if (
+              parent &&
+              appSettingsStore.state.autoFlipSubtreeOnDrag &&
+              !(parent.kind !== 'central' && isNonHorizontalGrowthAngle(parent.geometry.growthAngle))
+            ) {
               const nextSide: 1 | -1 = target.geometry.x < parent.geometry.x ? -1 : 1;
               if (prevSide !== nextSide) {
                 mirrorNodeOwnAttachmentsAndCurve(target);
+                if (hasExplicitGrowthAngle(target.geometry.growthAngle)) {
+                  mirrorSubtreeAcrossX(draft, rootId, target.geometry.x, false);
+                }
               }
               alignSubtreeToExitDirection(draft, rootId);
             }
@@ -3524,6 +4003,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     toggleLockNodes(nodeIds: string[]) {
       if (nodeIds.length === 0) return;
+      if (store.state.editingNodeId && nodeIds.includes(store.state.editingNodeId)) {
+        this.commitActiveEditing();
+      }
       let lockedIdsToStopEdit: Set<string> | null = null;
       applyDocRecipe('Блокировка веток', (draft) => {
         const eligible = nodeIds
@@ -3928,12 +4410,18 @@ export function createEditorStore(initialDoc?: MapDocument) {
     },
 
     cleanUpLayout() {
+      if (store.state.editingNodeId || store.state.editingRelId) {
+        this.commitActiveEditing();
+      }
       applyDocRecipe('Авто-выравнивание карты', (draft) => {
         applySmartLayoutInPlace(draft);
       });
     },
 
     setViewMode(viewMode: WorkspaceViewMode) {
+      if (store.state.editingNodeId || store.state.editingRelId) {
+        this.commitActiveEditing();
+      }
       applyDocRecipe(
         'Переключение режима отображения',
         (draft) => {
@@ -4275,12 +4763,460 @@ export function createEditorStore(initialDoc?: MapDocument) {
       });
     },
 
+    /**
+     * Поворачивает всю дочернюю крону ветки `nodeId` вокруг её внешнего кончика (anchor),
+     * оставляя саму ветку `nodeId` на месте, синхронно ориентируя направления роста потомков (`growthAngle`),
+     * прикреплённые изображения и пересчитывая проекционные смещения свободных узлов.
+     */
+    rotateSubtreeCanopy(
+      nodeId: string,
+      targetAngleRad: number,
+      options?: { inTransaction?: boolean; label?: string },
+    ): boolean {
+      const checkDoc = store.state.doc;
+      const checkNode = checkDoc.nodes[nodeId];
+      if (
+        !checkNode ||
+        checkNode.locked ||
+        checkNode.kind === 'central' ||
+        isFreeRootNode(checkDoc, nodeId) ||
+        checkNode.childrenIds.length === 0
+      ) {
+        return false;
+      }
+
+      const round2 = (v: number) => Math.round(v * 100) / 100;
+      let changed = false;
+
+      applyDocRecipe(
+        options?.label ?? 'Поворот кроны ветки',
+        (draft) => {
+          const node = draft.nodes[nodeId];
+          if (
+            !node ||
+            node.locked ||
+            node.kind === 'central' ||
+            isFreeRootNode(draft, nodeId) ||
+            node.childrenIds.length === 0
+          ) {
+            return;
+          }
+
+          const parent = node.parentId ? draft.nodes[node.parentId] : undefined;
+          const naturalDir = getNodeExitDirection(draft, nodeId);
+          const naturalAngle = naturalDir === 1 ? 0 : Math.PI;
+          const prevAngle = getEffectiveNodeGrowthAngle(draft, nodeId);
+          const nextAngle = normalizeAngleRad(targetAngleRad);
+          const delta = normalizeAngleRad(nextAngle - prevAngle);
+          if (Math.abs(delta) < 1e-4) {
+            return;
+          }
+
+          const prevPivot = getOutwardGizmoAnchor(node, parent, naturalDir);
+          const descendantIds = getSubtreeIds(draft, nodeId, false);
+          const prevDescAngles = new Map<string, number>();
+          for (const descId of descendantIds) {
+            prevDescAngles.set(descId, getEffectiveNodeGrowthAngle(draft, descId));
+          }
+
+          const parentEffectiveAngle = parent
+            ? getEffectiveNodeGrowthAngle(draft, parent.id)
+            : naturalAngle;
+          const parentHasRotatedAngle = Boolean(
+            parent &&
+              parent.kind !== 'central' &&
+              isNonHorizontalGrowthAngle(parentEffectiveAngle),
+          );
+          const isBackToNatural =
+            !parentHasRotatedAngle &&
+            Math.abs(normalizeAngleRad(nextAngle - naturalAngle)) <= 0.012;
+          node.geometry.growthAngle = isBackToNatural
+            ? undefined
+            : quantizeGrowthAngleRad(nextAngle);
+          node.geometry.controlPoints = undefined;
+
+          const nextPivot = getOutwardGizmoAnchor(node, parent, naturalDir);
+          const cosD = Math.cos(delta);
+          const sinD = Math.sin(delta);
+          const deltaDeg = (delta * 180) / Math.PI;
+          const movedDescSet = new Set<string>();
+
+          for (const descId of descendantIds) {
+            const desc = draft.nodes[descId];
+            if (!desc || desc.locked) continue;
+            movedDescSet.add(descId);
+
+            const rx = desc.geometry.x - prevPivot.x;
+            const ry = desc.geometry.y - prevPivot.y;
+            desc.geometry.x = round2(nextPivot.x + rx * cosD - ry * sinD);
+            desc.geometry.y = round2(nextPivot.y + rx * sinD + ry * cosD);
+
+            const prevDescAngle = prevDescAngles.get(descId) ?? prevAngle;
+            const nextDescAngle = normalizeAngleRad(prevDescAngle + delta);
+            if (
+              isBackToNatural &&
+              Math.abs(normalizeAngleRad(nextDescAngle - naturalAngle)) <= 0.015
+            ) {
+              desc.geometry.growthAngle = undefined;
+            } else {
+              desc.geometry.growthAngle = quantizeGrowthAngleRad(nextDescAngle);
+            }
+
+            for (const img of desc.attachments.branchImages) {
+              const ox = img.offsetX;
+              const oy = img.offsetY;
+              img.offsetX = round2(ox * cosD - oy * sinD);
+              img.offsetY = round2(ox * sinD + oy * cosD);
+              if (img.rotation !== undefined || Math.abs(deltaDeg) >= 0.4) {
+                const nextRot = ((img.rotation ?? 0) + deltaDeg + 540) % 360 - 180;
+                img.rotation = Math.abs(nextRot) < 0.15 ? 0 : round1(nextRot);
+              }
+            }
+          }
+
+          // Обновляем проекционные смещения свободных заметок на холсте, чтобы они оставались на своих мировых местах
+          if (movedDescSet.size > 0) {
+            for (const freeId of getFreeRootIds(draft)) {
+              const freeNode = draft.nodes[freeId];
+              const anchorId = freeNode?.projection?.anchorNodeId;
+              if (!freeNode || !anchorId || !movedDescSet.has(anchorId)) continue;
+              const anchorNode = draft.nodes[anchorId];
+              if (!anchorNode) continue;
+              freeNode.projection = {
+                anchorNodeId: anchorId,
+                offsetX: round1(freeNode.geometry.x - anchorNode.geometry.x),
+                offsetY: round1(freeNode.geometry.y - anchorNode.geometry.y),
+              };
+            }
+          }
+
+          changed = true;
+        },
+        { inTransaction: options?.inTransaction },
+      );
+
+      return changed;
+    },
+
+    resetSubtreeCanopyRotation(
+      nodeId: string,
+      options?: { inTransaction?: boolean },
+    ): boolean {
+      const checkDoc = store.state.doc;
+      const checkNode = checkDoc.nodes[nodeId];
+      if (
+        !checkNode ||
+        checkNode.locked ||
+        checkNode.kind === 'central' ||
+        isFreeRootNode(checkDoc, nodeId) ||
+        checkNode.childrenIds.length === 0
+      ) {
+        return false;
+      }
+      const naturalAngle = getNaturalNodeGrowthAngle(checkDoc, nodeId);
+      return this.rotateSubtreeCanopy(nodeId, naturalAngle, {
+        inTransaction: options?.inTransaction,
+        label: 'Сброс поворота кроны ветки',
+      });
+    },
+
     applyDocMutation(
       label: string,
       mutator: (draft: MapDocument) => void,
       options?: { recordHistory?: boolean; inTransaction?: boolean },
     ) {
       applyDocRecipe(label, mutator, options);
+    },
+
+    // --- Намерение, Горизонт возможностей и Корневое наследование пространств ---
+
+    setMapIntention(intention: string) {
+      applyDocRecipe('Обновление намерения пространства', (draft) => {
+        const trimmed = intention.trim();
+        if (!draft.meta.horizon) {
+          if (!trimmed) return;
+          draft.meta.horizon = { intention: trimmed, possibilities: [] };
+          return;
+        }
+        draft.meta.horizon.intention = trimmed || undefined;
+      });
+    },
+
+    setMapCustomGoal(customGoal: string) {
+      applyDocRecipe('Обновление цели пространства', (draft) => {
+        const trimmed = customGoal.trim();
+        if (!draft.meta.horizon) {
+          if (!trimmed) return;
+          draft.meta.horizon = { customGoal: trimmed, possibilities: [] };
+          return;
+        }
+        draft.meta.horizon.customGoal = trimmed || undefined;
+        if (trimmed) {
+          draft.meta.horizon.focusedPossibilityId = undefined;
+          for (const p of draft.meta.horizon.possibilities) {
+            if (p.state === 'focused') p.state = 'latent';
+          }
+          draft.meta.horizon.focusStripCollapsed = false;
+        }
+      });
+    },
+
+    setHorizonFocusStripCollapsed(collapsed: boolean) {
+      applyDocRecipe(
+        'Сворачивание строки ориентира',
+        (draft) => {
+          if (!draft.meta.horizon) {
+            draft.meta.horizon = { possibilities: [], focusStripCollapsed: collapsed };
+            return;
+          }
+          draft.meta.horizon.focusStripCollapsed = collapsed || undefined;
+        },
+        { recordHistory: false },
+      );
+    },
+
+    addHorizonPossibility(input: {
+      contextSurface: string;
+      title: string;
+      summary?: string;
+      sourceNodeIds?: string[];
+      suggestedSeeds?: string[];
+      state?: HorizonPossibilityState;
+      idHint?: EntityIdHint;
+    }): string | null {
+      const cleanTitle = input.title.trim();
+      if (!cleanTitle) return null;
+      const cleanContext = input.contextSurface.trim() || 'Общий контекст';
+      let createdId = '';
+
+      applyDocRecipe('Добавление возможности на Горизонт', (draft) => {
+        if (!draft.meta.horizon) {
+          draft.meta.horizon = { possibilities: [] };
+        }
+        const now = new Date().toISOString();
+        const validNodeIds = Array.from(
+          new Set((input.sourceNodeIds ?? []).filter((id) => Boolean(draft.nodes[id]))),
+        );
+        const state: HorizonPossibilityState = input.state ?? 'latent';
+        const id = createId({
+          entity: 'node',
+          origin: 'manual',
+          ...input.idHint,
+        });
+        createdId = id;
+
+        if (state === 'focused') {
+          draft.meta.horizon.focusedPossibilityId = id;
+          draft.meta.horizon.customGoal = undefined;
+          draft.meta.horizon.focusStripCollapsed = false;
+          for (const p of draft.meta.horizon.possibilities) {
+            if (p.state === 'focused') p.state = 'latent';
+          }
+        }
+
+        const entry: HorizonPossibility = {
+          id,
+          contextSurface: cleanContext,
+          title: cleanTitle,
+          ...(input.summary?.trim() ? { summary: input.summary.trim() } : {}),
+          sourceNodeIds: validNodeIds,
+          ...(input.suggestedSeeds && input.suggestedSeeds.length > 0
+            ? {
+                suggestedSeeds: input.suggestedSeeds
+                  .map((s) => s.trim())
+                  .filter((s) => s.length > 0),
+              }
+            : {}),
+          state,
+          createdAt: now,
+          updatedAt: now,
+        };
+        draft.meta.horizon.possibilities.push(entry);
+      });
+
+      return createdId || null;
+    },
+
+    updateHorizonPossibility(
+      possibilityId: string,
+      patch: Partial<
+        Pick<
+          HorizonPossibility,
+          'contextSurface' | 'title' | 'summary' | 'sourceNodeIds' | 'suggestedSeeds' | 'state'
+        >
+      >,
+    ) {
+      applyDocRecipe('Обновление возможности Горизонта', (draft) => {
+        const h = draft.meta.horizon;
+        if (!h) return;
+        const target = h.possibilities.find((p) => p.id === possibilityId);
+        if (!target) return;
+
+        if (patch.contextSurface !== undefined) {
+          target.contextSurface = patch.contextSurface.trim() || 'Общий контекст';
+        }
+        if (patch.title !== undefined && patch.title.trim()) {
+          target.title = patch.title.trim();
+        }
+        if (patch.summary !== undefined) {
+          target.summary = patch.summary.trim() || undefined;
+        }
+        if (patch.sourceNodeIds !== undefined) {
+          target.sourceNodeIds = Array.from(
+            new Set(patch.sourceNodeIds.filter((id) => Boolean(draft.nodes[id]))),
+          );
+        }
+        if (patch.suggestedSeeds !== undefined) {
+          const seeds = patch.suggestedSeeds.map((s) => s.trim()).filter((s) => s.length > 0);
+          target.suggestedSeeds = seeds.length > 0 ? seeds : undefined;
+        }
+        if (patch.state !== undefined) {
+          if (patch.state === 'focused') {
+            h.focusedPossibilityId = target.id;
+            h.customGoal = undefined;
+            h.focusStripCollapsed = false;
+            for (const p of h.possibilities) {
+              if (p.id !== target.id && p.state === 'focused') p.state = 'latent';
+            }
+          } else if (h.focusedPossibilityId === target.id) {
+            h.focusedPossibilityId = undefined;
+          }
+          target.state = patch.state;
+        }
+        target.updatedAt = new Date().toISOString();
+      });
+    },
+
+    setFocusedHorizonPossibility(possibilityId: string | null) {
+      applyDocRecipe('Выбор ориентира на Горизонте', (draft) => {
+        if (!draft.meta.horizon) return;
+        const h = draft.meta.horizon;
+        if (!possibilityId) {
+          h.focusedPossibilityId = undefined;
+          for (const p of h.possibilities) {
+            if (p.state === 'focused') p.state = 'latent';
+          }
+          return;
+        }
+        const target = h.possibilities.find((p) => p.id === possibilityId);
+        if (!target) return;
+        h.focusedPossibilityId = target.id;
+        h.customGoal = undefined;
+        h.focusStripCollapsed = false;
+        for (const p of h.possibilities) {
+          if (p.id === target.id) {
+            if (p.state !== 'sprouted') p.state = 'focused';
+          } else if (p.state === 'focused') {
+            p.state = 'latent';
+          }
+        }
+        target.updatedAt = new Date().toISOString();
+      });
+    },
+
+    markHorizonPossibilitySprouted(
+      possibilityId: string,
+      spawnedMapId: string,
+      spawnedMapTitle: string,
+    ) {
+      applyDocRecipe('Проращивание возможности в карту', (draft) => {
+        const h = draft.meta.horizon;
+        if (!h) return;
+        const target = h.possibilities.find((p) => p.id === possibilityId);
+        if (!target) return;
+        target.state = 'sprouted';
+        target.spawnedMapId = spawnedMapId;
+        target.spawnedMapTitle = spawnedMapTitle;
+        target.updatedAt = new Date().toISOString();
+      });
+    },
+
+    removeHorizonPossibility(possibilityId: string) {
+      applyDocRecipe('Удаление возможности с Горизонта', (draft) => {
+        const h = draft.meta.horizon;
+        if (!h) return;
+        h.possibilities = h.possibilities.filter((p) => p.id !== possibilityId);
+        if (h.focusedPossibilityId === possibilityId) {
+          h.focusedPossibilityId = undefined;
+        }
+      });
+    },
+
+    upsertRootOriginLink(link: MapRootOriginLink) {
+      applyDocRecipe('Прививка корней пространства', (draft) => {
+        if (!draft.meta.rootOrigins) {
+          draft.meta.rootOrigins = [];
+        }
+        const idx = draft.meta.rootOrigins.findIndex(
+          (item) => item.id === link.id || item.sourceMapId === link.sourceMapId,
+        );
+        if (idx >= 0) {
+          const existing = draft.meta.rootOrigins[idx]!;
+          const mergedByNode = new Map(existing.rootNodes.map((n) => [n.sourceNodeId, n]));
+          for (const n of link.rootNodes) {
+            mergedByNode.set(n.sourceNodeId, n);
+          }
+          draft.meta.rootOrigins[idx] = {
+            ...existing,
+            sourceMapTitle: link.sourceMapTitle || existing.sourceMapTitle,
+            contextSurface: link.contextSurface ?? existing.contextSurface,
+            rootNodes: Array.from(mergedByNode.values()),
+          };
+        } else {
+          draft.meta.rootOrigins.push(structuredClone(link));
+        }
+      });
+    },
+
+    removeRootOriginLink(linkId: string) {
+      applyDocRecipe('Отсоединение корня пространства', (draft) => {
+        if (!draft.meta.rootOrigins) return;
+        draft.meta.rootOrigins = draft.meta.rootOrigins.filter((item) => item.id !== linkId);
+        if (draft.meta.rootOrigins.length === 0) {
+          draft.meta.rootOrigins = undefined;
+        }
+      });
+    },
+
+    plantExternalSeedNode(params: {
+      text: string;
+      notesHtml?: string;
+      colorTone?: FreeNoteTone;
+      worldPoint?: Point;
+    }): string {
+      const cleanText = params.text.trim() || 'Семя идеи';
+      let plantedPosition: Point = params.worldPoint ?? { x: 280, y: -60 };
+      if (!params.worldPoint) {
+        const doc = store.state.doc;
+        const freeCount = getFreeRootIds(doc).length;
+        const angle = (freeCount * 0.68) % (Math.PI * 2);
+        const root = doc.nodes[doc.rootIds[0] ?? ''];
+        const cx = root?.geometry.x ?? 0;
+        const cy = root?.geometry.y ?? 0;
+        plantedPosition = {
+          x: Math.round(cx + Math.cos(angle) * 290),
+          y: Math.round(cy + Math.sin(angle) * 195),
+        };
+      }
+      const createdId = this.addFreeNode({
+        position: plantedPosition,
+        text: cleanText,
+        presentation: 'sticky-note',
+        colorTone: params.colorTone ?? 'mint',
+        startEdit: false,
+        idHint: { entity: 'note', origin: 'crystallized', traits: ['free', 'note'] },
+      });
+      if (params.notesHtml && createdId) {
+        applyDocRecipe(
+          'Перенос заметки семени',
+          (draft) => {
+            const n = draft.nodes[createdId];
+            if (n) n.attachments.notesHtml = params.notesHtml;
+          },
+          { recordHistory: false },
+        );
+      }
+      return createdId;
     },
   };
 }

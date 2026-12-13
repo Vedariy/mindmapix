@@ -15,6 +15,8 @@ import {
   Users,
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
+import { PresenceOrbitGlyph } from '../../../components/common/IntentionGlyphs';
+import { useAppSettings } from '../../../core/store/appSettingsStore';
 import type { CollabSessionManager } from '../collabSession';
 import {
   COLLAB_USER_COLORS,
@@ -52,6 +54,8 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   const state = useStore(collab.store, (s) => s);
+  const { headerUxParadigm } = useAppSettings();
+  const isInStream = headerUxParadigm === 'instream';
   const isActive = state.status !== 'idle';
 
   useEffect(() => {
@@ -111,15 +115,39 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
 
       <button
         type="button"
-        className={`icon-btn collab-trigger-btn ${isActive ? 'live-active' : ''}`}
+        className={`icon-btn collab-trigger-btn ${isActive ? 'live-active' : ''} ${
+          isInStream ? 'is-instream-orbit' : ''
+        }`}
         onClick={() => setOpen((v) => !v)}
-        title="Совместная работа в реальном времени (P2P WebRTC + E2EE)"
+        aria-label={
+          isInStream
+            ? 'Круг со-мышления (Live P2P)'
+            : 'Совместная работа в реальном времени (Live P2P)'
+        }
+        title={
+          isInStream
+            ? isActive
+              ? `Круг со-мышления активен (${state.peers.length + 1} участн.)`
+              : 'Круг со-мышления (Live P2P): пригласить участников в живое поле'
+            : 'Совместная работа в реальном времени (P2P WebRTC + E2EE)'
+        }
       >
-        <span className={`collab-dot ${isActive ? 'online' : ''}`} />
-        <Radio size={15} />
-        <span className="toolbar-plugin-label">Live P2P</span>
-        {isActive && (
-          <span className="collab-peer-count">{state.peers.length + 1}</span>
+        {isInStream ? (
+          <>
+            <PresenceOrbitGlyph size={17} active={isActive} />
+            {isActive && (
+              <span className="collab-peer-count">{state.peers.length + 1}</span>
+            )}
+          </>
+        ) : (
+          <>
+            <span className={`collab-dot ${isActive ? 'online' : ''}`} />
+            <Radio size={15} />
+            <span className="toolbar-plugin-label">Live P2P</span>
+            {isActive && (
+              <span className="collab-peer-count">{state.peers.length + 1}</span>
+            )}
+          </>
         )}
       </button>
 

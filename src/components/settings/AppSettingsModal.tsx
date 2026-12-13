@@ -10,6 +10,8 @@ import type { WorkspaceViewMode } from '../../core/model/types';
 import { setPluginEnabled, usePluginCatalog } from '../../core/plugins/registry';
 import {
   type GridPatternStyle,
+  type HeaderUxParadigm,
+  type IntentionGlyphLabelMode,
   type UiAppearanceMode,
   resetAppSettings,
   updateAppSettings,
@@ -17,6 +19,12 @@ import {
   useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
+import {
+  EmergenceGlyph,
+  HorizonCompassGlyph,
+  INTENTION_GLYPH_FAMILIES,
+  PreserveProjectGlyph,
+} from '../common/IntentionGlyphs';
 
 const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ editor }) => {
   const docSettings = useStore(editor.store, (s) => s.doc.settings);
@@ -199,6 +207,43 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
           <section className="app-settings-section">
             <h3 className="app-settings-section-title">Внешний вид и тёмная тема</h3>
             <div className="field-group">
+              <span className="field-label">Архитектура верхней среды</span>
+              <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                {(
+                  [
+                    {
+                      id: 'instream',
+                      label: 'Поток (InStream)',
+                      hint: 'Нейроэргономическая триада: открытое поле, мультиплексор оптик, кокон внимания, отдельная орбита соприсутствия и затихание при вводе',
+                    },
+                    {
+                      id: 'classic',
+                      label: 'Классика (Classic)',
+                      hint: 'Привычная инструментальная панель с раздельными меню Карта / Экспорт и постоянными текстовыми подписями',
+                    },
+                  ] as Array<{ id: HeaderUxParadigm; label: string; hint: string }>
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    data-header-paradigm={mode.id}
+                    className={`btn ${settings.headerUxParadigm === mode.id ? 'btn-primary' : ''}`}
+                    style={{ height: 34, fontSize: 12.5, padding: '0 10px' }}
+                    title={mode.hint}
+                    onClick={() => updateAppSettings({ headerUxParadigm: mode.id })}
+                  >
+                    <span>{mode.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                {settings.headerUxParadigm === 'instream'
+                  ? 'Режим InStream убирает визуальный шум над холстом, собирает оптики мышления в единый слот «Оптика ▾», отделяет орбиту соприсутствия (⚭) от проекций и мягко приглушает шапку при печати текста.'
+                  : 'Классический режим отображает развёрнутый ряд кнопок (Структура, История, Карта, Экспорт, отдельные линзы плагинов и Слайд-шоу).'}
+              </div>
+            </div>
+
+            <div className="field-group" style={{ marginTop: 4 }}>
               <span className="field-label">Режим интерфейса и адаптации холста</span>
               <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
                 {(
@@ -297,6 +342,78 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     })
                   }
                 />
+              </div>
+            </div>
+
+            <div className="field-group" style={{ marginTop: 6 }}>
+              <span className="field-label">Визуальная грамматика глифов намерений в шапке</span>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: 6,
+                }}
+              >
+                {INTENTION_GLYPH_FAMILIES.map((fam) => {
+                  const isActive = settings.intentionGlyphFamily === fam.id;
+                  return (
+                    <button
+                      key={fam.id}
+                      type="button"
+                      className={`btn glyph-family-card ${isActive ? 'btn-primary' : ''}`}
+                      style={{
+                        height: 38,
+                        fontSize: 12,
+                        padding: '0 10px',
+                        justifyContent: 'space-between',
+                      }}
+                      title={fam.hint}
+                      onClick={() => updateAppSettings({ intentionGlyphFamily: fam.id })}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {fam.label}
+                      </span>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          flexShrink: 0,
+                          opacity: 0.92,
+                        }}
+                      >
+                        <EmergenceGlyph size={17} family={fam.id} />
+                        <PreserveProjectGlyph size={17} family={fam.id} />
+                        <HorizonCompassGlyph size={16} family={fam.id} />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="field-group" style={{ marginTop: 4 }}>
+              <span className="field-label">Подписи у глифов шапки</span>
+              <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+                {(
+                  [
+                    { id: 'functional', label: 'Карта / Экспорт' },
+                    { id: 'narrative', label: 'Исток / Проекция' },
+                    { id: 'glyph-only', label: 'Только глифы' },
+                  ] as Array<{ id: IntentionGlyphLabelMode; label: string }>
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    className={`btn ${
+                      settings.intentionGlyphLabelMode === mode.id ? 'btn-primary' : ''
+                    }`}
+                    style={{ height: 32, fontSize: 12, padding: '0 8px' }}
+                    onClick={() => updateAppSettings({ intentionGlyphLabelMode: mode.id })}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
               </div>
             </div>
           </section>
@@ -504,6 +621,23 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                 type="checkbox"
                 checked={settings.showSelectionHints}
                 onChange={(e) => updateAppSettings({ showSelectionHints: e.target.checked })}
+              />
+            </label>
+
+            <label className="app-settings-toggle-row">
+              <div>
+                <div className="app-settings-toggle-title">
+                  Компас Намерения и Горизонта у названия карты
+                </div>
+                <div className="app-settings-toggle-desc">
+                  Тихий глиф-ориентир для фиксации цели исследования, проекции веток на новые
+                  контексты и проращивания связанных пространств
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.showHorizonCompass}
+                onChange={(e) => updateAppSettings({ showHorizonCompass: e.target.checked })}
               />
             </label>
 

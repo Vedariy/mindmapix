@@ -313,19 +313,27 @@ export function slotToQuadrant(slot: QuadrantSlot): AqalQuadrantId {
 }
 
 export function quadrantToSlot(q: AqalQuadrantId): QuadrantSlot {
-  return AQAL_QUADRANT_META[q].cartesianSlot;
+  return AQAL_QUADRANT_META[q]?.cartesianSlot ?? 'ne';
 }
 
 export function getAqalDocMeta(doc: MapDocument): AqalDocMeta {
   const raw = doc.pluginData?.[AQAL_NAMESPACE];
   if (!raw || typeof raw !== 'object') return {};
-  return raw as AqalDocMeta;
+  const meta = raw as AqalDocMeta;
+  if (meta.cynefinDomain && !(meta.cynefinDomain in CYNEFIN_DOMAIN_META)) {
+    return { ...meta, cynefinDomain: undefined };
+  }
+  return meta;
 }
 
 export function getAqalNodeMeta(node: MindNode | undefined): AqalNodeMeta {
   const raw = node?.pluginData?.[AQAL_NAMESPACE];
   if (!raw || typeof raw !== 'object') return {};
-  return raw as AqalNodeMeta;
+  const meta = raw as AqalNodeMeta;
+  if (meta.quadrant && !(meta.quadrant in AQAL_QUADRANT_META)) {
+    return { ...meta, quadrant: undefined };
+  }
+  return meta;
 }
 
 export function getAqalRelMeta(rel: Relationship | undefined): AqalRelMeta {

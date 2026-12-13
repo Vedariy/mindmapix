@@ -1072,8 +1072,27 @@ const MediaNodeInspectorSection: React.FC<{
   isDark: boolean;
 }> = ({ doc, editor, node, isDark }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const linkRowRef = useRef<HTMLDivElement | null>(null);
+  const linkEscapedRef = useRef(false);
   const [linkDraft, setLinkDraft] = useState('');
   const [showLinkInput, setShowLinkInput] = useState(false);
+
+  const commitLinkDraft = (rawValue: string) => {
+    const cleaned = rawValue.trim();
+    if (!cleaned) return;
+    editor.setNodeContent(
+      node.id,
+      { type: 'link', url: cleaned, previewTitle: node.text.trim() || undefined },
+      {
+        fallbackRepresentation: {
+          visual: { kind: 'icon', icon: 'link' },
+          text: node.text.trim() || undefined,
+        },
+      },
+    );
+    setLinkDraft('');
+    setShowLinkInput(false);
+  };
 
   if (node.locked) return null;
   const content = getNodeContent(node);
@@ -1168,35 +1187,47 @@ const MediaNodeInspectorSection: React.FC<{
       </div>
 
       {showLinkInput && (
-        <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+        <div
+          ref={linkRowRef}
+          style={{ display: 'flex', gap: 6, marginTop: 8 }}
+          onBlur={(e) => {
+            if (linkEscapedRef.current) {
+              linkEscapedRef.current = false;
+              return;
+            }
+            if (e.relatedTarget instanceof Node && linkRowRef.current?.contains(e.relatedTarget)) {
+              return;
+            }
+            if (linkDraft.trim()) {
+              commitLinkDraft(linkDraft);
+            }
+          }}
+        >
           <input
             type="url"
             className="input"
             placeholder="https://..."
             value={linkDraft}
             onChange={(e) => setLinkDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && linkDraft.trim()) {
+                e.preventDefault();
+                commitLinkDraft(linkDraft);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                linkEscapedRef.current = true;
+                setLinkDraft('');
+                setShowLinkInput(false);
+              }
+            }}
             style={{ flex: 1, height: 28, fontSize: 12 }}
           />
           <button
             type="button"
             className="btn btn-primary"
             style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
-            onClick={() => {
-              const cleaned = linkDraft.trim();
-              if (!cleaned) return;
-              editor.setNodeContent(
-                node.id,
-                { type: 'link', url: cleaned, previewTitle: node.text.trim() || undefined },
-                {
-                  fallbackRepresentation: {
-                    visual: { kind: 'icon', icon: 'link' },
-                    text: node.text.trim() || undefined,
-                  },
-                },
-              );
-              setLinkDraft('');
-              setShowLinkInput(false);
-            }}
+            onClick={() => commitLinkDraft(linkDraft)}
           >
             OK
           </button>

@@ -5,6 +5,7 @@ import {
 import {
   computeBranchCurve,
   cubicToSvgPath,
+  getEffectiveNodeGrowthAngle,
   getNodeExitDirection,
   getOutwardGizmoAnchor,
 } from '../../core/geometry/bezier';
@@ -425,13 +426,18 @@ export function renderStandaloneSvg(
         );
       } else {
         const exitDir = getNodeExitDirection(doc, node.id);
+        const effAngle = getEffectiveNodeGrowthAngle(doc, node.id);
+        const ux = Math.cos(effAngle);
+        const uy = Math.sin(effAngle);
         const parentNode = node.parentId ? doc.nodes[node.parentId] : undefined;
         const outAnchor = getOutwardGizmoAnchor(node, parentNode, exitDir);
-        const stubEnd = outAnchor.x + exitDir * 8;
-        const cx = (outAnchor.x + exitDir * (8 + pillW / 2)).toFixed(2);
-        const cy = outAnchor.y.toFixed(2);
+        const stubEndX = outAnchor.x + ux * 8;
+        const stubEndY = outAnchor.y + uy * 8;
+        const pillRadiusAlong = (Math.abs(ux) * pillW + Math.abs(uy) * 22) / 2;
+        const cx = (outAnchor.x + ux * (8 + pillRadiusAlong)).toFixed(2);
+        const cy = (outAnchor.y + uy * (8 + pillRadiusAlong)).toFixed(2);
         labelsAndAttachmentsSvg.push(
-          `<line x1="${outAnchor.x.toFixed(2)}" y1="${cy}" x2="${stubEnd.toFixed(2)}" y2="${cy}" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round" />` +
+          `<line x1="${outAnchor.x.toFixed(2)}" y1="${outAnchor.y.toFixed(2)}" x2="${stubEndX.toFixed(2)}" y2="${stubEndY.toFixed(2)}" stroke="${stroke}" stroke-width="2.2" stroke-linecap="round" />` +
             `<g transform="translate(${cx}, ${cy})"><rect x="${-pillW / 2}" y="-11" width="${pillW}" height="22" rx="11" fill="${badgeFill}" stroke="${stroke}" stroke-width="2" /><text x="0" y="4" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="700" fill="${textFill}">+${hiddenCount}</text></g>`,
         );
       }

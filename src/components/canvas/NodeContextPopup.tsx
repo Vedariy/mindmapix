@@ -13,6 +13,10 @@ import {
   isFreeRootNode,
 } from '../../core/model/document';
 import { CLEAN_V4_PALETTE, isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
+import type {
+  GizmoIntentDescriptor,
+  NodeGizmoOrbContext,
+} from '../../core/gizmo';
 import type { AttachedFile, MapDocument, MindNode } from '../../core/model/types';
 import { useRegisteredInspectorSections } from '../../core/plugins/registry';
 import { useResolvedUiDark } from '../../core/store/appSettingsStore';
@@ -25,6 +29,8 @@ interface NodeContextPopupProps {
   node: MindNode;
   editor: EditorController;
   dotsScreenPos: { x: number; y: number };
+  overflowGizmoIntents?: GizmoIntentDescriptor[];
+  gizmoContext?: NodeGizmoOrbContext | null;
   onClose: () => void;
   onStartConnectRelationship: (sourceNodeId: string) => void;
   onOpenInspectorTab: (tab: 'style' | 'content') => void;
@@ -36,6 +42,8 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
   node,
   editor,
   dotsScreenPos,
+  overflowGizmoIntents = [],
+  gizmoContext = null,
   onClose,
   onStartConnectRelationship,
   onOpenInspectorTab,
@@ -500,6 +508,46 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
             >
               📝 Заметка / 🔗 Ссылка / 🖼️ Картинка
             </button>
+          </div>
+        </div>
+      )}
+
+      {overflowGizmoIntents.length > 0 && gizmoContext && (
+        <div
+          className="popup-subpanel popup-plugin-strip"
+          data-testid="gizmo-overflow-popup-strip"
+        >
+          <div
+            style={{
+              fontSize: 10.5,
+              fontWeight: 700,
+              color: isDark ? '#94a3b8' : '#64748b',
+              marginBottom: 5,
+            }}
+          >
+            Дополнительные действия пульта
+          </div>
+          <div className="popup-mini-actions">
+            {overflowGizmoIntents.map((intent) => (
+              <button
+                key={intent.id}
+                type="button"
+                className="popup-chip"
+                data-gizmo-overflow-action={intent.id}
+                disabled={Boolean(intent.disabled || !intent.onExecute)}
+                onMouseEnter={() => setHoverHint(intent.tooltip || intent.label)}
+                onClick={(e) => {
+                  intent.onExecute?.(gizmoContext, {
+                    shiftKey: e.shiftKey,
+                    altKey: e.altKey,
+                    metaKey: e.metaKey,
+                    ctrlKey: e.ctrlKey,
+                  });
+                }}
+              >
+                {intent.label}
+              </button>
+            ))}
           </div>
         </div>
       )}

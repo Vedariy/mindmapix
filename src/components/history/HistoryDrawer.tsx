@@ -6,13 +6,14 @@ import {
   CopyPlus,
   Edit3,
   History,
+  ListTree,
   Redo2,
   RotateCcw,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MapSnapshot } from '../../core/model/types';
 import {
   type EditorController,
@@ -23,6 +24,7 @@ import { mapRepository } from '../../io/storage/mapRepository';
 interface HistoryDrawerProps {
   editor: EditorController;
   onClose: () => void;
+  onSwitchToOutline?: () => void;
   onForkSnapshotAsMap?: (snapshot: MapSnapshot) => Promise<void> | void;
   snapshotsRevision?: number;
 }
@@ -65,6 +67,7 @@ function formatSnapshotDate(iso: string): string {
 export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   editor,
   onClose,
+  onSwitchToOutline,
   onForkSnapshotAsMap,
   snapshotsRevision = 0,
 }) => {
@@ -86,6 +89,8 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   const [savingSnapshot, setSavingSnapshot] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const renameDraftRef = useRef('');
+  const renameHandledRef = useRef(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const loadSnapshots = useCallback(async () => {
@@ -146,8 +151,8 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
     flashStatus(`Восстановлено: «${snapshot.label}» (можно отменить ⌘Z)`);
   };
 
-  const handleCommitRename = async (snapshotId: string) => {
-    const cleaned = renameDraft.trim();
+  const handleCommitRename = async (snapshotId: string, draftValue?: string) => {
+    const cleaned = (draftValue ?? renameDraftRef.current).trim();
     setRenamingId(null);
     if (!cleaned) return;
     const updated = await mapRepository.renameSnapshot(snapshotId, cleaned);
@@ -217,10 +222,35 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   return (
     <aside className="floating-panel outline-drawer history-drawer" aria-label="История изменений и снимки версий">
       <div className="inspector-header">
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13.5, fontWeight: 700 }}>
-          <History size={15} />
-          История
-        </span>
+        {onSwitchToOutline ? (
+          <div className="spatial-memory-drawer-tabs" role="tablist" aria-label="Память пространства">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              className="spatial-memory-tab"
+              onClick={onSwitchToOutline}
+              title="Переключить на Структуру карты и поиск (⌘K)"
+            >
+              <ListTree size={14} />
+              <span>Структура</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              className="spatial-memory-tab active"
+            >
+              <History size={14} />
+              <span>История</span>
+            </button>
+          </div>
+        ) : (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13.5, fontWeight: 700 }}>
+            <History size={15} />
+            История
+          </span>
+        )}
         <button type="button" className="icon-btn" onClick={onClose} title="Закрыть панель истории (⌥H)">
           <X size={16} />
         </button>
@@ -413,14 +443,25 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                             style={{ height: 26, fontSize: 12, padding: '2px 6px' }}
                             autoFocus
                             value={renameDraft}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onBlur={() => void handleCommitRename(snap.id)}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              renameDraftRef.current = val;
+                              setRenameDraft(val);
+                            }}
+                            onBlur={() => {
+                              if (renameHandledRef.current) return;
+                              renameHandledRef.current = true;
+                              void handleCommitRename(snap.id, renameDraftRef.current);
+                            }}
                             onKeyDown={(e) => {
                               e.stopPropagation();
                               if (e.key === 'Enter') {
                                 e.preventDefault();
-                                void handleCommitRename(snap.id);
+                                renameHandledRef.current = true;
+                                void handleCommitRename(snap.id, renameDraftRef.current);
                               } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                renameHandledRef.current = true;
                                 setRenamingId(null);
                               }
                             }}
@@ -520,6 +561,8 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         type="button"
                         className="icon-btn history-action-icon"
                         onClick={() => {
+                          renameHandledRef.current = false;
+                          renameDraftRef.current = snap.label;
                           setRenamingId(snap.id);
                           setRenameDraft(snap.label);
                         }}

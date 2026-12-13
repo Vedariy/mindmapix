@@ -1,9 +1,23 @@
-import { getNodeExitDirection, mirrorNodeOwnAttachmentsAndCurve } from '../geometry/bezier';
 import {
+  type CubicBezier,
+  evalCubic,
+  evalCubicTangent,
+  getNodeExitDirection,
+  getOutwardGizmoAnchor,
+  hasExplicitGrowthAngle,
+  isNonHorizontalGrowthAngle,
+  mirrorNodeOwnAttachmentsAndCurve,
+  normalizeAngleRad,
+  quantizeGrowthAngleRad,
+} from '../geometry/bezier';
+import {
+  adjustOrganicBranchLengthForText,
   computeBoxDimensions,
   computeCentralDimensions,
+  computeDisplayBranchCurve,
   computeSpeedPillMetrics,
   estimateTextWidth,
+  resolveOrganicTextLeftSide,
 } from '../geometry/textLayout';
 import { getFreeRootIds, getSubtreeIds, isInFreeSubtree } from '../model/document';
 import type { MapDocument, MindNode, NodeKind, Point, QuadrantSlot } from '../model/types';
@@ -45,6 +59,10 @@ export function alignSubtreeToExitDirection(doc: MapDocument, nodeId: string): v
     return;
   }
 
+  if (hasExplicitGrowthAngle(node.geometry.growthAngle)) {
+    return;
+  }
+
   const exitDir = getNodeExitDirection(doc, nodeId);
   const pivotX = node.geometry.x;
 
@@ -82,6 +100,10 @@ function computeSubtreeHeight(doc: MapDocument, nodeId: string, verticalGap = 24
   const ownHeight = computeNodeOwnHeight(doc, node);
   if (node.collapsed || node.childrenIds.length === 0) {
     return ownHeight;
+  }
+  if (hasExplicitGrowthAngle(node.geometry.growthAngle)) {
+    const boundaryWrapPad = hasNodeBoundary(doc, nodeId) ? 32 : 0;
+    return Math.max(ownHeight, measureVisibleSubtreeBoundsY(doc, nodeId).height + boundaryWrapPad);
   }
 
   let sum = 0;
@@ -162,6 +184,8 @@ function layoutSubtreeSide(
     } else {
       node.geometry.x = Math.round(anchorX + direction * span);
       node.geometry.y = Math.round(centerY);
+      node.geometry.controlPoints = undefined;
+      adjustOrganicBranchLengthForText(doc, nodeId, { moveDescendants: false });
       outboundX = node.geometry.x;
     }
     node.geometry.controlPoints = undefined;
@@ -200,6 +224,23 @@ function layoutSubtreeSide(
     return;
   }
 
+  // Если у ветки задан явный поворот кроны (growthAngle), переносим повернутую крону как единое целое, не распрямляя её обратно в горизонталь
+  if (hasExplicitGrowthAngle(node.geometry.growthAngle)) {
+    const dx = node.geometry.x - oldX;
+    const dy = node.geometry.y - oldY;
+    for (const descId of getSubtreeIds(doc, nodeId, false)) {
+      const desc = doc.nodes[descId];
+      if (!desc || desc.locked) continue;
+      desc.geometry.x = Math.round(desc.geometry.x + dx);
+      desc.geometry.y = Math.round(desc.geometry.y + dy);
+      if (oldDir !== direction) {
+        desc.geometry.x = Math.round(2 * node.geometry.x - desc.geometry.x);
+        mirrorNodeOwnAttachmentsAndCurve(desc);
+      }
+    }
+    return;
+  }
+
   const orderedChildren = sortNodeIdsByVisualY(doc, node.childrenIds, node.childrenIds);
   const childHeights = orderedChildren.map((cid) => computeSubtreeHeight(doc, cid, verticalGap));
   const totalChildrenHeight =
@@ -223,7 +264,15 @@ function layoutSubtreeSide(
     cursorY += h + verticalGap;
   }
 
-  if (orderedChildren.some((cid) => Boolean(doc.nodes[cid]?.pinned || doc.nodes[cid]?.locked))) {
+  if (
+    orderedChildren.some((cid) =>
+      Boolean(
+        doc.nodes[cid]?.pinned ||
+          doc.nodes[cid]?.locked ||
+          hasExplicitGrowthAngle(doc.nodes[cid]?.geometry.growthAngle),
+      ),
+    )
+  ) {
     separateVerticalSiblingGroup(doc, orderedChildren, null, verticalGap);
   }
 }
@@ -279,6 +328,23 @@ export function computeNodeWorldBounds2D(doc: MapDocument, node: MindNode): Worl
       maxX = Math.max(anchorX, node.geometry.x) + 16 + (dir === 1 ? foldedPad : 0);
       minY = vBounds.minY;
       maxY = vBounds.maxY;
+      if (parent && isNonHorizontalGrowthAngle(parent.geometry.growthAngle)) {
+        minY = Math.min(minY, parent.geometry.y - 12);
+        maxY = Math.max(maxY, parent.geometry.y + 12);
+      }
+      if (
+        parent &&
+        (Boolean(node.geometry.controlPoints) || hasExplicitGrowthAngle(node.geometry.growthAngle))
+      ) {
+        const curve = computeDisplayBranchCurve(doc, node, parent);
+        for (const t of [0.35, 0.72]) {
+          const pt = evalCubic(curve, t);
+          minX = Math.min(minX, pt.x - 18);
+          maxX = Math.max(maxX, pt.x + 18);
+          minY = Math.min(minY, pt.y - 18);
+          maxY = Math.max(maxY, pt.y + 18);
+        }
+      }
     }
   }
 
@@ -511,6 +577,1423 @@ function resolveMultiMapForestCollisionsInPlace(
   }
 }
 
+const SKYLINE_BUCKET_PX = 16;
+const MAX_REL_CANOPY_TURN_RAD = (98 * Math.PI) / 180;
+
+interface SkylineBucketRange {
+  minV: number;
+  maxV: number;
+}
+
+interface SubtreeSkyline2D {
+  bodyBuckets: Map<number, SkylineBucketRange>;
+  descendantBuckets: Map<number, SkylineBucketRange>;
+  tipBuckets: Map<number, SkylineBucketRange>;
+  rootStemBuckets: Map<number, SkylineBucketRange>;
+  minV: number;
+  maxV: number;
+  tipV: number;
+}
+
+/**
+ * Каноническая единичная поперечная ось веера v ⊥ u:
+ * для горизонтальных веток (0° и 180°) всегда направлена сверху вниз (+Y),
+ * для вертикальных (±90°) — слева направо (+X).
+ */
+export function canonicalLateralAxis(angleRad: number): Point {
+  const vx = -Math.sin(angleRad);
+  const vy = Math.cos(angleRad);
+  if (vy < -1e-6 || (Math.abs(vy) <= 1e-6 && vx < 0)) {
+    return { x: -vx, y: -vy };
+  }
+  return { x: vx, y: vy };
+}
+
+function subtreeHasCustomGeometry(doc: MapDocument, rootId: string): boolean {
+  const visited = new Set<string>();
+  const walk = (nid: string): boolean => {
+    if (visited.has(nid)) return false;
+    visited.add(nid);
+    const n = doc.nodes[nid];
+    if (!n) return false;
+    if (n.pinned || n.locked || hasExplicitGrowthAngle(n.geometry.growthAngle)) {
+      return true;
+    }
+    if (n.collapsed) return false;
+    for (const cid of n.childrenIds) {
+      if (walk(cid)) return true;
+    }
+    return false;
+  };
+  return walk(rootId);
+}
+
+function subtreeHasImmovableNode(doc: MapDocument, rootId: string): boolean {
+  const visited = new Set<string>();
+  const walk = (nid: string): boolean => {
+    if (visited.has(nid)) return false;
+    visited.add(nid);
+    const n = doc.nodes[nid];
+    if (!n) return false;
+    if (n.pinned || n.locked) return true;
+    if (n.collapsed) return false;
+    for (const cid of n.childrenIds) {
+      if (walk(cid)) return true;
+    }
+    return false;
+  };
+  return walk(rootId);
+}
+
+function translateSubtreeByVectorInPlace(
+  doc: MapDocument,
+  rootId: string,
+  dx: number,
+  dy: number,
+): void {
+  if (Math.abs(dx) < 0.25 && Math.abs(dy) < 0.25) return;
+  for (const id of getSubtreeIds(doc, rootId, true)) {
+    const n = doc.nodes[id];
+    if (!n || n.locked || n.pinned) continue;
+    n.geometry.x = Math.round((n.geometry.x + dx) * 10) / 10;
+    n.geometry.y = Math.round((n.geometry.y + dy) * 10) / 10;
+  }
+}
+
+function rotateUnlockedCanopyToAngleInPlace(
+  doc: MapDocument,
+  nodeId: string,
+  nextAngleRaw: number,
+  parentFlowAngle: number,
+  naturalHemisphereAngle: number,
+): void {
+  const node = doc.nodes[nodeId];
+  if (!node || !hasExplicitGrowthAngle(node.geometry.growthAngle)) return;
+  const curAngle = normalizeAngleRad(node.geometry.growthAngle);
+  const nextAngle = normalizeAngleRad(nextAngleRaw);
+  const delta = normalizeAngleRad(nextAngle - curAngle);
+
+  const isBackToNatural =
+    !isNonHorizontalGrowthAngle(parentFlowAngle) &&
+    Math.abs(normalizeAngleRad(nextAngle - naturalHemisphereAngle)) <= 0.015;
+  node.geometry.growthAngle = isBackToNatural
+    ? undefined
+    : quantizeGrowthAngleRad(nextAngle);
+
+  if (Math.abs(delta) < 1e-4) return;
+
+  const cosD = Math.cos(delta);
+  const sinD = Math.sin(delta);
+  const pivotX = node.geometry.x;
+  const pivotY = node.geometry.y;
+
+  for (const descId of getSubtreeIds(doc, nodeId, false)) {
+    const desc = doc.nodes[descId];
+    if (!desc || desc.locked || desc.pinned) continue;
+    const rx = desc.geometry.x - pivotX;
+    const ry = desc.geometry.y - pivotY;
+    desc.geometry.x = Math.round((pivotX + rx * cosD - ry * sinD) * 10) / 10;
+    desc.geometry.y = Math.round((pivotY + rx * sinD + ry * cosD) * 10) / 10;
+    if (hasExplicitGrowthAngle(desc.geometry.growthAngle)) {
+      const nextDesc = normalizeAngleRad(desc.geometry.growthAngle + delta);
+      desc.geometry.growthAngle =
+        isBackToNatural &&
+        Math.abs(normalizeAngleRad(nextDesc - naturalHemisphereAngle)) <= 0.015
+          ? undefined
+          : quantizeGrowthAngleRad(nextDesc);
+    }
+  }
+}
+
+/**
+ * Санитизирует угол одиночного узла по сектору полушария и острой обратной шпильке (> 98° на собственный ствол).
+ */
+function sanitizeSingleCanopySectorAndHairpinInPlace(
+  doc: MapDocument,
+  nodeId: string,
+  parentFlowAngle: number,
+  naturalHemisphereAngle: number,
+): void {
+  const node = doc.nodes[nodeId];
+  if (!node || node.pinned || node.locked || node.kind === 'central') return;
+
+  if (node.childrenIds.length === 0) {
+    if (hasExplicitGrowthAngle(node.geometry.growthAngle)) {
+      node.geometry.growthAngle = isNonHorizontalGrowthAngle(parentFlowAngle)
+        ? quantizeGrowthAngleRad(parentFlowAngle)
+        : undefined;
+    }
+    return;
+  }
+
+  if (!hasExplicitGrowthAngle(node.geometry.growthAngle)) return;
+
+  const hemisphereDir: 1 | -1 = Math.cos(naturalHemisphereAngle) >= 0 ? 1 : -1;
+  let targetAngle = normalizeAngleRad(node.geometry.growthAngle);
+
+  // 1. Внешний сектор полушария (без прострела через вертикальную ось карты в чужое полушарие)
+  if (hemisphereDir === 1 && Math.cos(targetAngle) < -0.14) {
+    targetAngle = targetAngle < 0 ? -Math.PI / 2 : Math.PI / 2;
+  } else if (hemisphereDir === -1 && Math.cos(targetAngle) > 0.14) {
+    targetAngle = targetAngle < 0 ? -Math.PI / 2 : Math.PI / 2;
+  }
+
+  // 2. Защита от острой шпильки назад на собственный подводящий ствол (> 98°)
+  const relTurn = normalizeAngleRad(targetAngle - parentFlowAngle);
+  if (Math.abs(relTurn) > MAX_REL_CANOPY_TURN_RAD) {
+    const cand = normalizeAngleRad(
+      parentFlowAngle + (relTurn >= 0 ? 1 : -1) * (Math.PI / 2),
+    );
+    const crossesHemisphere =
+      (hemisphereDir === 1 && Math.cos(cand) < -0.14) ||
+      (hemisphereDir === -1 && Math.cos(cand) > 0.14);
+    targetAngle = crossesHemisphere ? parentFlowAngle : cand;
+  }
+
+  if (Math.abs(normalizeAngleRad(targetAngle - node.geometry.growthAngle)) > 1e-3) {
+    rotateUnlockedCanopyToAngleInPlace(
+      doc,
+      nodeId,
+      targetAngle,
+      parentFlowAngle,
+      naturalHemisphereAngle,
+    );
+  }
+}
+
+interface SpineCanopyRepresentative {
+  canopyNodeId: string | null;
+  canopyParentFlow: number;
+  angle: number;
+}
+
+/**
+ * Находит первую явно повёрнутую крону вдоль одиночного неразветвлённого хребта `startId -> child -> ...`
+ * (предварительно санитизируя сектор полушария и шпильки), чтобы сравнивать реальные встречные потоки соседних сиблингов.
+ */
+function resolveAndSanitizeSpineCanopyInPlace(
+  doc: MapDocument,
+  startId: string,
+  parentFlowAngle: number,
+  naturalHemisphereAngle: number,
+): SpineCanopyRepresentative {
+  let curId: string | undefined = startId;
+  let curParentFlow = parentFlowAngle;
+  const visited = new Set<string>();
+
+  while (curId && !visited.has(curId)) {
+    visited.add(curId);
+    const cur: MindNode | undefined = doc.nodes[curId];
+    if (!cur || cur.kind === 'central') break;
+
+    sanitizeSingleCanopySectorAndHairpinInPlace(
+      doc,
+      curId,
+      curParentFlow,
+      naturalHemisphereAngle,
+    );
+
+    if (cur.collapsed || cur.childrenIds.length === 0) {
+      return { canopyNodeId: null, canopyParentFlow: curParentFlow, angle: curParentFlow };
+    }
+
+    const curAngle = hasExplicitGrowthAngle(cur.geometry.growthAngle)
+      ? normalizeAngleRad(cur.geometry.growthAngle)
+      : curParentFlow;
+    const turnFromSpine = Math.abs(normalizeAngleRad(curAngle - parentFlowAngle));
+
+    if (turnFromSpine > 0.08) {
+      return {
+        canopyNodeId: cur.pinned || cur.locked ? null : curId,
+        canopyParentFlow: curParentFlow,
+        angle: curAngle,
+      };
+    }
+
+    if (cur.childrenIds.length > 1) {
+      return { canopyNodeId: null, canopyParentFlow: curParentFlow, angle: curAngle };
+    }
+
+    curParentFlow = curAngle;
+    curId = cur.childrenIds[0];
+  }
+
+  return { canopyNodeId: null, canopyParentFlow: parentFlowAngle, angle: parentFlowAngle };
+}
+
+/**
+ * Топологическое согласование углов повёрнутых крон перед раскладкой:
+ * 1) Удерживает кроны в пределах внешнего сектора своего полушария (левые ветки не стреляют в правое полушарие и наоборот);
+ * 2) Раскрывает острые обратные шпильки (> 98° назад на собственный родительский ствол);
+ * 3) Устраняет только реальные жёсткие встречные «ножницы» (попарная сходимость потоков C = (u_upper - u_lower)·v > 0.78, > 51°),
+ *    полностью сохраняя намеренные горизонтальные выравнивания крон (0° / 180°), сонаправленные повороты и внешние веера
+ *    (их бесконфликтный разнос обеспечивает 2D-контурный упаковщик `packChildrenAlongLateralAxis2D`).
+ */
+function reconcileSiblingGroupCanopyAnglesInPlace(
+  doc: MapDocument,
+  orderedSiblingIds: string[],
+  parentFlowAngle: number,
+  naturalHemisphereAngle: number,
+  prevCoords: Map<string, Point>,
+): void {
+  const vParent = canonicalLateralAxis(parentFlowAngle);
+  const count = orderedSiblingIds.length;
+
+  const spineReps = orderedSiblingIds.map((sid) =>
+    resolveAndSanitizeSpineCanopyInPlace(doc, sid, parentFlowAngle, naturalHemisphereAngle),
+  );
+
+  const isCanonicalHorizontal = (angle: number) =>
+    Math.abs(normalizeAngleRad(angle - naturalHemisphereAngle)) <= 0.28;
+
+  // Попарная проверка реальных встречных «ножниц» и прострела вдоль поперечной оси стека в ствол соседа
+  for (let i = 0; i < count - 1; i++) {
+    const upper = spineReps[i]!;
+    const lower = spineReps[i + 1]!;
+    const dUpper = Math.cos(upper.angle) * vParent.x + Math.sin(upper.angle) * vParent.y;
+    const dLower = Math.cos(lower.angle) * vParent.x + Math.sin(lower.angle) * vParent.y;
+    const pairwiseConvergence = dUpper - dLower;
+
+    const upperShootsIntoLowerTrunk =
+      upper.canopyNodeId !== null && dUpper > 0.85 && !isCanonicalHorizontal(upper.angle);
+    const lowerShootsIntoUpperTrunk =
+      lower.canopyNodeId !== null && dLower < -0.85 && !isCanonicalHorizontal(lower.angle);
+    const upperScissor =
+      pairwiseConvergence > 0.78 &&
+      upper.canopyNodeId !== null &&
+      dUpper > 0.22 &&
+      !isCanonicalHorizontal(upper.angle);
+    const lowerScissor =
+      pairwiseConvergence > 0.78 &&
+      lower.canopyNodeId !== null &&
+      dLower < -0.22 &&
+      !isCanonicalHorizontal(lower.angle);
+
+    if ((upperShootsIntoLowerTrunk || upperScissor) && upper.canopyNodeId) {
+      rotateUnlockedCanopyToAngleInPlace(
+        doc,
+        upper.canopyNodeId,
+        upper.canopyParentFlow,
+        upper.canopyParentFlow,
+        naturalHemisphereAngle,
+      );
+      upper.angle = upper.canopyParentFlow;
+      upper.canopyNodeId = null;
+    }
+    if ((lowerShootsIntoUpperTrunk || lowerScissor) && lower.canopyNodeId) {
+      rotateUnlockedCanopyToAngleInPlace(
+        doc,
+        lower.canopyNodeId,
+        lower.canopyParentFlow,
+        lower.canopyParentFlow,
+        naturalHemisphereAngle,
+      );
+      lower.angle = lower.canopyParentFlow;
+      lower.canopyNodeId = null;
+    }
+  }
+
+  for (let i = 0; i < count; i++) {
+    const nodeId = orderedSiblingIds[i]!;
+    const node = doc.nodes[nodeId];
+    if (!node || node.collapsed || node.childrenIds.length === 0) continue;
+
+    const nextFlow =
+      node.kind !== 'central' && hasExplicitGrowthAngle(node.geometry.growthAngle)
+        ? normalizeAngleRad(node.geometry.growthAngle)
+        : parentFlowAngle;
+    const vChild = canonicalLateralAxis(nextFlow);
+    const parentRefPos = prevCoords.get(nodeId) ?? { x: node.geometry.x, y: node.geometry.y };
+    const orderedGrandChildren = sortChildrenAlongLateralAxis(
+      doc,
+      node.childrenIds,
+      node.childrenIds,
+      parentRefPos,
+      vChild,
+      prevCoords,
+    );
+
+    reconcileSiblingGroupCanopyAnglesInPlace(
+      doc,
+      orderedGrandChildren,
+      nextFlow,
+      naturalHemisphereAngle,
+      prevCoords,
+    );
+  }
+}
+
+interface OrganicAsymmetricUvExtents {
+  negU: number;
+  posU: number;
+  negV: number;
+  posV: number;
+}
+
+/**
+ * Вычисляет асимметричный вылет органической ветки и её SVG `<textPath>` в произвольном
+ * ортонормированном базисе (uAxis, vAxis) вдоль реальной нормали стороны глифов `up = (readTy, -readTx)`.
+ */
+function computeOrganicAsymmetricExtents(
+  curve: CubicBezier,
+  tan: Point,
+  fontSize: number,
+  parentGrowthAngle: number | undefined,
+  uAxis: Point,
+  vAxis: Point,
+  minStemReach = 7,
+): OrganicAsymmetricUvExtents {
+  const leftSide = resolveOrganicTextLeftSide(curve, tan, parentGrowthAngle);
+  const readTx = leftSide ? -tan.x : tan.x;
+  const readTy = leftSide ? -tan.y : tan.y;
+  const upX = readTy;
+  const upY = -readTx;
+
+  const nu = upX * uAxis.x + upY * uAxis.y;
+  const nv = upX * vAxis.x + upY * vAxis.y;
+  const stemReach = Math.max(7, minStemReach);
+  const textReach = Math.max(20, Math.round(fontSize * 1.38));
+  const extra = Math.max(0, textReach - stemReach);
+
+  return {
+    negU: stemReach + Math.max(0, -nu) * extra,
+    posU: stemReach + Math.max(0, nu) * extra,
+    negV: stemReach + Math.max(0, -nv) * extra,
+    posV: stemReach + Math.max(0, nv) * extra,
+  };
+}
+
+/**
+ * Строит точный 2D-профиль (skyline contour) видимого поддерева `subtreeRootId`
+ * в ортонормированном базисе (origin, uAxis, vAxis), учитывая тела узлов, блоки,
+ * капсулы Speed Mode, бейджи «+N», облачные границы, изображения и реальные кривые Безье ветвей
+ * с асимметричным вылетом SVG `<textPath>` и непрерывной разбивкой сегментов без бакет-дыр.
+ */
+function measureSubtreeSkyline2D(
+  doc: MapDocument,
+  subtreeRootId: string,
+  origin: Point,
+  uAxis: Point,
+  vAxis: Point,
+  includeRootIncomingStem: boolean,
+): SubtreeSkyline2D {
+  const bodyBuckets = new Map<number, SkylineBucketRange>();
+  const descendantBuckets = new Map<number, SkylineBucketRange>();
+  const tipBuckets = new Map<number, SkylineBucketRange>();
+  const rootStemBuckets = new Map<number, SkylineBucketRange>();
+  let globalMinV = Number.POSITIVE_INFINITY;
+  let globalMaxV = Number.NEGATIVE_INFINITY;
+
+  const rootNode = doc.nodes[subtreeRootId];
+  const tipV = rootNode
+    ? (rootNode.geometry.x - origin.x) * vAxis.x + (rootNode.geometry.y - origin.y) * vAxis.y
+    : 0;
+
+  const recordUvSpan = (
+    target: Map<number, SkylineBucketRange>,
+    u0: number,
+    u1: number,
+    v0: number,
+    v1: number,
+    updateGlobal: boolean,
+  ) => {
+    if (updateGlobal) {
+      if (v0 < globalMinV) globalMinV = v0;
+      if (v1 > globalMaxV) globalMaxV = v1;
+    }
+    const bStart = Math.floor((u0 - 2) / SKYLINE_BUCKET_PX);
+    const bEnd = Math.floor((u1 + 2) / SKYLINE_BUCKET_PX);
+    for (let b = bStart; b <= bEnd; b++) {
+      const cur = target.get(b);
+      if (!cur) {
+        target.set(b, { minV: v0, maxV: v1 });
+      } else {
+        if (v0 < cur.minV) cur.minV = v0;
+        if (v1 > cur.maxV) cur.maxV = v1;
+      }
+    }
+  };
+
+  // Ориентированный бокс прямо в локальном базисе (uAxis, vAxis) — без диагонального раздувания на √2 под углами ±45°
+  const addAsymmetricWorldPt = (
+    target: Map<number, SkylineBucketRange>,
+    wx: number,
+    wy: number,
+    negU: number,
+    posU: number,
+    negV: number,
+    posV: number,
+    updateGlobal = true,
+  ) => {
+    const dx = wx - origin.x;
+    const dy = wy - origin.y;
+    const u = dx * uAxis.x + dy * uAxis.y;
+    const v = dx * vAxis.x + dy * vAxis.y;
+    recordUvSpan(target, u - negU, u + posU, v - negV, v + posV, updateGlobal);
+  };
+
+  // Непрерывная запись участка кривой Безье [t0, t1] подсегментами ≤ 20px (исключает дыры между 32px-бакетами)
+  const recordCurveSegmentSpan = (
+    target: Map<number, SkylineBucketRange>,
+    curve: CubicBezier,
+    t0: number,
+    t1: number,
+    negU: number,
+    posU: number,
+    negV: number,
+    posV: number,
+    updateGlobal: boolean,
+  ) => {
+    const pStart = evalCubic(curve, t0);
+    const pEnd = evalCubic(curve, t1);
+    const chord = Math.hypot(pEnd.x - pStart.x, pEnd.y - pStart.y);
+    const steps = Math.max(1, Math.min(32, Math.ceil(chord / 14)));
+    let prevU = (pStart.x - origin.x) * uAxis.x + (pStart.y - origin.y) * uAxis.y;
+    let prevV = (pStart.x - origin.x) * vAxis.x + (pStart.y - origin.y) * vAxis.y;
+
+    for (let s = 1; s <= steps; s++) {
+      const t = t0 + ((t1 - t0) * s) / steps;
+      const pt = s === steps ? pEnd : evalCubic(curve, t);
+      const curU = (pt.x - origin.x) * uAxis.x + (pt.y - origin.y) * uAxis.y;
+      const curV = (pt.x - origin.x) * vAxis.x + (pt.y - origin.y) * vAxis.y;
+      recordUvSpan(
+        target,
+        Math.min(prevU, curU) - negU,
+        Math.max(prevU, curU) + posU,
+        Math.min(prevV, curV) - negV,
+        Math.max(prevV, curV) + posV,
+        updateGlobal,
+      );
+      prevU = curU;
+      prevV = curV;
+    }
+  };
+
+  const visited = new Set<string>();
+  const walk = (nid: string, extraBoundaryPad: number) => {
+    if (visited.has(nid)) return;
+    visited.add(nid);
+    const n = doc.nodes[nid];
+    if (!n) return;
+    const isDescendant = nid !== subtreeRootId;
+    const isRootEdge = !isDescendant;
+    const ownBoundaryPad = extraBoundaryPad + (hasNodeBoundary(doc, nid) ? 24 : 0);
+    const parent = n.parentId ? doc.nodes[n.parentId] : undefined;
+    const curve = parent ? computeDisplayBranchCurve(doc, n, parent) : undefined;
+    const parentGrowthAngle =
+      parent && parent.kind !== 'central' ? parent.geometry.growthAngle : undefined;
+
+    const recordBodyAndDesc = (u0: number, u1: number, v0: number, v1: number, alsoTip = false) => {
+      recordUvSpan(bodyBuckets, u0, u1, v0, v1, true);
+      if (isDescendant) {
+        recordUvSpan(descendantBuckets, u0, u1, v0, v1, false);
+      } else if (alsoTip) {
+        recordUvSpan(tipBuckets, u0, u1, v0, v1, false);
+      }
+    };
+
+    const addWorldBodyBox = (
+      cx: number,
+      cy: number,
+      halfW: number,
+      halfH: number,
+      pad = 0,
+      alsoTip = false,
+    ) => {
+      const hw = halfW + pad;
+      const hh = halfH + pad;
+      const corners: [number, number][] = [
+        [cx - hw - origin.x, cy - hh - origin.y],
+        [cx + hw - origin.x, cy - hh - origin.y],
+        [cx - hw - origin.x, cy + hh - origin.y],
+        [cx + hw - origin.x, cy + hh - origin.y],
+      ];
+      let u0 = Number.POSITIVE_INFINITY;
+      let u1 = Number.NEGATIVE_INFINITY;
+      let v0 = Number.POSITIVE_INFINITY;
+      let v1 = Number.NEGATIVE_INFINITY;
+      for (const [dx, dy] of corners) {
+        const u = dx * uAxis.x + dy * uAxis.y;
+        const v = dx * vAxis.x + dy * vAxis.y;
+        if (u < u0) u0 = u;
+        if (u > u1) u1 = u;
+        if (v < v0) v0 = v;
+        if (v > v1) v1 = v;
+      }
+      recordBodyAndDesc(u0, u1, v0, v1, alsoTip);
+    };
+
+    if (n.kind === 'central') {
+      const dims = computeCentralDimensions(n);
+      addWorldBodyBox(
+        n.geometry.x,
+        n.geometry.y,
+        dims.width * 0.5 + 10,
+        dims.height * 0.5 + 10,
+        ownBoundaryPad,
+        isRootEdge,
+      );
+    } else if (n.kind === 'box') {
+      const dims = computeBoxDimensions(n, doc);
+      const foldPad = n.collapsed && n.childrenIds.length > 0 ? 34 : 0;
+      addWorldBodyBox(
+        n.geometry.x,
+        n.geometry.y,
+        dims.width * 0.5 + 8 + foldPad,
+        dims.height * 0.5 + 8 + foldPad,
+        ownBoundaryPad,
+        isRootEdge,
+      );
+    } else if (doc.settings.viewMode === 'speed') {
+      const pill = computeSpeedPillMetrics(doc, n);
+      const foldPad = n.collapsed && n.childrenIds.length > 0 ? 34 : 0;
+      addWorldBodyBox(
+        pill.centerX,
+        n.geometry.y,
+        pill.pillW * 0.5 + 8 + foldPad,
+        pill.pillH * 0.5 + 7,
+        ownBoundaryPad,
+        isRootEdge,
+      );
+    } else {
+      const hasVisibleChildren = n.childrenIds.length > 0 && !n.collapsed;
+      const foldPad = n.collapsed && n.childrenIds.length > 0 ? 34 : 0;
+      const tipMinReach = hasVisibleChildren ? 12 : 7;
+      const fallbackCurve: CubicBezier = curve ?? {
+        p0: origin,
+        c1: origin,
+        c2: n.geometry,
+        p3: n.geometry,
+      };
+      const tipTan = curve ? evalCubicTangent(curve, 0.80) : uAxis;
+      const ext =
+        n.text.trim().length > 0
+          ? computeOrganicAsymmetricExtents(
+              fallbackCurve,
+              tipTan,
+              n.style.fontSize,
+              parentGrowthAngle,
+              uAxis,
+              vAxis,
+              tipMinReach,
+            )
+          : { negU: tipMinReach, posU: tipMinReach, negV: tipMinReach, posV: tipMinReach };
+
+      const dx = n.geometry.x - origin.x;
+      const dy = n.geometry.y - origin.y;
+      const u = dx * uAxis.x + dy * uAxis.y;
+      const v = dx * vAxis.x + dy * vAxis.y;
+      const negU = Math.max(13, ext.negU) + ownBoundaryPad;
+      const posU = Math.max(13, ext.posU) + foldPad + ownBoundaryPad;
+      const negV = ext.negV + ownBoundaryPad;
+      const posV = ext.posV + ownBoundaryPad;
+      recordBodyAndDesc(u - negU, u + posU, v - negV, v + posV);
+
+      if (isRootEdge) {
+        if (curve) {
+          recordCurveSegmentSpan(
+            tipBuckets,
+            curve,
+            0.93,
+            1.0,
+            Math.min(8, ext.negU) + ownBoundaryPad,
+            Math.min(10, ext.posU) + foldPad + ownBoundaryPad,
+            negV,
+            posV,
+            false,
+          );
+        } else {
+          recordUvSpan(tipBuckets, u - 8, u + 10 + foldPad, v - negV, v + posV, false);
+        }
+        if (hasVisibleChildren) {
+          // Розетка 4-точечного пульта на развилке сиблинга должна оставаться свободной от длинных подписей соседей
+          const gizmoPt = getOutwardGizmoAnchor(n, parent);
+          const rGizmo = 12 + ownBoundaryPad;
+          addAsymmetricWorldPt(
+            descendantBuckets,
+            gizmoPt.x,
+            gizmoPt.y,
+            rGizmo,
+            rGizmo,
+            rGizmo,
+            rGizmo,
+            false,
+          );
+        }
+      }
+    }
+
+    for (const img of n.attachments.branchImages) {
+      const rad = ((img.rotation ?? 0) * Math.PI) / 180;
+      const rotW = Math.abs(img.width * Math.cos(rad)) + Math.abs(img.height * Math.sin(rad));
+      const rotH = Math.abs(img.width * Math.sin(rad)) + Math.abs(img.height * Math.cos(rad));
+      addWorldBodyBox(
+        n.geometry.x + img.offsetX,
+        n.geometry.y + img.offsetY,
+        rotW * 0.5 + 5,
+        rotH * 0.5 + 5,
+        ownBoundaryPad,
+        isRootEdge,
+      );
+    }
+
+    if ((!isRootEdge || includeRootIncomingStem) && parent && curve) {
+      const midTan = evalCubicTangent(curve, 0.66);
+      const isLabeledOrganic =
+        n.kind === 'organic' && doc.settings.viewMode !== 'speed' && n.text.trim().length > 0;
+
+      if (isRootEdge) {
+        // Корневой ствол и его <textPath> проверяются против глубоких потомков (descendantBuckets)
+        // и кончиков более коротких сиблингов (tipBuckets в том же u-бакете) без саморасталкивания у хаба
+        if (isLabeledOrganic) {
+          const stemExt = computeOrganicAsymmetricExtents(
+            curve,
+            midTan,
+            n.style.fontSize,
+            parentGrowthAngle,
+            uAxis,
+            vAxis,
+            7,
+          );
+          if (parent.kind !== 'central') {
+            recordCurveSegmentSpan(rootStemBuckets, curve, 0.22, 0.34, 7, 7, 7, 7, false);
+          }
+          recordCurveSegmentSpan(
+            rootStemBuckets,
+            curve,
+            0.34,
+            0.96,
+            stemExt.negU,
+            stemExt.posU,
+            stemExt.negV,
+            stemExt.posV,
+            false,
+          );
+        } else {
+          recordCurveSegmentSpan(rootStemBuckets, curve, 0.30, 0.94, 8, 8, 8, 8, false);
+        }
+      } else {
+        const padHalf = ownBoundaryPad * 0.5;
+        const baseR = 7 + padHalf;
+        recordCurveSegmentSpan(bodyBuckets, curve, 0.12, 0.26, baseR, baseR, baseR, baseR, true);
+        recordCurveSegmentSpan(
+          descendantBuckets,
+          curve,
+          0.12,
+          0.26,
+          baseR,
+          baseR,
+          baseR,
+          baseR,
+          false,
+        );
+
+        if (isLabeledOrganic) {
+          const descExt = computeOrganicAsymmetricExtents(
+            curve,
+            midTan,
+            n.style.fontSize,
+            parentGrowthAngle,
+            uAxis,
+            vAxis,
+            7,
+          );
+          recordCurveSegmentSpan(
+            bodyBuckets,
+            curve,
+            0.26,
+            0.96,
+            descExt.negU + padHalf,
+            descExt.posU + padHalf,
+            descExt.negV + padHalf,
+            descExt.posV + padHalf,
+            true,
+          );
+          recordCurveSegmentSpan(
+            descendantBuckets,
+            curve,
+            0.26,
+            0.96,
+            descExt.negU + padHalf,
+            descExt.posU + padHalf,
+            descExt.negV + padHalf,
+            descExt.posV + padHalf,
+            false,
+          );
+        } else {
+          const r = 8 + padHalf;
+          recordCurveSegmentSpan(bodyBuckets, curve, 0.26, 0.96, r, r, r, r, true);
+          recordCurveSegmentSpan(descendantBuckets, curve, 0.26, 0.96, r, r, r, r, false);
+        }
+      }
+    }
+
+    if (n.collapsed) return;
+    for (const cid of n.childrenIds) {
+      walk(cid, ownBoundaryPad);
+    }
+  };
+
+  walk(subtreeRootId, 0);
+
+  if (!Number.isFinite(globalMinV) || !Number.isFinite(globalMaxV)) {
+    globalMinV = tipV - 20;
+    globalMaxV = tipV + 20;
+  }
+
+  return {
+    bodyBuckets,
+    descendantBuckets,
+    tipBuckets,
+    rootStemBuckets,
+    minV: globalMinV,
+    maxV: globalMaxV,
+    tipV,
+  };
+}
+
+function computeBucketMapPairClearance(
+  upperMap: Map<number, SkylineBucketRange>,
+  upperShift: number,
+  lowerMap: Map<number, SkylineBucketRange>,
+  clearanceGap: number,
+  currentReq: number,
+  bucketWindow = 1,
+): number {
+  let req = currentReq;
+  for (const [b, lowRange] of lowerMap.entries()) {
+    for (let db = -bucketWindow; db <= bucketWindow; db++) {
+      const upRange = upperMap.get(b + db);
+      if (!upRange) continue;
+      const cand = upRange.maxV + upperShift + clearanceGap - lowRange.minV;
+      if (cand > req) {
+        req = cand;
+      }
+    }
+  }
+  return req;
+}
+
+function computeSkylineRequiredPairSeparation(
+  upper: SubtreeSkyline2D,
+  upperShift: number,
+  lower: SubtreeSkyline2D,
+  gap: number,
+  minTipGap: number,
+): number {
+  let reqLowerShift = upper.tipV + upperShift + minTipGap - lower.tipV;
+
+  // 1. Тела и потомки верхнего поддерева против тел и потомков нижнего поддерева
+  reqLowerShift = computeBucketMapPairClearance(
+    upper.bodyBuckets,
+    upperShift,
+    lower.bodyBuckets,
+    gap,
+    reqLowerShift,
+    1,
+  );
+
+  // 2. Глубокие потомки и развилки одного сиблинга не пересекают корневой ствол и <textPath> другого сиблинга
+  const stemClearance = Math.max(14, Math.round(gap * 0.85));
+  reqLowerShift = computeBucketMapPairClearance(
+    upper.descendantBuckets,
+    upperShift,
+    lower.rootStemBuckets,
+    stemClearance,
+    reqLowerShift,
+    1,
+  );
+  reqLowerShift = computeBucketMapPairClearance(
+    upper.rootStemBuckets,
+    upperShift,
+    lower.descendantBuckets,
+    stemClearance,
+    reqLowerShift,
+    1,
+  );
+
+  // 3. Кончик более короткого сиблинга не врезается в середину длинного соседнего ствола (строго в том же u-бакете db=0)
+  reqLowerShift = computeBucketMapPairClearance(
+    upper.tipBuckets,
+    upperShift,
+    lower.rootStemBuckets,
+    stemClearance,
+    reqLowerShift,
+    0,
+  );
+  reqLowerShift = computeBucketMapPairClearance(
+    upper.rootStemBuckets,
+    upperShift,
+    lower.tipBuckets,
+    stemClearance,
+    reqLowerShift,
+    0,
+  );
+
+  return reqLowerShift;
+}
+
+function sortChildrenAlongLateralAxis(
+  doc: MapDocument,
+  childrenIds: string[],
+  referenceOrder: string[],
+  parentRefPos: Point,
+  vAxis: Point,
+  prevCoords: Map<string, Point>,
+): string[] {
+  if (childrenIds.length < 2) return [...childrenIds];
+  const indexMap = new Map(referenceOrder.map((id, idx) => [id, idx]));
+  const lats = childrenIds.map((cid) => {
+    const p = prevCoords.get(cid) ?? doc.nodes[cid]?.geometry ?? parentRefPos;
+    return (p.x - parentRefPos.x) * vAxis.x + (p.y - parentRefPos.y) * vAxis.y;
+  });
+  const spread = Math.max(...lats) - Math.min(...lats);
+  if (spread <= 2) return [...childrenIds];
+
+  return [...childrenIds]
+    .map((id, idx) => ({ id, lat: lats[idx]!, origIdx: indexMap.get(id) ?? idx }))
+    .sort((a, b) => {
+      const d = a.lat - b.lat;
+      if (Math.abs(d) > 1.5) return d;
+      return a.origIdx - b.origIdx;
+    })
+    .map((it) => it.id);
+}
+
+interface PackLateralOptions {
+  clampMaxV?: number;
+  clampMinV?: number;
+  centralObstacle?: { halfW: number; halfH: number; centerOffsetU: number };
+}
+
+/**
+ * Двухпроходная 2D-упаковка дочерних поддеревьев вдоль поперечной оси vAxis:
+ * - Проход 1 разводит полные 2D-контуры поддеревьев (включая вложенные повёрнутые кроны на любой глубине)
+ *   и центрирует развилку непосредственных дочерних стволов относительно origin;
+ * - Проход 2 перемеряет реальные финальные кривые Безье подводящих стволов (origin -> child)
+ *   и устраняет любые остаточные касания стволов, соседних крон или Центральной идеи.
+ */
+function packChildrenAlongLateralAxis2D(
+  doc: MapDocument,
+  orderedChildren: string[],
+  origin: Point,
+  uAxis: Point,
+  vAxis: Point,
+  gap: number,
+  options?: PackLateralOptions,
+): void {
+  if (orderedChildren.length === 0) return;
+
+  const fixedFlags = orderedChildren.map((cid) => subtreeHasImmovableNode(doc, cid));
+  const hasAnyFixed = fixedFlags.some(Boolean);
+  const minTipGap = Math.max(42, gap + 27);
+
+  const solveShifts = (skylines: SubtreeSkyline2D[], centerTips: boolean): number[] => {
+    const n = skylines.length;
+    const shifts = new Array<number>(n).fill(0);
+    if (n === 0) return shifts;
+
+    if (!hasAnyFixed) {
+      shifts[0] = 0;
+      for (let i = 1; i < n; i++) {
+        let req = -Infinity;
+        for (let j = 0; j < i; j++) {
+          const cand = computeSkylineRequiredPairSeparation(
+            skylines[j]!,
+            shifts[j]!,
+            skylines[i]!,
+            gap,
+            j === i - 1 ? minTipGap : 12,
+          );
+          if (cand > req) req = cand;
+        }
+        shifts[i] = Number.isFinite(req) ? req : shifts[i - 1]!;
+      }
+
+      if (options?.clampMaxV !== undefined) {
+        let maxV = -Infinity;
+        for (let i = 0; i < n; i++) {
+          maxV = Math.max(maxV, skylines[i]!.maxV + shifts[i]!);
+        }
+        const offset = options.clampMaxV - maxV;
+        for (let i = 0; i < n; i++) shifts[i]! += offset;
+      } else if (options?.clampMinV !== undefined) {
+        let minV = Infinity;
+        for (let i = 0; i < n; i++) {
+          minV = Math.min(minV, skylines[i]!.minV + shifts[i]!);
+        }
+        const offset = options.clampMinV - minV;
+        for (let i = 0; i < n; i++) shifts[i]! += offset;
+      } else if (centerTips) {
+        const firstTip = skylines[0]!.tipV + shifts[0]!;
+        const lastTip = skylines[n - 1]!.tipV + shifts[n - 1]!;
+        const midTip = (firstTip + lastTip) * 0.5;
+        for (let i = 0; i < n; i++) {
+          shifts[i]! -= midTip;
+        }
+      }
+      return shifts;
+    }
+
+    // Если среди сиблингов есть закреплённые (pinned/locked), опираемся на первый закреплённый как на якорь
+    const anchorIdx = fixedFlags.findIndex(Boolean);
+    shifts[anchorIdx] = 0;
+
+    for (let i = anchorIdx + 1; i < n; i++) {
+      if (fixedFlags[i]) {
+        shifts[i] = 0;
+        continue;
+      }
+      let req = -Infinity;
+      for (let j = 0; j < i; j++) {
+        const cand = computeSkylineRequiredPairSeparation(
+          skylines[j]!,
+          shifts[j]!,
+          skylines[i]!,
+          gap,
+          j === i - 1 ? minTipGap : 12,
+        );
+        if (cand > req) req = cand;
+      }
+      shifts[i] = Number.isFinite(req) ? Math.max(0, req) : 0;
+    }
+
+    for (let i = anchorIdx - 1; i >= 0; i--) {
+      if (fixedFlags[i]) {
+        shifts[i] = 0;
+        continue;
+      }
+      let maxAllowed = Infinity;
+      for (let j = i + 1; j < n; j++) {
+        const reqLower = computeSkylineRequiredPairSeparation(
+          skylines[i]!,
+          0,
+          skylines[j]!,
+          gap,
+          j === i + 1 ? minTipGap : 12,
+        ) - shifts[j]!;
+        const allowedI = -reqLower;
+        if (allowedI < maxAllowed) maxAllowed = allowedI;
+      }
+      shifts[i] = Number.isFinite(maxAllowed) ? Math.min(0, maxAllowed) : 0;
+    }
+
+    return shifts;
+  };
+
+  // Проход 1: упаковка внутренних контуров поддеревьев и выравнивание длины подписей под финальный поперечный вынос
+  if (
+    orderedChildren.length >= 2 ||
+    options?.clampMaxV !== undefined ||
+    options?.clampMinV !== undefined
+  ) {
+    const pass1Skylines = orderedChildren.map((cid) =>
+      measureSubtreeSkyline2D(doc, cid, origin, uAxis, vAxis, false),
+    );
+    const pass1Shifts = solveShifts(pass1Skylines, true);
+    for (let i = 0; i < orderedChildren.length; i++) {
+      if (fixedFlags[i]) continue;
+      const cid = orderedChildren[i]!;
+      const s = pass1Shifts[i]!;
+      const childNode = doc.nodes[cid];
+      // Мягкая скруглённая дуга букета для крайних листьев широкого веера (вместо вытянутых наружу «хлыстов»)
+      const isLeafOrganic =
+        Boolean(childNode && childNode.kind === 'organic' && childNode.childrenIds.length === 0);
+      const bouquetPullback =
+        isLeafOrganic && orderedChildren.length >= 3
+          ? -Math.min(30, Math.max(0, (Math.abs(s) - 44) * 0.16))
+          : 0;
+      translateSubtreeByVectorInPlace(
+        doc,
+        cid,
+        vAxis.x * s + uAxis.x * bouquetPullback,
+        vAxis.y * s + uAxis.y * bouquetPullback,
+      );
+      if (childNode && childNode.kind === 'organic' && !childNode.pinned && !childNode.locked) {
+        adjustOrganicBranchLengthForText(doc, cid, { moveDescendants: true });
+      }
+    }
+  }
+
+  // Проход 2: проверка с реальными кривыми подводящих стволов (origin -> child) и защитой овала Центральной идеи
+  const pass2Skylines = orderedChildren.map((cid) =>
+    measureSubtreeSkyline2D(doc, cid, origin, uAxis, vAxis, true),
+  );
+
+  if (orderedChildren.length >= 2) {
+    let adjusted = false;
+    const extraShifts = new Array<number>(orderedChildren.length).fill(0);
+    for (let i = 1; i < orderedChildren.length; i++) {
+      if (fixedFlags[i]) continue;
+      let deficit = 0;
+      for (let j = 0; j < i; j++) {
+        const req = computeSkylineRequiredPairSeparation(
+          pass2Skylines[j]!,
+          extraShifts[j]!,
+          pass2Skylines[i]!,
+          gap,
+          j === i - 1 ? minTipGap : 12,
+        );
+        if (req > deficit) deficit = req;
+      }
+      if (deficit > 0.5) {
+        extraShifts[i] = deficit;
+        adjusted = true;
+      }
+    }
+
+    if (adjusted) {
+      if (
+        !hasAnyFixed &&
+        options?.clampMaxV === undefined &&
+        options?.clampMinV === undefined
+      ) {
+        const halfSpread = extraShifts[orderedChildren.length - 1]! * 0.5;
+        for (let i = 0; i < extraShifts.length; i++) {
+          extraShifts[i]! -= halfSpread;
+        }
+      }
+      for (let i = 0; i < orderedChildren.length; i++) {
+        if (fixedFlags[i] || Math.abs(extraShifts[i]!) < 0.5) continue;
+        const s = extraShifts[i]!;
+        translateSubtreeByVectorInPlace(doc, orderedChildren[i]!, vAxis.x * s, vAxis.y * s);
+      }
+    }
+  }
+
+  // Защита от наезда повёрнутой назад кроны на саму фигуру Центральной идеи
+  if (options?.centralObstacle) {
+    const obs = options.centralObstacle;
+    const bMin = Math.floor((obs.centerOffsetU - obs.halfW - 14) / SKYLINE_BUCKET_PX);
+    const bMax = Math.floor((obs.centerOffsetU + obs.halfW + 14) / SKYLINE_BUCKET_PX);
+    const obsMinV = -obs.halfH - 20;
+    const obsMaxV = obs.halfH + 20;
+
+    const refreshed = orderedChildren.map((cid) =>
+      measureSubtreeSkyline2D(doc, cid, origin, uAxis, vAxis, true),
+    );
+    for (let i = 0; i < orderedChildren.length; i++) {
+      if (fixedFlags[i]) continue;
+      const sk = refreshed[i]!;
+      let overlapMinV = Infinity;
+      let overlapMaxV = -Infinity;
+      for (let b = bMin; b <= bMax; b++) {
+        const r = sk.bodyBuckets.get(b) ?? sk.rootStemBuckets.get(b);
+        if (!r) continue;
+        if (r.maxV > obsMinV && r.minV < obsMaxV) {
+          overlapMinV = Math.min(overlapMinV, r.minV);
+          overlapMaxV = Math.max(overlapMaxV, r.maxV);
+        }
+      }
+      if (overlapMinV <= overlapMaxV) {
+        const pushUp = obsMinV - overlapMaxV;
+        const pushDown = obsMaxV - overlapMinV;
+        const delta =
+          sk.tipV < -2
+            ? pushUp
+            : sk.tipV > 2
+              ? pushDown
+              : Math.abs(pushUp) <= Math.abs(pushDown)
+                ? pushUp
+                : pushDown;
+        if (delta < 0) {
+          for (let k = 0; k <= i; k++) {
+            if (!fixedFlags[k]) {
+              translateSubtreeByVectorInPlace(doc, orderedChildren[k]!, vAxis.x * delta, vAxis.y * delta);
+            }
+          }
+        } else if (delta > 0) {
+          for (let k = i; k < orderedChildren.length; k++) {
+            if (!fixedFlags[k]) {
+              translateSubtreeByVectorInPlace(doc, orderedChildren[k]!, vAxis.x * delta, vAxis.y * delta);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Рекурсивно форматирует и распутывает поддерево `nodeId` в произвольном 2D-базисе `flowAngle`,
+ * сохраняя намеренные повороты крон на любой глубине и исключая пересечения ветвей и петель.
+ */
+function layoutSubtreeInBasis(
+  doc: MapDocument,
+  nodeId: string,
+  anchorPoint: Point,
+  flowAngle: number,
+  naturalHemisphereAngle: number,
+  depth: number,
+  gap: number,
+  prevCoords: Map<string, Point>,
+  initialLateralOffset = 0,
+  siblingCount = 1,
+): void {
+  const node = doc.nodes[nodeId];
+  if (!node) return;
+
+  const oldX = node.geometry.x;
+  const oldY = node.geometry.y;
+  const uFlow: Point = { x: Math.cos(flowAngle), y: Math.sin(flowAngle) };
+  const vFlow = canonicalLateralAxis(flowAngle);
+  const horizDir: 1 | -1 = Math.cos(flowAngle) >= -0.01 ? 1 : -1;
+  const hasPinnedDesc = subtreeHasImmovableNode(doc, nodeId);
+
+  if (!node.pinned && !node.locked) {
+    // Синхронизируем наследуемый угол потока у внутренних узлов повёрнутой кроны
+    if (!hasExplicitGrowthAngle(node.geometry.growthAngle) && isNonHorizontalGrowthAngle(flowAngle)) {
+      node.geometry.growthAngle = quantizeGrowthAngleRad(flowAngle);
+    }
+
+    const latOffset = hasPinnedDesc
+      ? (oldX - anchorPoint.x) * vFlow.x + (oldY - anchorPoint.y) * vFlow.y
+      : initialLateralOffset;
+
+    node.geometry.controlPoints = undefined;
+    if (node.kind === 'box') {
+      const dims = computeBoxDimensions(node, doc);
+      const leadLength = depth === 1 ? 145 : 92;
+      const halfAlong =
+        (Math.abs(dims.width * uFlow.x) + Math.abs(dims.height * uFlow.y)) * 0.5;
+      const distAlong = leadLength + halfAlong;
+      node.geometry.x = Math.round(anchorPoint.x + uFlow.x * distAlong + vFlow.x * latOffset);
+      node.geometry.y = Math.round(anchorPoint.y + uFlow.y * distAlong + vFlow.y * latOffset);
+      node.geometry.width = dims.width;
+      node.geometry.height = dims.height;
+    } else {
+      const fanThroatBonus =
+        doc.settings.viewMode !== 'speed'
+          ? Math.min(24, Math.round(Math.max(0, siblingCount - 5) * 4.5))
+          : 0;
+      const span = computeHorizontalSpan(doc, node, depth) + fanThroatBonus;
+      node.geometry.x = Math.round(anchorPoint.x + uFlow.x * span + vFlow.x * latOffset);
+      node.geometry.y = Math.round(anchorPoint.y + uFlow.y * span + vFlow.y * latOffset);
+      adjustOrganicBranchLengthForText(doc, nodeId, { moveDescendants: false });
+    }
+
+    if (depth === 1 && !isNonHorizontalGrowthAngle(flowAngle) && node.parentId) {
+      const parentObj = doc.nodes[node.parentId];
+      if (parentObj?.kind === 'central') {
+        const prevNode = prevCoords.get(nodeId) ?? { x: oldX, y: oldY };
+        const prevRoot = prevCoords.get(parentObj.id) ?? parentObj.geometry;
+        const prevWorldSide: 1 | -1 = prevNode.x < prevRoot.x - 1 ? -1 : 1;
+        if (prevWorldSide !== horizDir) {
+          mirrorNodeOwnAttachmentsAndCurve(node);
+          if (hasExplicitGrowthAngle(node.geometry.growthAngle)) {
+            mirrorSubtreeAcrossX(doc, nodeId, node.geometry.x, false);
+          } else {
+            alignSubtreeToExitDirection(doc, nodeId);
+          }
+        }
+      }
+    }
+  }
+
+  if (node.collapsed || node.childrenIds.length === 0) {
+    if (node.collapsed && node.childrenIds.length > 0) {
+      const dx = node.geometry.x - oldX;
+      const dy = node.geometry.y - oldY;
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        for (const descId of getSubtreeIds(doc, nodeId, false)) {
+          const desc = doc.nodes[descId];
+          if (desc && !desc.locked) {
+            desc.geometry.x = Math.round(desc.geometry.x + dx);
+            desc.geometry.y = Math.round(desc.geometry.y + dy);
+          }
+        }
+      }
+    }
+    return;
+  }
+
+  const parent = node.parentId ? doc.nodes[node.parentId] : undefined;
+  const childFlowAngle = hasExplicitGrowthAngle(node.geometry.growthAngle)
+    ? normalizeAngleRad(node.geometry.growthAngle)
+    : flowAngle;
+  const uChild: Point = { x: Math.cos(childFlowAngle), y: Math.sin(childFlowAngle) };
+  const vChild = canonicalLateralAxis(childFlowAngle);
+  const childHorizDir: 1 | -1 = Math.cos(childFlowAngle) >= -0.01 ? 1 : -1;
+  const outAnchor = getOutwardGizmoAnchor(node, parent, childHorizDir);
+  const prevNodePos = prevCoords.get(nodeId) ?? { x: oldX, y: oldY };
+
+  const orderedChildren = sortChildrenAlongLateralAxis(
+    doc,
+    node.childrenIds,
+    node.childrenIds,
+    prevNodePos,
+    vChild,
+    prevCoords,
+  );
+
+  const baseNextGap = depth === 1 ? Math.max(17, gap - 7) : Math.max(15, gap - 2);
+  const crowdGapBonus = Math.min(5, Math.max(0, orderedChildren.length - 4) * 1.0);
+  const packGap = Math.round(baseNextGap + crowdGapBonus);
+
+  for (const cid of orderedChildren) {
+    layoutSubtreeInBasis(
+      doc,
+      cid,
+      outAnchor,
+      childFlowAngle,
+      naturalHemisphereAngle,
+      depth + 1,
+      baseNextGap,
+      prevCoords,
+      0,
+      orderedChildren.length,
+    );
+  }
+
+  packChildrenAlongLateralAxis2D(doc, orderedChildren, outAnchor, uChild, vChild, packGap);
+}
+
+/**
+ * Если широкая вертикальная крона одного полушария заходит в X-полосу другого полушария,
+ * попарно и монотонно (по знаку центроидов Y, без осцилляций между проходами) разводит поддеревья по вертикали.
+ */
+function resolveCrossHemisphereCanopyOverlaps(
+  doc: MapDocument,
+  rightIds: string[],
+  leftIds: string[],
+  rootCenter: Point,
+  gap: number,
+): void {
+  if (rightIds.length === 0 || leftIds.length === 0) return;
+  const worldU: Point = { x: 1, y: 0 };
+  const worldV: Point = { x: 0, y: 1 };
+
+  for (let pass = 0; pass < 4; pass++) {
+    let anyMoved = false;
+
+    for (const rId of rightIds) {
+      const rFixed = subtreeHasImmovableNode(doc, rId);
+      for (const lId of leftIds) {
+        const lFixed = subtreeHasImmovableNode(doc, lId);
+        if (rFixed && lFixed) continue;
+
+        const rSk = measureSubtreeSkyline2D(doc, rId, rootCenter, worldU, worldV, true);
+        const lSk = measureSubtreeSkyline2D(doc, lId, rootCenter, worldU, worldV, true);
+
+        const rCenterV = (rSk.minV + rSk.maxV) * 0.5;
+        const lCenterV = (lSk.minV + lSk.maxV) * 0.5;
+        const pushRightDown = rCenterV >= lCenterV;
+
+        let reqShift = 0;
+        for (const [b, rRange] of rSk.bodyBuckets.entries()) {
+          for (let db = -1; db <= 1; db++) {
+            const lRange = lSk.bodyBuckets.get(b + db);
+            if (!lRange) continue;
+            if (rRange.maxV + gap <= lRange.minV || lRange.maxV + gap <= rRange.minV) {
+              continue;
+            }
+            const needed = pushRightDown
+              ? lRange.maxV + gap - rRange.minV
+              : rRange.maxV + gap - lRange.minV;
+            if (needed > reqShift) {
+              reqShift = needed;
+            }
+          }
+        }
+
+        if (reqShift <= 0.5) continue;
+        const sign = pushRightDown ? 1 : -1;
+        if (!rFixed && !lFixed) {
+          translateSubtreeByVectorInPlace(doc, rId, 0, sign * reqShift * 0.5);
+          translateSubtreeByVectorInPlace(doc, lId, 0, -sign * reqShift * 0.5);
+        } else if (!rFixed) {
+          translateSubtreeByVectorInPlace(doc, rId, 0, sign * reqShift);
+        } else {
+          translateSubtreeByVectorInPlace(doc, lId, 0, -sign * reqShift);
+        }
+        anyMoved = true;
+      }
+    }
+
+    if (!anyMoved) break;
+  }
+}
+
+/**
+ * Мягко выталкивает незаблокированные свободные заметки-листки с траекторий ветвей и узлов дерева,
+ * если после перестроения ветки заметка оказалась прямо поверх ствола (например, карточка «Макет»).
+ */
+function nudgeFreeNotesOffTreeStemsInPlace(doc: MapDocument): void {
+  const freeRoots = getFreeRootIds(doc).filter((id) => {
+    const n = doc.nodes[id];
+    return Boolean(n && !n.locked && !n.pinned);
+  });
+  if (freeRoots.length === 0) return;
+
+  const treeObstacles: Array<{ minX: number; maxX: number; minY: number; maxY: number }> = [];
+  const visited = new Set<string>();
+  const collectTree = (nid: string) => {
+    if (visited.has(nid)) return;
+    visited.add(nid);
+    const n = doc.nodes[nid];
+    if (!n) return;
+    const b = computeNodeWorldBounds2D(doc, n);
+    treeObstacles.push({ minX: b.minX, maxX: b.maxX, minY: b.minY, maxY: b.maxY });
+
+    if (n.parentId && doc.nodes[n.parentId]) {
+      const curve = computeDisplayBranchCurve(doc, n, doc.nodes[n.parentId]!);
+      for (const t of [0.22, 0.45, 0.68, 0.88]) {
+        const pt = evalCubic(curve, t);
+        treeObstacles.push({
+          minX: pt.x - 18,
+          maxX: pt.x + 18,
+          minY: pt.y - 20,
+          maxY: pt.y + 18,
+        });
+      }
+    }
+
+    if (n.collapsed) return;
+    for (const cid of n.childrenIds) {
+      collectTree(cid);
+    }
+  };
+  for (const rid of doc.rootIds) {
+    collectTree(rid);
+  }
+  if (treeObstacles.length === 0) return;
+
+  for (const freeId of freeRoots) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const fb = measureVisibleTreeBounds2D(doc, freeId);
+      const pad = 16;
+      let hit: { minX: number; maxX: number; minY: number; maxY: number } | null = null;
+      for (const obs of treeObstacles) {
+        if (
+          fb.maxX + pad > obs.minX &&
+          fb.minX - pad < obs.maxX &&
+          fb.maxY + pad > obs.minY &&
+          fb.minY - pad < obs.maxY
+        ) {
+          hit = obs;
+          break;
+        }
+      }
+      if (!hit) break;
+
+      const pushLeft = hit.minX - pad - fb.maxX;
+      const pushRight = hit.maxX + pad - fb.minX;
+      const pushUp = hit.minY - pad - fb.maxY;
+      const pushDown = hit.maxY + pad - fb.minY;
+
+      const cands: Array<[number, number]> = [
+        [pushLeft, 0],
+        [pushRight, 0],
+        [0, pushUp],
+        [0, pushDown],
+      ];
+      cands.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+      const [dx, dy] = cands[0]!;
+      translateSubtreeByVectorInPlace(doc, freeId, dx, dy);
+    }
+  }
+}
+
 export function applySmartLayoutInPlace(doc: MapDocument): void {
   const verticalGap = 24;
   const prevTreeNodeCoords = new Map<string, Point>();
@@ -533,6 +2016,7 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
 
     const rootDims = computeCentralDimensions(root);
     const rootHalfSpanX = Math.max(80, rootDims.width * 0.5 - 8);
+    const treeHasCustomGeometry = subtreeHasCustomGeometry(doc, rootId);
 
     const hasQuadrantSlots = root.childrenIds.some(
       (cid) => doc.nodes[cid]?.geometry.quadrantSlot !== undefined,
@@ -564,6 +2048,94 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
       const quadrantAxisGap = Math.max(76, Math.round(rootDims.height * 0.34));
       const siblingGap = verticalGap + 12;
 
+      if (treeHasCustomGeometry) {
+        reconcileSiblingGroupCanopyAnglesInPlace(
+          doc,
+          [...buckets.ne, ...buckets.se],
+          0,
+          0,
+          prevTreeNodeCoords,
+        );
+        reconcileSiblingGroupCanopyAnglesInPlace(
+          doc,
+          [...buckets.nw, ...buckets.sw],
+          Math.PI,
+          Math.PI,
+          prevTreeNodeCoords,
+        );
+
+        const placeQuadrantColumn2D = (
+          topIds: string[],
+          bottomIds: string[],
+          direction: 1 | -1,
+        ) => {
+          const flowAngle = direction === 1 ? 0 : Math.PI;
+          const uAxis: Point = { x: direction, y: 0 };
+          const vAxis: Point = { x: 0, y: 1 };
+          const rootEdge: Point = {
+            x: root.geometry.x + direction * rootHalfSpanX,
+            y: root.geometry.y,
+          };
+
+          if (topIds.length > 0) {
+            for (const id of topIds) {
+              layoutSubtreeInBasis(
+                doc,
+                id,
+                rootEdge,
+                flowAngle,
+                flowAngle,
+                1,
+                verticalGap,
+                prevTreeNodeCoords,
+              );
+            }
+            packChildrenAlongLateralAxis2D(doc, topIds, rootEdge, uAxis, vAxis, siblingGap, {
+              clampMaxV: -quadrantAxisGap / 2,
+              centralObstacle: {
+                halfW: rootDims.width * 0.5,
+                halfH: rootDims.height * 0.5,
+                centerOffsetU: -rootHalfSpanX,
+              },
+            });
+          }
+
+          if (bottomIds.length > 0) {
+            for (const id of bottomIds) {
+              layoutSubtreeInBasis(
+                doc,
+                id,
+                rootEdge,
+                flowAngle,
+                flowAngle,
+                1,
+                verticalGap,
+                prevTreeNodeCoords,
+              );
+            }
+            packChildrenAlongLateralAxis2D(doc, bottomIds, rootEdge, uAxis, vAxis, siblingGap, {
+              clampMinV: quadrantAxisGap / 2,
+              centralObstacle: {
+                halfW: rootDims.width * 0.5,
+                halfH: rootDims.height * 0.5,
+                centerOffsetU: -rootHalfSpanX,
+              },
+            });
+          }
+        };
+
+        placeQuadrantColumn2D(buckets.ne, buckets.se, 1);
+        placeQuadrantColumn2D(buckets.nw, buckets.sw, -1);
+        resolveCrossHemisphereCanopyOverlaps(
+          doc,
+          [...buckets.ne, ...buckets.se],
+          [...buckets.nw, ...buckets.sw],
+          root.geometry,
+          siblingGap,
+        );
+        continue;
+      }
+
       const placeQuadrantColumn = (
         topIds: string[],
         bottomIds: string[],
@@ -589,11 +2161,6 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
             );
             cursorY += h + siblingGap;
           }
-          if (topIds.some((cid) => Boolean(doc.nodes[cid]?.pinned || doc.nodes[cid]?.locked))) {
-            separateVerticalSiblingGroup(doc, topIds, null, siblingGap, {
-              maxBottom: root.geometry.y - 20,
-            });
-          }
         }
 
         if (bottomIds.length > 0) {
@@ -611,11 +2178,6 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
               verticalGap,
             );
             cursorY += h + siblingGap;
-          }
-          if (bottomIds.some((cid) => Boolean(doc.nodes[cid]?.pinned || doc.nodes[cid]?.locked))) {
-            separateVerticalSiblingGroup(doc, bottomIds, null, siblingGap, {
-              minTop: root.geometry.y + 20,
-            });
           }
         }
       };
@@ -706,6 +2268,107 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
     const sortedRightIds = sortNodeIdsByVisualY(doc, rightIds, root.childrenIds);
     const sortedLeftIds = sortNodeIdsByVisualY(doc, leftIds, root.childrenIds);
 
+    if (treeHasCustomGeometry) {
+      reconcileSiblingGroupCanopyAnglesInPlace(
+        doc,
+        sortedRightIds,
+        0,
+        0,
+        prevTreeNodeCoords,
+      );
+      reconcileSiblingGroupCanopyAnglesInPlace(
+        doc,
+        sortedLeftIds,
+        Math.PI,
+        Math.PI,
+        prevTreeNodeCoords,
+      );
+
+      const siblingGap = verticalGap + 12;
+      const placeHemisphere2D = (ids: string[], direction: 1 | -1) => {
+        if (ids.length === 0) return;
+        const flowAngle = direction === 1 ? 0 : Math.PI;
+        const uAxis: Point = { x: direction, y: 0 };
+        const vAxis: Point = { x: 0, y: 1 };
+        const rootEdge: Point = {
+          x: root.geometry.x + direction * rootHalfSpanX,
+          y: root.geometry.y,
+        };
+
+        if (ids.length === 1) {
+          const loneId = ids[0]!;
+          const lone = doc.nodes[loneId];
+          let archOffset = 0;
+          if (
+            lone &&
+            !lone.pinned &&
+            !lone.locked &&
+            (lone.childrenIds.length === 0 || lone.collapsed) &&
+            doc.settings.viewMode !== 'speed'
+          ) {
+            const origOffsetY = lone.geometry.y - root.geometry.y;
+            if (Math.abs(origOffsetY) >= 36) {
+              archOffset =
+                Math.sign(origOffsetY) *
+                Math.round(Math.min(54, Math.max(36, Math.abs(origOffsetY) * 0.32)));
+            }
+          }
+          layoutSubtreeInBasis(
+            doc,
+            loneId,
+            rootEdge,
+            flowAngle,
+            flowAngle,
+            1,
+            verticalGap,
+            prevTreeNodeCoords,
+            archOffset,
+          );
+          packChildrenAlongLateralAxis2D(doc, ids, rootEdge, uAxis, vAxis, siblingGap, {
+            centralObstacle: {
+              halfW: rootDims.width * 0.5,
+              halfH: rootDims.height * 0.5,
+              centerOffsetU: -rootHalfSpanX,
+            },
+          });
+          return;
+        }
+
+        for (const id of ids) {
+          layoutSubtreeInBasis(
+            doc,
+            id,
+            rootEdge,
+            flowAngle,
+            flowAngle,
+            1,
+            verticalGap,
+            prevTreeNodeCoords,
+            0,
+          );
+        }
+
+        packChildrenAlongLateralAxis2D(doc, ids, rootEdge, uAxis, vAxis, siblingGap, {
+          centralObstacle: {
+            halfW: rootDims.width * 0.5,
+            halfH: rootDims.height * 0.5,
+            centerOffsetU: -rootHalfSpanX,
+          },
+        });
+      };
+
+      placeHemisphere2D(sortedRightIds, 1);
+      placeHemisphere2D(sortedLeftIds, -1);
+      resolveCrossHemisphereCanopyOverlaps(
+        doc,
+        sortedRightIds,
+        sortedLeftIds,
+        root.geometry,
+        siblingGap,
+      );
+      continue;
+    }
+
     const placeHemisphere = (ids: string[], direction: 1 | -1) => {
       if (ids.length === 0) return;
       const rootEdgeX = root.geometry.x + direction * rootHalfSpanX;
@@ -747,10 +2410,6 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
         layoutSubtreeSide(doc, id, rootEdgeX, centerY, direction, 1, verticalGap);
         cursorY += h + siblingGap;
       }
-
-      if (ids.some((cid) => Boolean(doc.nodes[cid]?.pinned || doc.nodes[cid]?.locked))) {
-        separateVerticalSiblingGroup(doc, ids, null, siblingGap);
-      }
     };
 
     placeHemisphere(sortedRightIds, 1);
@@ -779,6 +2438,7 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
       sub.geometry.y = Math.round((sub.geometry.y + dy) * 10) / 10;
     }
   }
+  nudgeFreeNotesOffTreeStemsInPlace(doc);
 }
 
 export interface VerticalBounds {
@@ -865,6 +2525,13 @@ function shiftSubtreeYInPlace(doc: MapDocument, rootId: string, dy: number): boo
     const n = doc.nodes[sid];
     if (!n || n.locked) continue;
     n.geometry.y = Math.round(n.geometry.y + dy);
+  }
+  if (
+    root.kind === 'organic' &&
+    !root.geometry.controlPoints &&
+    !doc.meta.sourceImxVersion
+  ) {
+    adjustOrganicBranchLengthForText(doc, rootId);
   }
   return true;
 }
@@ -987,6 +2654,169 @@ function separateVerticalSiblingGroup(
   }
 }
 
+export interface LateralAxisBounds {
+  minLat: number;
+  maxLat: number;
+  span: number;
+}
+
+export function measureVisibleSubtreeLateralBounds(
+  doc: MapDocument,
+  rootId: string,
+  origin: Point,
+  latAxis: Point,
+): LateralAxisBounds {
+  const root = doc.nodes[rootId];
+  if (!root) return { minLat: -24, maxLat: 24, span: 48 };
+  let minLat = Number.POSITIVE_INFINITY;
+  let maxLat = Number.NEGATIVE_INFINITY;
+  const visited = new Set<string>();
+
+  const walk = (nid: string) => {
+    if (visited.has(nid)) return;
+    visited.add(nid);
+    const n = doc.nodes[nid];
+    if (!n) return;
+    const centerLat =
+      (n.geometry.x - origin.x) * latAxis.x + (n.geometry.y - origin.y) * latAxis.y;
+    let halfLat: number;
+    if (n.kind === 'box') {
+      const dims = computeBoxDimensions(n, doc);
+      halfLat =
+        (Math.abs(dims.width * latAxis.x) + Math.abs(dims.height * latAxis.y)) * 0.5 + 6;
+    } else if (doc.settings.viewMode === 'speed') {
+      const pill = computeSpeedPillMetrics(doc, n);
+      halfLat =
+        (Math.abs(pill.pillW * latAxis.x) + Math.abs(pill.pillH * latAxis.y)) * 0.5 + 6;
+    } else {
+      halfLat = Math.max(20, n.style.fontSize * 1.15);
+    }
+    if (centerLat - halfLat < minLat) minLat = centerLat - halfLat;
+    if (centerLat + halfLat > maxLat) maxLat = centerLat + halfLat;
+    if (n.collapsed) return;
+    for (const cid of n.childrenIds) {
+      walk(cid);
+    }
+  };
+  walk(rootId);
+
+  if (!Number.isFinite(minLat) || !Number.isFinite(maxLat)) {
+    return { minLat: -24, maxLat: 24, span: 48 };
+  }
+  return { minLat, maxLat, span: Math.max(32, maxLat - minLat) };
+}
+
+function shiftSubtreeAlongAxisInPlace(
+  doc: MapDocument,
+  rootId: string,
+  axis: Point,
+  delta: number,
+): boolean {
+  if (Math.abs(delta) < 0.5) return false;
+  const root = doc.nodes[rootId];
+  if (!root || root.pinned || root.locked) return false;
+  const dx = axis.x * delta;
+  const dy = axis.y * delta;
+  for (const sid of getSubtreeIds(doc, rootId, true)) {
+    const n = doc.nodes[sid];
+    if (!n || n.locked) continue;
+    n.geometry.x = Math.round((n.geometry.x + dx) * 10) / 10;
+    n.geometry.y = Math.round((n.geometry.y + dy) * 10) / 10;
+  }
+  if (
+    root.kind === 'organic' &&
+    !root.geometry.controlPoints &&
+    !doc.meta.sourceImxVersion
+  ) {
+    adjustOrganicBranchLengthForText(doc, rootId);
+  }
+  return true;
+}
+
+function separateRotatedSiblingGroup(
+  doc: MapDocument,
+  parent: MindNode,
+  siblingIds: string[],
+  anchorChildId: string | null,
+  gap: number,
+): void {
+  const angle = parent.geometry.growthAngle!;
+  const latAxis: Point = { x: -Math.sin(angle), y: Math.cos(angle) };
+  const grandParent = parent.parentId ? doc.nodes[parent.parentId] : undefined;
+  const origin = getOutwardGizmoAnchor(parent, grandParent);
+  const indexMap = new Map(siblingIds.map((id, idx) => [id, idx]));
+
+  const items = siblingIds
+    .map((id) => doc.nodes[id])
+    .filter((n): n is MindNode => Boolean(n))
+    .map((node) => {
+      const centerLat =
+        (node.geometry.x - origin.x) * latAxis.x + (node.geometry.y - origin.y) * latAxis.y;
+      const bounds = measureVisibleSubtreeLateralBounds(doc, node.id, origin, latAxis);
+      return {
+        id: node.id,
+        centerLat,
+        pinnedOrLocked: Boolean(node.pinned || node.locked),
+        minLat: bounds.minLat,
+        maxLat: bounds.maxLat,
+      };
+    })
+    .sort((a, b) => {
+      const d = a.centerLat - b.centerLat;
+      if (Math.abs(d) > 0.5) return d;
+      return (indexMap.get(a.id) ?? 0) - (indexMap.get(b.id) ?? 0);
+    });
+
+  if (items.length < 2) return;
+
+  const foundAnchor = anchorChildId ? items.findIndex((it) => it.id === anchorChildId) : -1;
+  const anchorIdx = foundAnchor >= 0 ? foundAnchor : Math.floor(items.length / 2);
+
+  for (let i = anchorIdx - 1; i >= 0; i--) {
+    const prevItem = items[i]!;
+    const nextItem = items[i + 1]!;
+    const overlap = prevItem.maxLat + gap - nextItem.minLat;
+    if (overlap > 0.5) {
+      if (!prevItem.pinnedOrLocked) {
+        shiftSubtreeAlongAxisInPlace(doc, prevItem.id, latAxis, -overlap);
+        prevItem.minLat -= overlap;
+        prevItem.maxLat -= overlap;
+      } else {
+        for (let j = i + 1; j < items.length; j++) {
+          const item = items[j]!;
+          if (!item.pinnedOrLocked) {
+            shiftSubtreeAlongAxisInPlace(doc, item.id, latAxis, overlap);
+            item.minLat += overlap;
+            item.maxLat += overlap;
+          }
+        }
+      }
+    }
+  }
+
+  for (let i = anchorIdx + 1; i < items.length; i++) {
+    const prevItem = items[i - 1]!;
+    const nextItem = items[i]!;
+    const overlap = prevItem.maxLat + gap - nextItem.minLat;
+    if (overlap > 0.5) {
+      if (!nextItem.pinnedOrLocked) {
+        shiftSubtreeAlongAxisInPlace(doc, nextItem.id, latAxis, overlap);
+        nextItem.minLat += overlap;
+        nextItem.maxLat += overlap;
+      } else {
+        for (let j = i - 1; j >= 0; j--) {
+          const item = items[j]!;
+          if (!item.pinnedOrLocked) {
+            shiftSubtreeAlongAxisInPlace(doc, item.id, latAxis, -overlap);
+            item.minLat -= overlap;
+            item.maxLat -= overlap;
+          }
+        }
+      }
+    }
+  }
+}
+
 /**
  * Снизу вверх от родителя `startParentId` до корня карты раздвигает перекрывающиеся
  * соседние поддеревья, не трогая ручные X-координаты, кривые Безье и закреплённые ветви.
@@ -1053,6 +2883,8 @@ export function resolveTreeOverlapsFromNode(
           separateVerticalSiblingGroup(doc, rightIds, anchorChildId, rootGap);
           separateVerticalSiblingGroup(doc, leftIds, anchorChildId, rootGap);
         }
+      } else if (isNonHorizontalGrowthAngle(parent.geometry.growthAngle)) {
+        separateRotatedSiblingGroup(doc, parent, parent.childrenIds, anchorChildId, branchGap);
       } else {
         separateVerticalSiblingGroup(doc, parent.childrenIds, anchorChildId, branchGap);
       }
@@ -1145,17 +2977,47 @@ export function computeNewChildPlacement(
     };
   }
 
+  const dist = kind === 'box' ? 195 : 148;
+  const existingChildren = parent.childrenIds
+    .map((cid) => doc.nodes[cid])
+    .filter((c): c is MindNode => Boolean(c));
+
+  if (hasExplicitGrowthAngle(parent.geometry.growthAngle)) {
+    const angle = parent.geometry.growthAngle;
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    const latAxis: Point = { x: -uy, y: ux };
+    const grandParent = parent.parentId ? doc.nodes[parent.parentId] : undefined;
+    const anchor = getOutwardGizmoAnchor(parent, grandParent);
+
+    if (existingChildren.length === 0) {
+      return {
+        x: Math.round(anchor.x + ux * dist),
+        y: Math.round(anchor.y + uy * dist),
+      };
+    }
+
+    const branchGap = 14;
+    const bounds = existingChildren.map((c) =>
+      measureVisibleSubtreeLateralBounds(doc, c.id, anchor, latAxis),
+    );
+    const minLat = Math.min(...bounds.map((b) => b.minLat));
+    const maxLat = Math.max(...bounds.map((b) => b.maxLat));
+    const candNeg = minLat - branchGap - newBottomPad;
+    const candPos = maxLat + branchGap + newTopPad;
+    const chosenLat = Math.abs(candPos) <= Math.abs(candNeg) ? candPos : candNeg;
+    return {
+      x: Math.round(anchor.x + ux * dist + latAxis.x * chosenLat),
+      y: Math.round(anchor.y + uy * dist + latAxis.y * chosenLat),
+    };
+  }
+
   const direction: 1 | -1 = getNodeExitDirection(doc, parentId);
 
   const anchorX =
     parent.kind === 'box'
       ? parent.geometry.x + direction * ((parent.geometry.width ?? 164) / 2)
       : parent.geometry.x;
-
-  const dist = kind === 'box' ? 195 : 148;
-  const existingChildren = parent.childrenIds
-    .map((cid) => doc.nodes[cid])
-    .filter((c): c is MindNode => Boolean(c));
 
   if (existingChildren.length === 0) {
     return { x: anchorX + direction * dist, y: parent.geometry.y };
@@ -1175,8 +3037,8 @@ export function computeNewChildPlacement(
 }
 
 /**
- * Симметрично центрирует веер простых незакреплённых листовых под-веток вокруг Y родителя,
- * чтобы при последовательном наборе (Tab / Enter) поддерево раскрывалось равномерно вверх и вниз, а не свисало вниз.
+ * Симметрично центрирует веер простых незакреплённых листовых под-веток вокруг оси родителя,
+ * чтобы при последовательном наборе (Tab / Enter) поддерево раскрывалось равномерно, а не свисало в одну сторону.
  */
 export function rebalanceSimpleLeafSiblingsFan(doc: MapDocument, parentId: string): void {
   const parent = doc.nodes[parentId];
@@ -1193,13 +3055,45 @@ export function rebalanceSimpleLeafSiblingsFan(doc: MapDocument, parentId: strin
   if (!allSimpleLeaves) return;
 
   const hasBoxes = children.some((c) => c.kind === 'box');
+
+  if (isNonHorizontalGrowthAngle(parent.geometry.growthAngle)) {
+    const angle = parent.geometry.growthAngle!;
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    const vx = -uy;
+    const vy = ux;
+    const grandParent = parent.parentId ? doc.nodes[parent.parentId] : undefined;
+    const anchor = getOutwardGizmoAnchor(parent, grandParent);
+    const step = hasBoxes ? 96 : 62;
+    const totalSpan = (children.length - 1) * step;
+    const startLat = -totalSpan / 2;
+
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i]!;
+      const relX = child.geometry.x - anchor.x;
+      const relY = child.geometry.y - anchor.y;
+      const along = Math.max(child.kind === 'box' ? 160 : 120, relX * ux + relY * uy);
+      const lat = startLat + i * step;
+      child.geometry.x = Math.round(anchor.x + ux * along + vx * lat);
+      child.geometry.y = Math.round(anchor.y + uy * along + vy * lat);
+      if (child.kind === 'organic' && !doc.meta.sourceImxVersion) {
+        adjustOrganicBranchLengthForText(doc, child.id);
+      }
+    }
+    return;
+  }
+
   const maxLeafHeight = Math.max(...children.map((c) => computeNodeVerticalBounds(doc, c).height));
   const step = Math.max(hasBoxes ? 68 : 54, Math.ceil(maxLeafHeight + 14));
   const totalSpan = (children.length - 1) * step;
   const startY = parent.geometry.y - totalSpan / 2;
 
   for (let i = 0; i < children.length; i++) {
-    children[i]!.geometry.y = Math.round(startY + i * step);
+    const child = children[i]!;
+    child.geometry.y = Math.round(startY + i * step);
+    if (child.kind === 'organic' && !doc.meta.sourceImxVersion) {
+      adjustOrganicBranchLengthForText(doc, child.id);
+    }
   }
 }
 

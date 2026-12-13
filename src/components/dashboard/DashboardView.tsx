@@ -130,6 +130,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const [newWsName, setNewWsName] = useState('');
   const [newWsIcon, setNewWsIcon] = useState('🚀');
   const [newWsColor, setNewWsColor] = useState('#7c3aed');
+  const wsCreateCardRef = useRef<HTMLFormElement | null>(null);
+  const wsDraftRef = useRef({ name: '', icon: '🚀', color: '#7c3aed' });
+  wsDraftRef.current = { name: newWsName, icon: newWsIcon, color: newWsColor };
 
   const [search, setSearch] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -351,18 +354,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     onOpenMap(doc.id);
   };
 
-  const handleCreateWorkspace = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newWsName.trim()) return;
+  const submitWorkspaceCreation = async () => {
+    const cleaned = wsDraftRef.current.name.trim();
+    if (!cleaned || createWorkspaceMutation.isPending) return;
     const created = await createWorkspaceMutation.mutateAsync({
-      name: newWsName.trim(),
-      icon: newWsIcon,
-      color: newWsColor,
+      name: cleaned,
+      icon: wsDraftRef.current.icon,
+      color: wsDraftRef.current.color,
     });
     setNewWsName('');
     setCreatingWorkspace(false);
     selectWorkspace(created.id);
   };
+
+  const handleCreateWorkspace = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitWorkspaceCreation();
+  };
+
+  useEffect(() => {
+    if (!creatingWorkspace) return;
+    const onPointerDownCapture = (ev: PointerEvent) => {
+      if (ev.target instanceof Node && wsCreateCardRef.current?.contains(ev.target)) {
+        return;
+      }
+      if (wsDraftRef.current.name.trim()) {
+        void submitWorkspaceCreation();
+      } else {
+        setCreatingWorkspace(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDownCapture, true);
+    return () => window.removeEventListener('pointerdown', onPointerDownCapture, true);
+  }, [creatingWorkspace]);
 
   const renderCardMenu = (m: (typeof maps)[number]) => {
     const isMenuOpen = openMenuMapId === m.id;
@@ -602,6 +626,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
 
             {creatingWorkspace && (
               <form
+                ref={wsCreateCardRef}
                 className="dash-ws-create-card"
                 onSubmit={(e) => void handleCreateWorkspace(e)}
               >
@@ -612,6 +637,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                   placeholder="Название (Работа, Идеи)…"
                   value={newWsName}
                   onChange={(e) => setNewWsName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setNewWsName('');
+                      setCreatingWorkspace(false);
+                    }
+                  }}
                   autoFocus
                 />
                 <div className="dash-ws-picker-row">
@@ -1113,7 +1146,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                             <CornerDownRight size={10} /> Подкарта
                           </span>
                         )}
+                        {(m.rootSourceMapIds?.length ?? 0) > 0 && (
+                          <span
+                            className="dash-quiet-tag"
+                            title="Питающие корни из других интеллектуальных пространств"
+                          >
+                            Корни: {m.rootSourceMapIds!.length}
+                          </span>
+                        )}
+                        {(m.sproutedMapIds?.length ?? 0) > 0 && (
+                          <span
+                            className="dash-quiet-tag"
+                            title="Отпочкованные пространства-ростки из Горизонта этой карты"
+                          >
+                            Ростки: {m.sproutedMapIds!.length}
+                          </span>
+                        )}
                       </div>
+                      {m.activeFocusLabel && (
+                        <div
+                          style={{
+                            fontSize: 11,
+                            color: 'var(--text-secondary)',
+                            marginTop: 3,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={`Цель: ${m.activeFocusLabel}`}
+                        >
+                          ✧ {m.activeFocusLabel}
+                        </div>
+                      )}
                     </div>
 
                     {renderCardMenu(m)}
@@ -1136,11 +1200,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                   />
                   <div className="maps-list-main">
                     <div className="maps-list-title">{m.title}</div>
-                    {m.parentMapId && (
-                      <div className="maps-list-sub">
-                        <span className="dash-quiet-tag">
-                          <CornerDownRight size={10} /> Подкарта
-                        </span>
+                    {(m.parentMapId ||
+                      m.activeFocusLabel ||
+                      (m.rootSourceMapIds?.length ?? 0) > 0 ||
+                      (m.sproutedMapIds?.length ?? 0) > 0) && (
+                      <div className="maps-list-sub" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {m.parentMapId && (
+                          <span className="dash-quiet-tag">
+                            <CornerDownRight size={10} /> Подкарта
+                          </span>
+                        )}
+                        {m.activeFocusLabel && (
+                          <span className="dash-quiet-tag" title={`Цель: ${m.activeFocusLabel}`}>
+                            ✧ {m.activeFocusLabel}
+                          </span>
+                        )}
+                        {(m.rootSourceMapIds?.length ?? 0) > 0 && (
+                          <span className="dash-quiet-tag">
+                            Корни: {m.rootSourceMapIds!.length}
+                          </span>
+                        )}
+                        {(m.sproutedMapIds?.length ?? 0) > 0 && (
+                          <span className="dash-quiet-tag">
+                            Ростки: {m.sproutedMapIds!.length}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>

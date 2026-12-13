@@ -17,6 +17,7 @@ import {
   tintForTheme,
 } from '../../../core/model/palettes';
 import type { MapDocument, Point } from '../../../core/model/types';
+import { useResolvedCanvasAttentionMask } from '../../../core/plugins/registry';
 import type { StandaloneSvgOverlayLayer } from '../../../core/plugins/types';
 import type { EditorController } from '../../../core/store/editorStore';
 import {
@@ -80,7 +81,7 @@ export function resolveLeafletCardPalette(
           fold: lightenHex(anchorBranchColor, 0.72),
         };
   }
-  const sw = STICKY_TONE_SWATCHES[tone];
+  const sw = STICKY_TONE_SWATCHES[tone] ?? STICKY_TONE_SWATCHES.amber;
   return isDark
     ? {
         fill: sw.fillDark,
@@ -254,6 +255,14 @@ export const StickyClustersUnderlay: React.FC<{
   const mapSelectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const mapSelectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
   const mapHoveredNodeId = useStore(editor.store, (s) => s.hoveredNodeId);
+  const mapEditingNodeId = useStore(editor.store, (s) => s.editingNodeId);
+  const attentionMask = useResolvedCanvasAttentionMask({
+    doc,
+    selectedNodeIds: mapSelectedNodeIds,
+    hoveredNodeId: mapHoveredNodeId,
+    editingNodeId: mapEditingNodeId,
+    viewMode: doc.settings.viewMode ?? 'organic',
+  });
 
   const selectedFreeSet = useMemo(
     () => new Set(mapSelectedNodeIds.filter((id) => isFreeRootNode(doc, id))),
@@ -353,11 +362,19 @@ export const StickyClustersUnderlay: React.FC<{
           });
         };
 
+        const clusterAttentionOpacity = attentionMask
+          ? Math.max(
+              attentionMask.getNodeOpacity(cluster.anchorNodeId),
+              ...cluster.memberIds.map((mid) => attentionMask.getNodeOpacity(mid)),
+            )
+          : undefined;
+
         return (
           <g
             key={cluster.id}
             data-sticky-cluster={cluster.id}
             data-cluster-anchor={cluster.anchorNodeId}
+            opacity={clusterAttentionOpacity}
             onPointerEnter={() => setHoveredStickyCluster(cluster.id)}
             onPointerLeave={() => {
               if (stickyUiStore.state.hoveredClusterId === cluster.id) {
@@ -686,7 +703,10 @@ export const StickyHudOverlay: React.FC<{
   isDark: boolean;
 }> = ({ doc, editor, isDark }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const clusterOverlayRef = useRef<HTMLDivElement | null>(null);
   const clusterInputRef = useRef<HTMLInputElement | null>(null);
+  const draftClusterTitleRef = useRef('');
+  const clusterEditHandledRef = useRef(false);
   const clusterTxRef = useRef<{ active: boolean; lastWorld: Point } | null>(null);
 
   const activeDrag = useStore(stickyUiStore, (s) => s.activeDrag);
@@ -868,13 +888,32 @@ export const StickyHudOverlay: React.FC<{
   useEffect(() => {
     if (!editingClusterId) return;
     const cluster = scene.clusters.find((c) => c.id === editingClusterId);
-    setDraftClusterTitle(cluster?.title ?? '');
+    const initialTitle = cluster?.title ?? '';
+    clusterEditHandledRef.current = false;
+    draftClusterTitleRef.current = initialTitle;
+    setDraftClusterTitle(initialTitle);
     const t = window.setTimeout(() => {
       clusterInputRef.current?.focus({ preventScroll: true });
       clusterInputRef.current?.select();
     }, 0);
     return () => window.clearTimeout(t);
   }, [editingClusterId]);
+
+  useEffect(() => {
+    if (!editingClusterId) return;
+    const onWindowPointerDownCapture = (ev: PointerEvent) => {
+      if (ev.target instanceof Node && clusterOverlayRef.current?.contains(ev.target)) {
+        return;
+      }
+      if (!clusterEditHandledRef.current) {
+        clusterEditHandledRef.current = true;
+        setStickyClusterTitle(editor, editingClusterId, draftClusterTitleRef.current);
+      }
+      stopEditingSticky();
+    };
+    window.addEventListener('pointerdown', onWindowPointerDownCapture, true);
+    return () => window.removeEventListener('pointerdown', onWindowPointerDownCapture, true);
+  }, [editingClusterId, editor]);
 
   const zoom = doc.viewport.zoom;
   const singleSelectedFreeId =
@@ -1054,6 +1093,7 @@ export const StickyHudOverlay: React.FC<{
 
           return (
             <div
+              ref={clusterOverlayRef}
               style={{
                 position: 'absolute',
                 left: screenX,
@@ -1070,20 +1110,28 @@ export const StickyHudOverlay: React.FC<{
                 aria-label="Название кластера заметок"
                 value={draftClusterTitle}
                 placeholder="Тема кластера…"
-                onChange={(e) => setDraftClusterTitle(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  draftClusterTitleRef.current = val;
+                  setDraftClusterTitle(val);
+                }}
                 onKeyDown={(e) => {
                   e.stopPropagation();
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    setStickyClusterTitle(editor, editingCluster.id, draftClusterTitle);
+                    clusterEditHandledRef.current = true;
+                    setStickyClusterTitle(editor, editingCluster.id, draftClusterTitleRef.current);
                     stopEditingSticky();
                   } else if (e.key === 'Escape') {
                     e.preventDefault();
+                    clusterEditHandledRef.current = true;
                     stopEditingSticky();
                   }
                 }}
                 onBlur={() => {
-                  setStickyClusterTitle(editor, editingCluster.id, draftClusterTitle);
+                  if (clusterEditHandledRef.current) return;
+                  clusterEditHandledRef.current = true;
+                  setStickyClusterTitle(editor, editingCluster.id, draftClusterTitleRef.current);
                   stopEditingSticky();
                 }}
                 style={{

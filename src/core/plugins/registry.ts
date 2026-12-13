@@ -2,21 +2,28 @@
 
 import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
-import { useMemo } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { computeRootLineageHighlightSet } from '../model/horizon';
 import { setPluginIdGeneratorResolver } from '../model/idGenerator';
 import type { AttachedFile, ContentPayload } from '../model/types';
 import type {
+  CanvasAttentionLensContribution,
+  CanvasAttentionMaskInput,
   CanvasOverlayContribution,
   CollabProviderContribution,
   ContentHandlerContribution,
   ExporterContribution,
   FastCaptureAddonContribution,
   FileViewerContribution,
+  HorizonProjectorContribution,
   InspectorSectionContribution,
   MapImporterContribution,
   MindMapixPlugin,
+  NodeGizmoContribution,
+  NodeGizmoRendererContribution,
   OutlineFilterContribution,
   QuickActionContribution,
+  ResolvedCanvasAttentionMask,
   TemplateContribution,
   ToolbarControlContribution,
 } from './types';
@@ -427,6 +434,48 @@ export function useRegisteredQuickActions(): QuickActionContribution[] {
   );
 }
 
+export function getRegisteredNodeGizmos(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): NodeGizmoContribution[] {
+  const out: NodeGizmoContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.nodeGizmos) {
+      out.push(...plugin.nodeGizmos);
+    }
+  }
+  return out.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+}
+
+export function useRegisteredNodeGizmos(): NodeGizmoContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredNodeGizmos({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function getRegisteredNodeGizmoRenderers(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): NodeGizmoRendererContribution[] {
+  const out: NodeGizmoRendererContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.nodeGizmoRenderers) {
+      out.push(...plugin.nodeGizmoRenderers);
+    }
+  }
+  return out.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+}
+
+export function useRegisteredNodeGizmoRenderers(): NodeGizmoRendererContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredNodeGizmoRenderers({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
 export function getRegisteredContentHandlers(
   state: PluginRegistryState = pluginRegistryStore.state,
 ): ContentHandlerContribution[] {
@@ -457,4 +506,136 @@ export function useRegisteredContentHandlers(): ContentHandlerContribution[] {
     () => getRegisteredContentHandlers({ plugins, disabledPluginIds: disabledIds }),
     [plugins, disabledIds],
   );
+}
+
+export function getRegisteredAttentionLenses(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): CanvasAttentionLensContribution[] {
+  const out: CanvasAttentionLensContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.attentionLenses) {
+      out.push(...plugin.attentionLenses);
+    }
+  }
+  return out.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+}
+
+export function useRegisteredAttentionLenses(): CanvasAttentionLensContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredAttentionLenses({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export const horizonSpotlightStore = new Store<{ nodeIds: string[] }>({
+  nodeIds: [],
+});
+
+export function setHorizonSpotlightNodeIds(nodeIds: readonly string[] | null): void {
+  const next = nodeIds ? Array.from(new Set(nodeIds.filter(Boolean))) : [];
+  const prev = horizonSpotlightStore.state.nodeIds;
+  if (prev.length === next.length && prev.every((id, i) => id === next[i])) {
+    return;
+  }
+  horizonSpotlightStore.setState(() => ({ nodeIds: next }));
+}
+
+export function useHorizonSpotlightNodeIds(): string[] {
+  return useStore(horizonSpotlightStore, (s) => s.nodeIds);
+}
+
+export function getRegisteredHorizonProjectors(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): HorizonProjectorContribution[] {
+  const out: HorizonProjectorContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.horizonProjectors) {
+      out.push(...plugin.horizonProjectors);
+    }
+  }
+  return out;
+}
+
+export function useRegisteredHorizonProjectors(): HorizonProjectorContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredHorizonProjectors({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function useResolvedCanvasAttentionMask(
+  input: CanvasAttentionMaskInput,
+): ResolvedCanvasAttentionMask | null {
+  const lenses = useRegisteredAttentionLenses();
+  const horizonSpotlightIds = useHorizonSpotlightNodeIds();
+
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (lenses.length === 0) return () => {};
+      const unsubs = lenses.map((lens) => lens.subscribe(listener));
+      return () => {
+        for (const unsub of unsubs) {
+          unsub();
+        }
+      };
+    },
+    [lenses],
+  );
+
+  const getSnapshot = useCallback(() => {
+    if (lenses.length === 0) return '';
+    return lenses.map((lens) => `${lens.id}:${lens.getRevision()}`).join('|');
+  }, [lenses]);
+
+  const revision = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+  return useMemo(() => {
+    if (horizonSpotlightIds.length > 0) {
+      const { anchorSet, lineageSet } = computeRootLineageHighlightSet(
+        input.doc,
+        horizonSpotlightIds,
+      );
+      if (anchorSet.size > 0) {
+        const peripheralOpacity = 0.24;
+        return {
+          profileId: 'horizon-root-spotlight',
+          accentColor: '#38bdf8',
+          peripheralOpacity,
+          anchorNodeIds: anchorSet,
+          focusRootIds: anchorSet,
+          getNodeOpacity: (nodeId: string) =>
+            anchorSet.has(nodeId) ? 1 : lineageSet.has(nodeId) ? 0.88 : peripheralOpacity,
+          getBranchOpacity: (nodeId: string) =>
+            anchorSet.has(nodeId) ? 1 : lineageSet.has(nodeId) ? 0.84 : peripheralOpacity,
+          getRelationshipOpacity: (rel) =>
+            lineageSet.has(rel.sourceNodeId) && lineageSet.has(rel.targetNodeId)
+              ? 0.96
+              : peripheralOpacity * 0.75,
+          getBoundaryOpacity: (nodeId: string) =>
+            lineageSet.has(nodeId) ? 0.9 : peripheralOpacity * 0.8,
+        };
+      }
+    }
+
+    void revision;
+    for (const lens of lenses) {
+      const mask = lens.resolveAttentionMask(input);
+      if (mask) return mask;
+    }
+    return null;
+  }, [
+    horizonSpotlightIds,
+    lenses,
+    revision,
+    input.doc,
+    input.selectedNodeIds,
+    input.hoveredNodeId,
+    input.editingNodeId,
+    input.viewMode,
+    input.captureTargetId,
+  ]);
 }

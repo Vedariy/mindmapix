@@ -1,0 +1,772 @@
+// SPDX-License-Identifier: MIT
+
+import { useStore } from '@tanstack/react-store';
+import {
+  ArrowUpRight,
+  Check,
+  Compass,
+  Crosshair,
+  EyeOff,
+  Plus,
+  Sparkles,
+  Sprout,
+  Target,
+  Trash2,
+  X,
+} from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
+import { resolveActiveGoalLabel } from '../../core/model/horizon';
+import {
+  DEFAULT_WORKSPACE_ID,
+  type HorizonPossibility,
+  type SeedPlantingMode,
+  type Workspace,
+} from '../../core/model/types';
+import {
+  setHorizonSpotlightNodeIds,
+  useRegisteredHorizonProjectors,
+} from '../../core/plugins/registry';
+import type { EditorController } from '../../core/store/editorStore';
+import { HorizonCompassGlyph } from '../common/IntentionGlyphs';
+import { useAppSettings } from '../../core/store/appSettingsStore';
+
+const PRESET_CONTEXT_SURFACES = [
+  'Повседневность',
+  'Доход и экономика',
+  'Инженерия и ПО',
+  'Сообщество',
+  'Обучение',
+] as const;
+
+export interface HorizonSurfaceSheetProps {
+  editor: EditorController;
+  workspaces: Workspace[];
+  currentWorkspaceId: string;
+  pickingRootNodes: boolean;
+  pickedNodeIds: string[];
+  onTogglePickingRootNodes: () => void;
+  onChangePickedNodeIds: (nodeIds: string[]) => void;
+  onSproutPossibility: (params: {
+    possibility: HorizonPossibility;
+    targetWorkspaceId: string;
+    plantingMode: SeedPlantingMode;
+  }) => Promise<void> | void;
+  onOpenSpawnedMap: (mapId: string) => void;
+  onOpenRootsPopover?: () => void;
+  onClose: () => void;
+}
+
+export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
+  editor,
+  workspaces,
+  currentWorkspaceId,
+  pickingRootNodes,
+  pickedNodeIds,
+  onTogglePickingRootNodes,
+  onChangePickedNodeIds,
+  onSproutPossibility,
+  onOpenSpawnedMap,
+  onOpenRootsPopover,
+  onClose,
+}) => {
+  const doc = useStore(editor.store, (s) => s.doc);
+  const appSettings = useAppSettings();
+  const projectors = useRegisteredHorizonProjectors();
+
+  const horizon = doc.meta.horizon;
+  const possibilities = horizon?.possibilities ?? [];
+  const activeGoal = useMemo(() => resolveActiveGoalLabel(doc), [doc]);
+
+  const [intentionDraft, setIntentionDraft] = useState(horizon?.intention ?? '');
+  const [customGoalDraft, setCustomGoalDraft] = useState(horizon?.customGoal ?? '');
+  const [contextDraft, setContextDraft] = useState('Повседневность');
+  const [titleDraft, setTitleDraft] = useState('');
+  const [summaryDraft, setSummaryDraft] = useState('');
+  const [showDormant, setShowDormant] = useState(false);
+
+  const [sproutingCardId, setSproutingCardId] = useState<string | null>(null);
+  const [sproutWorkspaceId, setSproutWorkspaceId] = useState(
+    currentWorkspaceId || DEFAULT_WORKSPACE_ID,
+  );
+  const [sproutPlantingMode, setSproutPlantingMode] = useState<SeedPlantingMode>('soil-leaflets');
+
+  const [projectingLoading, setProjectingLoading] = useState(false);
+  const [projectorError, setProjectorError] = useState<string | null>(null);
+  const [suggestedContexts, setSuggestedContexts] = useState<string[]>([]);
+
+  useEffect(() => {
+    setIntentionDraft(doc.meta.horizon?.intention ?? '');
+    setCustomGoalDraft(doc.meta.horizon?.customGoal ?? '');
+  }, [doc.id, doc.meta.horizon?.intention, doc.meta.horizon?.customGoal]);
+
+  useEffect(() => {
+    setSproutWorkspaceId(currentWorkspaceId || DEFAULT_WORKSPACE_ID);
+  }, [currentWorkspaceId]);
+
+  // При активном режиме добора корней подсвечиваем уже набранные узлы
+  useEffect(() => {
+    if (pickingRootNodes && pickedNodeIds.length > 0) {
+      setHorizonSpotlightNodeIds(pickedNodeIds);
+    } else if (pickingRootNodes) {
+      setHorizonSpotlightNodeIds(null);
+    }
+  }, [pickingRootNodes, pickedNodeIds]);
+
+  useEffect(() => {
+    return () => {
+      setHorizonSpotlightNodeIds(null);
+    };
+  }, []);
+
+  const groupedByContext = useMemo(() => {
+    const visible = possibilities.filter((p) => showDormant || p.state !== 'dormant');
+    const map = new Map<string, HorizonPossibility[]>();
+    for (const p of visible) {
+      const key = p.contextSurface || 'Общий контекст';
+      const list = map.get(key);
+      if (list) list.push(p);
+      else map.set(key, [p]);
+    }
+    return Array.from(map.entries());
+  }, [possibilities, showDormant]);
+
+  const dormantCount = useMemo(
+    () => possibilities.filter((p) => p.state === 'dormant').length,
+    [possibilities],
+  );
+
+  const resolveNodeLabel = (nodeId: string): { text: string; color: string } | null => {
+    const node = doc.nodes[nodeId];
+    if (!node) return null;
+    const text =
+      resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation)
+        .replace(/\s+/g, ' ')
+        .trim() || 'Узел';
+    return { text, color: node.style.branchColor };
+  };
+
+  const handleAddPossibility = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = titleDraft.trim();
+    if (!cleanTitle) return;
+    editor.addHorizonPossibility({
+      contextSurface: contextDraft.trim() || 'Общий контекст',
+      title: cleanTitle,
+      summary: summaryDraft.trim() || undefined,
+      sourceNodeIds: pickedNodeIds,
+    });
+    setTitleDraft('');
+    setSummaryDraft('');
+    if (pickingRootNodes) {
+      onTogglePickingRootNodes();
+    }
+  };
+
+  const primaryProjector = projectors[0];
+
+  const handleRunProjector = async () => {
+    if (!primaryProjector) return;
+    setProjectingLoading(true);
+    setProjectorError(null);
+    try {
+      const drafts = await primaryProjector.projectKnowledgeToContext({
+        doc,
+        targetContext: contextDraft.trim() || 'Новый контекст',
+        focusNodeIds: pickedNodeIds.length > 0 ? pickedNodeIds : undefined,
+      });
+      for (const d of drafts) {
+        editor.addHorizonPossibility({
+          contextSurface: d.contextSurface || contextDraft.trim() || 'Новый контекст',
+          title: d.title,
+          summary: d.summary,
+          sourceNodeIds: d.sourceNodeIds,
+          suggestedSeeds: d.suggestedSeeds,
+        });
+      }
+    } catch (err) {
+      setProjectorError(err instanceof Error ? err.message : 'Не удалось выполнить проекцию');
+    } finally {
+      setProjectingLoading(false);
+    }
+  };
+
+  const handleSuggestContexts = async () => {
+    if (!primaryProjector?.suggestContextSurfaces) return;
+    setProjectingLoading(true);
+    setProjectorError(null);
+    try {
+      const items = await primaryProjector.suggestContextSurfaces({
+        doc,
+        focusNodeIds: pickedNodeIds.length > 0 ? pickedNodeIds : undefined,
+      });
+      setSuggestedContexts(items.map((i) => i.contextSurface).filter(Boolean));
+    } catch (err) {
+      setProjectorError(err instanceof Error ? err.message : 'Не удалось предложить контексты');
+    } finally {
+      setProjectingLoading(false);
+    }
+  };
+
+  return (
+    <aside
+      className="floating-panel horizon-surface-sheet"
+      aria-label="Поверхность Горизонта и Намерения"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <header className="horizon-sheet-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span className="horizon-header-badge">
+            <HorizonCompassGlyph size={17} family={appSettings.intentionGlyphFamily} />
+          </span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13.5, fontWeight: 700, lineHeight: 1.2 }}>
+              Намерение и Горизонт
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              Проекция знаний на контексты и образы будущего
+            </div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {onOpenRootsPopover && (
+            <button
+              type="button"
+              className="btn"
+              style={{ height: 27, fontSize: 11.5, padding: '0 8px' }}
+              onClick={onOpenRootsPopover}
+              title="Посмотреть или привить питающие корни из других карт"
+            >
+              <Sprout size={13} />
+              <span>Корни ({doc.meta.rootOrigins?.length ?? 0})</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ height: 28, minWidth: 28, padding: '0 6px' }}
+            onClick={onClose}
+            title="Закрыть панель Горизонта"
+            aria-label="Закрыть панель Горизонта"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      </header>
+
+      <div className="horizon-sheet-body">
+        {/* БЛОК 1: Намерение и активная Цель */}
+        <section className="horizon-section">
+          <label className="horizon-field-label" htmlFor="horizon-intention-input">
+            Намерение (исходный вектор интереса)
+          </label>
+          <input
+            id="horizon-intention-input"
+            type="text"
+            className="horizon-input"
+            placeholder="Например: Разобраться, как устроены блокчейн и криптовалюты…"
+            value={intentionDraft}
+            onChange={(e) => setIntentionDraft(e.target.value)}
+            onBlur={() => editor.setMapIntention(intentionDraft)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.currentTarget.blur();
+              }
+            }}
+          />
+
+          <div style={{ marginTop: 8 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+                marginBottom: 4,
+              }}
+            >
+              <span className="horizon-field-label" style={{ margin: 0 }}>
+                Текущая Цель (выбранный ориентир на Горизонте)
+              </span>
+              {activeGoal && (
+                <button
+                  type="button"
+                  className="horizon-text-link"
+                  onClick={() => {
+                    editor.setFocusedHorizonPossibility(null);
+                    editor.setMapCustomGoal('');
+                    setCustomGoalDraft('');
+                  }}
+                >
+                  Снять фокус
+                </button>
+              )}
+            </div>
+
+            {activeGoal?.possibility ? (
+              <div className="horizon-active-goal-box">
+                <Target size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 650 }}>{activeGoal.label}</div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    Контекст: {activeGoal.possibility.contextSurface}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <input
+                type="text"
+                aria-label="Своя формулировка цели"
+                className="horizon-input"
+                placeholder="Необязательно — можно выбрать из карточек Горизонта ниже…"
+                value={customGoalDraft}
+                onChange={(e) => setCustomGoalDraft(e.target.value)}
+                onBlur={() => editor.setMapCustomGoal(customGoalDraft)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+            )}
+          </div>
+        </section>
+
+        {/* БЛОК 2: Новая контекстная проекция */}
+        <form className="horizon-section" onSubmit={handleAddPossibility}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 6,
+              marginBottom: 5,
+            }}
+          >
+            <span className="horizon-field-label" style={{ margin: 0 }}>
+              Поверхность контекста для проекции
+            </span>
+            {primaryProjector?.suggestContextSurfaces && (
+              <button
+                type="button"
+                className="horizon-text-link"
+                disabled={projectingLoading}
+                onClick={() => void handleSuggestContexts()}
+              >
+                ✧ Предложить контексты
+              </button>
+            )}
+          </div>
+
+          <div className="horizon-context-chips">
+            {[...PRESET_CONTEXT_SURFACES, ...suggestedContexts]
+              .filter((v, idx, arr) => arr.indexOf(v) === idx)
+              .map((ctxName) => (
+                <button
+                  key={ctxName}
+                  type="button"
+                  className={`popup-chip ${contextDraft === ctxName ? 'active' : ''}`}
+                  style={{ fontSize: 11 }}
+                  onClick={() => setContextDraft(ctxName)}
+                >
+                  {ctxName}
+                </button>
+              ))}
+          </div>
+
+          <input
+            type="text"
+            aria-label="Контекст проекции"
+            className="horizon-input"
+            style={{ marginTop: 6 }}
+            placeholder="Контекст (например: Садовое сообщество, Быт, Монетизация)…"
+            value={contextDraft}
+            onChange={(e) => setContextDraft(e.target.value)}
+          />
+
+          {/* Питающие ветки-корни */}
+          <div style={{ marginTop: 8 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 6,
+                marginBottom: 4,
+              }}
+            >
+              <span className="horizon-field-label" style={{ margin: 0 }}>
+                Питающие ветки карты ({pickedNodeIds.length})
+              </span>
+              <button
+                type="button"
+                className={`popup-chip ${pickingRootNodes ? 'active' : ''}`}
+                style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                onClick={onTogglePickingRootNodes}
+                title="Кликайте по веткам на холсте, чтобы добавить или убрать их из корней возможности"
+              >
+                <Crosshair size={11} />
+                <span>{pickingRootNodes ? 'Готово (клик на холсте)' : 'Добрать на холсте'}</span>
+              </button>
+            </div>
+
+            {pickedNodeIds.length > 0 ? (
+              <div className="horizon-root-tags">
+                {pickedNodeIds.map((nid) => {
+                  const info = resolveNodeLabel(nid);
+                  if (!info) return null;
+                  return (
+                    <span key={nid} className="horizon-root-tag">
+                      <span
+                        className="horizon-root-dot"
+                        style={{ background: info.color }}
+                      />
+                      <span className="horizon-root-tag-text">{info.text}</span>
+                      <button
+                        type="button"
+                        aria-label={`Убрать корень ${info.text}`}
+                        onClick={() =>
+                          onChangePickedNodeIds(pickedNodeIds.filter((id) => id !== nid))
+                        }
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            ) : (
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                Опирается на всю карту целиком (или выделите конкретные ветки)
+              </div>
+            )}
+          </div>
+
+          <input
+            type="text"
+            aria-label="Образ возможности"
+            className="horizon-input"
+            style={{ marginTop: 8 }}
+            placeholder="Что становится возможным в этом контексте?"
+            value={titleDraft}
+            onChange={(e) => setTitleDraft(e.target.value)}
+          />
+
+          <input
+            type="text"
+            aria-label="Краткое пояснение возможности"
+            className="horizon-input"
+            style={{ marginTop: 5 }}
+            placeholder="Краткая гипотеза или заметка (необязательно)…"
+            value={summaryDraft}
+            onChange={(e) => setSummaryDraft(e.target.value)}
+          />
+
+          {projectorError && (
+            <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--danger)' }}>
+              {projectorError}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              style={{ flex: 1, height: 31, fontSize: 12 }}
+              disabled={!titleDraft.trim()}
+            >
+              <Plus size={14} />
+              <span>На Горизонт</span>
+            </button>
+
+            {primaryProjector && (
+              <button
+                type="button"
+                className="btn"
+                style={{ height: 31, fontSize: 12 }}
+                disabled={projectingLoading}
+                onClick={() => void handleRunProjector()}
+                title={primaryProjector.label}
+              >
+                <Sparkles size={13} style={{ color: 'var(--accent)' }} />
+                <span>{projectingLoading ? 'Проекция…' : 'Преломить ✧'}</span>
+              </button>
+            )}
+          </div>
+        </form>
+
+        {/* БЛОК 3: Открывшиеся возможности по контекстам */}
+        <section className="horizon-section" style={{ borderBottom: 'none', paddingBottom: 4 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: 6,
+            }}
+          >
+            <span className="horizon-field-label" style={{ margin: 0 }}>
+              Поверхность Горизонта ({possibilities.filter((p) => p.state !== 'dormant').length})
+            </span>
+            {dormantCount > 0 && (
+              <button
+                type="button"
+                className="horizon-text-link"
+                onClick={() => setShowDormant((v) => !v)}
+              >
+                {showDormant ? 'Скрыть тень' : `В тени (${dormantCount})`}
+              </button>
+            )}
+          </div>
+
+          {groupedByContext.length === 0 ? (
+            <div className="horizon-empty-hint">
+              <Compass size={20} style={{ opacity: 0.45 }} />
+              <div>
+                Горизонт пока чист. Приложите знания этой карты к новому контексту выше, чтобы
+                зафиксировать открывшиеся возможности.
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {groupedByContext.map(([ctxSurface, items]) => (
+                <div key={ctxSurface} className="horizon-context-group">
+                  <div className="horizon-context-group-title">{ctxSurface}</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {items.map((card) => {
+                      const isFocused =
+                        horizon?.focusedPossibilityId === card.id || card.state === 'focused';
+                      const isSprouted = card.state === 'sprouted';
+                      const isDormant = card.state === 'dormant';
+                      const isSproutExpanded = sproutingCardId === card.id;
+
+                      return (
+                        <div
+                          key={card.id}
+                          data-horizon-card-id={card.id}
+                          className={`horizon-card ${isFocused ? 'is-focused' : ''} ${
+                            isSprouted ? 'is-sprouted' : ''
+                          } ${isDormant ? 'is-dormant' : ''}`}
+                          onMouseEnter={() => {
+                            if (!pickingRootNodes && card.sourceNodeIds.length > 0) {
+                              setHorizonSpotlightNodeIds(card.sourceNodeIds);
+                            }
+                          }}
+                          onMouseLeave={() => {
+                            if (!pickingRootNodes) {
+                              setHorizonSpotlightNodeIds(null);
+                            }
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              justifyContent: 'space-between',
+                              gap: 6,
+                            }}
+                          >
+                            <div style={{ fontSize: 12.5, fontWeight: 650, lineHeight: 1.3 }}>
+                              {card.title}
+                            </div>
+                            {isFocused && <span className="badge">✧ Цель</span>}
+                            {isSprouted && !isFocused && (
+                              <span
+                                className="badge"
+                                style={{
+                                  background: 'rgba(16, 185, 129, 0.16)',
+                                  color: '#10b981',
+                                }}
+                              >
+                                🌱 Росток
+                              </span>
+                            )}
+                          </div>
+
+                          {card.summary && (
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                color: 'var(--text-secondary)',
+                                marginTop: 3,
+                                lineHeight: 1.35,
+                              }}
+                            >
+                              {card.summary}
+                            </div>
+                          )}
+
+                          {card.sourceNodeIds.length > 0 && (
+                            <div className="horizon-root-tags" style={{ marginTop: 5 }}>
+                              {card.sourceNodeIds.map((nid) => {
+                                const info = resolveNodeLabel(nid);
+                                if (!info) return null;
+                                return (
+                                  <span key={nid} className="horizon-root-tag is-readonly">
+                                    <span
+                                      className="horizon-root-dot"
+                                      style={{ background: info.color }}
+                                    />
+                                    <span className="horizon-root-tag-text">{info.text}</span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <div className="horizon-card-actions">
+                            <button
+                              type="button"
+                              className={`popup-chip ${isFocused ? 'active' : ''}`}
+                              style={{ fontSize: 11 }}
+                              onClick={() =>
+                                editor.setFocusedHorizonPossibility(isFocused ? null : card.id)
+                              }
+                            >
+                              {isFocused ? (
+                                <>
+                                  <Check size={11} /> Цель
+                                </>
+                              ) : (
+                                'Сделать целью'
+                              )}
+                            </button>
+
+                            {isSprouted && card.spawnedMapId ? (
+                              <button
+                                type="button"
+                                className="popup-chip active"
+                                style={{ fontSize: 11 }}
+                                onClick={() => onOpenSpawnedMap(card.spawnedMapId!)}
+                              >
+                                <span>Открыть росток</span>
+                                <ArrowUpRight size={11} />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className={`popup-chip ${isSproutExpanded ? 'active' : ''}`}
+                                style={{ fontSize: 11 }}
+                                onClick={() =>
+                                  setSproutingCardId(isSproutExpanded ? null : card.id)
+                                }
+                              >
+                                <Sprout size={11} />
+                                <span>Прорастить ✧</span>
+                              </button>
+                            )}
+
+                            <div style={{ marginLeft: 'auto', display: 'flex', gap: 2 }}>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                style={{ height: 24, minWidth: 24, padding: '0 4px' }}
+                                title={isDormant ? 'Вернуть из тени' : 'Увести в тень'}
+                                onClick={() =>
+                                  editor.updateHorizonPossibility(card.id, {
+                                    state: isDormant ? 'latent' : 'dormant',
+                                  })
+                                }
+                              >
+                                <EyeOff size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn"
+                                style={{ height: 24, minWidth: 24, padding: '0 4px' }}
+                                title="Удалить карточку возможности"
+                                onClick={() => editor.removeHorizonPossibility(card.id)}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {isSproutExpanded && (
+                            <div className="horizon-sprout-drawer">
+                              <div className="horizon-field-label">Целевое пространство</div>
+                              <select
+                                aria-label="Целевое пространство для новой карты"
+                                className="horizon-input"
+                                value={sproutWorkspaceId}
+                                onChange={(e) => setSproutWorkspaceId(e.target.value)}
+                              >
+                                {workspaces.map((ws) => (
+                                  <option key={ws.id} value={ws.id}>
+                                    {ws.icon} {ws.name}
+                                  </option>
+                                ))}
+                              </select>
+
+                              <div className="horizon-field-label" style={{ marginTop: 6 }}>
+                                Способ посева питающих корней
+                              </div>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                {(
+                                  [
+                                    {
+                                      id: 'soil-leaflets',
+                                      label: 'Семенами-листками в почву холста',
+                                    },
+                                    {
+                                      id: 'initial-branches',
+                                      label: 'Стартовыми органическими ветвями',
+                                    },
+                                    {
+                                      id: 'roots-only',
+                                      label: 'Чистый холст + корневой мост в шапке',
+                                    },
+                                  ] as Array<{ id: SeedPlantingMode; label: string }>
+                                ).map((opt) => (
+                                  <label
+                                    key={opt.id}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 6,
+                                      fontSize: 11.5,
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={`sprout-mode-${card.id}`}
+                                      checked={sproutPlantingMode === opt.id}
+                                      onChange={() => setSproutPlantingMode(opt.id)}
+                                    />
+                                    <span>{opt.label}</span>
+                                  </label>
+                                ))}
+                              </div>
+
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                style={{ width: '100%', height: 30, fontSize: 12, marginTop: 8 }}
+                                onClick={() => {
+                                  setSproutingCardId(null);
+                                  void onSproutPossibility({
+                                    possibility: card,
+                                    targetWorkspaceId: sproutWorkspaceId,
+                                    plantingMode: sproutPlantingMode,
+                                  });
+                                }}
+                              >
+                                <Sprout size={13} />
+                                <span>Создать связанное пространство →</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </aside>
+  );
+};

@@ -9,8 +9,10 @@ import {
   Sparkles,
   Target,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { estimateTextWidth } from '../../core/geometry/textLayout';
+import { blurActiveExternalTextControl } from '../common/blurActiveTextControl';
+import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoomGuard';
 import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
 import { getSubtreeIds, getVisibleNodeIds } from '../../core/model/document';
 import {
@@ -23,7 +25,10 @@ import {
   tintForTheme,
 } from '../../core/model/palettes';
 import type { MapDocument, MindNode, Point } from '../../core/model/types';
-import { useRegisteredFastCaptureAddons } from '../../core/plugins/registry';
+import {
+  useRegisteredFastCaptureAddons,
+  useResolvedCanvasAttentionMask,
+} from '../../core/plugins/registry';
 import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 
@@ -626,6 +631,12 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
   const [recentPopId, setRecentPopId] = useState<string | null>(null);
   const [draftIdea, setDraftIdea] = useState('');
   const [focusFlowMode, setFocusFlowMode] = useState(false);
+  const attentionMask = useResolvedCanvasAttentionMask({
+    doc,
+    selectedNodeIds,
+    viewMode: 'capture',
+    captureTargetId,
+  });
 
   const [pan, setPan] = useState({ x: 0, y: -24 });
   const [zoom, setZoom] = useState(0.95);
@@ -641,6 +652,44 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
   const [editingBubble, setEditingBubble] = useState<{ nodeId: string; text: string } | null>(
     null,
   );
+  const bubbleEditCardRef = useRef<HTMLDivElement | null>(null);
+  const editingBubbleRef = useRef<{ nodeId: string; text: string } | null>(null);
+  const bubbleEditHandledRef = useRef(false);
+  editingBubbleRef.current = editingBubble;
+
+  useEffect(() => {
+    if (editingBubble?.nodeId) {
+      bubbleEditHandledRef.current = false;
+    }
+  }, [editingBubble?.nodeId]);
+
+  const commitEditingBubble = useCallback(
+    (refocusCaptureBar = false) => {
+      if (bubbleEditHandledRef.current) return;
+      const cur = editingBubbleRef.current;
+      if (!cur) return;
+      bubbleEditHandledRef.current = true;
+      editingBubbleRef.current = null;
+      editor.updateNodeText(cur.nodeId, cur.text);
+      setEditingBubble(null);
+      if (refocusCaptureBar) {
+        captureInputRef.current?.focus();
+      }
+    },
+    [editor],
+  );
+
+  useEffect(() => {
+    if (!editingBubble) return;
+    const onWindowPointerDownCapture = (ev: PointerEvent) => {
+      if (ev.target instanceof Node && bubbleEditCardRef.current?.contains(ev.target)) {
+        return;
+      }
+      commitEditingBubble(false);
+    };
+    window.addEventListener('pointerdown', onWindowPointerDownCapture, true);
+    return () => window.removeEventListener('pointerdown', onWindowPointerDownCapture, true);
+  }, [editingBubble, commitEditingBubble]);
 
   // Держим валидный узел-прицел быстрого потока
   useEffect(() => {
@@ -722,6 +771,9 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
     const el = svgRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (shouldAllowBrowserPinchZoomOut(e)) {
+        return;
+      }
       e.preventDefault();
       if (e.ctrlKey || e.metaKey) {
         const factor = Math.exp(-e.deltaY * 0.0042);
@@ -871,6 +923,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
         className={`canvas-stage fast-capture-stage ${panning ? 'panning' : ''}`}
         style={{ backgroundColor: effectiveBg }}
         onPointerDown={(e) => {
+          blurActiveExternalTextControl(e.target);
           if (e.target === svgRef.current) {
             setPanning({ lastX: e.clientX, lastY: e.clientY });
           }
@@ -880,6 +933,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
           {/* 1. Ореолы цветовых групп (Bubble Groups) */}
           {layout.halos.map((halo) => {
             const dimmed = focusedSet && !focusedSet.has(halo.groupId);
+            const maskFactor = attentionMask ? attentionMask.getNodeOpacity(halo.groupId) : 1;
             return (
               <circle
                 key={`halo-${halo.groupId}`}
@@ -888,9 +942,9 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
                 cy={halo.cy}
                 r={halo.radius}
                 fill={halo.color}
-                fillOpacity={dimmed ? 0.04 : isDark ? 0.12 : 0.14}
+                fillOpacity={(dimmed ? 0.04 : isDark ? 0.12 : 0.14) * maskFactor}
                 stroke={halo.color}
-                strokeOpacity={dimmed ? 0.08 : 0.32}
+                strokeOpacity={(dimmed ? 0.08 : 0.32) * maskFactor}
                 strokeWidth={1.6}
                 strokeDasharray="6 6"
                 pointerEvents="none"
@@ -906,6 +960,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
             const p0 = getEffectivePos(parentBubble);
             const p1 = getEffectivePos(b);
             const dimmed = focusedSet && (!focusedSet.has(b.id) || !focusedSet.has(parentBubble.id));
+            const maskFactor = attentionMask ? attentionMask.getBranchOpacity(b.id) : 1;
 
             return (
               <line
@@ -916,7 +971,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
                 y2={p1.y}
                 stroke={b.node.style.branchColor}
                 strokeWidth={b.depth === 1 ? 3 : 2}
-                strokeOpacity={dimmed ? 0.14 : 0.55}
+                strokeOpacity={(dimmed ? 0.14 : 0.55) * maskFactor}
                 pointerEvents="none"
               />
             );
@@ -930,6 +985,8 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
             const isDropTarget = draggingBubble?.dropTargetId === b.id;
             const isPopped = recentPopId === b.id;
             const dimmed = focusedSet && !focusedSet.has(b.id);
+            const bubbleOpacity =
+              (dimmed ? 0.2 : 1) * (attentionMask ? attentionMask.getNodeOpacity(b.id) : 1);
 
             const strokeColor = adaptBranchColorForDark(b.node.style.branchColor, isDark);
             const fill =
@@ -950,7 +1007,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
               <g
                 key={b.id}
                 className={`capture-bubble-node ${isPopped ? 'bubble-pop-in' : ''}`}
-                opacity={dimmed ? 0.2 : 1}
+                opacity={bubbleOpacity}
                 style={{ cursor: b.node.locked ? 'default' : 'grab' }}
                 onPointerDown={(e) => {
                   if (e.button !== 0) return;
@@ -1168,10 +1225,21 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
 
       {/* Инлайн-редактирование текста существующего пузыря */}
       {editingBubble && (
-        <div className="inline-editor-overlay" style={{ left: '50%', top: '46%' }}>
+        <div
+          className="inline-editor-overlay"
+          style={{ left: '50%', top: '46%' }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <div
+            ref={bubbleEditCardRef}
             className="floating-panel"
             style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 260 }}
+            onBlur={(e) => {
+              if (e.relatedTarget instanceof Node && bubbleEditCardRef.current?.contains(e.relatedTarget)) {
+                return;
+              }
+              commitEditingBubble(false);
+            }}
           >
             <div style={{ fontSize: 12, fontWeight: 650, color: 'var(--text-secondary)' }}>
               Редактирование пузыря
@@ -1181,13 +1249,20 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
               className="input-control"
               autoFocus
               value={editingBubble.text}
-              onChange={(e) => setEditingBubble({ ...editingBubble, text: e.target.value })}
+              onChange={(e) => {
+                const next = { ...editingBubble, text: e.target.value };
+                editingBubbleRef.current = next;
+                setEditingBubble(next);
+              }}
               onKeyDown={(e) => {
+                e.stopPropagation();
                 if (e.key === 'Enter') {
-                  editor.updateNodeText(editingBubble.nodeId, editingBubble.text);
-                  setEditingBubble(null);
-                  captureInputRef.current?.focus();
+                  e.preventDefault();
+                  commitEditingBubble(true);
                 } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  bubbleEditHandledRef.current = true;
+                  editingBubbleRef.current = null;
                   setEditingBubble(null);
                   captureInputRef.current?.focus();
                 }
@@ -1209,11 +1284,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor }) => {
                 type="button"
                 className="btn btn-primary"
                 style={{ height: 30, fontSize: 12 }}
-                onClick={() => {
-                  editor.updateNodeText(editingBubble.nodeId, editingBubble.text);
-                  setEditingBubble(null);
-                  captureInputRef.current?.focus();
-                }}
+                onClick={() => commitEditingBubble(true)}
               >
                 Готово
               </button>

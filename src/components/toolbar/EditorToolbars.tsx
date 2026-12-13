@@ -5,11 +5,11 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   CircleDot,
+  Compass,
   CornerLeftUp,
   Disc3,
   Download,
   EyeOff,
-  FileText,
   FolderOpen,
   Grid3X3,
   History,
@@ -28,11 +28,13 @@ import {
   SlidersHorizontal,
   Sparkles,
   Spline,
+  Sprout,
   Sun,
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { estimateTextWidth } from '../../core/geometry/textLayout';
+import { resolveActiveGoalLabel } from '../../core/model/horizon';
 import {
   MAP_THEME_PRESETS,
   isDarkBackgroundColor,
@@ -50,36 +52,46 @@ import {
   useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
+import {
+  EmergenceGlyph,
+  HorizonCompassGlyph,
+  PreserveProjectGlyph,
+} from '../common/IntentionGlyphs';
 import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
 import { FastToolbar } from './FastToolbar';
 
 const VIEW_MODE_ITEMS: Array<{
   id: WorkspaceViewMode;
   label: string;
+  instreamLabel: string;
   desc: string;
   renderIcon: () => React.ReactNode;
 }> = [
   {
     id: 'organic',
     label: 'Органика',
+    instreamLabel: 'Органика',
     desc: 'Классическая органическая карта (iMindMap)',
     renderIcon: () => <Sparkles size={14} />,
   },
   {
     id: 'speed',
     label: 'Speed',
-    desc: 'Компактные современные капсулы (Speed Map)',
+    instreamLabel: 'Капсулы',
+    desc: 'Компактные структурные капсулы (Speed Map)',
     renderIcon: () => <Zap size={14} />,
   },
   {
     id: 'radial',
     label: 'Радиус',
+    instreamLabel: 'Радиус',
     desc: 'Кольцевая диаграмма 360° (Radial Map)',
     renderIcon: () => <Disc3 size={14} />,
   },
   {
     id: 'capture',
     label: 'Пузыри',
+    instreamLabel: 'Поток',
     desc: 'Быстрый сбор идей на скорости мысли (Fast Capture)',
     renderIcon: () => <CircleDot size={14} />,
   },
@@ -99,9 +111,14 @@ interface EditorToolbarsProps {
   inspectorOpen: boolean;
   outlineOpen: boolean;
   historyOpen?: boolean;
+  horizonOpen?: boolean;
+  rootsPopoverOpen?: boolean;
   onToggleInspector: () => void;
   onToggleOutline: () => void;
   onToggleHistory?: () => void;
+  onToggleHorizon?: () => void;
+  onToggleRootsPopover?: () => void;
+  onSendNodesToHorizon?: (nodeIds: string[]) => void;
   onStartPresentation: () => void;
   onNavigateDashboard: () => void;
   onCreateNewMap: () => void;
@@ -134,9 +151,14 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   inspectorOpen,
   outlineOpen,
   historyOpen = false,
+  horizonOpen = false,
+  rootsPopoverOpen = false,
   onToggleInspector,
   onToggleOutline,
   onToggleHistory,
+  onToggleHorizon,
+  onToggleRootsPopover,
+  onSendNodesToHorizon,
   onStartPresentation,
   onNavigateDashboard,
   onCreateNewMap,
@@ -154,22 +176,38 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   onFitScreen,
   onOpenSettings,
 }) => {
-  const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [emergenceMenuOpen, setEmergenceMenuOpen] = useState(false);
+  const [manifestMenuOpen, setManifestMenuOpen] = useState(false);
   const [wsMenuOpen, setWsMenuOpen] = useState(false);
   const [viewModeMenuOpen, setViewModeMenuOpen] = useState(false);
+  const [opticsMenuOpen, setOpticsMenuOpen] = useState(false);
   const [appearanceMenuOpen, setAppearanceMenuOpen] = useState(false);
   const [foldMenuOpen, setFoldMenuOpen] = useState(false);
   const [titleFocused, setTitleFocused] = useState(false);
+  const initialTitleOnFocusRef = useRef('');
+  const titleEscapedRef = useRef(false);
   const [hoverRevealed, setHoverRevealed] = useState(false);
+  const lastMemoryTabRef = useRef<'outline' | 'history'>('outline');
 
-  const fileMenuRef = useRef<HTMLDivElement | null>(null);
+  const emergenceMenuRef = useRef<HTMLDivElement | null>(null);
+  const manifestMenuRef = useRef<HTMLDivElement | null>(null);
   const wsMenuRef = useRef<HTMLDivElement | null>(null);
   const viewModeMenuRef = useRef<HTMLDivElement | null>(null);
+  const opticsMenuRef = useRef<HTMLDivElement | null>(null);
   const appearanceRef = useRef<HTMLDivElement | null>(null);
   const foldMenuRef = useRef<HTMLDivElement | null>(null);
   const hudStackRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const appSettings = useAppSettings();
+  const isInStream = appSettings.headerUxParadigm === 'instream';
+
+  useEffect(() => {
+    if (outlineOpen) {
+      lastMemoryTabRef.current = 'outline';
+    } else if (historyOpen) {
+      lastMemoryTabRef.current = 'history';
+    }
+  }, [outlineOpen, historyOpen]);
 
   const clearHideTimer = useCallback(() => {
     if (hideTimerRef.current !== null && typeof window !== 'undefined') {
@@ -218,6 +256,13 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   const saveStatus = useStore(editor.store, (s) => s.saveStatus);
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
+  const selectedRelIds = useStore(editor.store, (s) => s.selectedRelIds);
+  const isCanvasKineticActive = useStore(
+    editor.store,
+    (s) => Boolean(s.editingNodeId || s.editingRelId || s.activeTransaction),
+  );
+  const hasInspectorTarget =
+    Boolean(selectedNodeId) || selectedNodeIds.length > 0 || selectedRelIds.length > 0;
   const gridVisible = useStore(editor.store, (s) => s.doc.settings.gridVisible);
   const controlPointsVisible = useStore(
     editor.store,
@@ -239,6 +284,24 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
     () => toolbarControls.filter((c) => c.placement !== 'creation-dock'),
     [toolbarControls],
   );
+  const epistemicOpticControls = useMemo(
+    () =>
+      headerLensControls.filter(
+        (c) => c.placement === 'epistemic-optic' || Boolean(c.opticMeta),
+      ),
+    [headerLensControls],
+  );
+  const instreamRightControls = useMemo(
+    () =>
+      headerLensControls.filter(
+        (c) => c.placement !== 'epistemic-optic' && !c.opticMeta,
+      ),
+    [headerLensControls],
+  );
+  const activeEpistemicOptics = useMemo(
+    () => epistemicOpticControls.filter((c) => c.opticMeta?.isActive(doc)),
+    [epistemicOpticControls, doc],
+  );
   const effectiveDark =
     uiIsDark ||
     isDarkThemeId(doc.settings.themeId) ||
@@ -246,24 +309,32 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
   useEffect(() => {
     if (
-      !fileMenuOpen &&
+      !emergenceMenuOpen &&
+      !manifestMenuOpen &&
       !appearanceMenuOpen &&
       !wsMenuOpen &&
       !foldMenuOpen &&
-      !viewModeMenuOpen
+      !viewModeMenuOpen &&
+      !opticsMenuOpen
     ) {
       return;
     }
     const close = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (fileMenuRef.current && !fileMenuRef.current.contains(target)) {
-        setFileMenuOpen(false);
+      if (emergenceMenuRef.current && !emergenceMenuRef.current.contains(target)) {
+        setEmergenceMenuOpen(false);
+      }
+      if (manifestMenuRef.current && !manifestMenuRef.current.contains(target)) {
+        setManifestMenuOpen(false);
       }
       if (wsMenuRef.current && !wsMenuRef.current.contains(target)) {
         setWsMenuOpen(false);
       }
       if (viewModeMenuRef.current && !viewModeMenuRef.current.contains(target)) {
         setViewModeMenuOpen(false);
+      }
+      if (opticsMenuRef.current && !opticsMenuRef.current.contains(target)) {
+        setOpticsMenuOpen(false);
       }
       if (appearanceRef.current && !appearanceRef.current.contains(target)) {
         setAppearanceMenuOpen(false);
@@ -274,7 +345,15 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
     };
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
-  }, [fileMenuOpen, appearanceMenuOpen, wsMenuOpen, foldMenuOpen, viewModeMenuOpen]);
+  }, [
+    emergenceMenuOpen,
+    manifestMenuOpen,
+    appearanceMenuOpen,
+    wsMenuOpen,
+    foldMenuOpen,
+    viewModeMenuOpen,
+    opticsMenuOpen,
+  ]);
 
   const selectedNode = selectedNodeId ? doc.nodes[selectedNodeId] : undefined;
   const hasAnyCollapsedNodes = useMemo(
@@ -297,12 +376,29 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
   const autoHideEnabled = appSettings.mainToolbarAutoHide;
   const keepOpenForInteraction =
-    fileMenuOpen ||
+    emergenceMenuOpen ||
+    manifestMenuOpen ||
+    horizonOpen ||
+    rootsPopoverOpen ||
     appearanceMenuOpen ||
     wsMenuOpen ||
     viewModeMenuOpen ||
+    opticsMenuOpen ||
     titleFocused;
   const mainToolbarVisible = !autoHideEnabled || hoverRevealed || keepOpenForInteraction;
+  const kineticallyQuieted =
+    isInStream && isCanvasKineticActive && !keepOpenForInteraction;
+
+  const activeGoal = useMemo(() => resolveActiveGoalLabel(doc), [doc]);
+  const activeHorizonCount = useMemo(
+    () => (doc.meta.horizon?.possibilities ?? []).filter((p) => p.state !== 'dormant').length,
+    [doc.meta.horizon?.possibilities],
+  );
+  const hasHorizonActivity = Boolean(
+    activeGoal || doc.meta.horizon?.intention?.trim() || activeHorizonCount > 0,
+  );
+  const rootOriginsCount = doc.meta.rootOrigins?.length ?? 0;
+  const showFloatingFocusStrip = Boolean(activeGoal && !doc.meta.horizon?.focusStripCollapsed);
 
   const activeViewMeta =
     VIEW_MODE_ITEMS.find((item) => item.id === viewMode) ?? VIEW_MODE_ITEMS[0]!;
@@ -388,15 +484,19 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
       <div ref={hudStackRef} className="editor-top-hud-stack">
         <div
+          data-header-paradigm={isInStream ? 'instream' : 'classic'}
+          data-view-phase={isInStream ? viewMode : undefined}
           className={`editor-top-rail ${mainToolbarVisible ? 'is-visible' : 'is-autohidden'} ${
             autoHideEnabled ? 'is-autohide-corridor' : ''
+          } ${isInStream ? 'is-instream' : 'is-classic'} ${
+            kineticallyQuieted ? 'is-kinetically-quieted' : ''
           }`}
           onPointerEnter={autoHideEnabled ? revealMainToolbar : undefined}
           onPointerMove={autoHideEnabled ? revealMainToolbar : undefined}
           onPointerLeave={autoHideEnabled ? scheduleHideMainToolbar : undefined}
         >
-          {/* ЗОНА 1 (ЛЕВАЯ): Кнопка Pin (при автоскрытии) + Логотип Домой (1 клик) + Левые панели + Документ и Файл */}
-          <div className="floating-panel topbar-left">
+          {/* ЗОНА 1 (ЛЕВАЯ): В режиме InStream — Смысловой позвоночник (Пространство / Карта + Корни + Горизонт + Память); в Classic — развёрнутый ряд */}
+          <div className={`floating-panel topbar-left ${isInStream ? 'is-instream' : ''}`}>
             {autoHideEnabled && (
               <>
                 <button
@@ -407,7 +507,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   aria-label="Закрепить верхнюю панель"
                 >
                   <Pin size={15} />
-                  <span className="toolbar-btn-label">Закрепить</span>
+                  {!isInStream && <span className="toolbar-btn-label">Закрепить</span>}
                 </button>
                 <div className="toolbar-divider" />
               </>
@@ -420,113 +520,202 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               title="Мои карты (библиотека в браузере)"
               aria-label="Мои карты"
             >
-              <MindMapixBrandMark size={26} />
+              <MindMapixBrandMark size={isInStream ? 24 : 26} />
             </button>
 
-            <div className="toolbar-divider" />
+            {!isInStream && (
+              <>
+                <div className="toolbar-divider" />
 
-            <button
-              type="button"
-              className={`icon-btn ${outlineOpen ? 'active' : ''}`}
-              onClick={onToggleOutline}
-              title="Структура карты и живой поиск (Cmd/Ctrl + K)"
-            >
-              <ListTree size={16} />
-              <span className="toolbar-btn-label">Структура</span>
-            </button>
+                <button
+                  type="button"
+                  className={`icon-btn ${outlineOpen ? 'active' : ''}`}
+                  onClick={onToggleOutline}
+                  title="Структура карты и живой поиск (Cmd/Ctrl + K)"
+                >
+                  <ListTree size={16} />
+                  <span className="toolbar-btn-label">Структура</span>
+                </button>
 
-            {onToggleHistory && (
-              <button
-                type="button"
-                className={`icon-btn ${historyOpen ? 'active' : ''}`}
-                aria-label="История изменений"
-                aria-pressed={historyOpen}
-                onClick={onToggleHistory}
-                title="История действий и снимки версий (⌥H)"
-              >
-                <History size={16} />
-              </button>
+                {onToggleHistory && (
+                  <button
+                    type="button"
+                    className={`icon-btn ${historyOpen ? 'active' : ''}`}
+                    aria-label="История изменений"
+                    aria-pressed={historyOpen}
+                    onClick={onToggleHistory}
+                    title="История действий и снимки версий (⌥H)"
+                  >
+                    <History size={16} />
+                  </button>
+                )}
+
+                <div className="toolbar-divider" />
+              </>
             )}
 
-            <div className="toolbar-divider" />
-
-            {currentWorkspace && (
+            {/* В InStream — единая хлебная крошка Пространства и Истока перед именем карты; в Classic — переключатель пространства */}
+            {(isInStream || currentWorkspace) && (
               <div ref={wsMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
                 <button
                   type="button"
-                  className={`icon-btn workspace-inline-pill ${wsMenuOpen ? 'active' : ''}`}
+                  className={`icon-btn workspace-inline-pill ${
+                    isInStream ? 'instream-space-trigger' : ''
+                  } ${wsMenuOpen ? 'active' : ''}`}
                   onClick={() => {
-                    if (workspaceMaps.length > 1) {
+                    if (isInStream) {
+                      setManifestMenuOpen(false);
+                      setOpticsMenuOpen(false);
+                      setWsMenuOpen((v) => !v);
+                    } else if (workspaceMaps.length > 1) {
                       setWsMenuOpen((v) => !v);
                     } else {
                       onNavigateDashboard();
                     }
                   }}
                   title={
-                    workspaceMaps.length > 1
-                      ? `Пространство «${currentWorkspace.name}» — переключить карту (${workspaceMaps.length})`
-                      : `Пространство «${currentWorkspace.name}»`
+                    isInStream
+                      ? currentWorkspace
+                        ? `Пространство «${currentWorkspace.name}» — переключить карту, создать новую или открыть файл`
+                        : 'Пространство, создание новой карты и открытие файла (.omx / .imx)'
+                      : workspaceMaps.length > 1
+                        ? `Пространство «${currentWorkspace?.name ?? ''}» — переключить карту (${workspaceMaps.length})`
+                        : `Пространство «${currentWorkspace?.name ?? ''}»`
                   }
-                  aria-label="Переключить карту в пространстве"
+                  aria-label={
+                    isInStream
+                      ? 'Пространство и создание карт'
+                      : 'Переключить карту в пространстве'
+                  }
+                  aria-expanded={wsMenuOpen}
                 >
-                  <span
-                    className="workspace-color-dot"
-                    style={{ background: currentWorkspace.color }}
-                  />
-                  <span style={{ fontSize: 13 }}>{currentWorkspace.icon}</span>
-                  {workspaceMaps.length > 1 && (
-                    <ChevronDown size={11} style={{ opacity: 0.65 }} />
+                  {isInStream ? (
+                    currentWorkspace ? (
+                      <>
+                        <span
+                          className="workspace-color-dot"
+                          style={{ background: currentWorkspace.color, opacity: 0.85 }}
+                        />
+                        <span className="instream-space-name">{currentWorkspace.name}</span>
+                        <ChevronDown size={11} style={{ opacity: 0.55 }} />
+                      </>
+                    ) : (
+                      <>
+                        <EmergenceGlyph
+                          size={16}
+                          family={appSettings.intentionGlyphFamily}
+                          className="intention-glyph-svg"
+                        />
+                        <ChevronDown size={11} style={{ opacity: 0.55 }} />
+                      </>
+                    )
+                  ) : (
+                    currentWorkspace && (
+                      <>
+                        <span
+                          className="workspace-color-dot"
+                          style={{ background: currentWorkspace.color }}
+                        />
+                        <span style={{ fontSize: 13 }}>{currentWorkspace.icon}</span>
+                        {workspaceMaps.length > 1 && (
+                          <ChevronDown size={11} style={{ opacity: 0.65 }} />
+                        )}
+                      </>
+                    )
                   )}
                 </button>
 
-                {wsMenuOpen && workspaceMaps.length > 1 && (
+                {wsMenuOpen && (isInStream || workspaceMaps.length > 1) && (
                   <div
                     className="floating-panel dropdown-menu"
-                    style={{ minWidth: 240, maxHeight: 320, overflowY: 'auto' }}
+                    style={{ minWidth: 268, maxHeight: 380, overflowY: 'auto' }}
                   >
-                    <div
-                      style={{
-                        padding: '5px 10px 6px',
-                        fontSize: 11,
-                        fontWeight: 700,
-                        color: 'var(--text-muted)',
-                        borderBottom: '1px solid var(--border-subtle)',
-                        marginBottom: 4,
-                      }}
-                    >
-                      {currentWorkspace.icon} {currentWorkspace.name}
-                    </div>
-                    {workspaceMaps.map((m) => {
-                      const isCurrent = m.id === currentMapId;
-                      return (
+                    {currentWorkspace && workspaceMaps.length > 0 && (
+                      <>
+                        <div className="dropdown-section-caption">
+                          {currentWorkspace.icon} {currentWorkspace.name}
+                        </div>
+                        {workspaceMaps.map((m) => {
+                          const isCurrent = m.id === currentMapId;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              className="dropdown-item"
+                              style={{ fontWeight: isCurrent ? 700 : 500 }}
+                              onClick={() => {
+                                setWsMenuOpen(false);
+                                if (!isCurrent) {
+                                  onSwitchWorkspaceMap?.(m.id);
+                                }
+                              }}
+                            >
+                              <span
+                                style={{
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {m.parentMapId ? `↳ ${m.title}` : m.title}
+                              </span>
+                              {isCurrent && <span className="badge">✓</span>}
+                            </button>
+                          );
+                        })}
+                        {isInStream && <div className="dropdown-divider" />}
+                      </>
+                    )}
+
+                    {isInStream && (
+                      <>
                         <button
-                          key={m.id}
                           type="button"
                           className="dropdown-item"
-                          style={{ fontWeight: isCurrent ? 700 : 500 }}
                           onClick={() => {
                             setWsMenuOpen(false);
-                            if (!isCurrent) {
-                              onSwitchWorkspaceMap?.(m.id);
-                            }
+                            onCreateNewMap();
                           }}
                         >
-                          <span
-                            style={{
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
-                          >
-                            {m.parentMapId ? `↳ ${m.title}` : m.title}
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <Plus size={15} style={{ flexShrink: 0 }} /> Новая карта
                           </span>
-                          {isCurrent && <span className="badge">✓</span>}
                         </button>
-                      );
-                    })}
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setWsMenuOpen(false);
+                            onOpenFileDialog();
+                          }}
+                        >
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <FolderOpen size={15} style={{ flexShrink: 0 }} /> Открыть .imx / .mmap / .mytx / .omx…
+                          </span>
+                          <span className="dropdown-shortcut">⌘O</span>
+                        </button>
+                        <div className="dropdown-divider" />
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setWsMenuOpen(false);
+                            onNavigateDashboard();
+                          }}
+                        >
+                          <span>Мои карты и пространства…</span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
+            )}
+
+            {isInStream && currentWorkspace && (
+              <span className="instream-crumb-slash" aria-hidden="true">
+                /
+              </span>
             )}
 
             {parentBreadcrumb && (
@@ -551,22 +740,143 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 title={fullBreadcrumbPath ?? title}
                 placeholder="Название карты…"
                 aria-label="Название карты"
-                onFocus={() => setTitleFocused(true)}
+                onFocus={() => {
+                  initialTitleOnFocusRef.current = title;
+                  titleEscapedRef.current = false;
+                  setTitleFocused(true);
+                }}
                 onChange={(e) => editor.setMapTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    titleEscapedRef.current = true;
+                    editor.setMapTitle(initialTitleOnFocusRef.current);
+                    e.currentTarget.blur();
+                  }
+                }}
                 onBlur={(e) => {
                   setTitleFocused(false);
+                  if (titleEscapedRef.current) {
+                    titleEscapedRef.current = false;
+                    return;
+                  }
                   editor.setMapTitle(e.target.value.trim());
                 }}
               />
             </div>
 
-            <span
-              className={`save-status-badge ${saveStatus}`}
-              title={diskSaveFeedback ?? saveTooltip}
-              aria-label={diskSaveFeedback ?? saveTooltip}
-            >
-              {saveStatus === 'saved' ? <Check size={12} strokeWidth={2.6} /> : '●'}
-            </span>
+            {/* В InStream действует физика тишины: зелёная галочка «сохранено» не создаёт шума, индикатор проявляется только при записи */}
+            {(!isInStream || saveStatus !== 'saved') && (
+              <span
+                className={`save-status-badge ${saveStatus}`}
+                title={diskSaveFeedback ?? saveTooltip}
+                aria-label={diskSaveFeedback ?? saveTooltip}
+              >
+                {saveStatus === 'saved' ? <Check size={12} strokeWidth={2.6} /> : '●'}
+              </span>
+            )}
+
+            {rootOriginsCount > 0 && onToggleRootsPopover && (
+              <button
+                type="button"
+                className={`icon-btn roots-lineage-pill ${
+                  isInStream ? 'is-instream' : ''
+                } ${rootsPopoverOpen ? 'active' : ''}`}
+                onClick={() => {
+                  setEmergenceMenuOpen(false);
+                  setManifestMenuOpen(false);
+                  setWsMenuOpen(false);
+                  onToggleRootsPopover();
+                }}
+                title={`Питающие корни пространства (${rootOriginsCount})`}
+                aria-label="Корни пространства"
+                aria-expanded={rootsPopoverOpen}
+              >
+                <Sprout
+                  size={14}
+                  style={{ color: isInStream && !rootsPopoverOpen ? undefined : '#10b981' }}
+                />
+                <span className="roots-pill-label">
+                  {isInStream ? rootOriginsCount : `Корни (${rootOriginsCount})`}
+                </span>
+              </button>
+            )}
+
+            {appSettings.showHorizonCompass && onToggleHorizon && (
+              isInStream && showFloatingFocusStrip && activeGoal ? (
+                <div
+                  className={`instream-inline-horizon-pill ${horizonOpen ? 'active' : ''}`}
+                  role="status"
+                  aria-label="Текущая цель карты"
+                >
+                  <button
+                    type="button"
+                    className="instream-inline-horizon-main horizon-compass-trigger"
+                    onClick={() => {
+                      setWsMenuOpen(false);
+                      setManifestMenuOpen(false);
+                      onToggleHorizon();
+                    }}
+                    title={`Горизонт · Активная цель: ${activeGoal.label} (кликните, чтобы открыть Горизонт)`}
+                    aria-label="Намерение и Горизонт"
+                    aria-expanded={horizonOpen}
+                  >
+                    <HorizonCompassGlyph
+                      size={15}
+                      family={appSettings.intentionGlyphFamily}
+                      className="intention-glyph-svg"
+                    />
+                    <span className="instream-horizon-goal-text">{activeGoal.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="instream-inline-horizon-collapse horizon-focus-collapse-btn"
+                    onClick={() => editor.setHorizonFocusStripCollapsed(true)}
+                    title="Свернуть ориентир цели в тихий компас"
+                    aria-label="Свернуть строку ориентира"
+                  >
+                    ×
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={`icon-btn intention-menu-trigger horizon-compass-trigger ${
+                    horizonOpen ? 'active' : ''
+                  } ${hasHorizonActivity ? 'has-horizon-activity' : ''}`}
+                  onClick={() => {
+                    setEmergenceMenuOpen(false);
+                    setManifestMenuOpen(false);
+                    setWsMenuOpen(false);
+                    if (activeGoal && doc.meta.horizon?.focusStripCollapsed && !horizonOpen) {
+                      editor.setHorizonFocusStripCollapsed(false);
+                    }
+                    onToggleHorizon();
+                  }}
+                  title={
+                    activeGoal
+                      ? `Горизонт · Цель: ${activeGoal.label}`
+                      : doc.meta.horizon?.intention
+                        ? `Горизонт · Намерение: ${doc.meta.horizon.intention}`
+                        : 'Намерение и Горизонт возможностей'
+                  }
+                  aria-label="Намерение и Горизонт"
+                  aria-expanded={horizonOpen}
+                >
+                  <HorizonCompassGlyph
+                    family={appSettings.intentionGlyphFamily}
+                    className="intention-glyph-svg"
+                  />
+                  {hasHorizonActivity && (
+                    <span className="horizon-activity-dot" aria-hidden="true" />
+                  )}
+                </button>
+              )
+            )}
 
             {diskSaveFeedback && (
               <span
@@ -585,175 +895,273 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               </span>
             )}
 
-            <div className="toolbar-divider" />
+            {isInStream ? (
+              <>
+                <div className="toolbar-divider" />
+                <button
+                  type="button"
+                  className={`icon-btn instream-memory-trigger ${
+                    outlineOpen || historyOpen ? 'active' : ''
+                  }`}
+                  onClick={() => {
+                    if (outlineOpen) {
+                      onToggleOutline();
+                    } else if (historyOpen && onToggleHistory) {
+                      onToggleHistory();
+                    } else if (lastMemoryTabRef.current === 'history' && onToggleHistory) {
+                      onToggleHistory();
+                    } else {
+                      onToggleOutline();
+                    }
+                  }}
+                  title="Пространственная память: Структура и поиск (⌘K) · История и снимки версий (⌥H)"
+                  aria-label="Пространственная память: Структура и История"
+                  aria-pressed={outlineOpen || historyOpen}
+                >
+                  {historyOpen ? <History size={15} /> : <ListTree size={15} />}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="toolbar-divider" />
 
-            <div ref={fileMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
-              <button
-                type="button"
-                className={`icon-btn file-menu-trigger ${fileMenuOpen ? 'active' : ''}`}
-                onClick={() => setFileMenuOpen((v) => !v)}
-                title="Операции с файлом, импорт и экспорт карты"
-                aria-label="Меню файла"
-              >
-                <FileText size={15} className="file-menu-compact-icon" />
-                <span className="file-menu-label">Файл</span>
-                <ChevronDown size={13} />
-              </button>
+                {/* ИНТЕНЦИЯ 1 (Classic): Исток / Привнесение */}
+                <div ref={emergenceMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className={`icon-btn intention-menu-trigger emergence-menu-trigger ${
+                      emergenceMenuOpen ? 'active' : ''
+                    }`}
+                    onClick={() => {
+                      setManifestMenuOpen(false);
+                      setEmergenceMenuOpen((v) => !v);
+                    }}
+                    title="Создать новую карту, открыть или импортировать материал"
+                    aria-label="Меню создания и открытия карт"
+                    aria-expanded={emergenceMenuOpen}
+                  >
+                    <EmergenceGlyph
+                      family={appSettings.intentionGlyphFamily}
+                      className="intention-glyph-svg"
+                    />
+                    {appSettings.intentionGlyphLabelMode !== 'glyph-only' && (
+                      <span className="intention-menu-label">
+                        {appSettings.intentionGlyphLabelMode === 'narrative' ? 'Исток' : 'Карта'}
+                      </span>
+                    )}
+                    <ChevronDown size={11} className="intention-chevron-svg" />
+                  </button>
 
-              {fileMenuOpen && (
-                <div className="floating-panel dropdown-menu">
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => {
-                      setFileMenuOpen(false);
-                      onCreateNewMap();
-                    }}
-                  >
-                    <span>Новая карта</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => {
-                      setFileMenuOpen(false);
-                      onOpenFileDialog();
-                    }}
-                  >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <FolderOpen size={15} /> Открыть .imx / .mmap / .mytx / .omx…
-                    </span>
-                    <span className="dropdown-shortcut">⌘O</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => {
-                      setFileMenuOpen(false);
-                      onSaveOmx();
-                    }}
-                  >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <Download size={15} />{' '}
-                      {linkedDiskFileName
-                        ? `Сохранить в ${linkedDiskFileName}`
-                        : 'Сохранить на диск (.omx)'}
-                    </span>
-                    <span className="dropdown-shortcut">⌘S</span>
-                  </button>
-                  {onSaveOmxAs && (
-                    <button
-                      type="button"
-                      className="dropdown-item"
-                      onClick={() => {
-                        setFileMenuOpen(false);
-                        onSaveOmxAs();
-                      }}
-                    >
-                      <span>Сохранить как (.omx)…</span>
-                      <span className="dropdown-shortcut">⇧⌘S</span>
-                    </button>
-                  )}
-                  {onExportWorkspaceBackup && (
-                    <button
-                      type="button"
-                      className="dropdown-item"
-                      onClick={() => {
-                        setFileMenuOpen(false);
-                        onExportWorkspaceBackup();
-                      }}
-                    >
-                      <span>Бэкап пространства + подкарты (.zip)</span>
-                    </button>
-                  )}
-
-                  <div className="dropdown-divider" />
-
-                  {onExportPdf && (
-                    <button
-                      type="button"
-                      className="dropdown-item"
-                      onClick={() => {
-                        setFileMenuOpen(false);
-                        onExportPdf();
-                      }}
-                    >
-                      <span>Экспорт в PDF (.pdf)</span>
-                    </button>
-                  )}
-                  {onPrintVectorPdf && (
-                    <button
-                      type="button"
-                      className="dropdown-item"
-                      onClick={() => {
-                        setFileMenuOpen(false);
-                        onPrintVectorPdf();
-                      }}
-                    >
-                      <span>Печать / Векторный PDF…</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => {
-                      setFileMenuOpen(false);
-                      onExportSvg();
-                    }}
-                  >
-                    <span>Экспорт в SVG (вектор)</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => {
-                      setFileMenuOpen(false);
-                      onExportPng();
-                    }}
-                  >
-                    <span>Экспорт в PNG (HiDPI 2x)</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="dropdown-item"
-                    onClick={() => {
-                      setFileMenuOpen(false);
-                      onExportOpml();
-                    }}
-                  >
-                    <span>Экспорт структуры в OPML</span>
-                  </button>
-                  {onRunPluginExporter &&
-                    (pluginExporters ?? []).map((exporter) => (
+                  {emergenceMenuOpen && (
+                    <div className="floating-panel dropdown-menu" style={{ minWidth: 282 }}>
                       <button
-                        key={exporter.id}
                         type="button"
                         className="dropdown-item"
                         onClick={() => {
-                          setFileMenuOpen(false);
-                          onRunPluginExporter(exporter);
+                          setEmergenceMenuOpen(false);
+                          onCreateNewMap();
                         }}
                       >
-                        <span>{exporter.menuLabel}</span>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <Plus size={15} style={{ flexShrink: 0 }} /> Новая карта
+                        </span>
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        className="dropdown-item"
+                        onClick={() => {
+                          setEmergenceMenuOpen(false);
+                          onOpenFileDialog();
+                        }}
+                      >
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <FolderOpen size={15} style={{ flexShrink: 0 }} /> Открыть .imx / .mmap / .mytx / .omx…
+                        </span>
+                        <span className="dropdown-shortcut">⌘O</span>
+                      </button>
+                      <div className="dropdown-divider" />
+                      <button
+                        type="button"
+                        className="dropdown-item"
+                        onClick={() => {
+                          setEmergenceMenuOpen(false);
+                          onNavigateDashboard();
+                        }}
+                      >
+                        <span>Мои карты и пространства…</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+
+                {/* ИНТЕНЦИЯ 2 (Classic): Сохранение среды и Внешние представления */}
+                <div ref={manifestMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className={`icon-btn intention-menu-trigger manifest-menu-trigger ${
+                      manifestMenuOpen ? 'active' : ''
+                    }`}
+                    onClick={() => {
+                      setEmergenceMenuOpen(false);
+                      setManifestMenuOpen((v) => !v);
+                    }}
+                    title="Сохранить среду (.omx, .zip) или экспортировать внешнее представление (PDF, SVG, PNG, OPML, MD)"
+                    aria-label="Меню сохранения и экспорта"
+                    aria-expanded={manifestMenuOpen}
+                  >
+                    <PreserveProjectGlyph
+                      family={appSettings.intentionGlyphFamily}
+                      className="intention-glyph-svg"
+                    />
+                    {appSettings.intentionGlyphLabelMode !== 'glyph-only' && (
+                      <span className="intention-menu-label">
+                        {appSettings.intentionGlyphLabelMode === 'narrative'
+                          ? 'Проекция'
+                          : 'Экспорт'}
+                      </span>
+                    )}
+                    <ChevronDown size={11} className="intention-chevron-svg" />
+                  </button>
+
+                  {manifestMenuOpen && (
+                    <div className="floating-panel dropdown-menu" style={{ minWidth: 300 }}>
+                      <div className="dropdown-section-caption">Сохранение среды</div>
+                      <button
+                        type="button"
+                        className="dropdown-item"
+                        onClick={() => {
+                          setManifestMenuOpen(false);
+                          onSaveOmx();
+                        }}
+                      >
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <Download size={15} style={{ flexShrink: 0 }} />{' '}
+                          {linkedDiskFileName
+                            ? `Сохранить в ${linkedDiskFileName}`
+                            : 'Сохранить на диск (.omx)'}
+                        </span>
+                        <span className="dropdown-shortcut">⌘S</span>
+                      </button>
+                      {onSaveOmxAs && (
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            onSaveOmxAs();
+                          }}
+                        >
+                          <span>Сохранить как (.omx)…</span>
+                          <span className="dropdown-shortcut">⇧⌘S</span>
+                        </button>
+                      )}
+                      {onExportWorkspaceBackup && (
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            onExportWorkspaceBackup();
+                          }}
+                        >
+                          <span>Бэкап пространства + подкарты (.zip)</span>
+                        </button>
+                      )}
+
+                      <div className="dropdown-divider" />
+                      <div className="dropdown-section-caption">Внешние представления</div>
+
+                      {onExportPdf && (
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            onExportPdf();
+                          }}
+                        >
+                          <span>Экспорт в PDF (.pdf)</span>
+                        </button>
+                      )}
+                      {onPrintVectorPdf && (
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            onPrintVectorPdf();
+                          }}
+                        >
+                          <span>Печать / Векторный PDF…</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="dropdown-item"
+                        onClick={() => {
+                          setManifestMenuOpen(false);
+                          onExportSvg();
+                        }}
+                      >
+                        <span>Экспорт в SVG (вектор)</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="dropdown-item"
+                        onClick={() => {
+                          setManifestMenuOpen(false);
+                          onExportPng();
+                        }}
+                      >
+                        <span>Экспорт в PNG (HiDPI 2x)</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="dropdown-item"
+                        onClick={() => {
+                          setManifestMenuOpen(false);
+                          onExportOpml();
+                        }}
+                      >
+                        <span>Экспорт структуры в OPML</span>
+                      </button>
+                      {onRunPluginExporter &&
+                        (pluginExporters ?? []).map((exporter) => (
+                          <button
+                            key={exporter.id}
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setManifestMenuOpen(false);
+                              onRunPluginExporter(exporter);
+                            }}
+                          >
+                            <span>{exporter.menuLabel}</span>
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
-          {/* ЗОНА 1 (ЦЕНТР): Только режим представления карты (4 сегмента на широком экране -> селектор на узком/Split-Screen) */}
-          <div className="floating-panel topbar-center" ref={viewModeMenuRef}>
+          {/* ЗОНА 1 (ЦЕНТР): Пластика поверхности + (в режиме InStream) O(1) мультиплексор методологических оптик */}
+          <div
+            className={`floating-panel topbar-center ${isInStream ? 'is-instream' : ''}`}
+            ref={viewModeMenuRef}
+          >
             <div className="view-switcher-pills" role="tablist" aria-label="Режим отображения">
               {VIEW_MODE_ITEMS.map((item) => (
                 <button
                   key={item.id}
                   type="button"
+                  data-view-mode={item.id}
                   className={`view-pill ${viewMode === item.id ? 'active' : ''}`}
                   onClick={() => editor.setViewMode(item.id)}
                   title={item.desc}
                 >
-                  {item.label}
+                  {isInStream ? item.instreamLabel : item.label}
                 </button>
               ))}
             </div>
@@ -764,11 +1172,13 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 type="button"
                 className={`icon-btn view-switcher-compact-btn ${viewModeMenuOpen ? 'active' : ''}`}
                 onClick={() => setViewModeMenuOpen((v) => !v)}
-                title={`Режим отображения: ${activeViewMeta.label}`}
+                title={`Режим отображения: ${
+                  isInStream ? activeViewMeta.instreamLabel : activeViewMeta.label
+                }`}
                 aria-label="Выбрать режим отображения"
               >
                 {activeViewMeta.renderIcon()}
-                <span>{activeViewMeta.label}</span>
+                <span>{isInStream ? activeViewMeta.instreamLabel : activeViewMeta.label}</span>
                 <ChevronDown size={13} style={{ opacity: 0.7 }} />
               </button>
 
@@ -798,7 +1208,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           }}
                         >
                           {item.renderIcon()}
-                          <span>{item.label}</span>
+                          <span>{isInStream ? item.instreamLabel : item.label}</span>
                         </span>
                         {isCurrent && <span className="badge">✓</span>}
                       </button>
@@ -807,253 +1217,622 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 </div>
               )}
             </div>
-          </div>
 
-          {/* ЗОНА 1 (ПРАВАЯ): Линзы плагинов + Совместная работа + Презентация + Единое меню «Вид» + Инспектор */}
-          <div className="floating-panel topbar-right">
-            {headerLensControls.map((ctrl) => {
-              const rendered = ctrl.render({
-                doc,
-                editor,
-                isDark: effectiveDark,
-              });
-              if (!rendered) return null;
-              return (
-                <React.Fragment key={ctrl.id}>
-                  {rendered}
-                  <div className="toolbar-divider" />
-                </React.Fragment>
-              );
-            })}
-
-            {collabToolbarSlot && (
+            {isInStream && epistemicOpticControls.length > 0 && (
               <>
-                {collabToolbarSlot}
                 <div className="toolbar-divider" />
-              </>
-            )}
-
-            <button
-              type="button"
-              className="icon-btn hide-on-ultra-narrow"
-              onClick={() => {
-                if (viewMode === 'radial' || viewMode === 'capture') {
-                  editor.setViewMode('organic');
-                }
-                onStartPresentation();
-              }}
-              title="Запустить режим Презентации с облётом веток (F5)"
-              aria-label="Слайд-шоу"
-            >
-              <Play size={15} />
-              <span className="toolbar-label-wide">Слайд-шоу</span>
-            </button>
-
-            {/* Единое меню «Вид и оформление»: Тема UI + Палитра карты + Сетка + Точки Безье + Дзен */}
-            <div style={{ position: 'relative' }} ref={appearanceRef}>
-              <button
-                type="button"
-                className={`icon-btn ${appearanceMenuOpen ? 'active' : ''}`}
-                onClick={() => setAppearanceMenuOpen((v) => !v)}
-                title="Вид, тема интерфейса, палитра карты, сетка и режим Дзен"
-                aria-label="Вид и оформление"
-                aria-expanded={appearanceMenuOpen}
-              >
-                <Palette size={16} />
-                <span className="toolbar-plugin-label">Вид</span>
-                <ChevronDown size={12} style={{ opacity: 0.65 }} />
-              </button>
-
-              {appearanceMenuOpen && (
-                <div
-                  className="floating-panel dropdown-menu dropdown-align-right view-appearance-popover"
-                  style={{ minWidth: 268 }}
-                >
-                  <div className="popover-section-caption">Оболочка интерфейса</div>
-                  <div className="appearance-mode-pills">
-                    {(
-                      [
-                        { id: 'light', label: 'Светлая', Icon: Sun },
-                        { id: 'dark', label: 'Тёмная', Icon: Moon },
-                        { id: 'system', label: 'Авто', Icon: Monitor },
-                      ] as Array<{ id: UiAppearanceMode; label: string; Icon: typeof Sun }>
-                    ).map(({ id, label, Icon }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className={`appearance-mode-pill ${appSettings.uiAppearance === id ? 'active' : ''}`}
-                        onClick={() => setUiAppearance(id)}
-                      >
-                        <Icon size={13} />
-                        <span>{label}</span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="dropdown-divider" />
-
-                  <div className="popover-section-caption">Палитра самой карты</div>
-                  <div className="map-presets-compact-list">
-                    {MAP_THEME_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        className="dropdown-item"
-                        onClick={() => {
-                          editor.applyThemePreset(preset.id);
-                          setAppearanceMenuOpen(false);
-                        }}
-                      >
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span
-                            style={{
-                              width: 14,
-                              height: 14,
-                              borderRadius: '50%',
-                              background: preset.backgroundColor,
-                              border: `3px solid ${preset.palette[0]}`,
-                              display: 'inline-block',
-                              flexShrink: 0,
-                            }}
-                          />
-                          <span style={{ fontWeight: activeThemeId === preset.id ? 700 : 500 }}>
-                            {preset.name}
-                          </span>
-                        </span>
-                        {activeThemeId === preset.id && <span className="badge">✓</span>}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="dropdown-divider" />
-
-                  <div className="popover-section-caption">Холст и концентрация</div>
-                  {viewMode !== 'radial' && viewMode !== 'capture' && (
-                    <>
-                      <button
-                        type="button"
-                        className="dropdown-item"
-                        onClick={() => editor.updateSettings({ gridVisible: !gridVisible })}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <Grid3X3 size={15} />
-                          <span>Сетка холста</span>
-                        </span>
-                        {gridVisible && <span className="badge">Вкл</span>}
-                      </button>
-
-                      <button
-                        type="button"
-                        className="dropdown-item"
-                        onClick={() =>
-                          editor.updateSettings({ controlPointsVisible: !controlPointsVisible })
-                        }
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <Spline size={15} />
-                          <span>Точки кривых Безье</span>
-                        </span>
-                        {controlPointsVisible && <span className="badge">Вкл</span>}
-                      </button>
-                    </>
-                  )}
-
+                <div ref={opticsMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
                   <button
                     type="button"
-                    className="dropdown-item zen-autohide-toggle-item"
+                    data-testid="epistemic-optics-trigger"
+                    className={`icon-btn epistemic-optics-trigger ${
+                      opticsMenuOpen || activeEpistemicOptics.length > 0 ? 'active' : ''
+                    }`}
                     onClick={() => {
-                      const next = !autoHideEnabled;
-                      updateAppSettings({ mainToolbarAutoHide: next });
-                      setAppearanceMenuOpen(false);
-                      if (next) {
-                        setHoverRevealed(false);
-                      }
+                      setViewModeMenuOpen(false);
+                      setOpticsMenuOpen((v) => !v);
                     }}
+                    title={
+                      activeEpistemicOptics.length > 0
+                        ? `Активные оптики мышления: ${activeEpistemicOptics
+                            .map((c) => c.opticMeta?.shortLabel ?? c.id)
+                            .join(', ')}`
+                        : 'Методологические оптики мышления (AQAL, ТРИЗ, Лиминальное мышление, 6 Шляп…)'
+                    }
+                    aria-label="Методологические оптики мышления"
+                    aria-expanded={opticsMenuOpen}
                   >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                      <EyeOff size={15} />
-                      <span>Режим Дзен (автоскрытие шапки)</span>
+                    <Compass
+                      size={14}
+                      color={
+                        activeEpistemicOptics[0]?.opticMeta?.accentColor &&
+                        activeEpistemicOptics.length > 0
+                          ? activeEpistemicOptics[0].opticMeta.accentColor
+                          : undefined
+                      }
+                    />
+                    <span className="toolbar-plugin-label">
+                      {activeEpistemicOptics.length === 0
+                        ? 'Оптика'
+                        : activeEpistemicOptics.length === 1
+                          ? activeEpistemicOptics[0]!.opticMeta?.shortLabel ?? 'Оптика'
+                          : `${activeEpistemicOptics[0]!.opticMeta?.shortLabel ?? 'Оптика'} +${
+                              activeEpistemicOptics.length - 1
+                            }`}
                     </span>
-                    {autoHideEnabled && <span className="badge">Вкл</span>}
+                    <ChevronDown size={11} style={{ opacity: 0.6 }} />
                   </button>
 
-                  {onOpenSettings && (
-                    <>
-                      <div className="dropdown-divider" />
-                      <button
-                        type="button"
-                        className="dropdown-item"
-                        onClick={() => {
-                          setAppearanceMenuOpen(false);
-                          onOpenSettings();
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <Settings size={15} />
-                          <span>Все настройки…</span>
-                        </span>
-                        <span className="dropdown-shortcut">⌘,</span>
-                      </button>
-                    </>
+                  {opticsMenuOpen && (
+                    <div
+                      className="floating-panel dropdown-menu epistemic-optics-popover"
+                      style={{
+                        left: '50%',
+                        transform: 'translateX(-50%)',
+                        minWidth: 306,
+                      }}
+                    >
+                      <div className="dropdown-section-caption">
+                        Методологические оптики мышления
+                      </div>
+                      {epistemicOpticControls.map((ctrl) => {
+                        const meta = ctrl.opticMeta;
+                        if (!meta) {
+                          return (
+                            <div key={ctrl.id} style={{ padding: '4px 8px' }}>
+                              {ctrl.render({ doc, editor, isDark: effectiveDark })}
+                            </div>
+                          );
+                        }
+                        const active = meta.isActive(doc);
+                        return (
+                          <button
+                            key={ctrl.id}
+                            type="button"
+                            data-optic-id={ctrl.id}
+                            className={`dropdown-item epistemic-optic-item ${
+                              active ? 'is-active-optic' : ''
+                            }`}
+                            onClick={() => {
+                              meta.onToggle({ doc, editor, isDark: effectiveDark });
+                            }}
+                          >
+                            <span
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'flex-start',
+                                gap: 2,
+                                textAlign: 'left',
+                                minWidth: 0,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 7,
+                                  fontWeight: active ? 700 : 600,
+                                }}
+                              >
+                                {meta.icon ?? (
+                                  <Compass
+                                    size={14}
+                                    color={active ? meta.accentColor : undefined}
+                                  />
+                                )}
+                                <span>{meta.title}</span>
+                              </span>
+                              {meta.description && (
+                                <span
+                                  style={{
+                                    fontSize: 11,
+                                    color: 'var(--text-secondary)',
+                                    lineHeight: 1.32,
+                                    whiteSpace: 'normal',
+                                  }}
+                                >
+                                  {meta.description}
+                                </span>
+                              )}
+                            </span>
+                            <span
+                              className="badge"
+                              style={
+                                active && meta.accentColor
+                                  ? {
+                                      background: `${meta.accentColor}22`,
+                                      color: effectiveDark ? '#f8fafc' : meta.accentColor,
+                                    }
+                                  : undefined
+                              }
+                            >
+                              {active ? 'Вкл' : 'Выкл'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
+              </>
+            )}
+          </div>
 
-            {onOpenSettings && (
-              <button
-                type="button"
-                className="icon-btn hide-on-narrow-pane"
-                onClick={onOpenSettings}
-                title="Настройки приложения (Cmd/Ctrl + ,)"
-                aria-label="Настройки приложения"
+          {/* ЗОНА 1 (ПРАВЫЙ КОНТУР): В режиме InStream — изолированная круглая Орбита Соприсутствия (⚭) + Правый остров (Кокон Внимания · Среда · Проекция) */}
+          <div className="topbar-right-cluster">
+            {isInStream && collabToolbarSlot && (
+              <div
+                className="floating-panel topbar-presence-orbit"
+                data-testid="topbar-presence-orbit"
               >
-                <Settings size={16} />
-              </button>
+                {collabToolbarSlot}
+              </div>
             )}
 
-            <div className="toolbar-divider" />
+            <div className={`floating-panel topbar-right ${isInStream ? 'is-instream' : ''}`}>
+              {(isInStream ? instreamRightControls : headerLensControls).map((ctrl) => {
+                const rendered = ctrl.render({
+                  doc,
+                  editor,
+                  isDark: effectiveDark,
+                });
+                if (!rendered) return null;
+                return (
+                  <React.Fragment key={ctrl.id}>
+                    {rendered}
+                    {!isInStream && <div className="toolbar-divider" />}
+                  </React.Fragment>
+                );
+              })}
 
-            <button
-              type="button"
-              className={`icon-btn ${inspectorOpen ? 'active' : ''}`}
-              onClick={onToggleInspector}
-              title={inspectorOpen ? 'Скрыть инспектор свойств' : 'Открыть инспектор свойств'}
-              aria-label="Инспектор свойств"
-            >
-              <PanelRight size={17} />
-            </button>
-
-            <button
-              type="button"
-              className={`icon-btn header-pin-toggle-btn ${autoHideEnabled ? 'active' : ''}`}
-              onClick={() => {
-                const next = !autoHideEnabled;
-                updateAppSettings({ mainToolbarAutoHide: next });
-                if (next) {
-                  setHoverRevealed(false);
-                }
-              }}
-              title={
-                autoHideEnabled
-                  ? 'Верхняя панель в режиме автоскрытия — кликните, чтобы закрепить постоянно'
-                  : 'Свернуть верхнюю панель в режим автоскрытия (Дзен)'
-              }
-              aria-label={
-                autoHideEnabled
-                  ? 'Закрепить верхнюю панель постоянно'
-                  : 'Включить автоскрытие верхней панели'
-              }
-              aria-pressed={!autoHideEnabled}
-            >
-              {autoHideEnabled ? (
-                <Pin size={15} />
-              ) : (
-                <PinOff size={15} style={{ opacity: 0.68 }} />
+              {!isInStream && collabToolbarSlot && (
+                <>
+                  {collabToolbarSlot}
+                  <div className="toolbar-divider" />
+                </>
               )}
-            </button>
+
+              {!isInStream && (
+                <button
+                  type="button"
+                  className="icon-btn hide-on-ultra-narrow"
+                  onClick={() => {
+                    if (viewMode === 'radial' || viewMode === 'capture') {
+                      editor.setViewMode('organic');
+                    }
+                    onStartPresentation();
+                  }}
+                  title="Запустить режим Презентации с облётом веток (F5)"
+                  aria-label="Слайд-шоу"
+                >
+                  <Play size={15} />
+                  <span className="toolbar-label-wide">Слайд-шоу</span>
+                </button>
+              )}
+
+              {/* Единое меню «Вид и оформление»: Тема UI + Палитра карты + Сетка + Точки Безье + Дзен */}
+              <div style={{ position: 'relative' }} ref={appearanceRef}>
+                <button
+                  type="button"
+                  className={`icon-btn ${appearanceMenuOpen ? 'active' : ''}`}
+                  onClick={() => setAppearanceMenuOpen((v) => !v)}
+                  title="Вид, тема интерфейса, палитра карты, сетка и все настройки (⌘,)"
+                  aria-label="Вид и оформление"
+                  aria-expanded={appearanceMenuOpen}
+                >
+                  <Palette size={16} />
+                  {!isInStream && (
+                    <>
+                      <span className="toolbar-plugin-label">Вид</span>
+                      <ChevronDown size={12} style={{ opacity: 0.65 }} />
+                    </>
+                  )}
+                </button>
+
+                {appearanceMenuOpen && (
+                  <div
+                    className="floating-panel dropdown-menu dropdown-align-right view-appearance-popover"
+                    style={{ minWidth: 268 }}
+                  >
+                    <div className="popover-section-caption">Оболочка интерфейса</div>
+                    <div className="appearance-mode-pills">
+                      {(
+                        [
+                          { id: 'light', label: 'Светлая', Icon: Sun },
+                          { id: 'dark', label: 'Тёмная', Icon: Moon },
+                          { id: 'system', label: 'Авто', Icon: Monitor },
+                        ] as Array<{ id: UiAppearanceMode; label: string; Icon: typeof Sun }>
+                      ).map(({ id, label, Icon }) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`appearance-mode-pill ${
+                            appSettings.uiAppearance === id ? 'active' : ''
+                          }`}
+                          onClick={() => setUiAppearance(id)}
+                        >
+                          <Icon size={13} />
+                          <span>{label}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="dropdown-divider" />
+
+                    <div className="popover-section-caption">Палитра самой карты</div>
+                    <div className="map-presets-compact-list">
+                      {MAP_THEME_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            editor.applyThemePreset(preset.id);
+                            setAppearanceMenuOpen(false);
+                          }}
+                        >
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span
+                              style={{
+                                width: 14,
+                                height: 14,
+                                borderRadius: '50%',
+                                background: preset.backgroundColor,
+                                border: `3px solid ${preset.palette[0]}`,
+                                display: 'inline-block',
+                                flexShrink: 0,
+                              }}
+                            />
+                            <span style={{ fontWeight: activeThemeId === preset.id ? 700 : 500 }}>
+                              {preset.name}
+                            </span>
+                          </span>
+                          {activeThemeId === preset.id && <span className="badge">✓</span>}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="dropdown-divider" />
+
+                    <div className="popover-section-caption">Холст и концентрация</div>
+                    {viewMode !== 'radial' && viewMode !== 'capture' && (
+                      <>
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => editor.updateSettings({ gridVisible: !gridVisible })}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <Grid3X3 size={15} />
+                            <span>Сетка холста</span>
+                          </span>
+                          {gridVisible && <span className="badge">Вкл</span>}
+                        </button>
+
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() =>
+                            editor.updateSettings({ controlPointsVisible: !controlPointsVisible })
+                          }
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <Spline size={15} />
+                            <span>Точки кривых Безье</span>
+                          </span>
+                          {controlPointsVisible && <span className="badge">Вкл</span>}
+                        </button>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      className="dropdown-item zen-autohide-toggle-item"
+                      onClick={() => {
+                        const next = !autoHideEnabled;
+                        updateAppSettings({ mainToolbarAutoHide: next });
+                        setAppearanceMenuOpen(false);
+                        if (next) {
+                          setHoverRevealed(false);
+                        }
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        <EyeOff size={15} />
+                        <span>Режим Дзен (автоскрытие шапки)</span>
+                      </span>
+                      {autoHideEnabled && <span className="badge">Вкл</span>}
+                    </button>
+
+                    {onOpenSettings && (
+                      <>
+                        <div className="dropdown-divider" />
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setAppearanceMenuOpen(false);
+                            onOpenSettings();
+                          }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <Settings size={15} />
+                            <span>Все настройки…</span>
+                          </span>
+                          <span className="dropdown-shortcut">⌘,</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {!isInStream && onOpenSettings && (
+                <button
+                  type="button"
+                  className="icon-btn hide-on-narrow-pane"
+                  onClick={onOpenSettings}
+                  title="Настройки приложения (Cmd/Ctrl + ,)"
+                  aria-label="Настройки приложения"
+                >
+                  <Settings size={16} />
+                </button>
+              )}
+
+              {(!isInStream || hasInspectorTarget) && (
+                <>
+                  {!isInStream && <div className="toolbar-divider" />}
+                  <button
+                    type="button"
+                    className={`icon-btn ${
+                      inspectorOpen && hasInspectorTarget ? 'active' : ''
+                    }`}
+                    onClick={onToggleInspector}
+                    title={
+                      !hasInspectorTarget
+                        ? 'Выберите узел или связь для открытия инспектора свойств'
+                        : inspectorOpen
+                          ? 'Скрыть инспектор свойств'
+                          : 'Открыть инспектор свойств'
+                    }
+                    aria-label="Инспектор свойств"
+                  >
+                    <PanelRight size={17} />
+                  </button>
+                </>
+              )}
+
+              {isInStream && (
+                <>
+                  <div className="toolbar-divider" />
+                  <div ref={manifestMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className={`icon-btn intention-menu-trigger manifest-menu-trigger instream-projection-trigger ${
+                        manifestMenuOpen ? 'active' : ''
+                      }`}
+                      onClick={() => {
+                        setWsMenuOpen(false);
+                        setOpticsMenuOpen(false);
+                        setAppearanceMenuOpen(false);
+                        setManifestMenuOpen((v) => !v);
+                      }}
+                      title="Проекция, показ (Слайд-шоу F5), сохранение среды (.omx, .zip) и экспорт (PDF, SVG, PNG, OPML, MD)"
+                      aria-label="Проекция, показ и сохранение"
+                      aria-expanded={manifestMenuOpen}
+                    >
+                      <PreserveProjectGlyph
+                        family={appSettings.intentionGlyphFamily}
+                        className="intention-glyph-svg"
+                      />
+                      {appSettings.intentionGlyphLabelMode !== 'glyph-only' && (
+                        <span className="intention-menu-label">Проекция</span>
+                      )}
+                      <ChevronDown size={11} className="intention-chevron-svg" />
+                    </button>
+
+                    {manifestMenuOpen && (
+                      <div
+                        className="floating-panel dropdown-menu dropdown-align-right"
+                        style={{ minWidth: 304 }}
+                      >
+                        <div className="dropdown-section-caption">Живой показ</div>
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            if (viewMode === 'radial' || viewMode === 'capture') {
+                              editor.setViewMode('organic');
+                            }
+                            onStartPresentation();
+                          }}
+                        >
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <Play size={15} style={{ flexShrink: 0 }} /> Слайд-шоу с облётом веток
+                          </span>
+                          <span className="dropdown-shortcut">F5</span>
+                        </button>
+
+                        <div className="dropdown-divider" />
+                        <div className="dropdown-section-caption">Сохранение среды</div>
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            onSaveOmx();
+                          }}
+                        >
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <Download size={15} style={{ flexShrink: 0 }} />{' '}
+                            {linkedDiskFileName
+                              ? `Сохранить в ${linkedDiskFileName}`
+                              : 'Сохранить на диск (.omx)'}
+                          </span>
+                          <span className="dropdown-shortcut">⌘S</span>
+                        </button>
+                        {onSaveOmxAs && (
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setManifestMenuOpen(false);
+                              onSaveOmxAs();
+                            }}
+                          >
+                            <span>Сохранить как (.omx)…</span>
+                            <span className="dropdown-shortcut">⇧⌘S</span>
+                          </button>
+                        )}
+                        {onExportWorkspaceBackup && (
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setManifestMenuOpen(false);
+                              onExportWorkspaceBackup();
+                            }}
+                          >
+                            <span>Бэкап пространства + подкарты (.zip)</span>
+                          </button>
+                        )}
+
+                        <div className="dropdown-divider" />
+                        <div className="dropdown-section-caption">Внешние представления</div>
+
+                        {onExportPdf && (
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setManifestMenuOpen(false);
+                              onExportPdf();
+                            }}
+                          >
+                            <span>Экспорт в PDF (.pdf)</span>
+                          </button>
+                        )}
+                        {onPrintVectorPdf && (
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setManifestMenuOpen(false);
+                              onPrintVectorPdf();
+                            }}
+                          >
+                            <span>Печать / Векторный PDF…</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            onExportSvg();
+                          }}
+                        >
+                          <span>Экспорт в SVG (вектор)</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            onExportPng();
+                          }}
+                        >
+                          <span>Экспорт в PNG (HiDPI 2x)</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            onExportOpml();
+                          }}
+                        >
+                          <span>Экспорт структуры в OPML</span>
+                        </button>
+                        {onRunPluginExporter &&
+                          (pluginExporters ?? []).map((exporter) => (
+                            <button
+                              key={exporter.id}
+                              type="button"
+                              className="dropdown-item"
+                              onClick={() => {
+                                setManifestMenuOpen(false);
+                                onRunPluginExporter(exporter);
+                              }}
+                            >
+                              <span>{exporter.menuLabel}</span>
+                            </button>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              <button
+                type="button"
+                className={`icon-btn header-pin-toggle-btn ${autoHideEnabled ? 'active' : ''}`}
+                onClick={() => {
+                  const next = !autoHideEnabled;
+                  updateAppSettings({ mainToolbarAutoHide: next });
+                  if (next) {
+                    setHoverRevealed(false);
+                  }
+                }}
+                title={
+                  autoHideEnabled
+                    ? 'Верхняя панель в режиме автоскрытия — кликните, чтобы закрепить постоянно'
+                    : 'Свернуть верхнюю панель в режим автоскрытия (Дзен)'
+                }
+                aria-label={
+                  autoHideEnabled
+                    ? 'Закрепить верхнюю панель постоянно'
+                    : 'Включить автоскрытие верхней панели'
+                }
+                aria-pressed={!autoHideEnabled}
+              >
+                {autoHideEnabled ? (
+                  <Pin size={15} />
+                ) : (
+                  <PinOff size={15} style={{ opacity: 0.58 }} />
+                )}
+              </button>
+            </div>
           </div>
         </div>
+
+        {!isInStream && showFloatingFocusStrip && activeGoal && (
+          <div className="horizon-focus-strip" role="status" aria-label="Текущая цель карты">
+            <button
+              type="button"
+              className="horizon-focus-strip-main"
+              onClick={onToggleHorizon}
+              title={`Активный ориентир пространства: ${activeGoal.label} (кликните, чтобы открыть Горизонт)`}
+            >
+              <span className="horizon-focus-spark" aria-hidden="true">
+                ✧
+              </span>
+              <span className="horizon-focus-prefix">Цель:</span>
+              <span className="horizon-focus-label">{activeGoal.label}</span>
+            </button>
+            <button
+              type="button"
+              className="horizon-focus-collapse-btn"
+              onClick={() => editor.setHorizonFocusStripCollapsed(true)}
+              title="Свернуть строку ориентира в компас"
+              aria-label="Свернуть строку ориентира"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         {contextStrip}
       </div>
@@ -1067,6 +1846,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
         onToggleInspector={onToggleInspector}
         onToggleOutline={onToggleOutline}
         onToggleHistory={onToggleHistory}
+        onSendNodesToHorizon={onSendNodesToHorizon}
         onStartPresentation={onStartPresentation}
         onSaveOmx={onSaveOmx}
         onFitScreen={onFitScreen}

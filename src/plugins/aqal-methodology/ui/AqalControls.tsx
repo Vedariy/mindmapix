@@ -82,7 +82,7 @@ export const AqalNodeInspectorSection: React.FC<{
   const hot = isNodeHotSpot(node);
   const effectiveQ = resolveNodeEffectiveQuadrant(doc, node.id);
   const cynefinId: CynefinDomainId = docMeta.cynefinDomain ?? 'complex';
-  const cynefin = CYNEFIN_DOMAIN_META[cynefinId];
+  const cynefin = CYNEFIN_DOMAIN_META[cynefinId] ?? CYNEFIN_DOMAIN_META.complex;
 
   const handleToggleNodeHotSpot = () => {
     const nextHot = !hot;

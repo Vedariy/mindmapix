@@ -110,6 +110,7 @@ interface FastToolbarProps {
   onToggleInspector: () => void;
   onToggleOutline: () => void;
   onToggleHistory?: () => void;
+  onSendNodesToHorizon?: (nodeIds: string[]) => void;
   onStartPresentation: () => void;
   onSaveOmx: () => void;
   onFitScreen: () => void;
@@ -123,6 +124,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
   onToggleInspector,
   onToggleOutline,
   onToggleHistory,
+  onSendNodesToHorizon,
   onStartPresentation,
   onSaveOmx,
   onFitScreen,
@@ -987,6 +989,20 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
               </>
             )}
 
+            {isMultiNodeSelection && onSendNodesToHorizon && (
+              <>
+                <div className="toolbar-divider" />
+                <button
+                  type="button"
+                  className="btn dock-shelf-chip"
+                  onClick={() => onSendNodesToHorizon(selectedNodeIds)}
+                  title="Спроецировать выбранные ветки на новый контекст на Поверхности Горизонта"
+                >
+                  <span>✧ На Горизонт</span>
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               className="icon-btn dock-shelf-dismiss"
@@ -1033,6 +1049,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
     creationPluginControls,
     effectiveDark,
     pluginShelfRevision,
+    onSendNodesToHorizon,
   ]);
 
   const renderCoreCreationButtons = () => {

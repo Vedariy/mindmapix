@@ -7,6 +7,7 @@ import {
   resolveContentDisplaySummary,
 } from '../../core/model/content';
 import { getFreeRootIds } from '../../core/model/document';
+import { resolveActiveGoalLabel } from '../../core/model/horizon';
 import type { MapDocument, MindNode } from '../../core/model/types';
 import type { MindMapixPlugin } from '../../core/plugins/types';
 
@@ -138,6 +139,28 @@ function renderNodeLines(
 
 export function exportDocumentToMarkdown(doc: MapDocument): string {
   const lines: string[] = [`# ${doc.meta.title || 'Интеллект-карта'}`, ''];
+
+  const intentionText = doc.meta.horizon?.intention?.trim();
+  const activeGoal = resolveActiveGoalLabel(doc);
+  const rootOrigins = doc.meta.rootOrigins ?? [];
+  if (intentionText || activeGoal || rootOrigins.length > 0) {
+    if (intentionText) {
+      lines.push(`> **Намерение:** ${intentionText}`);
+    }
+    if (activeGoal) {
+      lines.push(`> ✧ **Цель:** ${activeGoal.label}`);
+    }
+    if (rootOrigins.length > 0) {
+      const rootsFormatted = rootOrigins
+        .map((origin) => {
+          const nodesStr = origin.rootNodes.map((n) => n.snapshotText).join(', ');
+          return nodesStr ? `${origin.sourceMapTitle} (${nodesStr})` : origin.sourceMapTitle;
+        })
+        .join(' · ');
+      lines.push(`> 🌱 **Корни пространства:** ${rootsFormatted}`);
+    }
+    lines.push('');
+  }
 
   const aqalMeta = doc.pluginData?.aqal as
     | { enabled?: boolean; cynefinDomain?: string }

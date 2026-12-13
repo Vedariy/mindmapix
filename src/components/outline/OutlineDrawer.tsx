@@ -1,5 +1,15 @@
 import { useStore } from '@tanstack/react-store';
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Plus, Search, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  History,
+  ListTree,
+  Plus,
+  Search,
+  X,
+} from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import {
   getNodeContent,
@@ -18,6 +28,7 @@ import type { EditorController } from '../../core/store/editorStore';
 interface OutlineDrawerProps {
   editor: EditorController;
   onClose: () => void;
+  onSwitchToHistory?: () => void;
 }
 
 function extractFileExtToken(name?: string): string {
@@ -89,7 +100,11 @@ function buildNodeSemanticSearchTokens(doc: MapDocument, node: MindNode): string
   return parts.filter(Boolean).join(' ');
 }
 
-export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose }) => {
+export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
+  editor,
+  onClose,
+  onSwitchToHistory,
+}) => {
   const doc = useStore(editor.store, (s) => s.doc);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
   const selectedRelIds = useStore(editor.store, (s) => s.selectedRelIds);
@@ -269,7 +284,32 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({ editor, onClose })
   return (
     <aside className="floating-panel outline-drawer" aria-label="Структура карты и поиск">
       <div className="inspector-header">
-        <span style={{ fontSize: 13.5, fontWeight: 700 }}>Структура и поиск</span>
+        {onSwitchToHistory ? (
+          <div className="spatial-memory-drawer-tabs" role="tablist" aria-label="Память пространства">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              className="spatial-memory-tab active"
+            >
+              <ListTree size={14} />
+              <span>Структура</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              className="spatial-memory-tab"
+              onClick={onSwitchToHistory}
+              title="Переключить на Историю действий и снимков версий (⌥H)"
+            >
+              <History size={14} />
+              <span>История</span>
+            </button>
+          </div>
+        ) : (
+          <span style={{ fontSize: 13.5, fontWeight: 700 }}>Структура и поиск</span>
+        )}
         <button type="button" className="icon-btn" onClick={onClose} title="Закрыть панель">
           <X size={16} />
         </button>

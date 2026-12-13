@@ -6,6 +6,9 @@ import type { WorkspaceViewMode } from '../model/types';
 export type GridPatternStyle = 'dots' | 'lines' | 'none';
 export type UiAppearanceMode = 'light' | 'dark' | 'system';
 export type FastToolbarDock = 'bottom' | 'left';
+export type HeaderUxParadigm = 'instream' | 'classic';
+export type IntentionGlyphFamily = 'topology' | 'biomorphic' | 'portal' | 'orbit';
+export type IntentionGlyphLabelMode = 'functional' | 'narrative' | 'glyph-only';
 
 export const DEFAULT_FAST_TOOLBAR_ACTIONS: string[] = [
   'number-nodes',
@@ -38,6 +41,10 @@ export interface AppSettings {
   fastToolbarDock: FastToolbarDock;
   fastToolbarShowLabels: boolean;
   fastToolbarActions: string[];
+  headerUxParadigm: HeaderUxParadigm;
+  intentionGlyphFamily: IntentionGlyphFamily;
+  intentionGlyphLabelMode: IntentionGlyphLabelMode;
+  showHorizonCompass: boolean;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -62,6 +69,10 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   fastToolbarDock: 'bottom',
   fastToolbarShowLabels: false,
   fastToolbarActions: [...DEFAULT_FAST_TOOLBAR_ACTIONS],
+  headerUxParadigm: 'instream',
+  intentionGlyphFamily: 'topology',
+  intentionGlyphLabelMode: 'functional',
+  showHorizonCompass: true,
 };
 
 const STORAGE_KEY = 'mindmapix:appSettings:v1';
@@ -165,6 +176,27 @@ function sanitizeSettings(raw: Partial<AppSettings> | null | undefined): AppSett
           ),
         )
       : [...DEFAULT_FAST_TOOLBAR_ACTIONS],
+    headerUxParadigm:
+      s.headerUxParadigm === 'instream' || s.headerUxParadigm === 'classic'
+        ? s.headerUxParadigm
+        : DEFAULT_APP_SETTINGS.headerUxParadigm,
+    intentionGlyphFamily:
+      s.intentionGlyphFamily === 'topology' ||
+      s.intentionGlyphFamily === 'biomorphic' ||
+      s.intentionGlyphFamily === 'portal' ||
+      s.intentionGlyphFamily === 'orbit'
+        ? s.intentionGlyphFamily
+        : DEFAULT_APP_SETTINGS.intentionGlyphFamily,
+    intentionGlyphLabelMode:
+      s.intentionGlyphLabelMode === 'functional' ||
+      s.intentionGlyphLabelMode === 'narrative' ||
+      s.intentionGlyphLabelMode === 'glyph-only'
+        ? s.intentionGlyphLabelMode
+        : DEFAULT_APP_SETTINGS.intentionGlyphLabelMode,
+    showHorizonCompass:
+      typeof s.showHorizonCompass === 'boolean'
+        ? s.showHorizonCompass
+        : DEFAULT_APP_SETTINGS.showHorizonCompass,
   };
 }
 

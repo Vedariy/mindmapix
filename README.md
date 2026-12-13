@@ -51,15 +51,16 @@
 
 | Capability | What you get out of the box |
 | :--- | :--- |
-| **🌿 True Organic Radiant Graphics** | Tapered cubic Bezier branches with adjustable curve steepness, text flowing above the contour, 5-orb interactive branch target gizmo, 9 semantic box shapes, 6 central shapes, cloud boundaries, and non-overlapping branch badges. |
+| **🌿 True Organic Radiant Graphics** | Tapered cubic Bezier branches with adjustable curve steepness, text flowing above the contour, **context-adaptive node gizmo** (protected 5-orb MindMapix core + contextual plugin orbs & pluggable skins), 9 semantic box shapes, 6 central shapes, cloud boundaries, and non-overlapping branch badges. |
+| **🧭 2D Branch Canopy Rotation (`↺`)** | Rotate any expanded branch's entire child canopy in full 2D (`↑ Up`, `↓ Down`, diagonals, or freehand) with a live **Protractor Compass HUD** (`Shift` 15° snap, `Alt` freehand, `Click` +45°, `Alt+Click` reset) while `Tab`, `Enter`, and `SmartLayout` naturally follow the rotated direction. |
 | **🌳 Tree Folding & `Alt+Drag` Relinking** | 1-click on-canvas junction folding (`−` / `+N`, `Alt+Click` recursive subtree fold), level folding (`Alt+1..4`, `Alt+0` expand all), and **`Alt+Drag` branch detaching** to relink any subtree to a new parent or turn a leaf node into a sticky note. |
-| **🗒️ Sticky Leaflets & Organic Clusters** | Drop freeform sticky notes anywhere on the canvas — nearby notes auto-merge into titled organic cluster hulls tethered to the nearest branch, clone with `Shift+Drag`, and crystallize into map branches (or back via `Alt+Drag`) in 1 Undo step. |
+| **🗒️ Sticky Leaflets & Organic Clusters** | Drop freeform sticky notes anywhere on the canvas — nearby notes auto-merge into titled organic cluster hulls tethered to the nearest branch, spawn cluster neighbors from the adaptive gizmo, clone with `Shift+Drag`, and crystallize into map branches in 1 Undo step. |
 | **📦 Universal Archive Rescue** | Open legacy **`.imx`** (v7 / v10 / v11), **MindManager (`.mmap`)**, **ThinkIt / MyThoughts (`.mytx`)**, **`.omx`**, and full-library **`.mindmapix.zip`** backups 100% client-side — preserving MultiMaps, notes, links, tasks, relationships, and embedded images. |
 | **🧠 4 Synchronized Thinking Modes** | Switch the same graph instantaneously between **Organic**, **Speed Map**, **360° Radial Sunburst**, and **Fast Capture (Idea Bubbles)** with hierarchical cluster packing. |
 | **🗂️ Workspaces & Nested Sub-maps** | Organize independent contexts into color-coded **Workspaces**, and drill down infinitely with **Nested Sub-maps** (extract any subtree into a child map in 1 click, jump via `🗺️` portal badges, navigate back via **Breadcrumbs**). |
 | **📄 Split-Screen Document Preview** | Click any `📎` attachment (`.md`, `.docx`/`.docs`, `.txt`, `.pdf`) to auto-hide the formatting panel and split the screen — **mind map on the left, live document reader on the right** (resizable divider, plugin-extensible). |
 | **🔐 Zero-Backend E2EE P2P Collab** | Real-time multiplayer over **Yjs CRDT + WebRTC** (`#room=...&key=...`): AES-256-GCM key never leaves your browser URL fragment, per-user isolated `Undo/Redo`, live cursors, camera follow, and 32 KB chunked binary asset streaming. |
-| **🔢 Power-User Editing** | Multi-select group styling & **1-click list numbering (`1. 2. 3.`)**, customizable **Fast Toolbar** & Zen auto-hide top bar, first-class **Relationships**, `Alt+L` node locking, presentation fly-over (`F5`), and **Obsidian Velvet** Dark Theme. |
+| **🔢 Power-User Editing** | Marquee selection by default (`LMB Drag`, `MMB` / 3-finger / `Space+Drag` pan), **context-aware `Cmd/Ctrl+V` paste** (into selected branch, sticky cluster, or cursor position), fused contextual dock shelves & `+` creation menu, `1. 2. 3.` numbering, `Alt+H` History timeline & version snapshots, `Alt+L` node locking, presentation (`F5`), and **Obsidian Velvet** Dark Theme. |
 
 <details>
 <summary><strong>🗺️ View MultiMaps Showcase (Multiple Central Ideas on One Canvas)</strong></summary>
@@ -95,7 +96,7 @@ flowchart LR
     subgraph CORE["MIT Core (src/core · src/io · src/components · src/routes)"]
         UI["React 19 Views\nOrganic · Speed · Radial · Fast Capture"] <--> Store["TanStack Store\n+ Immer Patches (150-step Undo)"]
         Store <--> IDB["IndexedDB v3\nWorkspaces · Maps · Sub-maps · Assets"]
-        Ports["Plugin Ports & Registry\nTemplates · Importers · Exporters · FileViewers · Collab"]
+        Ports["Plugin Ports & Adaptive Gizmo Solver\nTemplates · Importers · Exporters · Content · Gizmos · Collab"]
     end
 
     subgraph PLUGINS["Apache-2.0 Official Plugins (src/plugins/*)"]
@@ -105,15 +106,19 @@ flowchart LR
         P4["aqal-methodology\nAQAL 2.0 + 64 Playbooks"]
         P5["markdown-export\nGFM .md Exporter"]
         P6["sticky-clusters\nSticky Leaflets & Organic Clusters"]
+        P7["branch-rotation\n2D Canopy Rotation + Compass HUD"]
+        P8["media-content\nImages · Audio · Video · Files"]
     end
 
-    P1 & P2 & P3 & P4 & P5 & P6 --> Ports
+    P1 & P2 & P3 & P4 & P5 & P6 & P7 & P8 --> Ports
 ```
 
 | Plugin (`src/plugins/*`) | License | Capabilities |
 | :--- | :---: | :--- |
 | `p2p-collab` | `Apache-2.0` | Serverless WebRTC + Yjs CRDT real-time collaboration, AES-256-GCM E2EE, peer cursors, per-user Undo, 32 KB asset streaming |
-| `sticky-clusters` | `Apache-2.0` | Freeform sticky leaflets with automatic organic cluster hulls, branch tethering, `Shift+Drag` cloning, branch crystallization, and `Alt+Drag` leaf-to-note conversion |
+| `branch-rotation` | `Apache-2.0` | 2D subtree canopy rotation (`↺` gizmo orb, live SVG Protractor Compass HUD, magnetic 45°/90° & `Shift` 15° snapping, `•••` orientation presets) |
+| `sticky-clusters` | `Apache-2.0` | Freeform sticky leaflets with automatic organic cluster hulls, branch tethering, adaptive `+🗒` cluster gizmo orb, `Shift+Drag` cloning, and `Alt+Drag` leaf-to-note conversion |
+| `media-content` | `Apache-2.0` | Polymorphic canvas content handlers (frameless images, inline audio/video players, file cards) and smart clipboard/drop ingestion |
 | `map-importers` | `Apache-2.0` | Client-side MindManager (`.mmap`: FloatingTopics, notes, links, tasks, relationships) & ThinkIt (`.mytx`: curves, colors, images) importers |
 | `file-viewers` | `Apache-2.0` | Split-screen document preview for Markdown (`.md`), Word (`.docx`/`.docs`), PDF (`.pdf`), and code/text (`.txt`, `.json`, `.csv`, etc.) |
 | `aqal-methodology` | `Apache-2.0` | AQAL 2.0 Integral Thinking Map & Workspace (4-quadrant compass, blind-spot radar, Cynefin router, 63 Centaur playbooks, dialectical synthesis) |
@@ -204,6 +209,7 @@ Room topics are `SHA-256` hashed and all SDP/ICE/Yjs payloads are `AES-256-GCM` 
 ## Technical Documentation
 
 - **[Full-Featured User Guide & Get Started (EN)](./docs/user-guide.en.md)** · **[Русская версия](./docs/user-guide.md)**
+- [Context-Adaptive Node Gizmo & 2D Branch Canopy Rotation Architecture](./docs/adaptive-gizmo-and-canopy-rotation.md)
 - [`.imx` Archive Format Specification (v7–v11 Reverse Engineering)](./docs/imx-format-specification.md)
 - [P2P WebRTC + Yjs E2EE Collaboration Specification](./docs/p2p-webrtc-collaboration-spec.md)
 - [Architecture & Geometry Specification](./docs/mvp-specification.md)

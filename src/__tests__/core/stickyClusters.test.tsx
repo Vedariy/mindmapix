@@ -3,7 +3,10 @@ import ReactDOM from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
+import { NodeInspector } from '../../components/inspector/NodeInspector';
 import { createChildNode, createEmptyMapDocument } from '../../core/model/document';
+import { getAqalDocMeta, getAqalNodeMeta } from '../../plugins/aqal-methodology/aqalModel';
+import { resolveLeafletCardPalette } from '../../plugins/sticky-clusters/ui/StickyCanvasLayers';
 import { setPluginEnabled } from '../../core/plugins/registry';
 import { createEditorStore } from '../../core/store/editorStore';
 import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
@@ -785,6 +788,73 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
     const spotWithDrawer = pickSmartStickyDropSpot(editor.store.state.doc, rootId);
     expect(vp.x + spotWithDrawer.x * vp.zoom).toBeCloseTo((320 + 1440) * 0.5, 0);
     expect(vp.y + spotWithDrawer.y * vp.zoom).toBeCloseTo(450, 0);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('безопасно рендерит NodeInspector для выделенного стикера и игнорирует неизвестные ключи палитр/AQAL без TypeError', async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const { doc, rootId } = createTwoBranchMap();
+    doc.pluginData = {
+      ...(doc.pluginData ?? {}),
+      aqal: { enabled: true, cynefinDomain: 'legacy-unknown-domain' },
+    };
+    doc.nodes[rootId]!.pluginData = {
+      aqal: { quadrant: 'invalid-quadrant' },
+    };
+
+    // Невалидные сохранённые ключи AQAL санитизируются без падения
+    expect(getAqalDocMeta(doc).cynefinDomain).toBeUndefined();
+    expect(getAqalNodeMeta(doc.nodes[rootId]).quadrant).toBeUndefined();
+
+    // Невалидный оттенок стикера в resolveLeafletCardPalette откатывается на amber
+    const fallbackPal = resolveLeafletCardPalette(
+      {
+        id: 'n-bad-tone',
+        text: 'Тест',
+        content: { type: 'text', text: 'Тест' },
+        createdAt: new Date().toISOString(),
+        anchorNodeId: rootId,
+        offsetX: 0,
+        offsetY: 0,
+        fallbackWorldX: 0,
+        fallbackWorldY: 0,
+        colorTone: 'slate' as never,
+      },
+      '#0284c7',
+      true,
+    );
+    expect(fallbackPal.stroke).toBeTruthy();
+
+    const editor = createEditorStore(doc);
+    const noteId = createStickyLeaflet(editor, {
+      worldPos: { x: 410, y: -80 },
+      text: 'Стикер по двойному клику',
+      startEdit: false,
+    });
+    editor.selectNode(noteId);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(NodeInspector, {
+          editor,
+          activeTab: 'style',
+          onTabChange: () => {},
+          onClose: () => {},
+        }),
+      );
+    });
+
+    expect(container.textContent).toContain('Оттенок стикера:');
+    // Неизвестный оттенок в setFreeNodesTone также не падает
+    expect(() => editor.setFreeNodesTone([noteId], 'slate' as never)).not.toThrow();
 
     await act(async () => {
       root.unmount();

@@ -21,11 +21,13 @@ import { FastCaptureView } from '../../components/views/FastCaptureView';
 import { RadialMapView } from '../../components/views/RadialMapView';
 import { measureVisibleSubtreeBoundsY } from '../../core/layout/smartLayout';
 import { createEmptyMapDocument } from '../../core/model/document';
+import { getActiveCollabProvider } from '../../core/plugins/registry';
 import { resetAppSettings, updateAppSettings } from '../../core/store/appSettingsStore';
 import {
   createEditorStore,
   resolveNodeVisualCenter,
   resolveVisibleCanvasLocalCenter,
+  resolveVisibleCanvasLocalRect,
 } from '../../core/store/editorStore';
 import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
 import { importImxArchive } from '../../io/imx/imxImporter';
@@ -289,17 +291,25 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(editor.store.state.doc.settings.viewMode).toBe('organic');
     expect(editor.store.state.doc.settings.backgroundColor).toBe('#0f172a');
 
-    const outlineToggleBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Структура'),
-    )!;
+    const outlineToggleBtn = container.querySelector(
+      '.instream-memory-trigger',
+    ) as HTMLButtonElement;
+    expect(outlineToggleBtn).not.toBeNull();
     await act(async () => {
       outlineToggleBtn.click();
     });
     expect(container.querySelector('.outline-drawer')).not.toBeNull();
 
-    const slideShowBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Слайд-шоу'),
-    )!;
+    const projectionTriggerBtn = container.querySelector(
+      '.instream-projection-trigger',
+    ) as HTMLButtonElement;
+    expect(projectionTriggerBtn).not.toBeNull();
+    await act(async () => {
+      projectionTriggerBtn.click();
+    });
+    const slideShowBtn = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.topbar-right .dropdown-item'),
+    ).find((b) => b.textContent?.includes('Слайд-шоу'))!;
     await act(async () => {
       slideShowBtn.click();
     });
@@ -834,9 +844,9 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
       root.render(<Wrapper />);
     });
 
-    // 1. В верхней шапке нет дублей кнопок создания/Undo, а «Структура» и «История» стоят рядом в левом блоке
+    // 1. В верхней шапке (InStream) нет дублей кнопок создания/Undo, а левый ящик пространственной памяти доступен из .topbar-left
     expect(
-      container.querySelector('.topbar-left button[aria-label="История изменений"]'),
+      container.querySelector('.topbar-left .instream-memory-trigger'),
     ).not.toBeNull();
     expect(
       Array.from(container.querySelectorAll<HTMLButtonElement>('.editor-top-rail button')).some(
@@ -1056,12 +1066,19 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
     expect(container.querySelector('.inspector-drawer')).toBeNull();
 
-    const settingsBtn = container.querySelector(
-      'button[aria-label="Настройки приложения"]',
+    const appearanceBtn = container.querySelector(
+      'button[aria-label="Вид и оформление"]',
     ) as HTMLButtonElement;
-    expect(settingsBtn).not.toBeNull();
+    expect(appearanceBtn).not.toBeNull();
     await act(async () => {
-      settingsBtn.click();
+      appearanceBtn.click();
+    });
+    const allSettingsItem = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.view-appearance-popover .dropdown-item'),
+    ).find((b) => b.textContent?.includes('Все настройки'))!;
+    expect(allSettingsItem).toBeDefined();
+    await act(async () => {
+      allSettingsItem.click();
     });
 
     const settingsDialog = container.querySelector('.app-settings-dialog') as HTMLElement;
@@ -1213,16 +1230,31 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
       root.render(<Wrapper />);
     });
 
-    // 1. На холсте у развёрнутых не-активных веток с детьми отображается индикатор развилки «−»
+    // 1. По умолчанию у развёрнутых не-активных веток на развилке отображается нейтральный символ пульта (gizmo),
+    // а при зажатом Alt он сменяется на инструмент сворачивания «−» (fold)
     const foldToggleLvl1 = container.querySelector(
       `[data-fold-toggle="${lvl1Id}"]`,
     ) as SVGGElement;
     expect(foldToggleLvl1).not.toBeNull();
     expect(foldToggleLvl1.getAttribute('data-fold-state')).toBe('expanded');
+    expect(foldToggleLvl1.getAttribute('data-junction-mode')).toBe('gizmo');
+    expect(foldToggleLvl1.querySelector('[data-junction-icon="gizmo"]')).not.toBeNull();
+    expect(foldToggleLvl1.querySelector('[data-junction-icon="fold"]')).toBeNull();
 
-    // Клик по «−» на холсте сворачивает поддерево Бэкенд -> появляется бейдж +2
+    // Зажимаем Alt — иконка пульта на развилке сменяется на инструмент сворачивания «−»
     await act(async () => {
-      foldToggleLvl1.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', altKey: true }));
+    });
+    expect(foldToggleLvl1.getAttribute('data-junction-mode')).toBe('fold');
+    expect(foldToggleLvl1.querySelector('[data-junction-icon="fold"]')).not.toBeNull();
+    expect(foldToggleLvl1.querySelector('[data-junction-icon="gizmo"]')).toBeNull();
+
+    // Клик с зажатым Alt по «−» на холсте сворачивает поддерево Бэкенд -> появляется бейдж +2
+    await act(async () => {
+      foldToggleLvl1.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, altKey: true }),
+      );
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false }));
     });
     expect(editor.store.state.doc.nodes[lvl1Id]!.collapsed).toBe(true);
     const collapsedBadgeLvl1 = container.querySelector(
@@ -1232,11 +1264,15 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(collapsedBadgeLvl1.getAttribute('data-fold-state')).toBe('collapsed');
     expect(collapsedBadgeLvl1.textContent).toContain('+2');
 
-    // Клик по бейджу +2 разворачивает обратно
+    // Клик по бейджу +2 разворачивает обратно -> снова нейтральный символ пульта
     await act(async () => {
       collapsedBadgeLvl1.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(editor.store.state.doc.nodes[lvl1Id]!.collapsed).toBe(false);
+    const reopenedToggle = container.querySelector(
+      `[data-fold-toggle="${lvl1Id}"]`,
+    ) as SVGGElement;
+    expect(reopenedToggle.getAttribute('data-junction-mode')).toBe('gizmo');
 
     // 2. При выделении ветки с детьми 5-я нижняя кнопка BranchTargetGizmo позволяет свернуть рекурсивно (Alt+Click)
     await act(async () => {
@@ -1359,7 +1395,10 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
       root.render(<Wrapper />);
     });
 
-    // 1. Открываем панель истории кнопкой в тулбаре
+    // 1. Открываем панель истории кнопкой в классическом тулбаре (или через вкладку памяти в InStream)
+    await act(async () => {
+      updateAppSettings({ headerUxParadigm: 'classic' });
+    });
     const historyBtn = container.querySelector(
       'button[aria-label="История изменений"]',
     ) as HTMLButtonElement;
@@ -2361,15 +2400,23 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(editor.store.state.doc.nodes[branchA]!.text).not.toMatch(/^\d+\.\s/);
     expect(hasTool('number-nodes')).toBe(false);
 
-    // 6. Включаем AQAL-режим через кнопку верхней панели -> для выделенной ветки появляется инструмент Hot Spot 🔥 (а для корня — нет)
-    const aqalToggleBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('AQAL'),
+    // 6. Включаем AQAL-режим через центральный мультиплексор «Оптика ▾» -> для выделенной ветки появляется инструмент Hot Spot 🔥 (а для корня — нет)
+    const opticsTrigger = container.querySelector(
+      '[data-testid="epistemic-optics-trigger"]',
     ) as HTMLButtonElement;
-    expect(aqalToggleBtn).toBeDefined();
+    expect(opticsTrigger).not.toBeNull();
     await act(async () => {
-      aqalToggleBtn.click();
+      opticsTrigger.click();
+    });
+    const aqalOpticItem = container.querySelector(
+      '[data-optic-id="aqal-toolbar-toggle"]',
+    ) as HTMLButtonElement;
+    expect(aqalOpticItem).not.toBeNull();
+    await act(async () => {
+      aqalOpticItem.click();
       editor.selectNode(branchA);
     });
+    expect(opticsTrigger.textContent).toContain('AQAL');
     expect(hasTool('aqal-hotspot')).toBe(true);
 
     await act(async () => {
@@ -2520,10 +2567,10 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(bgRect).not.toBeNull();
     expect(dockSelectBtn).not.toBeNull();
 
-    // 1. Узел не выбран, курсор находится в видимой зоне холста (clientX=920, clientY=150) -> вставка точно под курсор!
+    // 1. Узел не выбран, курсор находится в видимой зоне холста (clientX=860, clientY=180) -> вставка точно под курсор!
     await act(async () => {
       bgRect.dispatchEvent(
-        new MouseEvent('mousemove', { bubbles: true, clientX: 920, clientY: 150 }),
+        new MouseEvent('mousemove', { bubbles: true, clientX: 860, clientY: 180 }),
       );
       dispatchPaste({ text: 'Заметка под курсором' });
     });
@@ -2531,9 +2578,9 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     const notesAfterCursorPaste = getStickyNotesList();
     expect(notesAfterCursorPaste).toHaveLength(1);
     const seedNoteId = notesAfterCursorPaste[0]!.id;
-    // worldX = (920 - 500) / 1 = 420; worldY = (150 - 360) / 1 = -210
-    expect(notesAfterCursorPaste[0]!.fallbackWorldX).toBeCloseTo(420, 1);
-    expect(notesAfterCursorPaste[0]!.fallbackWorldY).toBeCloseTo(-210, 1);
+    // worldX = (860 - 500) / 1 = 360; worldY = (180 - 360) / 1 = -180
+    expect(notesAfterCursorPaste[0]!.fallbackWorldX).toBeCloseTo(360, 1);
+    expect(notesAfterCursorPaste[0]!.fallbackWorldY).toBeCloseTo(-180, 1);
 
     const clearCanvasSelections = async () => {
       await act(async () => {
@@ -2694,5 +2741,672 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(imgBoxChild).toBeDefined();
     expect(imgBoxChild!.kind).toBe('box');
     expect(imgBoxChild!.parentId).toBe(parentBranchId);
+  });
+
+  it('автоматически сдвигает холст при создании нового объекта (Tab / Enter / Paste / FreeNode) за пределами видимой области, не дёргая камеру для видимых объектов', async () => {
+    const doc = createEmptyMapDocument('Auto Pan Offscreen Created Node');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+    editor.setViewport({ x: 640, y: 400, zoom: 1 });
+
+    await act(async () => {
+      root.render(
+        <div className="editor-map-pane">
+          <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />
+        </div>,
+      );
+    });
+
+    const safe = resolveVisibleCanvasLocalRect();
+
+    // 1. Создание ветки в центре видимого холста НЕ дёргает камеру (panDx = 0, panDy = 0)
+    let centerBranchId = '';
+    await act(async () => {
+      centerBranchId = editor.addChildNode(rootId, 'organic')!;
+      editor.stopEditing();
+    });
+    expect(editor.store.state.doc.viewport.x).toBe(640);
+    expect(editor.store.state.doc.viewport.y).toBe(400);
+    expect(centerBranchId).toBeTruthy();
+
+    // 2. Ветка «Bottom» расположена у самого левого края экрана (screenX ≈ 55 px):
+    // создание новой дочерней ветки по Tab влево вынесло бы её и InlineEditor за левый край (< 0 px),
+    // но ensureNodeVisible автоматически сдвигает холст вправо так, чтобы и вся ветка, и поле ввода были целиком видны!
+    let bottomId = '';
+    await act(async () => {
+      bottomId = editor.addChildNode(rootId, 'organic', {
+        text: 'Bottom',
+        position: { x: -585, y: 120 },
+        startEdit: false,
+      })!;
+      // Фиксируем камеру так, чтобы кончик «Bottom» стоял ровно в 55 px от левого края окна
+      editor.setViewport({ x: 640, y: 400, zoom: 1 });
+    });
+
+    let offscreenLeftChildId = '';
+    await act(async () => {
+      offscreenLeftChildId = editor.addChildNode(bottomId, 'organic')!;
+    });
+
+    const vpAfterLeftTab = editor.store.state.doc.viewport;
+    const leftChild = editor.store.state.doc.nodes[offscreenLeftChildId]!;
+    expect(vpAfterLeftTab.x).toBeGreaterThan(750);
+
+    // Внешний левый кончик новой ветки целиком внутри видимой зоны
+    const childTipScreenX = leftChild.geometry.x * vpAfterLeftTab.zoom + vpAfterLeftTab.x;
+    expect(childTipScreenX).toBeGreaterThanOrEqual(safe.left);
+    expect(childTipScreenX).toBeLessThanOrEqual(safe.right);
+
+    // И плавающее поле ввода InlineEditor с активным курсором целиком внутри безопасной зоны холста!
+    const inlineOverlay = container.querySelector('.inline-editor-overlay') as HTMLDivElement;
+    const inlineTextarea = container.querySelector('.inline-editor-textarea') as HTMLTextAreaElement;
+    expect(inlineOverlay).not.toBeNull();
+    expect(inlineTextarea).not.toBeNull();
+    const editorCenterX = parseFloat(inlineOverlay.style.left);
+    const editorWidth = parseFloat(inlineTextarea.style.width);
+    expect(editorCenterX - editorWidth * 0.5).toBeGreaterThanOrEqual(safe.left - 1);
+    expect(editorCenterX + editorWidth * 0.5).toBeLessThanOrEqual(safe.right + 1);
+
+    // 3. Аналогично по вертикали: ветка у нижнего края холста -> создание сиблинга ниже по Enter сдвигает холст вверх над нижним доком
+    await act(async () => {
+      editor.stopEditing();
+      editor.moveNodeTo(bottomId, -200, 315);
+      editor.setViewport({ x: 640, y: 400, zoom: 1 });
+    });
+    let bottomSiblingId = '';
+    await act(async () => {
+      bottomSiblingId = editor.addSiblingNode(bottomId, false)!;
+    });
+    const vpAfterBottomEnter = editor.store.state.doc.viewport;
+    const bottomSibling = editor.store.state.doc.nodes[bottomSiblingId]!;
+    expect(vpAfterBottomEnter.y).toBeLessThan(400);
+    const siblingScreenY = bottomSibling.geometry.y * vpAfterBottomEnter.zoom + vpAfterBottomEnter.y;
+    expect(siblingScreenY).toBeLessThanOrEqual(safe.bottom);
+    expect(siblingScreenY).toBeGreaterThanOrEqual(safe.top);
+  });
+
+  it('разделяет верхнее меню намерений на пару топологических глифов (Исток и Сохранение/Проекция) и поддерживает смену семейства и режима подписей', async () => {
+    resetAppSettings();
+    updateAppSettings({ headerUxParadigm: 'classic' });
+    const editor = createEditorStore(createEmptyMapDocument('Интеллектуальный сад'));
+    let createdNew = 0;
+    let savedOmx = 0;
+    let exportedBackup = 0;
+    let exportedSvg = 0;
+
+    const Wrapper: React.FC = () => {
+      const [settingsOpen, setSettingsOpen] = React.useState(false);
+      return (
+        <div className="editor-map-pane">
+          <EditorToolbars
+            editor={editor}
+            inspectorOpen={false}
+            outlineOpen={false}
+            onToggleInspector={() => {}}
+            onToggleOutline={() => {}}
+            onStartPresentation={() => {}}
+            onNavigateDashboard={() => {}}
+            onCreateNewMap={() => {
+              createdNew += 1;
+            }}
+            onOpenFileDialog={() => {}}
+            onSaveOmx={() => {
+              savedOmx += 1;
+            }}
+            onExportWorkspaceBackup={() => {
+              exportedBackup += 1;
+            }}
+            onExportSvg={() => {
+              exportedSvg += 1;
+            }}
+            onExportPng={() => {}}
+            onExportOpml={() => {}}
+            onFitScreen={() => {}}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+          <AppSettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            editor={editor}
+          />
+        </div>
+      );
+    };
+
+    await act(async () => {
+      root.render(<Wrapper />);
+    });
+
+    // 1. По умолчанию выбрана «Топология графа» и функциональные подписи «Карта» / «Экспорт» (старое «Файл» убрано)
+    expect(container.querySelector('.file-menu-trigger')).toBeNull();
+    const emergenceBtn = container.querySelector(
+      '.emergence-menu-trigger',
+    ) as HTMLButtonElement;
+    const manifestBtn = container.querySelector('.manifest-menu-trigger') as HTMLButtonElement;
+    expect(emergenceBtn).not.toBeNull();
+    expect(manifestBtn).not.toBeNull();
+    expect(emergenceBtn.querySelector('svg.mmx-glyph-topology')).not.toBeNull();
+    expect(manifestBtn.querySelector('svg.mmx-glyph-topology')).not.toBeNull();
+    expect(emergenceBtn.textContent).toContain('Карта');
+    expect(manifestBtn.textContent).toContain('Экспорт');
+
+    // 2. Открытие первого меню (Исток) -> создание новой карты
+    await act(async () => {
+      emergenceBtn.click();
+    });
+    const newMapItem = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.topbar-left .dropdown-item'),
+    ).find((b) => b.textContent?.includes('Новая карта'))!;
+    expect(newMapItem).toBeDefined();
+    await act(async () => {
+      newMapItem.click();
+    });
+    expect(createdNew).toBe(1);
+
+    // 3. Открытие второго меню разделяет «Сохранение среды» (Preserve) и «Внешние представления» (Project)
+    await act(async () => {
+      manifestBtn.click();
+    });
+    const captions = Array.from(
+      container.querySelectorAll('.topbar-left .dropdown-section-caption'),
+    ).map((el) => el.textContent?.trim());
+    expect(captions).toEqual(['Сохранение среды', 'Внешние представления']);
+
+    const saveItem = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.topbar-left .dropdown-item'),
+    ).find((b) => b.textContent?.includes('Сохранить на диск (.omx)'))!;
+    await act(async () => {
+      saveItem.click();
+    });
+    expect(savedOmx).toBe(1);
+
+    await act(async () => {
+      manifestBtn.click();
+    });
+    const backupItem = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.topbar-left .dropdown-item'),
+    ).find((b) => b.textContent?.includes('Бэкап пространства'))!;
+    await act(async () => {
+      backupItem.click();
+    });
+    expect(exportedBackup).toBe(1);
+
+    await act(async () => {
+      manifestBtn.click();
+    });
+    const svgItem = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.topbar-left .dropdown-item'),
+    ).find((b) => b.textContent?.includes('Экспорт в SVG'))!;
+    await act(async () => {
+      svgItem.click();
+    });
+    expect(exportedSvg).toBe(1);
+
+    // 4. Переключение на «Семя и Мембрана», нарративные подписи и режим «Только глифы» без культурного шума подписи
+    await act(async () => {
+      updateAppSettings({
+        intentionGlyphFamily: 'biomorphic',
+        intentionGlyphLabelMode: 'narrative',
+      });
+    });
+    expect(emergenceBtn.querySelector('svg.mmx-glyph-biomorphic')).not.toBeNull();
+    expect(manifestBtn.querySelector('svg.mmx-glyph-biomorphic')).not.toBeNull();
+    expect(emergenceBtn.textContent).toContain('Исток');
+    expect(manifestBtn.textContent).toContain('Проекция');
+
+    await act(async () => {
+      updateAppSettings({ intentionGlyphLabelMode: 'glyph-only' });
+    });
+    expect(emergenceBtn.querySelector('.intention-menu-label')).toBeNull();
+    expect(manifestBtn.querySelector('.intention-menu-label')).toBeNull();
+  });
+
+  it('применяет изменённый текст (как по Enter) при клике на пустом месте во всех режимах (узлы, новые ветки, связи, заголовок карты, Пузыри, Радиус), а отменяет только по Esc', async () => {
+    const setReactControlValue = (
+      el: HTMLInputElement | HTMLTextAreaElement,
+      nextValue: string,
+    ) => {
+      const proto =
+        el instanceof HTMLTextAreaElement
+          ? window.HTMLTextAreaElement.prototype
+          : window.HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      setter?.call(el, nextValue);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    const doc = createEmptyMapDocument('Карта проверки коммита');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+    const branchA = editor.addChildNode(rootId, 'organic', { text: 'Исходная А', startEdit: false })!;
+    const branchB = editor.addChildNode(rootId, 'box', { text: 'Блок Б', startEdit: false })!;
+    const relId = editor.addRelationship(branchA, branchB, 'Старая связь')!;
+
+    await act(async () => {
+      root.render(
+        <div className="editor-shell" style={{ width: 1280, height: 800 }}>
+          <EditorToolbars
+            editor={editor}
+            inspectorOpen={false}
+            outlineOpen={false}
+            onToggleInspector={() => {}}
+            onToggleOutline={() => {}}
+            onStartPresentation={() => {}}
+            onNavigateDashboard={() => {}}
+            onCreateNewMap={() => {}}
+            onOpenFileDialog={() => {}}
+            onSaveOmx={() => {}}
+            onExportSvg={() => {}}
+            onExportPng={() => {}}
+            onExportOpml={() => {}}
+            onFitScreen={() => {}}
+          />
+          <MindMapCanvas
+            editor={editor}
+            spacePressed={false}
+            onOpenInspectorTab={() => {}}
+          />
+        </div>,
+      );
+    });
+
+    const svgStage = container.querySelector('svg.canvas-stage') as SVGSVGElement;
+    const bgRect = container.querySelector('#canvas-bg-rect') as SVGRectElement;
+    expect(svgStage).not.toBeNull();
+    expect(bgRect).not.toBeNull();
+
+    // 1. Существующий узел: редактируем текст и кликаем на пустое место холста (БЕЗ Enter и БЕЗ предварительного blur) -> текст применяется
+    await act(async () => {
+      editor.startEditing(branchA);
+    });
+    const nodeTa = container.querySelector('textarea.inline-editor-textarea') as HTMLTextAreaElement;
+    expect(nodeTa).not.toBeNull();
+    await act(async () => {
+      setReactControlValue(nodeTa, 'Применено кликом в фон');
+    });
+    await act(async () => {
+      bgRect.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      bgRect.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(editor.store.state.editingNodeId).toBeNull();
+    expect(editor.store.state.doc.nodes[branchA]!.text).toBe('Применено кликом в фон');
+
+    // Проверка Esc: редактируем узел и жмём Escape -> изменения отменяются
+    await act(async () => {
+      editor.startEditing(branchA);
+    });
+    const nodeTaEsc = container.querySelector('textarea.inline-editor-textarea') as HTMLTextAreaElement;
+    await act(async () => {
+      setReactControlValue(nodeTaEsc, 'Черновик для отмены');
+      nodeTaEsc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(editor.store.state.editingNodeId).toBeNull();
+    expect(editor.store.state.doc.nodes[branchA]!.text).toBe('Применено кликом в фон');
+
+    // 2. Свежесозданная ветка (как по Tab): вводим название и кликаем в пустое место -> ветка сохраняется с новым текстом
+    let freshId = '';
+    await act(async () => {
+      freshId = editor.addChildNode(branchA, 'organic')!;
+    });
+    const freshTa = container.querySelector('textarea.inline-editor-textarea') as HTMLTextAreaElement;
+    expect(freshTa).not.toBeNull();
+    await act(async () => {
+      setReactControlValue(freshTa, 'Новая ветка кликом');
+      bgRect.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(editor.store.state.editingNodeId).toBeNull();
+    expect(editor.store.state.doc.nodes[freshId]?.text).toBe('Новая ветка кликом');
+
+    // 3. Редактируем один узел и сразу кликаем/выбираем другой узел -> текст первого применяется
+    await act(async () => {
+      editor.startEditing(branchB);
+    });
+    const boxTa = container.querySelector('textarea.inline-editor-textarea') as HTMLTextAreaElement;
+    await act(async () => {
+      setReactControlValue(boxTa, 'Обновлённый Блок Б');
+      editor.selectNode(branchA);
+    });
+    expect(editor.store.state.doc.nodes[branchB]!.text).toBe('Обновлённый Блок Б');
+    expect(editor.store.state.selectedNodeId).toBe(branchA);
+
+    // 4. Подпись соединительной линии (Relationship): клик на пустом месте применяет, Escape отменяет
+    await act(async () => {
+      editor.startEditingRelationship(relId);
+    });
+    const relTa = container.querySelector(
+      'textarea[aria-label="Текст соединительной линии"]',
+    ) as HTMLTextAreaElement;
+    expect(relTa).not.toBeNull();
+    await act(async () => {
+      setReactControlValue(relTa, 'Связь применена кликом');
+      bgRect.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(editor.store.state.editingRelId).toBeNull();
+    expect(editor.store.state.doc.relationships?.find((r) => r.id === relId)?.label).toBe(
+      'Связь применена кликом',
+    );
+
+    await act(async () => {
+      editor.startEditingRelationship(relId);
+    });
+    const relTaEsc = container.querySelector(
+      'textarea[aria-label="Текст соединительной линии"]',
+    ) as HTMLTextAreaElement;
+    await act(async () => {
+      setReactControlValue(relTaEsc, 'Отменённая связь');
+      relTaEsc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(editor.store.state.editingRelId).toBeNull();
+    expect(editor.store.state.doc.relationships?.find((r) => r.id === relId)?.label).toBe(
+      'Связь применена кликом',
+    );
+
+    // 5. Заголовок карты в верхней панели: клик на пустом холсте снимает фокус и применяет обрезанный заголовок, а Escape откатывает
+    const titleInput = container.querySelector('input.map-title-input') as HTMLInputElement;
+    expect(titleInput).not.toBeNull();
+    await act(async () => {
+      titleInput.focus();
+      setReactControlValue(titleInput, '  Новый заголовок карты  ');
+      bgRect.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(editor.store.state.doc.meta.title).toBe('Новый заголовок карты');
+
+    await act(async () => {
+      titleInput.focus();
+      setReactControlValue(titleInput, 'Случайный ввод');
+      titleInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(editor.store.state.doc.meta.title).toBe('Новый заголовок карты');
+
+    // 6. Режим «Пузыри» (FastCaptureView): клик на пустом месте холста сохраняет текст редактируемого пузыря, Esc отменяет
+    await act(async () => {
+      root.render(<FastCaptureView editor={editor} />);
+    });
+    const bubbleGroup = Array.from(
+      container.querySelectorAll<SVGGElement>('g.capture-bubble-node'),
+    ).find((g) => g.textContent?.includes('Обновлённый Блок Б'))!;
+    expect(bubbleGroup).toBeDefined();
+    await act(async () => {
+      bubbleGroup.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const bubbleInput = container.querySelector(
+      '.inline-editor-overlay input.input-control',
+    ) as HTMLInputElement;
+    expect(bubbleInput).not.toBeNull();
+    const captureSvg = container.querySelector('svg.fast-capture-stage') as SVGSVGElement;
+    await act(async () => {
+      setReactControlValue(bubbleInput, 'Пузырь сохранён кликом');
+      captureSvg.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(container.querySelector('.inline-editor-overlay')).toBeNull();
+    expect(editor.store.state.doc.nodes[branchB]!.text).toBe('Пузырь сохранён кликом');
+
+    // 7. Режим «Радиус» (RadialMapView): клик на пустом месте сохраняет текст сектора, Esc отменяет
+    await act(async () => {
+      editor.selectNode(branchB);
+      root.render(<RadialMapView editor={editor} />);
+    });
+    const editRadialBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (b) => b.textContent?.includes('Текст'),
+    )!;
+    expect(editRadialBtn).toBeDefined();
+    await act(async () => {
+      editRadialBtn.click();
+    });
+    const radialInput = container.querySelector(
+      '.inline-editor-overlay input.inline-editor-textarea',
+    ) as HTMLInputElement;
+    expect(radialInput).not.toBeNull();
+    const radialSvg = container.querySelector('svg.canvas-stage') as SVGSVGElement;
+    await act(async () => {
+      setReactControlValue(radialInput, 'Сектор сохранён кликом');
+      radialSvg.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }));
+    });
+    expect(container.querySelector('.inline-editor-overlay')).toBeNull();
+    expect(editor.store.state.doc.nodes[branchB]!.text).toBe('Сектор сохранён кликом');
+  });
+
+  it('поддерживает нейроэргономическую архитектуру шапки InStream (Триада, Оптики O(1), Орбита Соприсутствия ⚭, физика тишины, затихание при вводе) и переключение Classic <-> InStream', async () => {
+    resetAppSettings();
+    const editor = createEditorStore(createEmptyMapDocument('Нейропространство 2026'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+    const collabProvider = getActiveCollabProvider();
+    const collabSession = collabProvider?.createSession({
+      mapId: editor.store.state.doc.id,
+      editor,
+    });
+
+    let createdCount = 0;
+    let presentedCount = 0;
+    let savedCount = 0;
+
+    const Wrapper: React.FC = () => {
+      const [outlineOpen, setOutlineOpen] = React.useState(false);
+      const [historyOpen, setHistoryOpen] = React.useState(false);
+      const [inspectorOpen, setInspectorOpen] = React.useState(true);
+      const [settingsOpen, setSettingsOpen] = React.useState(false);
+
+      return (
+        <div className="editor-map-pane">
+          <EditorToolbars
+            editor={editor}
+            collabToolbarSlot={collabSession?.renderToolbarControl()}
+            currentWorkspace={{
+              id: 'ws-core',
+              name: 'Ядро',
+              icon: '🌱',
+              color: '#0284c7',
+            }}
+            workspaceMaps={[{ id: editor.store.state.doc.id, title: 'Нейропространство 2026' }]}
+            currentMapId={editor.store.state.doc.id}
+            inspectorOpen={inspectorOpen}
+            outlineOpen={outlineOpen}
+            historyOpen={historyOpen}
+            onToggleInspector={() => setInspectorOpen((v) => !v)}
+            onToggleOutline={() =>
+              setOutlineOpen((v) => {
+                const next = !v;
+                if (next) setHistoryOpen(false);
+                return next;
+              })
+            }
+            onToggleHistory={() =>
+              setHistoryOpen((v) => {
+                const next = !v;
+                if (next) setOutlineOpen(false);
+                return next;
+              })
+            }
+            onStartPresentation={() => {
+              presentedCount += 1;
+            }}
+            onNavigateDashboard={() => {}}
+            onCreateNewMap={() => {
+              createdCount += 1;
+            }}
+            onOpenFileDialog={() => {}}
+            onSaveOmx={() => {
+              savedCount += 1;
+            }}
+            onExportSvg={() => {}}
+            onExportPng={() => {}}
+            onExportOpml={() => {}}
+            onFitScreen={() => {}}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+          {outlineOpen && (
+            <OutlineDrawer
+              editor={editor}
+              onClose={() => setOutlineOpen(false)}
+              onSwitchToHistory={() => {
+                setOutlineOpen(false);
+                setHistoryOpen(true);
+              }}
+            />
+          )}
+          {historyOpen && (
+            <HistoryDrawer
+              editor={editor}
+              onClose={() => setHistoryOpen(false)}
+              onSwitchToOutline={() => {
+                setHistoryOpen(false);
+                setOutlineOpen(true);
+              }}
+            />
+          )}
+          <AppSettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            editor={editor}
+          />
+        </div>
+      );
+    };
+
+    try {
+      await act(async () => {
+        editor.selectNode(null);
+        editor.setSaveStatus('saved');
+        root.render(<Wrapper />);
+      });
+
+      // 1. По умолчанию включён режим InStream, вечная зелёная галочка «сохранено» скрыта, фантомного инспектора нет
+      const rail = container.querySelector('.editor-top-rail') as HTMLElement;
+      expect(rail.getAttribute('data-header-paradigm')).toBe('instream');
+      expect(container.querySelector('.topbar-left .save-status-badge')).toBeNull();
+      expect(container.querySelector('.topbar-left .emergence-menu-trigger')).toBeNull();
+      expect(container.querySelector('button[aria-label="Инспектор свойств"]')).toBeNull();
+
+      // При записи (saving) индикатор мягко проявляется, а при выделении узла появляется кнопка инспектора
+      await act(async () => {
+        editor.setSaveStatus('saving');
+        editor.selectNode(rootId);
+      });
+      expect(container.querySelector('.topbar-left .save-status-badge.saving')).not.toBeNull();
+      expect(container.querySelector('button[aria-label="Инспектор свойств"]')).not.toBeNull();
+      await act(async () => {
+        editor.setSaveStatus('saved');
+        editor.selectNode(null);
+      });
+
+      // 2. Единая хлебная крошка «Пространство ▾» открывает создание новой карты без отдельной кнопки «Карта ▾»
+      const spaceBtn = container.querySelector('.instream-space-trigger') as HTMLButtonElement;
+      expect(spaceBtn.textContent).toContain('Ядро');
+      await act(async () => {
+        spaceBtn.click();
+      });
+      const newMapBtn = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.topbar-left .dropdown-item'),
+      ).find((b) => b.textContent?.includes('Новая карта'))!;
+      await act(async () => {
+        newMapBtn.click();
+      });
+      expect(createdCount).toBe(1);
+
+      // 3. Единый левый ящик пространственной памяти переключает вкладки «Структура <-> История»
+      const memBtn = container.querySelector('.instream-memory-trigger') as HTMLButtonElement;
+      await act(async () => {
+        memBtn.click();
+      });
+      expect(container.querySelector('.outline-drawer')).not.toBeNull();
+      const toHistoryTab = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.spatial-memory-tab'),
+      ).find((b) => b.textContent?.includes('История'))!;
+      await act(async () => {
+        toHistoryTab.click();
+      });
+      expect(container.querySelector('.history-drawer')).not.toBeNull();
+      await act(async () => {
+        memBtn.click();
+      });
+      expect(container.querySelector('.history-drawer')).toBeNull();
+
+      // 4. В центре — цельный русский ряд поверхностей («Капсулы», «Поток») + O(1) мультиплексор «Оптика ▾»
+      const pillLabels = Array.from(
+        container.querySelectorAll('.topbar-center .view-pill'),
+      ).map((el) => el.textContent?.trim());
+      expect(pillLabels).toEqual(['Органика', 'Капсулы', 'Радиус', 'Поток']);
+
+      const opticsBtn = container.querySelector(
+        '[data-testid="epistemic-optics-trigger"]',
+      ) as HTMLButtonElement;
+      expect(opticsBtn.textContent).toContain('Оптика');
+
+      // 5. Орбита Соприсутствия (⚭ Live P2P) вынесена в самостоятельную круглую капсулу вне .topbar-right без радиоантенны и без точки в покое
+      const presenceOrbit = container.querySelector(
+        '[data-testid="topbar-presence-orbit"]',
+      ) as HTMLElement;
+      expect(presenceOrbit).not.toBeNull();
+      expect(container.querySelector('.topbar-right')?.contains(presenceOrbit)).toBe(false);
+      expect(presenceOrbit.querySelector('svg.mmx-presence-orbit-glyph')).not.toBeNull();
+      expect(presenceOrbit.querySelector('.collab-dot')).toBeNull();
+
+      // 6. Единый правый узел «Проекция ▾» объединяет Живой показ (Слайд-шоу), Сохранение среды и Внешние представления
+      const projBtn = container.querySelector('.instream-projection-trigger') as HTMLButtonElement;
+      await act(async () => {
+        projBtn.click();
+      });
+      const projItems = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.topbar-right .dropdown-item'),
+      );
+      await act(async () => {
+        projItems.find((b) => b.textContent?.includes('Слайд-шоу'))!.click();
+      });
+      expect(presentedCount).toBe(1);
+
+      await act(async () => {
+        projBtn.click();
+      });
+      await act(async () => {
+        Array.from(
+          container.querySelectorAll<HTMLButtonElement>('.topbar-right .dropdown-item'),
+        )
+          .find((b) => b.textContent?.includes('Сохранить на диск (.omx)'))!
+          .click();
+      });
+      expect(savedCount).toBe(1);
+
+      // 7. Кинетическое затихание шапки во время ввода текста в ветке холста (без сдвига геометрии)
+      expect(rail.classList.contains('is-kinetically-quieted')).toBe(false);
+      await act(async () => {
+        editor.startEditing(rootId);
+      });
+      expect(rail.classList.contains('is-kinetically-quieted')).toBe(true);
+      await act(async () => {
+        editor.stopEditing();
+      });
+      expect(rail.classList.contains('is-kinetically-quieted')).toBe(false);
+
+      // 8. Переключение в режим «Классика (Classic)» через окно Настроек и обратно в «Поток (InStream)»
+      await act(async () => {
+        (
+          container.querySelector('button[aria-label="Вид и оформление"]') as HTMLButtonElement
+        ).click();
+      });
+      await act(async () => {
+        Array.from(
+          container.querySelectorAll<HTMLButtonElement>('.view-appearance-popover .dropdown-item'),
+        )
+          .find((b) => b.textContent?.includes('Все настройки'))!
+          .click();
+      });
+      const classicModeBtn = container.querySelector(
+        '[data-header-paradigm="classic"]',
+      ) as HTMLButtonElement;
+      expect(classicModeBtn).not.toBeNull();
+      await act(async () => {
+        classicModeBtn.click();
+      });
+      expect(rail.getAttribute('data-header-paradigm')).toBe('classic');
+      expect(container.querySelector('.topbar-left .emergence-menu-trigger')).not.toBeNull();
+    } finally {
+      collabSession?.stopSession();
+    }
   });
 });

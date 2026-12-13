@@ -169,6 +169,8 @@ export interface MindNode {
     height?: number;
     /** Угол поворота узла в градусах (-180..180) */
     rotation?: number;
+    /** Угол направления роста дочерней кроны под-веток в радианах (-π..π]; undefined — классический горизонтальный выход 0 / π */
+    growthAngle?: number;
     userSized?: boolean;
     controlPoints?: [ControlPointRel, ControlPointRel];
     capturePos?: Point;
@@ -224,6 +226,77 @@ export interface AssetMeta {
   originalName?: string;
 }
 
+export type HorizonPossibilityState = 'latent' | 'focused' | 'sprouted' | 'dormant';
+
+export type SeedPlantingMode = 'soil-leaflets' | 'initial-branches' | 'roots-only';
+
+/**
+ * Возможность, проступившая при проекции знаний карты на некоторый контекст (поверхность Горизонта).
+ */
+export interface HorizonPossibility {
+  id: string;
+  /** Поверхность контекста проекции (например, «Повседневность», «Доход», «Садовое сообщество») */
+  contextSurface: string;
+  /** Образ возможного будущего / направления */
+  title: string;
+  /** Краткое раскрытие смысла или гипотезы */
+  summary?: string;
+  /** ID узлов текущей карты, питающих эту возможность (подсвечиваются на холсте при наведении) */
+  sourceNodeIds: string[];
+  /** Опциональные вопросы-семена или опорные тезисы для будущего дочернего пространства */
+  suggestedSeeds?: string[];
+  /** Органическое состояние проявленности */
+  state: HorizonPossibilityState;
+  /** ID отпочкованной карты, если возможность проросла в самостоятельное пространство */
+  spawnedMapId?: string;
+  /** Кэшированное название отпочкованной карты (для автономного отображения в одиночном .omx) */
+  spawnedMapTitle?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Намерение, активная цель и поверхность Горизонта конкретного интеллектуального пространства.
+ */
+export interface MapHorizonMeta {
+  /** Исходный вектор внимания («С каким вопросом или интересом я здесь?») */
+  intention?: string;
+  /** Прямая формулировка текущей Цели, если она задана вне карточек Горизонта */
+  customGoal?: string;
+  /** ID возможности из `possibilities`, выбранной текущей активной Целью этого пространства */
+  focusedPossibilityId?: string;
+  /** Свёрнута ли невесомая строка-ориентир Цели под шапкой */
+  focusStripCollapsed?: boolean;
+  /** Накопленный спектр возможностей на Горизонте карты */
+  possibilities: HorizonPossibility[];
+}
+
+/**
+ * Слепок одного питающего узла из карты-источника (сохраняет читаемость корней даже вне исходной библиотеки).
+ */
+export interface RootNodeAnchor {
+  sourceNodeId: string;
+  snapshotText: string;
+  branchColor?: string;
+}
+
+/**
+ * Корневая связь пространства с картой-источником знаний (микориза знаний M <-> N).
+ */
+export interface MapRootOriginLink {
+  id: string;
+  sourceMapId: string;
+  /** Кэшированное название карты-источника на случай автономной передачи файла .omx */
+  sourceMapTitle: string;
+  /** Контекст проекции, через который родилась связь */
+  contextSurface?: string;
+  /** Ссылка на конкретную карточку Горизонта в исходной карте */
+  sourcePossibilityId?: string;
+  /** Конкретные узлы-корни исходной карты, питающие данное пространство */
+  rootNodes: RootNodeAnchor[];
+  createdAt: string;
+}
+
 export interface MapDocument {
   schemaVersion: 1;
   id: string;
@@ -238,6 +311,10 @@ export interface MapDocument {
     workspaceId?: string;
     parentMapId?: string;
     parentNodeId?: string;
+    /** Намерение, активная Цель и Горизонт возможностей данного пространства */
+    horizon?: MapHorizonMeta;
+    /** Питающие корни из других интеллектуальных пространств (микориза знаний) */
+    rootOrigins?: MapRootOriginLink[];
   };
   settings: {
     backgroundColor: string;
@@ -276,6 +353,16 @@ export interface MapSummary {
   workspaceId?: string;
   parentMapId?: string;
   parentNodeId?: string;
+  /** Текущий активный ориентир (выбранная Цель с Горизонта либо customGoal) */
+  activeFocusLabel?: string;
+  /** Исходное намерение карты, если задано */
+  intentionLabel?: string;
+  /** Количество активных возможностей на Горизонте */
+  horizonCount?: number;
+  /** ID карт-источников, питающих эту карту корнями */
+  rootSourceMapIds?: string[];
+  /** ID карт, проросших из Горизонта этой карты */
+  sproutedMapIds?: string[];
   previewSvg?: string;
 }
 

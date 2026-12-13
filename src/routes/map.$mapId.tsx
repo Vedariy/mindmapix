@@ -4,6 +4,11 @@ import { useStore } from '@tanstack/react-store';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MindMapCanvas } from '../components/canvas/MindMapCanvas';
 import { HistoryDrawer } from '../components/history/HistoryDrawer';
+import { HorizonSurfaceSheet } from '../components/horizon/HorizonSurfaceSheet';
+import {
+  type ReferenceMapSplitRequest,
+  RootsPopover,
+} from '../components/horizon/RootsPopover';
 import { NodeInspector } from '../components/inspector/NodeInspector';
 import { OutlineDrawer } from '../components/outline/OutlineDrawer';
 import { PresentationOverlay } from '../components/presentation/PresentationOverlay';
@@ -15,6 +20,12 @@ import {
   type FilePreviewRequest,
   FilePreviewSplitPane,
 } from '../components/viewer/FilePreviewSplitPane';
+import { ReferenceMapSplitPane } from '../components/viewer/ReferenceMapSplitPane';
+import {
+  VISUAL_VIEWPORT_ZOOM_THRESHOLD,
+  getBrowserVisualViewportScale,
+  shouldAllowBrowserPinchZoomOut,
+} from '../core/geometry/viewportZoomGuard';
 import {
   createId,
   isFreeRootNode,
@@ -25,7 +36,9 @@ import { buildMapBreadcrumbs } from '../core/model/submap';
 import {
   type AttachedFile,
   DEFAULT_WORKSPACE_ID,
+  type HorizonPossibility,
   type MapSnapshot,
+  type SeedPlantingMode,
 } from '../core/model/types';
 import {
   getRegisteredCanvasOverlays,
@@ -61,6 +74,7 @@ import {
   useCreateMapMutation,
   useExtractSubtreeToSubmapMutation,
   useImportMapFileMutation,
+  useSproutProjectedMapMutation,
   workspaceQueryKeys,
   workspacesListQueryOptions,
 } from '../io/queries/mapQueries';
@@ -109,6 +123,7 @@ function MapEditorRoutePage(): React.ReactElement {
   const createMapMutation = useCreateMapMutation();
   const importMapMutation = useImportMapFileMutation();
   const extractSubmapMutation = useExtractSubtreeToSubmapMutation();
+  const sproutProjectedMapMutation = useSproutProjectedMapMutation();
 
   const editorRef = useRef(createEditorStore());
   const editor = editorRef.current;
@@ -143,9 +158,14 @@ function MapEditorRoutePage(): React.ReactElement {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<'style' | 'content'>(search.panel ?? 'style');
   const [filePreview, setFilePreview] = useState<FilePreviewRequest | null>(null);
+  const [referenceSplit, setReferenceSplit] = useState<ReferenceMapSplitRequest | null>(null);
   const [splitWidthPct, setSplitWidthPct] = useState(46);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [horizonOpen, setHorizonOpen] = useState(false);
+  const [rootsPopoverOpen, setRootsPopoverOpen] = useState(false);
+  const [pickingRootNodes, setPickingRootNodes] = useState(false);
+  const [pickedHorizonNodeIds, setPickedHorizonNodeIds] = useState<string[]>([]);
   const [snapshotsRevision, setSnapshotsRevision] = useState(0);
   const lastAutoSnapshotAtRef = useRef<number>(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -156,6 +176,39 @@ function MapEditorRoutePage(): React.ReactElement {
   const diskFeedbackTimerRef = useRef<number | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const appSettings = useAppSettings();
+  const [browserPinchViewport, setBrowserPinchViewport] = useState<{
+    scale: number;
+    offsetLeft: number;
+    offsetTop: number;
+    height: number;
+  } | null>(null);
+  const [browserPinchHintDismissed, setBrowserPinchHintDismissed] = useState(false);
+
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+    const syncVisualViewport = () => {
+      const scale = getBrowserVisualViewportScale();
+      if (scale > 1.04) {
+        setBrowserPinchViewport({
+          scale,
+          offsetLeft: vv.offsetLeft,
+          offsetTop: vv.offsetTop,
+          height: vv.height,
+        });
+      } else {
+        setBrowserPinchViewport(null);
+        setBrowserPinchHintDismissed(false);
+      }
+    };
+    syncVisualViewport();
+    vv.addEventListener('resize', syncVisualViewport);
+    vv.addEventListener('scroll', syncVisualViewport);
+    return () => {
+      vv.removeEventListener('resize', syncVisualViewport);
+      vv.removeEventListener('scroll', syncVisualViewport);
+    };
+  }, []);
 
   const flashDiskFeedback = useCallback((message: string) => {
     setDiskSaveFeedback(message);
@@ -344,10 +397,17 @@ function MapEditorRoutePage(): React.ReactElement {
     editor.loadDocument(bundle.document);
 
     if (search.focus && bundle.document.nodes[search.focus]) {
+      const targetNode = bundle.document.nodes[search.focus]!;
       editor.selectNode(search.focus);
-    }
-
-    if (bundle.document.viewport.x === 0 && bundle.document.viewport.y === 0) {
+      requestAnimationFrame(() => {
+        const z = editor.store.state.doc.viewport.zoom || 1;
+        editor.setViewport({
+          x: Math.round(window.innerWidth / 2 - targetNode.geometry.x * z),
+          y: Math.round(window.innerHeight / 2 - targetNode.geometry.y * z),
+          zoom: z,
+        });
+      });
+    } else if (bundle.document.viewport.x === 0 && bundle.document.viewport.y === 0) {
       requestAnimationFrame(() => {
         editor.fitToViewport(window.innerWidth, window.innerHeight);
       });
@@ -471,20 +531,86 @@ function MapEditorRoutePage(): React.ReactElement {
   );
 
   const handleOpenLinkedMap = useCallback(
-    async (targetMapId: string) => {
+    async (targetMapId: string, focusNodeId?: string) => {
       const currentDoc = editor.store.state.doc;
-      if (currentDoc.id === targetMapId) return;
-      // Сохраняем текущую карту перед переходом во вложенную/соседнюю
+      if (currentDoc.id === targetMapId) {
+        if (focusNodeId && currentDoc.nodes[focusNodeId]) {
+          editor.selectNode(focusNodeId);
+        }
+        return;
+      }
+      // Сохраняем текущую карту перед переходом во вложенную/соседнюю/корневую
       await mapRepository.saveMap(currentDoc);
       setFilePreview(null);
+      setReferenceSplit(null);
+      setHorizonOpen(false);
+      setRootsPopoverOpen(false);
+      setPickingRootNodes(false);
       void navigate({
         to: '/map/$mapId',
         params: { mapId: targetMapId },
-        search: {},
+        search: focusNodeId ? { focus: focusNodeId } : {},
       });
     },
     [editor, navigate],
   );
+
+  const handleSendNodesToHorizon = useCallback((nodeIds: string[]) => {
+    setPickedHorizonNodeIds(Array.from(new Set(nodeIds.filter(Boolean))));
+    setRootsPopoverOpen(false);
+    setHorizonOpen(true);
+  }, []);
+
+  const handlePickHorizonRootNode = useCallback(
+    (nodeId: string): boolean => {
+      if (!horizonOpen || !pickingRootNodes) return false;
+      setPickedHorizonNodeIds((prev) =>
+        prev.includes(nodeId) ? prev.filter((id) => id !== nodeId) : [...prev, nodeId],
+      );
+      return true;
+    },
+    [horizonOpen, pickingRootNodes],
+  );
+
+  const handleSproutPossibility = useCallback(
+    async (params: {
+      possibility: HorizonPossibility;
+      targetWorkspaceId: string;
+      plantingMode: SeedPlantingMode;
+    }) => {
+      const sourceDoc = editor.store.state.doc;
+      const { document: sproutedDoc } = await sproutProjectedMapMutation.mutateAsync({
+        sourceDoc,
+        possibility: params.possibility,
+        targetWorkspaceId: params.targetWorkspaceId,
+        plantingMode: params.plantingMode,
+      });
+      editor.markHorizonPossibilitySprouted(
+        params.possibility.id,
+        sproutedDoc.id,
+        sproutedDoc.meta.title,
+      );
+      await mapRepository.saveMap(editor.store.state.doc);
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+      setHorizonOpen(false);
+      setRootsPopoverOpen(false);
+      setPickingRootNodes(false);
+      setFilePreview(null);
+      setReferenceSplit(null);
+      void navigate({
+        to: '/map/$mapId',
+        params: { mapId: sproutedDoc.id },
+        search: {},
+      });
+    },
+    [editor, navigate, queryClient, sproutProjectedMapMutation],
+  );
+
+  const handleOpenReferenceSplit = useCallback((req: ReferenceMapSplitRequest) => {
+    setFilePreview(null);
+    setInspectorOpen(false);
+    setReferenceSplit(req);
+  }, []);
 
   const handleExtractSubmap = useCallback(
     async (nodeId: string, clearChildren: boolean) => {
@@ -752,9 +878,30 @@ function MapEditorRoutePage(): React.ReactElement {
         return;
       }
 
+      if (mod && !e.altKey && (e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+')) {
+        e.preventDefault();
+        const pane = splitContainerRef.current?.querySelector('.editor-map-pane');
+        const cx = (pane ? pane.clientWidth : window.innerWidth) / 2;
+        const cy = (pane ? pane.clientHeight : window.innerHeight) / 2;
+        editor.zoomAtScreenPoint(1.18, cx, cy);
+        return;
+      }
+
+      if (mod && !e.altKey && (e.code === 'Minus' || e.code === 'NumpadSubtract')) {
+        e.preventDefault();
+        const pane = splitContainerRef.current?.querySelector('.editor-map-pane');
+        const cx = (pane ? pane.clientWidth : window.innerWidth) / 2;
+        const cy = (pane ? pane.clientHeight : window.innerHeight) / 2;
+        editor.zoomAtScreenPoint(0.84, cx, cy);
+        return;
+      }
+
       if ((mod && e.key === '0') || (!mod && !e.altKey && e.code === 'KeyF')) {
         e.preventDefault();
-        editor.fitToViewport(window.innerWidth, window.innerHeight);
+        const pane = splitContainerRef.current?.querySelector('.editor-map-pane');
+        const w = pane ? pane.clientWidth : window.innerWidth;
+        const h = pane ? pane.clientHeight : window.innerHeight;
+        editor.fitToViewport(w, h);
         return;
       }
 
@@ -1014,13 +1161,37 @@ function MapEditorRoutePage(): React.ReactElement {
       setSpacePressed(false);
     };
 
+    // Блокируем случайный браузерный page-zoom (Ctrl/Cmd + wheel и pinch-to-zoom на трекпаде)
+    // когда курсор находится над шапкой, доком или боковыми панелями — но пропускаем pinch-out,
+    // если браузер уже увеличен через Visual Viewport zoom (иначе пользователь застрянет в нём).
+    const onGlobalWheel = (e: WheelEvent) => {
+      if (shouldAllowBrowserPinchZoomOut(e)) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+
+    const onGestureBlock = (e: Event) => {
+      if (getBrowserVisualViewportScale() <= VISUAL_VIEWPORT_ZOOM_THRESHOLD) {
+        e.preventDefault();
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('wheel', onGlobalWheel, { passive: false });
+    window.addEventListener('gesturestart', onGestureBlock, { passive: false });
+    window.addEventListener('gesturechange', onGestureBlock, { passive: false });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('wheel', onGlobalWheel);
+      window.removeEventListener('gesturestart', onGestureBlock);
+      window.removeEventListener('gesturechange', onGestureBlock);
     };
   }, [collabSession, editor, handleSaveOmx, presenting]);
 
@@ -1133,10 +1304,15 @@ function MapEditorRoutePage(): React.ReactElement {
               inspectorOpen={inspectorOpen}
               outlineOpen={outlineOpen}
               historyOpen={historyOpen}
+              horizonOpen={horizonOpen}
+              rootsPopoverOpen={rootsPopoverOpen}
               onToggleInspector={() =>
                 setInspectorOpen((v) => {
                   const next = !v;
-                  if (next) setFilePreview(null);
+                  if (next) {
+                    setFilePreview(null);
+                    setReferenceSplit(null);
+                  }
                   return next;
                 })
               }
@@ -1154,6 +1330,25 @@ function MapEditorRoutePage(): React.ReactElement {
                   return next;
                 })
               }
+              onToggleHorizon={() => {
+                setRootsPopoverOpen(false);
+                setHorizonOpen((v) => {
+                  const next = !v;
+                  if (next) {
+                    const curSel = editor.store.state.selectedNodeIds;
+                    setPickedHorizonNodeIds(curSel.length > 0 ? [...curSel] : []);
+                  } else {
+                    setPickingRootNodes(false);
+                  }
+                  return next;
+                });
+              }}
+              onToggleRootsPopover={() => {
+                setHorizonOpen(false);
+                setPickingRootNodes(false);
+                setRootsPopoverOpen((v) => !v);
+              }}
+              onSendNodesToHorizon={handleSendNodesToHorizon}
               onStartPresentation={() => setPresenting(true)}
               onNavigateDashboard={() => void navigate({ to: '/' })}
               onCreateNewMap={async () => {
@@ -1189,7 +1384,14 @@ function MapEditorRoutePage(): React.ReactElement {
           )}
 
           {outlineOpen && !presenting && (
-            <OutlineDrawer editor={editor} onClose={() => setOutlineOpen(false)} />
+            <OutlineDrawer
+              editor={editor}
+              onClose={() => setOutlineOpen(false)}
+              onSwitchToHistory={() => {
+                setOutlineOpen(false);
+                setHistoryOpen(true);
+              }}
+            />
           )}
 
           {historyOpen && !presenting && (
@@ -1197,7 +1399,46 @@ function MapEditorRoutePage(): React.ReactElement {
               editor={editor}
               snapshotsRevision={snapshotsRevision}
               onClose={() => setHistoryOpen(false)}
+              onSwitchToOutline={() => {
+                setHistoryOpen(false);
+                setOutlineOpen(true);
+              }}
               onForkSnapshotAsMap={handleForkSnapshotAsMap}
+            />
+          )}
+
+          {horizonOpen && !presenting && (
+            <HorizonSurfaceSheet
+              editor={editor}
+              workspaces={allWorkspaces}
+              currentWorkspaceId={docWorkspaceId}
+              pickingRootNodes={pickingRootNodes}
+              pickedNodeIds={pickedHorizonNodeIds}
+              onTogglePickingRootNodes={() => setPickingRootNodes((v) => !v)}
+              onChangePickedNodeIds={setPickedHorizonNodeIds}
+              onSproutPossibility={handleSproutPossibility}
+              onOpenSpawnedMap={(targetId) => void handleOpenLinkedMap(targetId)}
+              onOpenRootsPopover={() => {
+                setHorizonOpen(false);
+                setPickingRootNodes(false);
+                setRootsPopoverOpen(true);
+              }}
+              onClose={() => {
+                setHorizonOpen(false);
+                setPickingRootNodes(false);
+              }}
+            />
+          )}
+
+          {rootsPopoverOpen && !presenting && (
+            <RootsPopover
+              editor={editor}
+              availableMaps={allMaps}
+              onNavigateToRootMap={(srcMapId, focusNodeId) =>
+                void handleOpenLinkedMap(srcMapId, focusNodeId)
+              }
+              onOpenReferenceSplit={handleOpenReferenceSplit}
+              onClose={() => setRootsPopoverOpen(false)}
             />
           )}
 
@@ -1212,11 +1453,16 @@ function MapEditorRoutePage(): React.ReactElement {
               spacePressed={spacePressed}
               onOpenInspectorTab={(tab) => {
                 setFilePreview(null);
+                setReferenceSplit(null);
                 setInspectorOpen(true);
                 setInspectorTab(tab);
               }}
-              onOpenAttachedFiles={handleOpenAttachedFiles}
+              onOpenAttachedFiles={(files, activeIndex, sourceLabel) => {
+                setReferenceSplit(null);
+                handleOpenAttachedFiles(files, activeIndex, sourceLabel);
+              }}
               onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
+              onPickHorizonRootNode={handlePickHorizonRootNode}
             />
           )}
 
@@ -1226,10 +1472,14 @@ function MapEditorRoutePage(): React.ReactElement {
               activeTab={inspectorTab}
               onTabChange={setInspectorTab}
               onClose={() => setInspectorOpen(false)}
-              onOpenAttachedFiles={handleOpenAttachedFiles}
+              onOpenAttachedFiles={(files, activeIndex, sourceLabel) => {
+                setReferenceSplit(null);
+                handleOpenAttachedFiles(files, activeIndex, sourceLabel);
+              }}
               availableMaps={allMaps}
               onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
               onExtractSubmap={(nid, clear) => void handleExtractSubmap(nid, clear)}
+              onSendNodesToHorizon={handleSendNodesToHorizon}
             />
           )}
         </div>
@@ -1256,10 +1506,93 @@ function MapEditorRoutePage(): React.ReactElement {
             />
           </>
         )}
+
+        {!filePreview && referenceSplit && !presenting && (
+          <>
+            <div
+              className="editor-split-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Изменить ширину справочной панели корней"
+              onPointerDown={startSplitResize}
+            />
+            <ReferenceMapSplitPane
+              request={referenceSplit}
+              widthPercent={splitWidthPct}
+              onPlantNodeAsSeed={(seed) => {
+                editor.plantExternalSeedNode({
+                  text: seed.text,
+                  notesHtml: seed.notesHtml,
+                });
+              }}
+              onOpenFullMap={(srcMapId, focusId) =>
+                void handleOpenLinkedMap(srcMapId, focusId)
+              }
+              onClose={() => setReferenceSplit(null)}
+            />
+          </>
+        )}
       </div>
 
       {presenting && (
         <PresentationOverlay editor={editor} onExit={() => setPresenting(false)} />
+      )}
+
+      {browserPinchViewport && !browserPinchHintDismissed && (
+        <div
+          role="status"
+          data-testid="browser-pinch-zoom-banner"
+          style={{
+            position: 'fixed',
+            left: browserPinchViewport.offsetLeft + 12 / browserPinchViewport.scale,
+            top:
+              browserPinchViewport.offsetTop +
+              browserPinchViewport.height -
+              12 / browserPinchViewport.scale,
+            transform: `translateY(-100%) scale(${1 / browserPinchViewport.scale})`,
+            transformOrigin: 'bottom left',
+            zIndex: 9999,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 10,
+            maxWidth: 520,
+            padding: '8px 12px',
+            borderRadius: 12,
+            background: shellIsDark ? 'rgba(30, 41, 59, 0.96)' : 'rgba(255, 251, 235, 0.96)',
+            border: shellIsDark
+              ? '1px solid rgba(250, 204, 21, 0.45)'
+              : '1px solid rgba(217, 119, 6, 0.4)',
+            color: shellIsDark ? '#fef3c7' : '#78350f',
+            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.32)',
+            fontSize: 12.5,
+            lineHeight: 1.35,
+            backdropFilter: 'blur(12px)',
+          }}
+        >
+          <span>
+            <strong>Браузерный pinch-zoom ({Math.round(browserPinchViewport.scale * 100)}%)</strong>{' '}
+            — в меню браузера остаётся 100%. Сведите 2 пальца на трекпаде или сделайте 2× тап 2
+            пальцами, чтобы вернуть масштаб.
+          </span>
+          <button
+            type="button"
+            onClick={() => setBrowserPinchHintDismissed(true)}
+            title="Скрыть подсказку"
+            style={{
+              border: 'none',
+              background: 'transparent',
+              color: 'inherit',
+              cursor: 'pointer',
+              fontSize: 15,
+              lineHeight: 1,
+              padding: '2px 4px',
+              opacity: 0.8,
+              flexShrink: 0,
+            }}
+          >
+            ×
+          </button>
+        </div>
       )}
 
       <AppSettingsModal

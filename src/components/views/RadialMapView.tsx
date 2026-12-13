@@ -9,7 +9,9 @@ import {
   RotateCw,
   Trash2,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoomGuard';
+import { blurActiveExternalTextControl } from '../common/blurActiveTextControl';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
 import { getDescendantCount } from '../../core/model/document';
 import {
@@ -21,6 +23,7 @@ import {
   tintForTheme,
 } from '../../core/model/palettes';
 import type { MindNode } from '../../core/model/types';
+import { useResolvedCanvasAttentionMask } from '../../core/plugins/registry';
 import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 
@@ -96,7 +99,45 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
   const [radialZoom, setRadialZoom] = useState(1);
   const [panning, setPanning] = useState<{ lastX: number; lastY: number } | null>(null);
   const [editingText, setEditingText] = useState<{ nodeId: string; value: string } | null>(null);
+  const radialEditWrapRef = useRef<HTMLDivElement | null>(null);
+  const editingTextRef = useRef<{ nodeId: string; value: string } | null>(null);
+  const radialEditHandledRef = useRef(false);
+  editingTextRef.current = editingText;
+
+  useEffect(() => {
+    if (editingText?.nodeId) {
+      radialEditHandledRef.current = false;
+    }
+  }, [editingText?.nodeId]);
+
+  const commitRadialEditingText = useCallback(() => {
+    if (radialEditHandledRef.current) return;
+    const cur = editingTextRef.current;
+    if (!cur) return;
+    radialEditHandledRef.current = true;
+    editingTextRef.current = null;
+    editor.updateNodeText(cur.nodeId, cur.value);
+    setEditingText(null);
+  }, [editor]);
+
+  useEffect(() => {
+    if (!editingText) return;
+    const onWindowPointerDownCapture = (ev: PointerEvent) => {
+      if (ev.target instanceof Node && radialEditWrapRef.current?.contains(ev.target)) {
+        return;
+      }
+      commitRadialEditingText();
+    };
+    window.addEventListener('pointerdown', onWindowPointerDownCapture, true);
+    return () => window.removeEventListener('pointerdown', onWindowPointerDownCapture, true);
+  }, [editingText, commitRadialEditingText]);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const attentionMask = useResolvedCanvasAttentionMask({
+    doc,
+    selectedNodeIds,
+    editingNodeId: editingText?.nodeId ?? null,
+    viewMode: 'radial',
+  });
 
   useEffect(() => {
     if (!doc.nodes[focusRootId] && doc.rootIds[0]) {
@@ -108,6 +149,9 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
     const el = svgRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (shouldAllowBrowserPinchZoomOut(e)) {
+        return;
+      }
       e.preventDefault();
       if (e.ctrlKey || e.metaKey) {
         const factor = Math.exp(-e.deltaY * 0.004);
@@ -247,6 +291,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
           if (e.button === 1) e.preventDefault();
         }}
         onPointerDown={(e) => {
+          blurActiveExternalTextControl(e.target);
           if (e.button === 1 || e.target === svgRef.current) {
             if (e.button === 1) e.preventDefault();
             else editor.selectNode(null);
@@ -304,6 +349,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
               <g
                 key={sec.node.id}
                 className="radial-sector"
+                opacity={attentionMask ? attentionMask.getNodeOpacity(sec.node.id) : undefined}
                 style={{ cursor: 'pointer' }}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -350,6 +396,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
           {/* Центральный круг Radial Map */}
           {centerNode && (
             <g
+              opacity={attentionMask ? attentionMask.getNodeOpacity(centerNode.id) : undefined}
               style={{ cursor: 'pointer' }}
               onClick={(e) => {
                 e.stopPropagation();
@@ -538,24 +585,33 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
 
       {editingText && (
         <div
+          ref={radialEditWrapRef}
           className="inline-editor-overlay"
           style={{ left: '50%', top: '50%' }}
+          onPointerDown={(e) => e.stopPropagation()}
         >
           <input
             type="text"
             className="inline-editor-textarea"
             autoFocus
             value={editingText.value}
-            onChange={(e) => setEditingText({ ...editingText, value: e.target.value })}
+            onChange={(e) => {
+              const next = { ...editingText, value: e.target.value };
+              editingTextRef.current = next;
+              setEditingText(next);
+            }}
             onBlur={() => {
-              editor.updateNodeText(editingText.nodeId, editingText.value);
-              setEditingText(null);
+              commitRadialEditingText();
             }}
             onKeyDown={(e) => {
+              e.stopPropagation();
               if (e.key === 'Enter') {
-                editor.updateNodeText(editingText.nodeId, editingText.value);
-                setEditingText(null);
+                e.preventDefault();
+                commitRadialEditingText();
               } else if (e.key === 'Escape') {
+                e.preventDefault();
+                radialEditHandledRef.current = true;
+                editingTextRef.current = null;
                 setEditingText(null);
               }
             }}

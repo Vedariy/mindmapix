@@ -99,6 +99,16 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
   toolbarControls: [
     {
       id: 'aqal-toolbar-toggle',
+      placement: 'epistemic-optic',
+      opticMeta: {
+        shortLabel: 'AQAL',
+        title: 'AQAL 2.0 · Интегральный компас и Cynefin',
+        description:
+          '4 квадранта (Я · Мы · Оно · Они), радар баланса слепых пятен и 63 когнитивные практики',
+        accentColor: '#7c3aed',
+        isActive: (doc) => Boolean(getAqalDocMeta(doc).enabled),
+        onToggle: ({ editor }) => toggleAqalWorkspaceMode(editor),
+      },
       render: ({ doc, editor }) => React.createElement(AqalToolbarControl, { doc, editor }),
     },
   ],

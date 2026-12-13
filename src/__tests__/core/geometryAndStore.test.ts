@@ -17,11 +17,16 @@ import {
 } from '../../core/geometry/boxShapes';
 import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import {
+  getBrowserVisualViewportScale,
+  shouldAllowBrowserPinchZoomOut,
+} from '../../core/geometry/viewportZoomGuard';
+import {
   computeCentralDimensions,
   computeDisplayBranchCurve,
   computeOrganicTextGuide,
   computeSpeedPillMetrics,
   computeTextPathD,
+  estimateTextWidth,
   isLeftHemisphere,
 } from '../../core/geometry/textLayout';
 import { measureVisibleTreeBounds2D } from '../../core/layout/smartLayout';
@@ -1070,5 +1075,122 @@ describe('Geometry Kernel & Editor Store (Undo/Redo + Transactions + SmartLayout
     expect(after.nodes[foldedChild1]!.geometry.x).toBeGreaterThan(
       after.nodes[greenBoxId]!.geometry.x,
     );
+  });
+
+  it('не допускает вылета начала/конца текста за внешний кончик органической ветки на крутых дугах (кейс "Hamburge Menu + LOGO")', () => {
+    const editor = createEditorStore(createEmptyMapDocument('Organic Text Overhang Regression'));
+    const rootId = editor.store.state.doc.rootIds[0]!;
+
+    // Создаём левую ветвь «Big Plus» и круто уходящую влево-вверх под-ветку «Hamburge Menu + LOGO»
+    const bigPlusId = editor.addChildNode(rootId, 'organic', {
+      text: 'Big Plus',
+      position: { x: -300, y: 0 },
+      startEdit: false,
+    })!;
+    const hamburgeId = editor.addChildNode(bigPlusId, 'organic', {
+      text: 'Hamburge Menu + LOGO',
+      position: { x: -570, y: -140 },
+      startEdit: false,
+    })!;
+
+    // 1. Даже если ветка сжата вручную до dx = -270 при большом dy = -140 (как на сохранённой карте),
+    // computeOrganicTextGuide адаптивно раскрывает полку вдоль реальной кривой и не пускает «Ham» в пустоту левее p3
+    editor.moveNodeTo(hamburgeId, -570, -140);
+    const manualDoc = editor.store.state.doc;
+    const hNodeManual = manualDoc.nodes[hamburgeId]!;
+    const pNodeManual = manualDoc.nodes[bigPlusId]!;
+    const manualCurve = computeDisplayBranchCurve(manualDoc, hNodeManual, pNodeManual);
+    const manualGuide = computeOrganicTextGuide(
+      hNodeManual,
+      pNodeManual,
+      manualCurve,
+      manualDoc.settings.branchThickness,
+      hNodeManual.text,
+      manualDoc.nodes,
+    );
+    const rawW = estimateTextWidth(
+      hNodeManual.text,
+      hNodeManual.style.fontSize,
+      hNodeManual.style.fontFamily,
+      hNodeManual.style.bold,
+      hNodeManual.style.italic,
+    );
+
+    expect(isLeftHemisphere(manualCurve)).toBe(true);
+    expect(manualGuide.tStart).toBeLessThan(0.42);
+    // Левый край текста обязан лежать >= runwayLen (т.е. строго правее/внутри внешнего левого кончика зелёной ветки p3!)
+    expect(manualGuide.startOffsetPx - rawW * 0.5).toBeGreaterThanOrEqual(manualGuide.runwayLen + 2);
+    expect(manualGuide.startOffsetPx + rawW * 0.5).toBeLessThanOrEqual(
+      manualGuide.runwayLen + manualGuide.shelfLength - 2,
+    );
+
+    // 2. При добавлении сиблингов веером и при Clean Up (SmartLayout) длина ветки и полка текста гарантированно вмещают всю фразу
+    const creationDialogId = editor.addChildNode(bigPlusId, 'organic', {
+      text: 'Creation Dialog',
+      startEdit: false,
+    })!;
+    editor.addChildNode(creationDialogId, 'organic', { text: 'New', startEdit: false });
+    editor.addChildNode(bigPlusId, 'organic', { text: 'Sibling Three', startEdit: false });
+    editor.cleanUpLayout();
+
+    const laidOutDoc = editor.store.state.doc;
+    const hNode = laidOutDoc.nodes[hamburgeId]!;
+    const pNode = laidOutDoc.nodes[bigPlusId]!;
+    const curve = computeDisplayBranchCurve(laidOutDoc, hNode, pNode);
+    const guide = computeOrganicTextGuide(
+      hNode,
+      pNode,
+      curve,
+      laidOutDoc.settings.branchThickness,
+      hNode.text,
+      laidOutDoc.nodes,
+    );
+
+    expect(guide.shelfLength).toBeGreaterThanOrEqual(rawW + 12);
+    if (isLeftHemisphere(curve)) {
+      expect(guide.startOffsetPx - rawW * 0.5).toBeGreaterThanOrEqual(guide.runwayLen + 2);
+      expect(guide.startOffsetPx + rawW * 0.5).toBeLessThanOrEqual(
+        guide.runwayLen + guide.shelfLength - 2,
+      );
+    } else {
+      expect(guide.startOffsetPx - rawW * 0.5).toBeGreaterThanOrEqual(2);
+      expect(guide.startOffsetPx + rawW * 0.5).toBeLessThanOrEqual(guide.shelfLength - 2);
+    }
+  });
+
+  it('viewportZoomGuard: пропускает pinch-out к браузеру только при активном Visual Viewport zoom (> 1.02)', () => {
+    const prevVv = window.visualViewport;
+    try {
+      Object.defineProperty(window, 'visualViewport', {
+        configurable: true,
+        value: { scale: 1 },
+      });
+      expect(getBrowserVisualViewportScale()).toBe(1);
+      expect(shouldAllowBrowserPinchZoomOut({ ctrlKey: true, metaKey: false, deltaY: 12 })).toBe(
+        false,
+      );
+
+      Object.defineProperty(window, 'visualViewport', {
+        configurable: true,
+        value: { scale: 1.9 },
+      });
+      expect(getBrowserVisualViewportScale()).toBe(1.9);
+      // Сведение двух пальцев (deltaY > 0) отпускаем браузеру, чтобы вернуть 100%
+      expect(shouldAllowBrowserPinchZoomOut({ ctrlKey: true, metaKey: false, deltaY: 10 })).toBe(
+        true,
+      );
+      // Разведение двух пальцев (deltaY < 0) или обычный скролл без ctrl/meta НЕ пропускаем
+      expect(shouldAllowBrowserPinchZoomOut({ ctrlKey: true, metaKey: false, deltaY: -10 })).toBe(
+        false,
+      );
+      expect(shouldAllowBrowserPinchZoomOut({ ctrlKey: false, metaKey: false, deltaY: 10 })).toBe(
+        false,
+      );
+    } finally {
+      Object.defineProperty(window, 'visualViewport', {
+        configurable: true,
+        value: prevVv,
+      });
+    }
   });
 });

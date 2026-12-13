@@ -78,6 +78,7 @@ interface NodeInspectorProps {
   availableMaps?: MapSummary[];
   onOpenLinkedMap?: (mapId: string) => void;
   onExtractSubmap?: (nodeId: string, clearChildren: boolean) => void;
+  onSendNodesToHorizon?: (nodeIds: string[]) => void;
 }
 
 export const NodeInspector: React.FC<NodeInspectorProps> = ({
@@ -89,6 +90,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   availableMaps = [],
   onOpenLinkedMap,
   onExtractSubmap,
+  onSendNodesToHorizon,
 }) => {
   const doc = useStore(editor.store, (s) => s.doc);
   const uiDark = useResolvedUiDark();
@@ -128,6 +130,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
   const [newLinkUrl, setNewLinkUrl] = useState('');
   const [newLinkKind, setNewLinkKind] = useState<'WEB' | 'FILE'>('WEB');
+  const linkRowRef = useRef<HTMLDivElement | null>(null);
+  const linkEscapedRef = useRef(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1117,14 +1121,14 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           Оттенок стикера:
                         </span>
                         {(
-                          ['amber', 'mint', 'sky', 'rose', 'lavender', 'slate', 'auto'] as FreeNoteTone[]
+                          ['amber', 'mint', 'sky', 'rose', 'lavender', 'auto'] satisfies FreeNoteTone[]
                         ).map((tone) => {
                           const swatchHex =
                             tone === 'auto'
                               ? (selectedNode.projection?.anchorNodeId
                                   ? doc.nodes[selectedNode.projection.anchorNodeId]?.style.branchColor
                                   : undefined) ?? '#0284c7'
-                              : FREE_NOTE_TONE_PALETTE[tone].stroke;
+                              : FREE_NOTE_TONE_PALETTE[tone]?.stroke ?? '#eab308';
                           return (
                             <button
                               key={tone}
@@ -1916,6 +1920,18 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     )}
                   </div>
                 )}
+
+                {onSendNodesToHorizon && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ marginTop: 4 }}
+                    onClick={() => onSendNodesToHorizon([selectedNode.id])}
+                    title="Спроецировать этот узел на новый контекст на Поверхности Горизонта"
+                  >
+                    <span>✧ На Горизонт (проекция в контекст)…</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -2037,7 +2053,23 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 </div>
               ))}
 
-              <div className="link-add-row">
+              <div
+                ref={linkRowRef}
+                className="link-add-row"
+                onBlur={(e) => {
+                  if (linkEscapedRef.current) {
+                    linkEscapedRef.current = false;
+                    return;
+                  }
+                  if (e.relatedTarget instanceof Node && linkRowRef.current?.contains(e.relatedTarget)) {
+                    return;
+                  }
+                  if (newLinkUrl.trim()) {
+                    editor.addLink(selectedNode.id, newLinkUrl, newLinkKind);
+                    setNewLinkUrl('');
+                  }
+                }}
+              >
                 <select
                   className="input-control link-kind-select"
                   disabled={isSingleLocked}
@@ -2056,8 +2088,15 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   onChange={(e) => setNewLinkUrl(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && newLinkUrl.trim()) {
+                      e.preventDefault();
                       editor.addLink(selectedNode.id, newLinkUrl, newLinkKind);
                       setNewLinkUrl('');
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      linkEscapedRef.current = true;
+                      setNewLinkUrl('');
+                      e.currentTarget.blur();
                     }
                   }}
                 />

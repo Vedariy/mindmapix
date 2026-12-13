@@ -251,6 +251,22 @@ export async function restoreWorkspaceBackupToRepository(
       doc.meta.parentMapId = mapIdRemap.get(doc.meta.parentMapId);
     }
 
+    if (doc.meta.horizon?.possibilities) {
+      for (const possibility of doc.meta.horizon.possibilities) {
+        if (possibility.spawnedMapId && mapIdRemap.has(possibility.spawnedMapId)) {
+          possibility.spawnedMapId = mapIdRemap.get(possibility.spawnedMapId);
+        }
+      }
+    }
+
+    if (doc.meta.rootOrigins) {
+      for (const origin of doc.meta.rootOrigins) {
+        if (origin.sourceMapId && mapIdRemap.has(origin.sourceMapId)) {
+          origin.sourceMapId = mapIdRemap.get(origin.sourceMapId)!;
+        }
+      }
+    }
+
     for (const node of Object.values(doc.nodes)) {
       if (node.attachments.linkedMapId && mapIdRemap.has(node.attachments.linkedMapId)) {
         node.attachments.linkedMapId = mapIdRemap.get(node.attachments.linkedMapId);

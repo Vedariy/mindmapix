@@ -113,6 +113,32 @@ export function absControlPointToRel(p0: Point, p3: Point, abs: Point): ControlP
   };
 }
 
+export function normalizeAngleRad(rad: number): number {
+  if (!Number.isFinite(rad)) return 0;
+  let a = (rad + Math.PI) % (2 * Math.PI);
+  if (a <= 0) a += 2 * Math.PI;
+  return a - Math.PI;
+}
+
+/**
+ * Округляет угол `growthAngle` для хранения в документе без перескока `+π (3.14159265)` в `3.1416 -> -π`.
+ */
+export function quantizeGrowthAngleRad(rad: number): number {
+  const norm = normalizeAngleRad(rad);
+  if (Math.abs(Math.abs(norm) - Math.PI) < 2e-4) {
+    return 3.14159;
+  }
+  return Math.round(norm * 10000) / 10000;
+}
+
+export function hasExplicitGrowthAngle(rad?: number): rad is number {
+  return typeof rad === 'number' && Number.isFinite(rad);
+}
+
+export function isNonHorizontalGrowthAngle(rad?: number): boolean {
+  return hasExplicitGrowthAngle(rad) && Math.abs(Math.sin(rad)) > 0.02;
+}
+
 export function mirrorNodeOwnAttachmentsAndCurve(node: MindNode): void {
   if (node.geometry.controlPoints) {
     const [cp1, cp2] = node.geometry.controlPoints;
@@ -124,6 +150,9 @@ export function mirrorNodeOwnAttachmentsAndCurve(node: MindNode): void {
   if (node.geometry.rotation) {
     node.geometry.rotation = -node.geometry.rotation;
   }
+  if (hasExplicitGrowthAngle(node.geometry.growthAngle)) {
+    node.geometry.growthAngle = normalizeAngleRad(Math.PI - node.geometry.growthAngle);
+  }
   for (const img of node.attachments.branchImages) {
     if (img.offsetX !== 0) {
       img.offsetX = -img.offsetX;
@@ -134,7 +163,7 @@ export function mirrorNodeOwnAttachmentsAndCurve(node: MindNode): void {
   }
 }
 
-function resolveRotatedBoxSideAnchor(node: MindNode, sign: 1 | -1): Point {
+function resolveRotatedBoxAnchorByDir(node: MindNode, dirX: number, dirY: number): Point {
   const frameless = isFramelessPresentationNode(node);
   const w = node.geometry.width ?? (frameless ? 68 : 164);
   const h = node.geometry.height ?? (frameless ? 68 : 48);
@@ -164,8 +193,16 @@ function resolveRotatedBoxSideAnchor(node: MindNode, sign: 1 | -1): Point {
 
   const rotDeg = node.geometry.rotation ?? 0;
   if (Math.abs(rotDeg) < 0.05) {
+    if (Math.abs(dirY) > Math.abs(dirX)) {
+      const signY: 1 | -1 = dirY >= 0 ? 1 : -1;
+      return {
+        x: node.geometry.x,
+        y: node.geometry.y + localCenterY + signY * halfH,
+      };
+    }
+    const signX: 1 | -1 = dirX >= 0 ? 1 : -1;
     return {
-      x: node.geometry.x + sign * halfW,
+      x: node.geometry.x + signX * halfW,
       y: node.geometry.y + localCenterY,
     };
   }
@@ -174,17 +211,17 @@ function resolveRotatedBoxSideAnchor(node: MindNode, sign: 1 | -1): Point {
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
 
-  const candidates: Array<{ lx: number; ly: number; nx: number }> = [
-    { lx: -halfW, ly: localCenterY, nx: -cos },
-    { lx: halfW, ly: localCenterY, nx: cos },
-    { lx: 0, ly: localCenterY - halfH, nx: sin },
-    { lx: 0, ly: localCenterY + halfH, nx: -sin },
+  const candidates: Array<{ lx: number; ly: number; nx: number; ny: number }> = [
+    { lx: -halfW, ly: localCenterY, nx: -cos, ny: -sin },
+    { lx: halfW, ly: localCenterY, nx: cos, ny: sin },
+    { lx: 0, ly: localCenterY - halfH, nx: sin, ny: -cos },
+    { lx: 0, ly: localCenterY + halfH, nx: -sin, ny: cos },
   ];
 
-  let best = candidates[sign === 1 ? 1 : 0]!;
-  let bestScore = best.nx * sign;
+  let best = candidates[dirX >= 0 ? 1 : 0]!;
+  let bestScore = best.nx * dirX + best.ny * dirY;
   for (const cand of candidates) {
-    const score = cand.nx * sign;
+    const score = cand.nx * dirX + cand.ny * dirY;
     if (score > bestScore + 1e-6) {
       bestScore = score;
       best = cand;
@@ -202,17 +239,42 @@ export function getSourceAnchorPoint(parent: MindNode, targetPos: Point): Point 
     return { x: parent.geometry.x, y: parent.geometry.y };
   }
   if (parent.kind === 'box') {
+    if (hasExplicitGrowthAngle(parent.geometry.growthAngle)) {
+      const a = parent.geometry.growthAngle;
+      return resolveRotatedBoxAnchorByDir(parent, Math.cos(a), Math.sin(a));
+    }
     const sign: 1 | -1 = targetPos.x >= parent.geometry.x ? 1 : -1;
-    return resolveRotatedBoxSideAnchor(parent, sign);
+    return resolveRotatedBoxAnchorByDir(parent, sign, 0);
   }
   return { x: parent.geometry.x, y: parent.geometry.y };
 }
 
-export function getTargetAnchorPoint(node: MindNode, sourcePos: Point): Point {
+export function getTargetAnchorPoint(
+  node: MindNode,
+  sourcePos: Point,
+  parentGrowthAngle?: number,
+  ignoreNodeGrowthAngle = false,
+): Point {
   if (node.kind === 'box') {
+    if (
+      !ignoreNodeGrowthAngle &&
+      node.childrenIds.length > 0 &&
+      hasExplicitGrowthAngle(node.geometry.growthAngle)
+    ) {
+      // Вход родительской ветки в блок с повёрнутой кроной располагается строго напротив выходной грани кроны
+      const a = node.geometry.growthAngle;
+      return resolveRotatedBoxAnchorByDir(node, -Math.cos(a), -Math.sin(a));
+    }
+    if (
+      hasExplicitGrowthAngle(parentGrowthAngle) &&
+      Math.abs(Math.sin(parentGrowthAngle)) > Math.abs(Math.cos(parentGrowthAngle))
+    ) {
+      const signY: 1 | -1 = sourcePos.y <= node.geometry.y ? -1 : 1;
+      return resolveRotatedBoxAnchorByDir(node, 0, signY);
+    }
     // Подводящая ветка входит в ближнюю к родителю боковую грань блока
     const sign: 1 | -1 = sourcePos.x <= node.geometry.x ? -1 : 1;
-    return resolveRotatedBoxSideAnchor(node, sign);
+    return resolveRotatedBoxAnchorByDir(node, sign, 0);
   }
   return { x: node.geometry.x, y: node.geometry.y };
 }
@@ -227,8 +289,12 @@ export function getOutwardGizmoAnchor(
     return { x: node.geometry.x + halfW, y: node.geometry.y };
   }
   if (node.kind === 'box') {
+    if (hasExplicitGrowthAngle(node.geometry.growthAngle)) {
+      const a = node.geometry.growthAngle;
+      return resolveRotatedBoxAnchorByDir(node, Math.cos(a), Math.sin(a));
+    }
     const sign: 1 | -1 = direction ?? (!parent || node.geometry.x >= parent.geometry.x ? 1 : -1);
-    return resolveRotatedBoxSideAnchor(node, sign);
+    return resolveRotatedBoxAnchorByDir(node, sign, 0);
   }
   return { x: node.geometry.x, y: node.geometry.y };
 }
@@ -294,17 +360,29 @@ export function getNodeExitDirection(
     const parent = doc.nodes[cur.parentId];
     if (!parent) break;
 
+    if (parent.kind !== 'central' && hasExplicitGrowthAngle(parent.geometry.growthAngle)) {
+      const cosA = Math.cos(parent.geometry.growthAngle);
+      if (Math.abs(cosA) >= 0.35) {
+        return cosA > 0 ? 1 : -1;
+      }
+      // Для вертикально ориентированных родительских веток (±90°) наследуем естественное полушарие предка
+      cur = parent;
+      continue;
+    }
+
     if (cur.kind === 'box' && !cur.geometry.controlPoints) {
       const dxCenter = cur.geometry.x - parent.geometry.x;
       if (Math.abs(dxCenter) > TANGENT_EPS) {
         return dxCenter > 0 ? 1 : -1;
       }
     } else {
-      const curve = computeBranchCurve(
+      const curve = computeBaseBranchCurve(
         cur,
         parent,
         doc.settings.organicness,
         doc.settings.branchSteepness,
+        undefined,
+        true,
       );
       const curveDir = getCurveExitDirection(curve);
       if (curveDir !== 0) {
@@ -316,6 +394,24 @@ export function getNodeExitDirection(
   }
 
   return 1;
+}
+
+export function getNaturalNodeGrowthAngle(
+  doc: Pick<MapDocument, 'nodes' | 'settings'>,
+  nodeId: string,
+): number {
+  return getNodeExitDirection(doc, nodeId) === 1 ? 0 : Math.PI;
+}
+
+export function getEffectiveNodeGrowthAngle(
+  doc: Pick<MapDocument, 'nodes' | 'settings'>,
+  nodeId: string,
+): number {
+  const node = doc.nodes[nodeId];
+  if (node && node.kind !== 'central' && hasExplicitGrowthAngle(node.geometry.growthAngle)) {
+    return normalizeAngleRad(node.geometry.growthAngle);
+  }
+  return getNaturalNodeGrowthAngle(doc, nodeId);
 }
 
 export const DEFAULT_BRANCH_STEEPNESS = 0.45;
@@ -330,22 +426,197 @@ export function resolveBranchSteepness(
   return Math.max(0, Math.min(1, raw));
 }
 
+export function computeSubBranchBezierFromAnchors(
+  p0: Point,
+  p3: Point,
+  parentGrowthAngle?: number,
+  organicness = 0,
+  branchSteepness?: number,
+): CubicBezier {
+  const dx = p3.x - p0.x;
+  const dy = p3.y - p0.y;
+  const orgShift = organicness * 8;
+  const steep = resolveBranchSteepness(branchSteepness);
+
+  // Плавное S-колено под-ветки: steep = 0 (пологий выход) .. 0.45 (баланс) .. 1.0 (крутое классическое колено)
+  const c1FactorX = 0.36 - 0.19 * steep;
+  const c1FactorY = 0.58 + 0.29 * steep;
+  const c2FactorX = 0.64 - 0.20 * steep;
+
+  if (isNonHorizontalGrowthAngle(parentGrowthAngle)) {
+    const ux = Math.cos(parentGrowthAngle!);
+    const uy = Math.sin(parentGrowthAngle!);
+    const dAlong = dx * ux + dy * uy;
+    const dPerp = -dx * uy + dy * ux;
+
+    return {
+      p0,
+      c1: {
+        x: p0.x + c1FactorX * dAlong * ux - c1FactorY * dPerp * uy,
+        y: p0.y + c1FactorX * dAlong * uy + c1FactorY * dPerp * ux - orgShift * 0.5,
+      },
+      c2: {
+        x: p0.x + c2FactorX * dAlong * ux - dPerp * uy,
+        y: p0.y + c2FactorX * dAlong * uy + dPerp * ux,
+      },
+      p3,
+    };
+  }
+
+  return {
+    p0,
+    c1: {
+      x: p0.x + c1FactorX * dx,
+      y: p0.y + c1FactorY * dy - orgShift * 0.5,
+    },
+    c2: {
+      x: p0.x + c2FactorX * dx,
+      y: p3.y,
+    },
+    p3,
+  };
+}
+
 export interface SpeedCapsuleTargetAnchor {
   width: number;
   exitDir: 1 | -1;
 }
 
-export function computeBranchCurve(
+/**
+ * Угол доворота подводящей родительской ветки при входе в узел с повёрнутой кроной
+ * относительно её базового (неповёрнутого) входа.
+ * Для внутренних ветвей уже повёрнутой кроны (где growthAngle узла совпадает с growthAngle родителя) равен 0.
+ */
+export function getTargetCanopyArrivalTurnAngle(node: MindNode, parent: MindNode): number {
+  if (
+    node.geometry.controlPoints ||
+    node.childrenIds.length === 0 ||
+    !hasExplicitGrowthAngle(node.geometry.growthAngle)
+  ) {
+    return 0;
+  }
+  const parentAngle = parent.kind !== 'central' ? parent.geometry.growthAngle : undefined;
+  let baselineAngle: number;
+  if (isNonHorizontalGrowthAngle(parentAngle)) {
+    const ux = Math.cos(parentAngle!);
+    const uy = Math.sin(parentAngle!);
+    const dAlong =
+      (node.geometry.x - parent.geometry.x) * ux + (node.geometry.y - parent.geometry.y) * uy;
+    baselineAngle =
+      dAlong >= -1 ? normalizeAngleRad(parentAngle!) : normalizeAngleRad(parentAngle! + Math.PI);
+  } else {
+    baselineAngle = node.geometry.x >= parent.geometry.x ? 0 : Math.PI;
+  }
+  return Math.abs(normalizeAngleRad(node.geometry.growthAngle - baselineAngle));
+}
+
+/**
+ * Изгибает родительскую ветку при подходе к узлу с повёрнутой дочерней кроной так,
+ * чтобы конечная касательная B'(1) была строго коллинеарна вектору роста кроны u_node
+ * (т.е. перпендикулярна поперечному раскрытию веера кроны), а ствол плавно обходил крону с тыльной стороны.
+ */
+function applyTargetCanopyArrivalBend(baseCurve: CubicBezier, node: MindNode): CubicBezier {
+  if (
+    node.geometry.controlPoints ||
+    node.childrenIds.length === 0 ||
+    !hasExplicitGrowthAngle(node.geometry.growthAngle)
+  ) {
+    return baseCurve;
+  }
+
+  const { p0, p3 } = baseCurve;
+  const dx = p3.x - p0.x;
+  const dy = p3.y - p0.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 12) {
+    return baseCurve;
+  }
+
+  const targetAngle = normalizeAngleRad(node.geometry.growthAngle);
+  const ux = Math.cos(targetAngle);
+  const uy = Math.sin(targetAngle);
+
+  const vBaseX = p3.x - baseCurve.c2.x;
+  const vBaseY = p3.y - baseCurve.c2.y;
+  const baseL2 = Math.hypot(vBaseX, vBaseY);
+  const baseArrivalAngle =
+    baseL2 > 1e-3 ? Math.atan2(vBaseY, vBaseX) : Math.atan2(dy, dx);
+
+  const delta = Math.abs(normalizeAngleRad(targetAngle - baseArrivalAngle));
+  if (delta < 0.015) {
+    return baseCurve;
+  }
+
+  const s = Math.min(1, delta / 0.65);
+  const w = s * s * (3 - 2 * s);
+
+  const ex = dx / dist;
+  const ey = dy / dist;
+  const nx = -ey;
+  const ny = ex;
+  const cosAlpha = ex * ux + ey * uy;
+
+  const turnL2 = Math.min(260, dist * (0.27 + 0.13 * ((1 - cosAlpha) * 0.5)));
+  const finalL2 = (1 - w) * baseL2 + w * Math.max(0.85 * baseL2, turnL2);
+  const c2: Point = {
+    x: p3.x - finalL2 * ux,
+    y: p3.y - finalL2 * uy,
+  };
+
+  const baseC1Dx = baseCurve.c1.x - p0.x;
+  const baseC1Dy = baseCurve.c1.y - p0.y;
+  let c1Parallel = baseC1Dx * ex + baseC1Dy * ey;
+  let c1Perp = baseC1Dx * nx + baseC1Dy * ny;
+
+  const sPerp = -ux * nx - uy * ny;
+  if (c1Perp * sPerp < 0) {
+    const damp = w * Math.abs(sPerp);
+    c1Perp *= 1 - 0.65 * damp;
+    const clampedParallel = Math.min(c1Parallel, 0.55 * dist);
+    c1Parallel = c1Parallel + damp * (clampedParallel - c1Parallel);
+  }
+
+  if (cosAlpha < -0.05) {
+    const backT = Math.min(1, (-cosAlpha - 0.05) / 0.95);
+    const backFactor = backT * backT * (3 - 2 * backT);
+    const detourSign =
+      Math.abs(sPerp) >= 0.02 ? (sPerp > 0 ? 1 : -1) : c1Perp >= 0 ? 1 : -1;
+    const detourAmp = Math.min(300, Math.max(104, 0.7 * dist));
+    c1Perp += w * backFactor * detourSign * detourAmp;
+    const forwardParallel = Math.max(c1Parallel, 0.8 * dist);
+    c1Parallel = c1Parallel + w * backFactor * (forwardParallel - c1Parallel);
+  }
+
+  const c1: Point = {
+    x: p0.x + c1Parallel * ex + c1Perp * nx,
+    y: p0.y + c1Parallel * ey + c1Perp * ny,
+  };
+
+  return {
+    p0,
+    c1,
+    c2,
+    p3,
+  };
+}
+
+function computeBaseBranchCurve(
   node: MindNode,
   parent: MindNode,
   organicness = 0,
   branchSteepness?: number,
   speedCapsule?: SpeedCapsuleTargetAnchor,
+  ignoreNodeGrowthAngle = false,
 ): CubicBezier {
   const approxTarget = { x: node.geometry.x, y: node.geometry.y };
   const p0 = getSourceAnchorPoint(parent, approxTarget);
+  const parentGrowthAngle = parent.kind !== 'central' ? parent.geometry.growthAngle : undefined;
   let p3: Point;
-  if (speedCapsule && node.kind === 'organic') {
+  if (
+    speedCapsule &&
+    node.kind === 'organic' &&
+    !isNonHorizontalGrowthAngle(parentGrowthAngle)
+  ) {
     const outerX = node.geometry.x;
     const rawInnerX = outerX - speedCapsule.exitDir * speedCapsule.width;
     if (
@@ -361,7 +632,7 @@ export function computeBranchCurve(
       p3 = { x: rawInnerX, y: node.geometry.y };
     }
   } else {
-    p3 = getTargetAnchorPoint(node, p0);
+    p3 = getTargetAnchorPoint(node, p0, parentGrowthAngle, ignoreNodeGrowthAngle);
   }
 
   if (node.geometry.controlPoints) {
@@ -374,12 +645,11 @@ export function computeBranchCurve(
     };
   }
 
-  const dx = p3.x - p0.x;
-  const dy = p3.y - p0.y;
-  const orgShift = organicness * 8;
-  const steep = resolveBranchSteepness(branchSteepness);
-
   if (parent.kind === 'central') {
+    const dx = p3.x - p0.x;
+    const dy = p3.y - p0.y;
+    const orgShift = organicness * 8;
+    const steep = resolveBranchSteepness(branchSteepness);
     const c1x = 0.40 - 0.09 * steep;
     const c1y = 0.46 + 0.18 * steep;
     const c2x = 0.68 - 0.06 * steep;
@@ -397,23 +667,31 @@ export function computeBranchCurve(
     };
   }
 
-  // Плавное S-колено под-ветки: steep = 0 (пологий выход) .. 0.45 (баланс) .. 1.0 (крутое классическое колено)
-  const c1FactorX = 0.36 - 0.19 * steep;
-  const c1FactorY = 0.58 + 0.29 * steep;
-  const c2FactorX = 0.64 - 0.20 * steep;
-
-  return {
+  return computeSubBranchBezierFromAnchors(
     p0,
-    c1: {
-      x: p0.x + c1FactorX * dx,
-      y: p0.y + c1FactorY * dy - orgShift * 0.5,
-    },
-    c2: {
-      x: p0.x + c2FactorX * dx,
-      y: p3.y,
-    },
     p3,
-  };
+    parentGrowthAngle,
+    organicness,
+    branchSteepness,
+  );
+}
+
+export function computeBranchCurve(
+  node: MindNode,
+  parent: MindNode,
+  organicness = 0,
+  branchSteepness?: number,
+  speedCapsule?: SpeedCapsuleTargetAnchor,
+): CubicBezier {
+  const baseCurve = computeBaseBranchCurve(
+    node,
+    parent,
+    organicness,
+    branchSteepness,
+    speedCapsule,
+    false,
+  );
+  return applyTargetCanopyArrivalBend(baseCurve, node);
 }
 
 export function cubicToSvgPath(curve: CubicBezier): string {

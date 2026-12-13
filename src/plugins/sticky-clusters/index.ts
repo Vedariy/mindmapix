@@ -237,4 +237,61 @@ export const stickyClustersPlugin: MindMapixPlugin = {
       },
     },
   ],
+  nodeGizmos: [
+    {
+      id: 'sticky-cluster-spawn-neighbor',
+      label: '+ Заметка в кластер',
+      priority: 30,
+      preferredSlot: 'inner-upper',
+      hitRadius: 14,
+      isApplicable: ({ node, profile }) => profile === 'free-note' && !node.locked,
+      resolveIntent: () => ({
+        label: '🗒 + Заметка рядом',
+        tooltip:
+          'Добавить соседнюю заметку-листок в кластер\n• Клик — создать заметку рядом\n• Alt+Клик — превратить эту заметку в Центральную идею',
+        interactionKind: 'click',
+        preferredSlot: 'inner-upper',
+        priority: 30,
+        tone: 'amber',
+        cursor: 'pointer',
+        radius: 10.8,
+        hitRadius: 14,
+        pluginId: 'sticky-clusters',
+        onExecute: (ctx, mods) => {
+          ctx.closePopup();
+          if (mods.altKey) {
+            ctx.editor.promoteFreeNodeToCentralIdea(ctx.node.id);
+          } else {
+            spawnAdjacentClusterLeaflet(ctx.editor, ctx.node.id);
+          }
+        },
+        renderGlyph: () =>
+          React.createElement(
+            'g',
+            { pointerEvents: 'none' },
+            React.createElement('path', {
+              d: 'M -5.5 -5.5 H 2.2 L 5.5 -2.2 V 5.5 H -5.5 Z',
+              fill: 'none',
+              stroke: '#ffffff',
+              strokeWidth: 1.65,
+              strokeLinejoin: 'round',
+            }),
+            React.createElement('path', {
+              d: 'M 2.1 -5.5 V -2.1 H 5.5',
+              fill: 'none',
+              stroke: '#ffffff',
+              strokeWidth: 1.4,
+              strokeLinejoin: 'round',
+            }),
+            React.createElement('path', {
+              d: 'M -0.6 -0.2 V 3.4 M -2.4 1.6 H 1.2',
+              fill: 'none',
+              stroke: '#78350f',
+              strokeWidth: 1.6,
+              strokeLinecap: 'round',
+            }),
+          ),
+      }),
+    },
+  ],
 };

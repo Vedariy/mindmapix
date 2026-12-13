@@ -288,7 +288,11 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
               }
             : {}),
         }}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          const nextValue = e.target.value;
+          setDraft(nextValue);
+          onDraftChange?.(node.id, nextValue);
+        }}
         onBlur={() => {
           if (handledRef.current) return;
           handledRef.current = true;

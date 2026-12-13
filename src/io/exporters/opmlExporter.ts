@@ -1,4 +1,6 @@
+import { resolveEffectiveNodeGrounding } from '../../core/model/cognitiveGrounding';
 import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
+import { getChildForkVariantMeta } from '../../core/model/decisionForks';
 import type { MapDocument } from '../../core/model/types';
 
 function escapeXmlAttr(raw: string): string {
@@ -23,15 +25,33 @@ export function exportDocumentToOpml(doc: MapDocument): string {
     const node = doc.nodes[nodeId];
     if (!node) return '';
 
-    const displayLabel =
+    const rawLabel =
       resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation).trim() ||
       '(без текста)';
+    const forkInfo = getChildForkVariantMeta(doc, nodeId);
+    const forkPrefix = forkInfo
+      ? forkInfo.isCommitted
+        ? `[Выбрано: ${forkInfo.variant.label}] `
+        : `[Альтернатива: ${forkInfo.variant.label}] `
+      : '';
+    const displayLabel = `${forkPrefix}${rawLabel}`;
     const attrs: string[] = [`text="${escapeXmlAttr(displayLabel)}"`];
-    if (node.attachments.notesHtml) {
-      const plainNote = stripHtmlTags(node.attachments.notesHtml);
-      if (plainNote) {
-        attrs.push(`_note="${escapeXmlAttr(plainNote)}"`);
-      }
+    const grounding = resolveEffectiveNodeGrounding(node);
+    const groundingPrefix = grounding
+      ? grounding.status === 'pillar'
+        ? `[Опора${
+            grounding.authorGroundingNote
+              ? `: ${grounding.authorGroundingNote}`
+              : grounding.sourceAnchor
+                ? `: ${grounding.sourceAnchor.fileName}`
+                : ''
+          }] `
+        : '[Допущение] '
+      : '';
+    const plainNote = node.attachments.notesHtml ? stripHtmlTags(node.attachments.notesHtml) : '';
+    const combinedNote = `${groundingPrefix}${plainNote}`.trim();
+    if (combinedNote) {
+      attrs.push(`_note="${escapeXmlAttr(combinedNote)}"`);
     }
     const firstLink = node.attachments.links[0];
     if (firstLink) {

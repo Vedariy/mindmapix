@@ -289,6 +289,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   );
   const doc = useStore(editor.store, (s) => s.doc);
   const zoom = useStore(editor.store, (s) => s.doc.viewport.zoom);
+  const activeProjectionOpticId = useStore(editor.store, (s) => s.activeProjectionOpticId);
+  const groundingOpticActive = useStore(editor.store, (s) => s.groundingOpticActive);
   const uiIsDark = useResolvedUiDark();
   const toolbarControls = useRegisteredToolbarControls();
   const headerLensControls = useMemo(
@@ -310,8 +312,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
     [headerLensControls],
   );
   const activeEpistemicOptics = useMemo(
-    () => epistemicOpticControls.filter((c) => c.opticMeta?.isActive(doc)),
-    [epistemicOpticControls, doc],
+    () => epistemicOpticControls.filter((c) => c.opticMeta?.isActive(doc, editor)),
+    [epistemicOpticControls, doc, editor, activeProjectionOpticId, groundingOpticActive],
   );
   const effectiveDark =
     uiIsDark ||
@@ -1353,7 +1355,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             </div>
                           );
                         }
-                        const active = meta.isActive(doc);
+                        const active = meta.isActive(doc, editor);
                         return (
                           <button
                             key={ctrl.id}
@@ -1363,7 +1365,12 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                               active ? 'is-active-optic' : ''
                             }`}
                             onClick={() => {
-                              meta.onToggle({ doc, editor, isDark: effectiveDark });
+                              meta.onToggle({
+                                doc,
+                                editor,
+                                isDark: effectiveDark,
+                                onSendNodesToHorizon,
+                              });
                             }}
                           >
                             <span

@@ -6,7 +6,9 @@ import { LocalAiSettingsCard } from './LocalAiSettingsCard';
 import {
   converseLocalCoThinkerField,
   crystallizeLocalWeIntention,
+  detectLocalAssumptions,
   embedLocalTexts,
+  estimateLocalTensionVectors,
   invokeLocalCoThinkerField,
   isLocalCoThinkerConfigured,
   projectLocalHorizonToContext,
@@ -107,6 +109,8 @@ export const localCoThinkerPlugin: MindMapixPlugin = {
       isConfigured: () => isLocalCoThinkerConfigured(),
       sedimentThoughtStream: (req) => sedimentLocalThoughtStream(req),
       embedTexts: (req) => embedLocalTexts(req),
+      detectAssumptions: (req) => detectLocalAssumptions(req),
+      estimateTensionVectors: (req) => estimateLocalTensionVectors(req),
     },
   ],
   settingsSections: [

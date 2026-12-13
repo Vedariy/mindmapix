@@ -419,6 +419,104 @@ export interface StreamSedimentationDraft {
   assistedBy: 'deterministic' | 'system1';
 }
 
+/**
+ * Статус эпистемической опоры узла (Волна II Когнитивной физики: Шаг 4 «Опора / Допущение»).
+ */
+export type NodeGroundingStatus = 'pillar' | 'assumption';
+
+export type NodeGroundingSourceKind =
+  | 'document-anchor'
+  | 'author-guarantee'
+  | 'manual-assumption'
+  | 'system1-candidate';
+
+/**
+ * Метаданные опоры / допущения в `node.pluginData.grounding`.
+ * Узлы с верифицированной цитатой (`node.pluginData.sourceAnchor`) автоматически признаются
+ * твёрдой опорой (`sourceKind: 'document-anchor'`) даже без ручной записи `grounding`.
+ */
+export interface NodeGroundingMeta {
+  status: NodeGroundingStatus;
+  sourceKind: NodeGroundingSourceKind;
+  /** Краткое обоснование владельца карты для внешней гарантии ('author-guarantee') */
+  authorGroundingNote?: string;
+  /** Краткое пояснение System 1 или автора, почему узел является допущением */
+  rationale?: string;
+  updatedAt?: string;
+}
+
+export interface AssumptionStressImpact {
+  testedNodeId: string;
+  /** Все узлы, теряющие опору при отказе от `testedNodeId` (включая сам `testedNodeId`) */
+  affectedNodeIds: string[];
+  /** Связи, по которым распространяется потеря опоры */
+  affectedRelationshipIds: string[];
+  /** Карточки Горизонта (`HorizonPossibility`), опирающиеся на затронутые узлы */
+  affectedPossibilityIds: string[];
+  /** Падает ли текущая выбранная ✧ Цель карты */
+  breaksFocusedGoal: boolean;
+  /** Является ли допущение критической «слепой льдиной» (Keystone Assumption) */
+  isKeystoneAssumption: boolean;
+}
+
+/**
+ * Одна альтернативная грань развилки `⑂ [ А | Б ]` на родительском узле.
+ * Дети грани остаются реальными узлами в `parent.childrenIds` без теневых копий документа.
+ */
+export interface NodeForkVariantMeta {
+  id: string;
+  label: string;
+  /** Реальные ID прямых детей родительского узла, принадлежащих этой грани */
+  rootChildIds: string[];
+  createdAt?: string;
+}
+
+/**
+ * Метаданные развилки `⑂ [ А | Б ]` в `node.pluginData.fork`.
+ * `committedVariantId` синхронизируется по Yjs; быстрый просмотр и режим «Сравнить» живут строго локально в UI.
+ */
+export interface NodeForkGroupMeta {
+  committedVariantId: string;
+  variants: NodeForkVariantMeta[];
+  createdAt?: string;
+}
+
+/**
+ * Конкурирующий императив на ободе арены силового поля `⚖ Полюса` (Шаг 2).
+ */
+export interface TensionPoleAxis {
+  id: string;
+  label: string;
+  color: string;
+  /** Вес (масса) полюса для интерактивного стресс-теста приоритетов [0.35 .. 2.5] */
+  weight: number;
+  /** Опциональный исходный узел карты, из которого зажжён полюс */
+  sourceNodeId?: string;
+  /** Опциональный participantId из `ParticipantFacet[]`, если полюса взяты из граней Круга */
+  sourceFacetParticipantId?: string;
+}
+
+export type TensionVectorPolarity = 'attract' | 'repel';
+export type TensionVectorSource = 'manual' | 'inherited' | 'system1-draft';
+
+export interface TensionPoleVector {
+  poleId: string;
+  polarity: TensionVectorPolarity;
+  /** Сила натяжения [0.2 .. 1.0] */
+  strength: number;
+  source: TensionVectorSource;
+}
+
+/**
+ * Разделяемая конфигурация арены `⚖ Полюса` в `doc.pluginData['tension-poles']`.
+ * Сам факт «открыта ли сейчас арена Полюсов на моём экране» хранится строго локально в EditorState.
+ */
+export interface TensionPolesDocMeta {
+  poles: TensionPoleAxis[];
+  nodeVectors: Record<string, TensionPoleVector[]>;
+  updatedAt?: string;
+}
+
 export type BranchArtifactFormat =
   | 'executive-brief'
   | 'rfc-spec'

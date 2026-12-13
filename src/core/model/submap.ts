@@ -6,12 +6,14 @@ import {
   getNodeContent,
   resolveContentDisplaySummary,
 } from './content';
+import { getNodeForkMeta, remapForkMetadataInDocument } from './decisionForks';
 import {
   createCentralNode,
   createEmptyMapDocument,
   createId,
   getFreeRootIds,
 } from './document';
+import { buildRootOriginLink } from './horizon';
 import {
   DEFAULT_WORKSPACE_ID,
   type MapDocument,
@@ -90,6 +92,9 @@ export function createSubmapFromNode(params: {
       ? structuredClone(sourceNode.attachments.legacyTask)
       : undefined,
   };
+  if (sourceNode.pluginData && Object.keys(sourceNode.pluginData).length > 0) {
+    central.pluginData = structuredClone(sourceNode.pluginData);
+  }
 
   copyAssetIfPresent(central.attachments.centralImageAssetId);
   for (const img of central.attachments.branchImages) copyAssetIfPresent(img.assetId);
@@ -264,12 +269,138 @@ export function createSubmapFromNode(params: {
     }
   }
 
+  // Перемапливаем внутренние ID развилок `⑂ [ А | Б ]` по oldToNewId (сохраняя grounding и sourceAnchor)
+  remapForkMetadataInDocument(subDoc, oldToNewId);
+
   // Раскладываем подкарту симметрично вокруг нового центра, если есть дочерние ветки
   if (central.childrenIds.length > 0) {
     applySmartLayoutInPlace(subDoc);
   }
 
   return { document: subDoc, assetBlobs };
+}
+
+/**
+ * Высаживает невыбранную (или любую) грань развилки `⑂ [ А | Б ]` в самостоятельную дочернюю карту
+ * (`Sprout Space ✧`) с сохранением обратной корневой нити `🌱 Корни` (`MapRootOriginLink`).
+ */
+export function createForkSproutMap(params: {
+  sourceDoc: MapDocument;
+  parentNodeId: string;
+  variantId: string;
+  targetWorkspaceId?: string;
+  sourceAssetBlobs?: Record<string, Uint8Array>;
+}): { document: MapDocument; assetBlobs: Record<string, Uint8Array> } {
+  const { sourceDoc, parentNodeId, variantId, sourceAssetBlobs = {} } = params;
+  const parentNode = sourceDoc.nodes[parentNodeId];
+  if (!parentNode) {
+    throw new Error(`Узел развилки ${parentNodeId} не найден`);
+  }
+  const fork = getNodeForkMeta(parentNode);
+  const variant = fork?.variants.find((v) => v.id === variantId);
+  if (!fork || !variant) {
+    throw new Error(`Вариант развилки ${variantId} не найден`);
+  }
+
+  const parentLabel =
+    resolveContentDisplaySummary(getNodeContent(parentNode), parentNode.fallbackRepresentation)
+      .replace(/\s*\n\s*/g, ' ')
+      .trim() || 'Развилка';
+  const title = `${parentLabel} — ${variant.label}`;
+  const sprouted = createEmptyMapDocument(title, { entity: 'map', origin: 'horizon-sprout' });
+  sprouted.rootIds = [];
+  sprouted.nodes = {};
+  sprouted.relationships = [];
+  sprouted.boundaries = [];
+  sprouted.settings = structuredClone(sourceDoc.settings);
+  sprouted.meta.workspaceId =
+    params.targetWorkspaceId ?? sourceDoc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID;
+
+  const originLink = buildRootOriginLink({
+    sourceDoc,
+    sourceNodeIds: [parentNodeId, ...variant.rootChildIds],
+    contextSurface: `Альтернатива развилки: ${variant.label}`,
+  });
+  sprouted.meta.rootOrigins = [originLink];
+  sprouted.meta.horizon = {
+    intention: `Проработать альтернативную ветвь «${variant.label}» от узла «${parentLabel}»`,
+    possibilities: [],
+  };
+
+  const assetBlobs: Record<string, Uint8Array> = {};
+  const copyAssetIfPresent = (assetId: string | undefined) => {
+    if (!assetId) return;
+    if (sourceDoc.assets[assetId] && !sprouted.assets[assetId]) {
+      sprouted.assets[assetId] = structuredClone(sourceDoc.assets[assetId]!);
+    }
+    if (sourceAssetBlobs[assetId] && !assetBlobs[assetId]) {
+      assetBlobs[assetId] = sourceAssetBlobs[assetId]!;
+    }
+  };
+
+  const central = createCentralNode({
+    text: title,
+    idHint: { entity: 'node', origin: 'horizon-sprout', traits: ['central'] },
+    x: 0,
+    y: 0,
+    branchColor: parentNode.style.branchColor,
+  });
+  sprouted.rootIds.push(central.id);
+  sprouted.nodes[central.id] = central;
+
+  const oldToNewId = new Map<string, string>();
+  oldToNewId.set(parentNodeId, central.id);
+
+  const cloneSubtree = (oldId: string, newParentId: string) => {
+    const oldNode = sourceDoc.nodes[oldId];
+    if (!oldNode) return;
+    const newId = createId({
+      entity: 'node',
+      origin: 'horizon-sprout',
+      contentType: oldNode.content?.type ?? 'text',
+      traits: [oldNode.kind],
+    });
+    oldToNewId.set(oldId, newId);
+    const cloned: MindNode = structuredClone(oldNode);
+    cloned.id = newId;
+    cloned.parentId = newParentId;
+    cloned.childrenIds = [];
+    copyAssetIfPresent(cloned.attachments.centralImageAssetId);
+    for (const img of cloned.attachments.branchImages) copyAssetIfPresent(img.assetId);
+    for (const f of cloned.attachments.attachedFiles ?? []) copyAssetIfPresent(f.assetId);
+    for (const aid of collectContentAssetIds(cloned.content, cloned.fallbackRepresentation)) {
+      copyAssetIfPresent(aid);
+    }
+    sprouted.nodes[newId] = cloned;
+    sprouted.nodes[newParentId]!.childrenIds.push(newId);
+    for (const cid of oldNode.childrenIds) {
+      cloneSubtree(cid, newId);
+    }
+  };
+
+  for (const rootCid of variant.rootChildIds) {
+    if (sourceDoc.nodes[rootCid]) {
+      cloneSubtree(rootCid, central.id);
+    }
+  }
+
+  for (const rel of sourceDoc.relationships ?? []) {
+    const newSrc = oldToNewId.get(rel.sourceNodeId);
+    const newDst = oldToNewId.get(rel.targetNodeId);
+    if (newSrc && newDst && newSrc !== newDst) {
+      const clonedRel: Relationship = structuredClone(rel);
+      clonedRel.id = createId();
+      clonedRel.sourceNodeId = newSrc;
+      clonedRel.targetNodeId = newDst;
+      sprouted.relationships.push(clonedRel);
+    }
+  }
+
+  remapForkMetadataInDocument(sprouted, oldToNewId);
+  if (central.childrenIds.length > 0) {
+    applySmartLayoutInPlace(sprouted);
+  }
+  return { document: sprouted, assetBlobs };
 }
 
 /**

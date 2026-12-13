@@ -4,6 +4,7 @@ import {
   resolveContentDisplaySummary,
   resolveTextMirror,
 } from './content';
+import { getEffectiveVisibleChildrenIds } from './decisionForks';
 import {
   type EntityIdHint,
   type IdGeneratorFn,
@@ -32,6 +33,7 @@ import type {
 
 export {
   getActiveIdGenerator,
+  getEffectiveVisibleChildrenIds,
   registerIdGenerator,
   resetIdGenerator,
   type EntityIdHint,
@@ -543,7 +545,10 @@ export function getDescendantCount(doc: MapDocument, nodeId: string): number {
   return Math.max(0, getSubtreeIds(doc, nodeId, false).length);
 }
 
-export function getTreeVisibleNodeIds(doc: MapDocument): string[] {
+export function getTreeVisibleNodeIds(
+  doc: MapDocument,
+  localPreviewVariantByNodeId?: Record<string, string>,
+): string[] {
   const visible: string[] = [];
   const visited = new Set<string>();
 
@@ -554,7 +559,10 @@ export function getTreeVisibleNodeIds(doc: MapDocument): string[] {
     if (!node) return;
     visible.push(id);
     if (node.collapsed) return;
-    for (const childId of node.childrenIds) {
+    const effectiveChildren = getEffectiveVisibleChildrenIds(doc, id, {
+      localPreviewByNodeId: localPreviewVariantByNodeId,
+    });
+    for (const childId of effectiveChildren) {
       walk(childId);
     }
   };
@@ -618,8 +626,11 @@ export function getCollapsedHiddenFreeNodesByHost(
   }));
 }
 
-export function getVisibleNodeIds(doc: MapDocument): string[] {
-  const treeVisible = getTreeVisibleNodeIds(doc);
+export function getVisibleNodeIds(
+  doc: MapDocument,
+  localPreviewVariantByNodeId?: Record<string, string>,
+): string[] {
+  const treeVisible = getTreeVisibleNodeIds(doc, localPreviewVariantByNodeId);
   const treeVisibleSet = new Set(treeVisible);
   const visible: string[] = [...treeVisible];
   const visited = new Set<string>(treeVisible);
@@ -631,7 +642,10 @@ export function getVisibleNodeIds(doc: MapDocument): string[] {
     if (!node) return;
     visible.push(id);
     if (node.collapsed) return;
-    for (const childId of node.childrenIds) {
+    const effectiveChildren = getEffectiveVisibleChildrenIds(doc, id, {
+      localPreviewByNodeId: localPreviewVariantByNodeId,
+    });
+    for (const childId of effectiveChildren) {
       walk(childId);
     }
   };

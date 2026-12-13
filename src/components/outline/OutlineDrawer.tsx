@@ -16,6 +16,7 @@ import {
   inferFileGlyphIcon,
   resolveContentDisplaySummary,
 } from '../../core/model/content';
+import { getChildForkVariantMeta } from '../../core/model/decisionForks';
 import {
   getDescendantCount,
   getFreeRootIds,
@@ -187,13 +188,17 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
     const isSelected = selectedSet.has(nodeId);
     const hasChildren = node.childrenIds.length > 0;
     const showChildren = hasChildren && (!node.collapsed || Boolean(matchingIds));
+    const forkInfo = getChildForkVariantMeta(doc, nodeId);
 
     return (
       <div key={nodeId}>
         <div
           className={`outline-row ${isSelected ? 'selected' : ''}`}
           data-outline-node-id={nodeId}
-          style={{ paddingLeft: `${10 + depth * 16}px` }}
+          style={{
+            paddingLeft: `${10 + depth * 16}px`,
+            opacity: forkInfo && !forkInfo.isCommitted ? 0.68 : 1,
+          }}
           onMouseDown={(e) => {
             if (e.shiftKey || e.metaKey || e.ctrlKey) {
               e.preventDefault();
@@ -242,6 +247,25 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
             {resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation) ||
               '(без текста)'}
           </span>
+
+          {forkInfo && (
+            <span
+              className="badge"
+              style={{
+                fontSize: 10,
+                padding: '1px 5px',
+                borderColor: forkInfo.color,
+                color: forkInfo.color,
+              }}
+              title={
+                forkInfo.isCommitted
+                  ? `Активная грань развилки «${forkInfo.variant.label}»`
+                  : `Альтернатива развилки «${forkInfo.variant.label}»`
+              }
+            >
+              ⑂ {forkInfo.variant.label}
+            </span>
+          )}
 
           {hasChildren && node.collapsed && (
             <span

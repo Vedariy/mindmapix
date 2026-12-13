@@ -35,7 +35,7 @@ import {
   resolveEffectiveMapTitle,
 } from '../core/model/document';
 import { isDarkBackgroundColor, isDarkThemeId } from '../core/model/palettes';
-import { buildMapBreadcrumbs } from '../core/model/submap';
+import { buildMapBreadcrumbs, createForkSproutMap } from '../core/model/submap';
 import {
   type AttachedFile,
   DEFAULT_WORKSPACE_ID,
@@ -48,6 +48,7 @@ import {
   isSupportedImportFileName,
   useActiveCollabProvider,
   useRegisteredExporters,
+  useRegisteredToolbarControls,
   useSupportedImportAccept,
 } from '../core/plugins/registry';
 import type {
@@ -364,6 +365,18 @@ function MapEditorRoutePage(): React.ReactElement {
   const editingNodeId = useStore(editor.store, (s) => s.editingNodeId);
   const viewport = useStore(editor.store, (s) => s.doc.viewport);
   const viewMode = useStore(editor.store, (s) => s.doc.settings.viewMode ?? 'organic');
+  const activeProjectionOpticId = useStore(editor.store, (s) => s.activeProjectionOpticId);
+  const toolbarControls = useRegisteredToolbarControls();
+  const activeProjectionStageOptic = React.useMemo(() => {
+    void activeProjectionOpticId;
+    for (const ctrl of toolbarControls) {
+      const meta = ctrl.opticMeta;
+      if (meta?.renderProjectionStage && meta.isActive(editor.store.state.doc, editor)) {
+        return { id: ctrl.id, meta };
+      }
+    }
+    return null;
+  }, [toolbarControls, activeProjectionOpticId, editor]);
   const docBgColor = useStore(editor.store, (s) => s.doc.settings.backgroundColor);
   const docThemeId = useStore(editor.store, (s) => s.doc.settings.themeId);
   const docTitle = useStore(editor.store, (s) => s.doc.meta.title);
@@ -633,6 +646,31 @@ function MapEditorRoutePage(): React.ReactElement {
       });
     },
     [editor, navigate, queryClient, sproutProjectedMapMutation],
+  );
+
+  const handleSproutForkVariant = useCallback(
+    async (parentNodeId: string, variantId: string) => {
+      const sourceDoc = editor.store.state.doc;
+      const sourceBlobs = collectAllAssetBlobs();
+      const { document: sproutedDoc, assetBlobs } = createForkSproutMap({
+        sourceDoc,
+        parentNodeId,
+        variantId,
+        targetWorkspaceId: sourceDoc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID,
+        sourceAssetBlobs: sourceBlobs,
+      });
+      await mapRepository.saveMap(sproutedDoc, assetBlobs);
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+      setHorizonOpen(false);
+      setFilePreview(null);
+      setReferenceSplit(null);
+      void navigate({
+        to: '/map/$mapId',
+        params: { mapId: sproutedDoc.id },
+        search: {},
+      });
+    },
+    [editor, navigate, queryClient],
   );
 
   const handleOpenReferenceSplit = useCallback((req: ReferenceMapSplitRequest) => {
@@ -1462,6 +1500,11 @@ function MapEditorRoutePage(): React.ReactElement {
                 setPickingRootNodes(false);
                 setRootsPopoverOpen(true);
               }}
+              onPublishFieldProposals={(proposals) => {
+                for (const p of proposals) {
+                  collabSession?.upsertFieldProposal?.(p);
+                }
+              }}
               onClose={() => {
                 setHorizonOpen(false);
                 setPickingRootNodes(false);
@@ -1481,7 +1524,17 @@ function MapEditorRoutePage(): React.ReactElement {
             />
           )}
 
-          {viewMode === 'radial' && !presenting ? (
+          {activeProjectionStageOptic && !presenting ? (
+            activeProjectionStageOptic.meta.renderProjectionStage?.({
+              doc: editor.store.state.doc,
+              editor,
+              isDark: shellIsDark,
+              collabSession,
+              onSendNodesToHorizon: handleSendNodesToHorizon,
+              onSproutForkVariant: handleSproutForkVariant,
+              onExitProjection: () => editor.setActiveProjectionOptic(null),
+            })
+          ) : viewMode === 'radial' && !presenting ? (
             <RadialMapView editor={editor} />
           ) : viewMode === 'capture' && !presenting ? (
             <FastCaptureView editor={editor} collabSession={collabSession} />
@@ -1502,6 +1555,8 @@ function MapEditorRoutePage(): React.ReactElement {
               }}
               onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
               onPickHorizonRootNode={handlePickHorizonRootNode}
+              onSproutForkVariant={handleSproutForkVariant}
+              onSendNodesToHorizon={handleSendNodesToHorizon}
             />
           )}
 
@@ -1519,6 +1574,7 @@ function MapEditorRoutePage(): React.ReactElement {
               onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
               onExtractSubmap={(nid, clear) => void handleExtractSubmap(nid, clear)}
               onSendNodesToHorizon={handleSendNodesToHorizon}
+              onSproutForkVariant={handleSproutForkVariant}
             />
           )}
 

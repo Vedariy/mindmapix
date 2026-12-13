@@ -8,6 +8,7 @@ import {
   Crosshair,
   EyeOff,
   Plus,
+  ShieldAlert,
   Sparkles,
   Sprout,
   Target,
@@ -15,10 +16,13 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
+import { computeAssumptionStressTestImpact } from '../../core/model/cognitiveGrounding';
 import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
+import { createId } from '../../core/model/document';
 import { resolveActiveGoalLabel } from '../../core/model/horizon';
 import {
   DEFAULT_WORKSPACE_ID,
+  type FieldGhostProposal,
   type HorizonPossibility,
   type ParticipantFacet,
   type SeedPlantingMode,
@@ -63,6 +67,7 @@ export interface HorizonSurfaceSheetProps {
   }) => Promise<void> | void;
   onOpenSpawnedMap: (mapId: string) => void;
   onOpenRootsPopover?: () => void;
+  onPublishFieldProposals?: (proposals: FieldGhostProposal[]) => void;
   onClose: () => void;
 }
 
@@ -79,9 +84,26 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
   onSproutPossibility,
   onOpenSpawnedMap,
   onOpenRootsPopover,
+  onPublishFieldProposals,
   onClose,
 }) => {
   const doc = useStore(editor.store, (s) => s.doc);
+  const assumptionStressTestNodeId = useStore(editor.store, (s) => s.assumptionStressTestNodeId);
+  const localPreviewVariantByNodeId = useStore(
+    editor.store,
+    (s) => s.localPreviewVariantByNodeId,
+  );
+  const stressImpact = useMemo(
+    () =>
+      computeAssumptionStressTestImpact(
+        doc,
+        assumptionStressTestNodeId,
+        localPreviewVariantByNodeId,
+      ),
+    [doc, assumptionStressTestNodeId, localPreviewVariantByNodeId],
+  );
+  const [redTeamBusyCardId, setRedTeamBusyCardId] = useState<string | null>(null);
+  const [redTeamStatusNote, setRedTeamStatusNote] = useState<string | null>(null);
   const appSettings = useAppSettings();
   const projectors = useAllowedHorizonProjectors(doc);
   const coThinkers = useAllowedCoThinkingProviders(doc, appSettings.preferredAiProviderId);
@@ -289,6 +311,71 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
       );
     } finally {
       setCrystallizingIntention(false);
+    }
+  };
+
+  const handleFindHiddenAssumptions = async (card: HorizonPossibility) => {
+    setRedTeamBusyCardId(card.id);
+    setRedTeamStatusNote(null);
+    setProjectorError(null);
+    try {
+      const focusIds =
+        card.sourceNodeIds.length > 0 ? card.sourceNodeIds : doc.rootIds.slice(0, 1);
+      const anchorId = focusIds[0] ?? doc.rootIds[0];
+      let proposals: FieldGhostProposal[] = [];
+
+      if (primaryCoThinker) {
+        const raw = await primaryCoThinker.invokeOnField({
+          doc,
+          archetype: 'optic-holder',
+          focusNodeIds: focusIds,
+          facets,
+          fieldPhase: 'convergence',
+          intent: 'red-team-assumptions',
+          promptNote: `Цель Горизонта: «${card.title}» (${card.contextSurface}). Найди 1–2 скрытых уязвимых допущения, при нарушении которых эта цель не сработает.`,
+          stylePolicy: {
+            language: appSettings.aiResponseLanguage,
+            density: appSettings.aiNodeDensity,
+          },
+        });
+        proposals = raw.slice(0, 2).map((p) => ({
+          ...p,
+          morphology: 'soil-seed' as const,
+          anchorNodeId: p.anchorNodeId ?? anchorId,
+          sourceNodeIds: p.sourceNodeIds?.length ? p.sourceNodeIds : focusIds,
+        }));
+      }
+
+      if (proposals.length === 0) {
+        const now = new Date().toISOString();
+        proposals = [
+          {
+            id: createId({ entity: 'note', origin: 'crystallized', traits: ['free', 'note'] }),
+            morphology: 'soil-seed',
+            authorId: effectiveLocalParticipant.participantId,
+            authorName: 'Проверка опор (Red Team)',
+            authorKind: 'human',
+            authorColor: '#d97706',
+            anchorNodeId: anchorId,
+            sourceNodeIds: focusIds,
+            title: `Скрытое допущение для «${card.title.slice(0, 36)}»: что должно остаться верным?`,
+            rationale:
+              'Сформулируйте неявное условие среды, ресурсов или поведения людей, без которого эта цель теряет опору.',
+            createdAt: now,
+          },
+        ];
+      }
+
+      onPublishFieldProposals?.(proposals);
+      setRedTeamStatusNote(
+        `Появилось ${proposals.length} эфирных побега в почве — привьёте вручную при необходимости`,
+      );
+    } catch (err) {
+      setProjectorError(
+        err instanceof Error ? err.message : 'Не удалось найти скрытые допущения',
+      );
+    } finally {
+      setRedTeamBusyCardId(null);
     }
   };
 
@@ -813,6 +900,14 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
               {projectorError}
             </div>
           )}
+          {redTeamStatusNote && (
+            <div
+              data-testid="horizon-red-team-status"
+              style={{ marginTop: 6, fontSize: 11.5, color: '#059669' }}
+            >
+              {redTeamStatusNote}
+            </div>
+          )}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}>
             <button
@@ -941,6 +1036,32 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                             )}
                           </div>
 
+                          {stressImpact?.affectedPossibilityIds.includes(card.id) && (
+                            <div
+                              data-testid="horizon-card-stress-warning"
+                              style={{
+                                marginTop: 5,
+                                padding: '5px 8px',
+                                borderRadius: 7,
+                                fontSize: 11,
+                                lineHeight: 1.35,
+                                background: 'rgba(245, 158, 11, 0.14)',
+                                border: '1px dashed rgba(217, 119, 6, 0.65)',
+                                color: '#b45309',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                              }}
+                            >
+                              <ShieldAlert size={13} style={{ flexShrink: 0 }} />
+                              <span>
+                                <strong>Теряет опору</strong> при отказе от допущения «
+                                {doc.nodes[stressImpact.testedNodeId]?.text ?? 'узел'}»
+                                {isFocused ? ' (Keystone Assumption)' : ''}
+                              </span>
+                            </div>
+                          )}
+
                           {card.summary && (
                             <div
                               style={{
@@ -1059,6 +1180,25 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                               >
                                 <Sprout size={11} />
                                 <span>Прорастить ✧</span>
+                              </button>
+                            )}
+
+                            {isFocused && (
+                              <button
+                                type="button"
+                                data-testid="horizon-red-team-assumptions-btn"
+                                className="popup-chip"
+                                style={{ fontSize: 11 }}
+                                disabled={redTeamBusyCardId === card.id}
+                                title="System 2 Red Team: найти 1–2 упущенных скрытых допущения в эфирном слое почвы"
+                                onClick={() => void handleFindHiddenAssumptions(card)}
+                              >
+                                <ShieldAlert size={11} />
+                                <span>
+                                  {redTeamBusyCardId === card.id
+                                    ? 'Ищем льдину…'
+                                    : 'Найти скрытое допущение'}
+                                </span>
                               </button>
                             )}
 

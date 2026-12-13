@@ -19,7 +19,12 @@ import {
   estimateTextWidth,
   resolveOrganicTextLeftSide,
 } from '../geometry/textLayout';
-import { getFreeRootIds, getSubtreeIds, isInFreeSubtree } from '../model/document';
+import {
+  getEffectiveVisibleChildrenIds,
+  getFreeRootIds,
+  getSubtreeIds,
+  isInFreeSubtree,
+} from '../model/document';
 import type { MapDocument, MindNode, NodeKind, Point, QuadrantSlot } from '../model/types';
 
 export function resolveCartesianQuadrant(nodePos: Point, rootPos: Point): QuadrantSlot {
@@ -98,7 +103,8 @@ function computeSubtreeHeight(doc: MapDocument, nodeId: string, verticalGap = 24
   const node = doc.nodes[nodeId];
   if (!node) return 48;
   const ownHeight = computeNodeOwnHeight(doc, node);
-  if (node.collapsed || node.childrenIds.length === 0) {
+  const effectiveChildren = getEffectiveVisibleChildrenIds(doc, nodeId);
+  if (node.collapsed || effectiveChildren.length === 0) {
     return ownHeight;
   }
   if (hasExplicitGrowthAngle(node.geometry.growthAngle)) {
@@ -107,8 +113,8 @@ function computeSubtreeHeight(doc: MapDocument, nodeId: string, verticalGap = 24
   }
 
   let sum = 0;
-  for (let i = 0; i < node.childrenIds.length; i++) {
-    sum += computeSubtreeHeight(doc, node.childrenIds[i]!, verticalGap);
+  for (let i = 0; i < effectiveChildren.length; i++) {
+    sum += computeSubtreeHeight(doc, effectiveChildren[i]!, verticalGap);
     if (i > 0) sum += verticalGap;
   }
   const boundaryWrapPad = hasNodeBoundary(doc, nodeId) ? 32 : 0;
@@ -241,7 +247,8 @@ function layoutSubtreeSide(
     return;
   }
 
-  const orderedChildren = sortNodeIdsByVisualY(doc, node.childrenIds, node.childrenIds);
+  const effectiveChildren = getEffectiveVisibleChildrenIds(doc, nodeId);
+  const orderedChildren = sortNodeIdsByVisualY(doc, effectiveChildren, effectiveChildren);
   const childHeights = orderedChildren.map((cid) => computeSubtreeHeight(doc, cid, verticalGap));
   const totalChildrenHeight =
     childHeights.reduce((acc, h) => acc + h, 0) +
@@ -399,7 +406,7 @@ export function measureVisibleTreeBounds2D(doc: MapDocument, rootId: string): Wo
     let { minX, maxX, minY, maxY } = own;
 
     if (!n.collapsed) {
-      for (const cid of n.childrenIds) {
+      for (const cid of getEffectiveVisibleChildrenIds(doc, nid)) {
         if (visited.has(cid)) continue;
         const cb = measureSubtree(cid);
         if (cb.minX < minX) minX = cb.minX;
@@ -1817,10 +1824,11 @@ function layoutSubtreeInBasis(
   const outAnchor = getOutwardGizmoAnchor(node, parent, childHorizDir);
   const prevNodePos = prevCoords.get(nodeId) ?? { x: oldX, y: oldY };
 
+  const effectiveBasisChildren = getEffectiveVisibleChildrenIds(doc, nodeId);
   const orderedChildren = sortChildrenAlongLateralAxis(
     doc,
-    node.childrenIds,
-    node.childrenIds,
+    effectiveBasisChildren,
+    effectiveBasisChildren,
     prevNodePos,
     vChild,
     prevCoords,
@@ -2018,7 +2026,8 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
     const rootHalfSpanX = Math.max(80, rootDims.width * 0.5 - 8);
     const treeHasCustomGeometry = subtreeHasCustomGeometry(doc, rootId);
 
-    const hasQuadrantSlots = root.childrenIds.some(
+    const rootEffectiveChildren = getEffectiveVisibleChildrenIds(doc, rootId);
+    const hasQuadrantSlots = rootEffectiveChildren.some(
       (cid) => doc.nodes[cid]?.geometry.quadrantSlot !== undefined,
     );
 
@@ -2030,7 +2039,7 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
         nw: [],
       };
 
-      for (const childId of root.childrenIds) {
+      for (const childId of rootEffectiveChildren) {
         const child = doc.nodes[childId];
         if (!child) continue;
         const slot =
@@ -2040,10 +2049,10 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
         buckets[slot].push(childId);
       }
 
-      buckets.ne = sortNodeIdsByVisualY(doc, buckets.ne, root.childrenIds);
-      buckets.se = sortNodeIdsByVisualY(doc, buckets.se, root.childrenIds);
-      buckets.nw = sortNodeIdsByVisualY(doc, buckets.nw, root.childrenIds);
-      buckets.sw = sortNodeIdsByVisualY(doc, buckets.sw, root.childrenIds);
+      buckets.ne = sortNodeIdsByVisualY(doc, buckets.ne, rootEffectiveChildren);
+      buckets.se = sortNodeIdsByVisualY(doc, buckets.se, rootEffectiveChildren);
+      buckets.nw = sortNodeIdsByVisualY(doc, buckets.nw, rootEffectiveChildren);
+      buckets.sw = sortNodeIdsByVisualY(doc, buckets.sw, rootEffectiveChildren);
 
       const quadrantAxisGap = Math.max(76, Math.round(rootDims.height * 0.34));
       const siblingGap = verticalGap + 12;
@@ -2198,7 +2207,7 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
     let curRightTotalH = 0;
     let curLeftTotalH = 0;
 
-    for (const childId of root.childrenIds) {
+    for (const childId of rootEffectiveChildren) {
       const child = doc.nodes[childId];
       if (!child) continue;
       const h = computeSubtreeHeight(doc, childId, verticalGap);

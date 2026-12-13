@@ -80,6 +80,7 @@ interface NodeInspectorProps {
   onOpenLinkedMap?: (mapId: string) => void;
   onExtractSubmap?: (nodeId: string, clearChildren: boolean) => void;
   onSendNodesToHorizon?: (nodeIds: string[]) => void;
+  onSproutForkVariant?: (parentNodeId: string, variantId: string) => Promise<void> | void;
 }
 
 export const NodeInspector: React.FC<NodeInspectorProps> = ({
@@ -92,6 +93,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onOpenLinkedMap,
   onExtractSubmap,
   onSendNodesToHorizon,
+  onSproutForkVariant,
 }) => {
   const doc = useStore(editor.store, (s) => s.doc);
   const uiDark = useResolvedUiDark();
@@ -940,6 +942,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       selectedNodeIds: targetIds,
                       onOpenAttachedFiles,
                       onOpenInspectorTab: onTabChange,
+                      onSproutForkVariant,
+                      onSendNodesToHorizon,
                     })}
                   </React.Fragment>
                 ) : null,

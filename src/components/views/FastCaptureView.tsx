@@ -365,12 +365,15 @@ function packSubtreeCluster(
   return packed;
 }
 
-export function computeBubbleWebLayout(doc: MapDocument): {
+export function computeBubbleWebLayout(
+  doc: MapDocument,
+  localPreviewVariantByNodeId?: Record<string, string>,
+): {
   bubbles: BubbleNodeLayout[];
   byId: Map<string, BubbleNodeLayout>;
   halos: GroupHalo[];
 } {
-  const visibleSet = new Set(getVisibleNodeIds(doc));
+  const visibleSet = new Set(getVisibleNodeIds(doc, localPreviewVariantByNodeId));
   const bubbles: BubbleNodeLayout[] = [];
   const byId = new Map<string, BubbleNodeLayout>();
   const pinnedCustom = new Set<string>();
@@ -774,7 +777,14 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
   const isDark = isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(effectiveBg);
   const palette = doc.settings.palette.length > 0 ? doc.settings.palette : CLEAN_V4_PALETTE;
 
-  const layout = useMemo(() => computeBubbleWebLayout(doc), [doc]);
+  const localPreviewVariantByNodeId = useStore(
+    editor.store,
+    (s) => s.localPreviewVariantByNodeId,
+  );
+  const layout = useMemo(
+    () => computeBubbleWebLayout(doc, localPreviewVariantByNodeId),
+    [doc, localPreviewVariantByNodeId],
+  );
   const fittedMapIdRef = useRef<string | null>(null);
 
   const fitBubbleConstellation = () => {

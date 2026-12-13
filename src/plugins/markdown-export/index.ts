@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { resolveEffectiveNodeGrounding } from '../../core/model/cognitiveGrounding';
 import {
   type ContentPayload,
   type FallbackRepresentation,
   getNodeContent,
   resolveContentDisplaySummary,
 } from '../../core/model/content';
+import { getChildForkVariantMeta } from '../../core/model/decisionForks';
 import { getFreeRootIds } from '../../core/model/document';
 import { resolveActiveGoalLabel } from '../../core/model/horizon';
 import type { MapDocument, MindNode } from '../../core/model/types';
@@ -50,13 +52,32 @@ function renderNodeLines(
         : `[ ] (${task.completion}%) `
       : '';
 
+  const forkInfo = getChildForkVariantMeta(doc, node.id);
+  const forkTag = forkInfo
+    ? forkInfo.isCommitted
+      ? ` \`[⑂ Выбрано: ${forkInfo.variant.label}]\``
+      : ` \`[⑂ Альтернатива: ${forkInfo.variant.label}]\``
+    : '';
+  const grounding = resolveEffectiveNodeGrounding(node);
+  const groundingTag = grounding
+    ? grounding.status === 'pillar'
+      ? ` *(🛡 Опора${
+          grounding.authorGroundingNote
+            ? `: ${grounding.authorGroundingNote}`
+            : grounding.sourceAnchor
+              ? `: ${grounding.sourceAnchor.fileName}`
+              : ''
+        })*`
+      : ' *(⚠️ Допущение)*'
+    : '';
+
   if (depth === 0) {
-    out.push(`## ${cleanTitle}`, '');
+    out.push(`## ${cleanTitle}${groundingTag}`, '');
   } else if (depth === 1) {
-    out.push(`### ${checkbox}${cleanTitle}`, '');
+    out.push(`### ${checkbox}${cleanTitle}${forkTag}${groundingTag}`, '');
   } else {
     const indent = '  '.repeat(Math.max(0, depth - 2));
-    out.push(`${indent}- ${checkbox}**${cleanTitle}**`);
+    out.push(`${indent}- ${checkbox}**${cleanTitle}**${forkTag}${groundingTag}`);
   }
 
   const subIndent = depth <= 1 ? '' : '  '.repeat(Math.max(0, depth - 1));

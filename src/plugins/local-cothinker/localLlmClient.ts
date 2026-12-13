@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Store } from '@tanstack/store';
+import {
+  detectAssumptionsDeterministic,
+  resolveEffectiveNodeGrounding,
+} from '../../core/model/cognitiveGrounding';
 import { createId } from '../../core/model/document';
 import {
   buildDeterministicWeIntentionCandidates,
@@ -10,6 +14,7 @@ import {
   computeNextStreamSeq,
   sedimentThoughtStreamDeterministic,
 } from '../../core/model/streamSedimentation';
+import { estimateTensionVectorsDeterministic } from '../../core/model/tensionPoles';
 import type {
   FieldGhostProposal,
   GhostProposalMorphology,
@@ -20,6 +25,7 @@ import type {
   StreamSedimentSeedDraft,
   StreamSedimentationDraft,
   StreamShiftKind,
+  TensionPoleVector,
   WeIntentionCandidateDraft,
 } from '../../core/model/types';
 import { notifyPluginConfigChanged } from '../../core/plugins/registry';
@@ -35,8 +41,11 @@ import type {
   CoThinkingStylePolicy,
   HorizonContextSuggestion,
   HorizonProjectionDraft,
+  SystemOneAssumptionCandidate,
+  SystemOneDetectAssumptionsRequest,
   SystemOneEmbedTextsRequest,
   SystemOneStreamSedimentRequest,
+  SystemOneTensionVectorsRequest,
 } from '../../core/plugins/types';
 import { assertLoopbackHttpUrl, isLoopbackHttpUrl } from './loopbackGuard';
 
@@ -268,12 +277,14 @@ export async function discoverLocalLoopbackModels(
 
 async function runLocalChatCompletionJson<T>(params: {
   config: LocalCoThinkerConfig;
+  modelOverride?: string;
   systemPrompt: string;
   userPayload: unknown;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }): Promise<T> {
   const safeBase = assertLoopbackHttpUrl(params.config.baseUrl);
+  const effectiveModel = params.modelOverride?.trim() || params.config.model;
   const fetchFn = params.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const messages = [
     { role: 'system', content: params.systemPrompt },
@@ -285,7 +296,7 @@ async function runLocalChatCompletionJson<T>(params: {
     headers: { 'content-type': 'application/json' },
     signal: params.signal,
     body: JSON.stringify({
-      model: params.config.model,
+      model: effectiveModel,
       temperature: 0.35,
       response_format: { type: 'json_object' },
       messages,
@@ -299,7 +310,7 @@ async function runLocalChatCompletionJson<T>(params: {
       headers: { 'content-type': 'application/json' },
       signal: params.signal,
       body: JSON.stringify({
-        model: params.config.model,
+        model: effectiveModel,
         stream: false,
         format: 'json',
         messages,
@@ -385,7 +396,11 @@ export async function invokeLocalCoThinkerField(
                         ? 'Нарежь устный поток мыслей из promptNote на 2–8 чистых атомарных пузырей без слов-паразитов (morphology: "branch-sprout", title: 3–8 слов на одну мысль).'
                         : req.intent === 'crystallize-intention'
                           ? 'Кристаллизуй 2–3 варианта общего Мы-Намерения из личных граней facets и ключевых ветвей карты (morphology: "horizon-whisper", title: ёмкая формулировка намерения).'
-                          : 'Предложи 1–3 бережных побега по запросу пользователя.';
+                          : req.intent === 'red-team-assumptions'
+                            ? 'Ты критик Red Team: найди 1–2 упущенных автором скрытых критических допущения, от которых зависит цель (morphology: "soil-seed", краткий тезис + rationale).'
+                            : req.intent === 'triz-split'
+                              ? 'Ты Держатель Оптики (ТРИЗ): предложи 2–3 способа расщепить системное противоречие во времени, пространстве или по условию (morphology: "branch-sprout").'
+                              : 'Предложи 1–3 бережных побега по запросу пользователя.';
 
   const parsed = await runLocalChatCompletionJson<{
     proposals?: Array<{
@@ -901,4 +916,148 @@ export async function embedLocalTexts(
   }
   const ollamaData = (await ollamaRes.json()) as { embeddings?: number[][] };
   return Array.isArray(ollamaData.embeddings) ? ollamaData.embeddings : [];
+}
+
+/**
+ * Контур System 1 (Волна II): перцептивная пред-подсветка неподтверждённых допущений
+ * через выделенную локальную `systemOneModel` (с Grounded Guard и офлайн-фолбэком).
+ */
+export async function detectLocalAssumptions(
+  req: SystemOneDetectAssumptionsRequest,
+  config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+  fetchImpl?: typeof fetch,
+): Promise<SystemOneAssumptionCandidate[]> {
+  const fallback = detectAssumptionsDeterministic(req.doc, req.focusNodeIds);
+  const sys1Model = resolveLocalSystemOneModelName(config);
+  if (!config.enabled || !sys1Model || !isLoopbackHttpUrl(config.baseUrl)) {
+    return fallback;
+  }
+
+  const scopeSet =
+    req.focusNodeIds && req.focusNodeIds.length > 0 ? new Set(req.focusNodeIds) : null;
+  const candidateNodes = Object.values(req.doc.nodes)
+    .filter((n) => {
+      if (n.kind === 'central') return false;
+      if (scopeSet && !scopeSet.has(n.id)) return false;
+      const eff = resolveEffectiveNodeGrounding(n);
+      return eff?.status !== 'pillar';
+    })
+    .slice(0, 60)
+    .map((n) => ({ id: n.id, text: n.text }));
+
+  if (candidateNodes.length === 0) return [];
+  const validIds = new Set(candidateNodes.map((n) => n.id));
+
+  try {
+    const parsed = await runLocalChatCompletionJson<{
+      assumptions?: Array<{ nodeId?: string; rationale?: string; confidence?: number }>;
+    }>({
+      config,
+      modelOverride: sys1Model,
+      systemPrompt:
+        'Ты перцептивный классификатор System 1. Не выдумывай новых идей. ' +
+        'Среди переданных узлов найди только те, которые сформулированы как неподтверждённое допущение, гипотеза или оценка без доказательства. ' +
+        'Верни строго JSON {"assumptions":[{"nodeId":"<существующий id>","rationale":"кратко почему","confidence":0.8}]}.',
+      userPayload: {
+        language: req.language ?? 'auto',
+        nodes: candidateNodes,
+      },
+      signal: req.signal,
+      fetchImpl,
+    });
+
+    const out: SystemOneAssumptionCandidate[] = [];
+    const seen = new Set<string>();
+    for (const item of parsed.assumptions ?? []) {
+      const nid = item.nodeId?.trim();
+      if (!nid || !validIds.has(nid) || seen.has(nid)) continue;
+      seen.add(nid);
+      out.push({
+        nodeId: nid,
+        rationale: item.rationale?.trim() || 'Потенциальное допущение без подтверждённой опоры',
+        confidence:
+          typeof item.confidence === 'number' && Number.isFinite(item.confidence)
+            ? Math.max(0.1, Math.min(1, item.confidence))
+            : 0.78,
+      });
+    }
+    return out.length > 0 ? out : fallback;
+  } catch (err) {
+    if (req.signal?.aborted) throw err;
+    return fallback;
+  }
+}
+
+/**
+ * Контур System 1 (Волна II): быстрая пред-разметка эфирных векторов `+ / −` от узлов к полюсам
+ * арены `⚖ Полюса` через локальную `systemOneModel` (с Grounded Guard и офлайн-фолбэком).
+ */
+export async function estimateLocalTensionVectors(
+  req: SystemOneTensionVectorsRequest,
+  config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
+  fetchImpl?: typeof fetch,
+): Promise<Record<string, TensionPoleVector[]>> {
+  const fallback = estimateTensionVectorsDeterministic(req.doc, req.poles, req.nodeIds);
+  const sys1Model = resolveLocalSystemOneModelName(config);
+  if (!config.enabled || !sys1Model || !isLoopbackHttpUrl(config.baseUrl) || req.poles.length < 2) {
+    return fallback;
+  }
+
+  const poleIds = new Set(req.poles.map((p) => p.id));
+  const candidateIds = (req.nodeIds ?? Object.keys(req.doc.nodes))
+    .filter((nid) => {
+      const n = req.doc.nodes[nid];
+      return Boolean(n && n.kind !== 'central');
+    })
+    .slice(0, 50);
+  if (candidateIds.length === 0) return {};
+  const validNodeIds = new Set(candidateIds);
+
+  try {
+    const parsed = await runLocalChatCompletionJson<{
+      vectors?: Array<{
+        nodeId?: string;
+        poleId?: string;
+        polarity?: string;
+        strength?: number;
+      }>;
+    }>({
+      config,
+      modelOverride: sys1Model,
+      systemPrompt:
+        'Ты перцептивный разметчик System 1 для силового поля компромиссов. ' +
+        'Определи, к каким полюсам каждый узел притягивается ("attract") или от каких отталкивается ("repel"). ' +
+        'Верни строго JSON {"vectors":[{"nodeId":"...","poleId":"...","polarity":"attract"|"repel","strength":0.8}]} только с реальными id.',
+      userPayload: {
+        language: req.language ?? 'auto',
+        poles: req.poles.map((p) => ({ id: p.id, label: p.label })),
+        nodes: candidateIds.map((id) => ({ id, text: req.doc.nodes[id]!.text })),
+      },
+      signal: req.signal,
+      fetchImpl,
+    });
+
+    const out: Record<string, TensionPoleVector[]> = {};
+    for (const item of parsed.vectors ?? []) {
+      const nid = item.nodeId?.trim();
+      const pid = item.poleId?.trim();
+      if (!nid || !pid || !validNodeIds.has(nid) || !poleIds.has(pid)) continue;
+      const polarity =
+        item.polarity === 'attract' || item.polarity === 'repel' ? item.polarity : null;
+      if (!polarity) continue;
+      const strength =
+        typeof item.strength === 'number' && Number.isFinite(item.strength)
+          ? Math.max(0.2, Math.min(1, item.strength))
+          : 0.75;
+      const list = out[nid] ?? [];
+      if (!list.some((v) => v.poleId === pid)) {
+        list.push({ poleId: pid, polarity, strength, source: 'system1-draft' });
+        out[nid] = list;
+      }
+    }
+    return Object.keys(out).length > 0 ? out : fallback;
+  } catch (err) {
+    if (req.signal?.aborted) throw err;
+    return fallback;
+  }
 }

@@ -101,6 +101,17 @@ import {
   getNodeStreamOriginMeta,
   graftStreamSedimentIntoDocument,
 } from '../model/streamSedimentation';
+import { resolveEffectiveNodeGrounding } from '../model/cognitiveGrounding';
+import {
+  getNodeForkMeta,
+  normalizeForkMetadataAfterChildRemoval,
+} from '../model/decisionForks';
+import {
+  TENSION_POLES_NAMESPACE,
+  createPolesFromTensionRelationship,
+  estimateTensionVectorsDeterministic,
+  getTensionPolesDocMeta,
+} from '../model/tensionPoles';
 import type {
   AssetMeta,
   AtomicVoiceSeedDraft,
@@ -115,6 +126,8 @@ import type {
   FieldParticipantKind,
   MapDocument,
   MindNode,
+  NodeForkGroupMeta,
+  NodeGroundingMeta,
   NodeKind,
   NodeLink,
   NodePresentation,
@@ -125,6 +138,9 @@ import type {
   RelationshipAttachments,
   RelationshipStyle,
   StreamSedimentationDraft,
+  TensionPoleAxis,
+  TensionPolesDocMeta,
+  TensionPoleVector,
   WorkspaceViewMode,
   HorizonPossibility,
   HorizonPossibilityState,
@@ -235,6 +251,14 @@ export interface EditorState {
   /** ID только что созданной интерактивной ветки до её первого подтверждения текстом (для удаления пустой ветки по Esc) */
   freshlyCreatedNodeId: string | null;
   hoveredNodeId: string | null;
+  /** Строго локальный ID активной проекционной оптики зрителя (например, 'tension-poles'), НЕ синхронизируется по Yjs */
+  activeProjectionOpticId: string | null;
+  /** Строго локальный флаг активности оптики «Проверка опор» на экране зрителя */
+  groundingOpticActive: boolean;
+  /** Строго локальный ID узла-допущения, находящегося под стресс-тестом «А если нет?» (0 Undo, 0 Yjs) */
+  assumptionStressTestNodeId: string | null;
+  /** Строго локальный просмотр граней развилок `parentNodeId -> variantId | '__compare__'` (0 Undo, 0 Yjs) */
+  localPreviewVariantByNodeId: Record<string, string>;
   past: HistoryEntry[];
   future: HistoryEntry[];
   collabCanUndo: boolean;
@@ -777,6 +801,10 @@ export function createEditorStore(initialDoc?: MapDocument) {
     editingRelId: null,
     freshlyCreatedNodeId: null,
     hoveredNodeId: null,
+    activeProjectionOpticId: null,
+    groundingOpticActive: false,
+    assumptionStressTestNodeId: null,
+    localPreviewVariantByNodeId: {},
     past: [],
     future: [],
     collabCanUndo: false,
@@ -1054,6 +1082,10 @@ export function createEditorStore(initialDoc?: MapDocument) {
         editingRelId: null,
         freshlyCreatedNodeId: null,
         hoveredNodeId: null,
+        activeProjectionOpticId: null,
+        groundingOpticActive: false,
+        assumptionStressTestNodeId: null,
+        localPreviewVariantByNodeId: {},
         past: [],
         future: [],
         collabCanUndo: prev.collabCanUndo,
@@ -3010,6 +3042,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         const node = draft.nodes[nodeId];
         if (!node) return;
 
+        const parentIdBeforeDelete = node.parentId;
         if (node.parentId) {
           const parent = draft.nodes[node.parentId];
           if (parent) {
@@ -3031,6 +3064,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
         const deletedSet = new Set(subtreeIds);
         for (const id of subtreeIds) {
           delete draft.nodes[id];
+        }
+        if (parentIdBeforeDelete && draft.nodes[parentIdBeforeDelete]) {
+          normalizeForkMetadataAfterChildRemoval(draft, parentIdBeforeDelete);
         }
         if (draft.boundaries) {
           draft.boundaries = draft.boundaries.filter((b) => !deletedSet.has(b.nodeId));
@@ -3069,6 +3105,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
           const deletedSet = new Set<string>();
           let remainingRoots = draft.rootIds.length;
 
+          const affectedParentIds = new Set<string>();
           for (const nodeId of topIds) {
             const node = draft.nodes[nodeId];
             if (!node) continue;
@@ -3082,6 +3119,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
               const parent = draft.nodes[node.parentId];
               if (parent) {
                 parent.childrenIds = parent.childrenIds.filter((id) => id !== nodeId);
+                affectedParentIds.add(parent.id);
                 if (!nextSelected) nextSelected = parent.id;
               }
             }
@@ -3092,6 +3130,11 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
           for (const id of deletedSet) {
             delete draft.nodes[id];
+          }
+          for (const pid of affectedParentIds) {
+            if (draft.nodes[pid]) {
+              normalizeForkMetadataAfterChildRemoval(draft, pid);
+            }
           }
           if (draft.boundaries) {
             draft.boundaries = draft.boundaries.filter((b) => !deletedSet.has(b.nodeId));
@@ -5465,6 +5508,502 @@ export function createEditorStore(initialDoc?: MapDocument) {
         );
       }
       return createdId;
+    },
+
+    // =========================================================================
+    // Волна II Когнитивной физики: Опоры/Допущения, Развилки ⑂ и ⚖ Полюса
+    // =========================================================================
+
+    setActiveProjectionOptic(opticId: string | null) {
+      store.setState((prev) =>
+        prev.activeProjectionOpticId === opticId
+          ? prev
+          : { ...prev, activeProjectionOpticId: opticId },
+      );
+    },
+
+    setGroundingOpticActive(active: boolean) {
+      store.setState((prev) => {
+        if (prev.groundingOpticActive === active && (active || prev.assumptionStressTestNodeId === null)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          groundingOpticActive: active,
+          assumptionStressTestNodeId: active ? prev.assumptionStressTestNodeId : null,
+        };
+      });
+    },
+
+    setAssumptionStressTestNodeId(nodeId: string | null) {
+      store.setState((prev) => {
+        const nextId = nodeId && prev.doc.nodes[nodeId] ? nodeId : null;
+        if (prev.assumptionStressTestNodeId === nextId) return prev;
+        return {
+          ...prev,
+          groundingOpticActive: nextId ? true : prev.groundingOpticActive,
+          assumptionStressTestNodeId: nextId,
+        };
+      });
+    },
+
+    setLocalForkPreviewVariant(parentNodeId: string, variantId: string | null) {
+      store.setState((prev) => {
+        const cur = prev.localPreviewVariantByNodeId;
+        if (variantId === null) {
+          if (!(parentNodeId in cur)) return prev;
+          const next = { ...cur };
+          delete next[parentNodeId];
+          return { ...prev, localPreviewVariantByNodeId: next };
+        }
+        if (cur[parentNodeId] === variantId) return prev;
+        return {
+          ...prev,
+          localPreviewVariantByNodeId: {
+            ...cur,
+            [parentNodeId]: variantId,
+          },
+        };
+      });
+    },
+
+    setNodeGrounding(nodeId: string, grounding: NodeGroundingMeta | null) {
+      if (!store.state.doc.nodes[nodeId]) return;
+      applyDocRecipe(
+        grounding
+          ? grounding.status === 'pillar'
+            ? 'Маркировка узла как Опоры'
+            : 'Маркировка узла как Допущения'
+          : 'Снятие статуса опоры / допущения',
+        (draft) => {
+          const node = draft.nodes[nodeId];
+          if (!node) return;
+          if (!grounding) {
+            if (node.pluginData) {
+              delete node.pluginData.grounding;
+              if (Object.keys(node.pluginData).length === 0) {
+                node.pluginData = undefined;
+              }
+            }
+            return;
+          }
+          node.pluginData = {
+            ...(node.pluginData ?? {}),
+            grounding: {
+              ...grounding,
+              updatedAt: grounding.updatedAt ?? new Date().toISOString(),
+            },
+          };
+        },
+      );
+    },
+
+    applySystemOneAssumptionCandidates(
+      candidates: Array<{ nodeId: string; rationale?: string }>,
+    ): number {
+      if (candidates.length === 0) return 0;
+      let applied = 0;
+      applyDocRecipe('Пред-подсветка допущений (System 1)', (draft) => {
+        const now = new Date().toISOString();
+        for (const item of candidates) {
+          const node = draft.nodes[item.nodeId];
+          if (!node || node.kind === 'central') continue;
+          const eff = resolveEffectiveNodeGrounding(node);
+          if (eff?.status === 'pillar' || eff?.status === 'assumption') continue;
+          node.pluginData = {
+            ...(node.pluginData ?? {}),
+            grounding: {
+              status: 'assumption',
+              sourceKind: 'system1-candidate',
+              ...(item.rationale?.trim() ? { rationale: item.rationale.trim() } : {}),
+              updatedAt: now,
+            } satisfies NodeGroundingMeta,
+          };
+          applied += 1;
+        }
+      });
+      return applied;
+    },
+
+    createDecisionFork(
+      parentNodeId: string,
+      options?: {
+        labelA?: string;
+        labelB?: string;
+        seedTextA?: string;
+        seedTextB?: string;
+      },
+    ): NodeForkGroupMeta | null {
+      const parentSnapshot = store.state.doc.nodes[parentNodeId];
+      if (!parentSnapshot) return null;
+      const existing = getNodeForkMeta(parentSnapshot);
+      if (existing) return existing;
+
+      let createdFork: NodeForkGroupMeta | null = null;
+      applyDocRecipe('Создание развилки ⑂ [ А | Б ]', (draft) => {
+        const parent = draft.nodes[parentNodeId];
+        if (!parent) return;
+        const now = new Date().toISOString();
+
+        const variantAId = `var-${createId({ entity: 'node', origin: 'manual' }).slice(0, 8)}`;
+        const variantBId = `var-${createId({ entity: 'node', origin: 'manual' }).slice(0, 8)}`;
+        const labelA = options?.labelA?.trim() || 'Вариант А';
+        const labelB = options?.labelB?.trim() || 'Вариант Б';
+
+        const variantAChildren: string[] = [...parent.childrenIds];
+        if (variantAChildren.length === 0) {
+          const posA = computeNewChildPlacement(draft, parentNodeId, 'organic');
+          const nodeA = createChildNode({
+            doc: draft,
+            parentId: parentNodeId,
+            kind: 'organic',
+            text: options?.seedTextA?.trim() || `${labelA}: шаг 1`,
+            x: posA.x,
+            y: posA.y,
+          });
+          draft.nodes[nodeA.id] = nodeA;
+          parent.childrenIds.push(nodeA.id);
+          variantAChildren.push(nodeA.id);
+        }
+
+        const posB = computeNewChildPlacement(draft, parentNodeId, 'organic');
+        const nodeB = createChildNode({
+          doc: draft,
+          parentId: parentNodeId,
+          kind: 'organic',
+          text: options?.seedTextB?.trim() || `${labelB}: альтернатива`,
+          x: posB.x,
+          y: posB.y + 42,
+        });
+        draft.nodes[nodeB.id] = nodeB;
+        parent.childrenIds.push(nodeB.id);
+
+        const forkMeta: NodeForkGroupMeta = {
+          committedVariantId: variantAId,
+          variants: [
+            { id: variantAId, label: labelA, rootChildIds: variantAChildren, createdAt: now },
+            { id: variantBId, label: labelB, rootChildIds: [nodeB.id], createdAt: now },
+          ],
+          createdAt: now,
+        };
+        parent.pluginData = {
+          ...(parent.pluginData ?? {}),
+          fork: forkMeta,
+        };
+        createdFork = forkMeta;
+      });
+      return createdFork;
+    },
+
+    addForkVariant(parentNodeId: string, label?: string, seedText?: string): string | null {
+      const parentSnapshot = store.state.doc.nodes[parentNodeId];
+      const existing = getNodeForkMeta(parentSnapshot);
+      if (!parentSnapshot || !existing) return null;
+
+      let newVariantId: string | null = null;
+      applyDocRecipe('Добавление варианта в развилку', (draft) => {
+        const parent = draft.nodes[parentNodeId];
+        const fork = getNodeForkMeta(parent);
+        if (!parent || !fork) return;
+        const idx = fork.variants.length;
+        const letters = ['А', 'Б', 'В', 'Г', 'Д'];
+        const cleanLabel = label?.trim() || `Вариант ${letters[idx] ?? idx + 1}`;
+        const varId = `var-${createId({ entity: 'node', origin: 'manual' }).slice(0, 8)}`;
+        const pos = computeNewChildPlacement(draft, parentNodeId, 'organic');
+        const seedNode = createChildNode({
+          doc: draft,
+          parentId: parentNodeId,
+          kind: 'organic',
+          text: seedText?.trim() || `${cleanLabel}: гипотеза`,
+          x: pos.x,
+          y: pos.y + 38,
+        });
+        draft.nodes[seedNode.id] = seedNode;
+        parent.childrenIds.push(seedNode.id);
+
+        parent.pluginData = {
+          ...(parent.pluginData ?? {}),
+          fork: {
+            ...fork,
+            variants: [
+              ...fork.variants,
+              {
+                id: varId,
+                label: cleanLabel,
+                rootChildIds: [seedNode.id],
+                createdAt: new Date().toISOString(),
+              },
+            ],
+          } satisfies NodeForkGroupMeta,
+        };
+        newVariantId = varId;
+      });
+      return newVariantId;
+    },
+
+    renameForkVariant(parentNodeId: string, variantId: string, label: string) {
+      const clean = label.trim();
+      if (!clean) return;
+      applyDocRecipe('Переименование варианта развилки', (draft) => {
+        const parent = draft.nodes[parentNodeId];
+        const fork = getNodeForkMeta(parent);
+        if (!parent || !fork) return;
+        parent.pluginData = {
+          ...(parent.pluginData ?? {}),
+          fork: {
+            ...fork,
+            variants: fork.variants.map((v) => (v.id === variantId ? { ...v, label: clean } : v)),
+          },
+        };
+      });
+    },
+
+    commitForkVariant(parentNodeId: string, variantId: string) {
+      const parentSnapshot = store.state.doc.nodes[parentNodeId];
+      const forkSnapshot = getNodeForkMeta(parentSnapshot);
+      if (!parentSnapshot || !forkSnapshot) return;
+      if (!forkSnapshot.variants.some((v) => v.id === variantId)) return;
+
+      applyDocRecipe('Закрепление выбранной грани развилки', (draft) => {
+        const parent = draft.nodes[parentNodeId];
+        const fork = getNodeForkMeta(parent);
+        if (!parent || !fork) return;
+        parent.pluginData = {
+          ...(parent.pluginData ?? {}),
+          fork: {
+            ...fork,
+            committedVariantId: variantId,
+          },
+        };
+        resolveTreeOverlapsFromNode(draft, parentNodeId);
+      });
+      this.setLocalForkPreviewVariant(parentNodeId, null);
+    },
+
+    dissolveDecisionFork(parentNodeId: string) {
+      const parentSnapshot = store.state.doc.nodes[parentNodeId];
+      if (!parentSnapshot || !getNodeForkMeta(parentSnapshot)) return;
+      applyDocRecipe('Роспуск развилки (все ветви видны)', (draft) => {
+        const parent = draft.nodes[parentNodeId];
+        if (!parent?.pluginData) return;
+        delete parent.pluginData.fork;
+        if (Object.keys(parent.pluginData).length === 0) {
+          parent.pluginData = undefined;
+        }
+      });
+      this.setLocalForkPreviewVariant(parentNodeId, null);
+    },
+
+    setTensionPolesDocMeta(meta: TensionPolesDocMeta | null) {
+      applyDocRecipe(
+        meta ? 'Обновление конфигурации арены ⚖ Полюса' : 'Очистка арены ⚖ Полюса',
+        (draft) => {
+          if (!meta) {
+            if (draft.pluginData) {
+              delete draft.pluginData[TENSION_POLES_NAMESPACE];
+              if (Object.keys(draft.pluginData).length === 0) {
+                draft.pluginData = undefined;
+              }
+            }
+            return;
+          }
+          draft.pluginData = {
+            ...(draft.pluginData ?? {}),
+            [TENSION_POLES_NAMESPACE]: {
+              ...clonePlainValue(meta),
+              updatedAt: new Date().toISOString(),
+            },
+          };
+        },
+      );
+    },
+
+    initializeTensionPolesFromRelationship(relId: string): boolean {
+      const curDoc = store.state.doc;
+      const poles = createPolesFromTensionRelationship(curDoc, relId);
+      if (!poles || poles.length < 2) return false;
+      const seededVectors = estimateTensionVectorsDeterministic(curDoc, poles);
+      this.setTensionPolesDocMeta({
+        poles,
+        nodeVectors: seededVectors,
+        updatedAt: new Date().toISOString(),
+      });
+      this.setActiveProjectionOptic('tension-poles');
+      return true;
+    },
+
+    upsertTensionPole(pole: TensionPoleAxis) {
+      applyDocRecipe('Изменение полюса на арене ⚖ Полюса', (draft) => {
+        const cur = getTensionPolesDocMeta(draft) ?? { poles: [], nodeVectors: {} };
+        const idx = cur.poles.findIndex((p) => p.id === pole.id);
+        const nextPoles =
+          idx >= 0
+            ? cur.poles.map((p, i) => (i === idx ? { ...pole } : p))
+            : [...cur.poles, { ...pole }].slice(0, 5);
+        draft.pluginData = {
+          ...(draft.pluginData ?? {}),
+          [TENSION_POLES_NAMESPACE]: {
+            ...cur,
+            poles: nextPoles,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+    },
+
+    removeTensionPole(poleId: string) {
+      applyDocRecipe('Удаление полюса с арены ⚖ Полюса', (draft) => {
+        const cur = getTensionPolesDocMeta(draft);
+        if (!cur) return;
+        const nextPoles = cur.poles.filter((p) => p.id !== poleId);
+        const nextVectors: Record<string, TensionPoleVector[]> = {};
+        for (const [nid, list] of Object.entries(cur.nodeVectors)) {
+          const filtered = list.filter((v) => v.poleId !== poleId);
+          if (filtered.length > 0) nextVectors[nid] = filtered;
+        }
+        draft.pluginData = {
+          ...(draft.pluginData ?? {}),
+          [TENSION_POLES_NAMESPACE]: {
+            poles: nextPoles,
+            nodeVectors: nextVectors,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+    },
+
+    setTensionPoleWeight(poleId: string, weight: number) {
+      const clamped = Math.round(Math.max(0.35, Math.min(2.5, weight)) * 100) / 100;
+      applyDocRecipe('Изменение массы полюса', (draft) => {
+        const cur = getTensionPolesDocMeta(draft);
+        if (!cur) return;
+        draft.pluginData = {
+          ...(draft.pluginData ?? {}),
+          [TENSION_POLES_NAMESPACE]: {
+            ...cur,
+            poles: cur.poles.map((p) => (p.id === poleId ? { ...p, weight: clamped } : p)),
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+    },
+
+    setNodeTensionVector(
+      nodeId: string,
+      poleId: string,
+      vector: Omit<TensionPoleVector, 'poleId'> | null,
+    ) {
+      applyDocRecipe('Настройка вектора натяжения узла', (draft) => {
+        const cur = getTensionPolesDocMeta(draft);
+        if (!cur) return;
+        const existing = cur.nodeVectors[nodeId] ?? [];
+        const without = existing.filter((v) => v.poleId !== poleId);
+        const nextList = vector ? [...without, { poleId, ...vector }] : without;
+        const nextVectors = { ...cur.nodeVectors };
+        if (nextList.length > 0) nextVectors[nodeId] = nextList;
+        else delete nextVectors[nodeId];
+        draft.pluginData = {
+          ...(draft.pluginData ?? {}),
+          [TENSION_POLES_NAMESPACE]: {
+            ...cur,
+            nodeVectors: nextVectors,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+    },
+
+    applyTensionVectorsBatch(
+      vectorsByNodeId: Record<string, TensionPoleVector[]>,
+      options?: { onlyUnset?: boolean },
+    ) {
+      applyDocRecipe('Пред-разметка векторов арены ⚖ Полюса', (draft) => {
+        const cur = getTensionPolesDocMeta(draft);
+        if (!cur) return;
+        const nextVectors: Record<string, TensionPoleVector[]> = { ...cur.nodeVectors };
+        for (const [nid, list] of Object.entries(vectorsByNodeId)) {
+          if (!draft.nodes[nid] || list.length === 0) continue;
+          if (options?.onlyUnset && (nextVectors[nid]?.length ?? 0) > 0) continue;
+          nextVectors[nid] = list.map((v) => ({ ...v }));
+        }
+        draft.pluginData = {
+          ...(draft.pluginData ?? {}),
+          [TENSION_POLES_NAMESPACE]: {
+            ...cur,
+            nodeVectors: nextVectors,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+      });
+    },
+
+    splitOverstretchedNodeManually(
+      nodeId: string,
+      poleAId: string,
+      poleBId: string,
+    ): [string, string] | null {
+      const curDoc = store.state.doc;
+      const target = curDoc.nodes[nodeId];
+      const polesMeta = getTensionPolesDocMeta(curDoc);
+      if (!target || !polesMeta) return null;
+      const poleA = polesMeta.poles.find((p) => p.id === poleAId);
+      const poleB = polesMeta.poles.find((p) => p.id === poleBId);
+      if (!poleA || !poleB) return null;
+
+      let createdPair: [string, string] | null = null;
+      applyDocRecipe('⚡ Расщепление противоречия (ТРИЗ)', (draft) => {
+        const node = draft.nodes[nodeId];
+        const meta = getTensionPolesDocMeta(draft);
+        if (!node || !meta) return;
+
+        const baseTitle = (node.text ?? '').trim() || 'Узел';
+        const posA = computeNewChildPlacement(draft, nodeId, 'organic');
+        const childA = createChildNode({
+          doc: draft,
+          parentId: nodeId,
+          kind: 'organic',
+          text: `${baseTitle} — в режиме «${poleA.label}»`,
+          x: posA.x,
+          y: posA.y - 24,
+        });
+        const childB = createChildNode({
+          doc: draft,
+          parentId: nodeId,
+          kind: 'organic',
+          text: `${baseTitle} — в режиме «${poleB.label}»`,
+          x: posA.x,
+          y: posA.y + 34,
+        });
+        draft.nodes[childA.id] = childA;
+        draft.nodes[childB.id] = childB;
+        node.childrenIds.push(childA.id, childB.id);
+
+        // Разводим векторы: каждый новый узел служит своему полюсу, снимая перетяжение с родителя
+        const nextVectors: Record<string, TensionPoleVector[]> = { ...meta.nodeVectors };
+        nextVectors[childA.id] = [
+          { poleId: poleA.id, polarity: 'attract', strength: 0.9, source: 'manual' },
+        ];
+        nextVectors[childB.id] = [
+          { poleId: poleB.id, polarity: 'attract', strength: 0.9, source: 'manual' },
+        ];
+        // Снимаем конфликтную пару с исходного узла, чтобы он перестал гореть как перетянутый
+        const remaining = (nextVectors[nodeId] ?? []).filter(
+          (v) => v.poleId !== poleA.id && v.poleId !== poleB.id,
+        );
+        if (remaining.length > 0) nextVectors[nodeId] = remaining;
+        else delete nextVectors[nodeId];
+
+        draft.pluginData = {
+          ...(draft.pluginData ?? {}),
+          [TENSION_POLES_NAMESPACE]: {
+            ...meta,
+            nodeVectors: nextVectors,
+            updatedAt: new Date().toISOString(),
+          },
+        };
+        createdPair = [childA.id, childB.id];
+      });
+      return createdPair;
     },
   };
 }

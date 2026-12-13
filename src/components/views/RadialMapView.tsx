@@ -13,7 +13,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoomGuard';
 import { blurActiveExternalTextControl } from '../common/blurActiveTextControl';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
-import { getDescendantCount } from '../../core/model/document';
+import { getDescendantCount, getEffectiveVisibleChildrenIds } from '../../core/model/document';
 import {
   adaptBranchColorForDark,
   isDarkBackgroundColor,
@@ -37,19 +37,21 @@ interface RadialSector {
 }
 
 function computeSubtreeLeafWeight(
-  nodes: Record<string, MindNode>,
+  doc: Parameters<typeof getEffectiveVisibleChildrenIds>[0],
   nodeId: string,
+  localPreviewByNodeId?: Record<string, string>,
   visited = new Set<string>(),
 ): number {
   if (visited.has(nodeId)) return 1;
   visited.add(nodeId);
-  const node = nodes[nodeId];
-  if (!node || node.collapsed || node.childrenIds.length === 0) {
+  const node = doc.nodes[nodeId];
+  const children = getEffectiveVisibleChildrenIds(doc, nodeId, { localPreviewByNodeId });
+  if (!node || node.collapsed || children.length === 0) {
     return 1;
   }
   let sum = 0;
-  for (const cid of node.childrenIds) {
-    sum += computeSubtreeLeafWeight(nodes, cid, visited);
+  for (const cid of children) {
+    sum += computeSubtreeLeafWeight(doc, cid, localPreviewByNodeId, visited);
   }
   return Math.max(1, sum);
 }
@@ -93,6 +95,10 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
   const storeEditingNodeId = useStore(editor.store, (s) => s.editingNodeId);
+  const localPreviewVariantByNodeId = useStore(
+    editor.store,
+    (s) => s.localPreviewVariantByNodeId,
+  );
   const selectedSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
 
   const [focusRootId, setFocusRootId] = useState<string>(doc.rootIds[0] ?? '');
@@ -252,13 +258,18 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
       endAngle: number,
     ) => {
       const parent = doc.nodes[parentId];
-      if (!parent || parent.collapsed || parent.childrenIds.length === 0) return;
+      const effectiveChildren = getEffectiveVisibleChildrenIds(doc, parentId, {
+        localPreviewByNodeId: localPreviewVariantByNodeId,
+      });
+      if (!parent || parent.collapsed || effectiveChildren.length === 0) return;
 
-      const weights = parent.childrenIds.map((cid) => computeSubtreeLeafWeight(doc.nodes, cid));
+      const weights = effectiveChildren.map((cid) =>
+        computeSubtreeLeafWeight(doc, cid, localPreviewVariantByNodeId),
+      );
       const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
       let cursor = startAngle;
 
-      parent.childrenIds.forEach((cid, idx) => {
+      effectiveChildren.forEach((cid, idx) => {
         const child = doc.nodes[cid];
         if (!child) return;
         const span = ((endAngle - startAngle) * weights[idx]!) / totalWeight;
@@ -282,7 +293,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor }) => {
 
     buildRing(root.id, 1, -Math.PI / 2, Math.PI * 1.5);
     return { centerNode: root, sectors: out };
-  }, [doc.nodes, focusRootId]);
+  }, [doc, focusRootId, localPreviewVariantByNodeId]);
 
   const selectedNode = selectedNodeId ? doc.nodes[selectedNodeId] : undefined;
   const isFocusedSubtree = centerNode && centerNode.parentId !== null;

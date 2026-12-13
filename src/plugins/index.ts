@@ -5,6 +5,7 @@ import type { MindMapixPlugin } from '../core/plugins/types';
 import { aqalMethodologyPlugin } from './aqal-methodology';
 import { attentionSoundscapesPlugin } from './attention-soundscapes';
 import { branchRotationPlugin } from './branch-rotation';
+import { cognitivePhysicsPlugin } from './cognitive-physics';
 import { fileViewersPlugin } from './file-viewers';
 import { localCoThinkerPlugin } from './local-cothinker';
 import { mapImportersPlugin } from './map-importers';
@@ -19,6 +20,7 @@ export const BUILTIN_PLUGINS: MindMapixPlugin[] = [
   localCoThinkerPlugin,
   scenarioGuidesPlugin,
   aqalMethodologyPlugin,
+  cognitivePhysicsPlugin,
   attentionSoundscapesPlugin,
   stickyClustersPlugin,
   branchRotationPlugin,

@@ -61,6 +61,7 @@ import {
   isFramelessPresentationNode,
   isFreeRootNode,
 } from '../../core/model/document';
+import { isTensionRelationship } from '../../core/model/tensionPoles';
 import {
   adaptBranchColorForDark,
   adaptFillColorForDark,
@@ -239,6 +240,8 @@ interface MindMapCanvasProps {
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
   onOpenLinkedMap?: (linkedMapId: string) => void;
   onPickHorizonRootNode?: (nodeId: string) => boolean;
+  onSproutForkVariant?: (parentNodeId: string, variantId: string) => Promise<void> | void;
+  onSendNodesToHorizon?: (nodeIds: string[]) => void;
 }
 
 function computeMoveNodeForbiddenIds(doc: MapDocument, dragNodeIds: string[]): Set<string> {
@@ -335,6 +338,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onOpenAttachedFiles,
   onOpenLinkedMap,
   onPickHorizonRootNode,
+  onSproutForkVariant,
+  onSendNodesToHorizon,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -431,6 +436,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const hoveredNodeId = useStore(editor.store, (s) => s.hoveredNodeId);
   const editingNodeId = useStore(editor.store, (s) => s.editingNodeId);
   const editingRelId = useStore(editor.store, (s) => s.editingRelId);
+  const localPreviewVariantByNodeId = useStore(
+    editor.store,
+    (s) => s.localPreviewVariantByNodeId,
+  );
   const [editingDraft, setEditingDraft] = useState<{ nodeId: string; text: string } | null>(null);
   const [relEditText, setRelEditText] = useState('');
   const relInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1413,7 +1422,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
   }, [dragState, editor, canvasOverlays, cancelEmptySpaceHold, createStickyNoteAtWorldPoint]);
 
-  const visibleIds = useMemo(() => getVisibleNodeIds(doc), [doc]);
+  const visibleIds = useMemo(
+    () => getVisibleNodeIds(doc, localPreviewVariantByNodeId),
+    [doc, localPreviewVariantByNodeId],
+  );
   const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
   const collapsedHiddenFreeByHost = useMemo(
     () =>
@@ -4137,6 +4149,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     </g>
 
                     {/* Компактная панель быстрых действий со связью */}
+                    {(() => {
+                      const showPolesBtn = isTensionRelationship(rel);
+                      const barW = (showPolesBtn ? 142 : 116) * ctrlInvZoom;
+                      const barX = showPolesBtn ? -58 * ctrlInvZoom : -58 * ctrlInvZoom;
+                      return (
                     <g
                       className="relationship-quick-bar"
                       transform={`translate(${midPoint.x}, ${
@@ -4144,9 +4161,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       })`}
                     >
                       <rect
-                        x={-58 * ctrlInvZoom}
+                        x={barX}
                         y={-13 * ctrlInvZoom}
-                        width={116 * ctrlInvZoom}
+                        width={barW}
                         height={26 * ctrlInvZoom}
                         rx={13 * ctrlInvZoom}
                         fill={isDarkTheme ? '#171e2c' : '#ffffff'}
@@ -4262,7 +4279,39 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         </text>
                         <title>Удалить связь (Delete)</title>
                       </g>
+
+                      {showPolesBtn && (
+                        <g
+                          transform={`translate(${68 * ctrlInvZoom}, 0)`}
+                          style={{ cursor: 'pointer' }}
+                          data-testid="relationship-open-tension-poles"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            editor.initializeTensionPolesFromRelationship(rel.id);
+                          }}
+                        >
+                          <circle
+                            cx={0}
+                            cy={0}
+                            r={10 * ctrlInvZoom}
+                            fill={isDarkTheme ? '#3b2408' : '#fef3c7'}
+                          />
+                          <text
+                            x={0}
+                            y={3.8 * ctrlInvZoom}
+                            textAnchor="middle"
+                            fontSize={11 * ctrlInvZoom}
+                            fill={isDarkTheme ? '#fbbf24' : '#b45309'}
+                            fontWeight={700}
+                          >
+                            ⚖
+                          </text>
+                          <title>Разобрать противоречие на арене ⚖ Полюса</title>
+                        </g>
+                      )}
                     </g>
+                      );
+                    })()}
                   </>
                 )}
               </g>
@@ -4791,15 +4840,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           {canvasOverlays.map((ov) =>
             ov.renderWorldOverlay ? (
               <React.Fragment key={`world-overlay-${ov.id}`}>
-                {ov.renderWorldOverlay({
-                  doc,
-                  editor,
-                  isDark: isDarkTheme,
-                  zoom,
-                  spacePressed: effectivePanMode,
-                  onOpenAttachedFiles,
-                  onOpenInspectorTab,
-                })}
+                  {ov.renderWorldOverlay({
+                    doc,
+                    editor,
+                    isDark: isDarkTheme,
+                    zoom,
+                    spacePressed: effectivePanMode,
+                    onOpenAttachedFiles,
+                    onOpenInspectorTab,
+                    onSproutForkVariant,
+                    onSendNodesToHorizon,
+                  })}
               </React.Fragment>
             ) : null,
           )}
@@ -5385,6 +5436,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               isDark: isDarkTheme,
               onOpenAttachedFiles,
               onOpenInspectorTab,
+              onSproutForkVariant,
+              onSendNodesToHorizon,
             })}
           </React.Fragment>
         ) : null,

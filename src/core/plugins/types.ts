@@ -36,6 +36,8 @@ import type {
   Point,
   Relationship,
   StreamSedimentationDraft,
+  TensionPoleAxis,
+  TensionPoleVector,
   WeIntentionCandidateDraft,
   WorkspaceViewMode,
 } from '../model/types';
@@ -368,17 +370,26 @@ export interface PluginEditorContext {
     sourceLabel?: string,
   ) => void;
   onOpenInspectorTab?: (tab: 'style' | 'content') => void;
+  /** Высадить грань развилки `⑂ [ А | Б ]` в новое дочернее пространство (`Sprout Space ✧`) */
+  onSproutForkVariant?: (parentNodeId: string, variantId: string) => Promise<void> | void;
+  /** Передать набор узлов карты в поверхность Горизонта (`✧ Горизонт`) */
+  onSendNodesToHorizon?: (nodeIds: string[]) => void;
 }
 
 export type ToolbarControlPlacement = 'header-lens' | 'epistemic-optic' | 'creation-dock';
 
+export interface EpistemicOpticProjectionContext extends PluginEditorContext {
+  collabSession?: CollabSessionPort | null;
+  onExitProjection: () => void;
+}
+
 /**
- * Декларативный паспорт методологической оптики мышления (AQAL, ТРИЗ, Лиминальное мышление,
+ * Декларативный паспорт методологической оптики мышления (AQAL, Проверка опор, ⚖ Полюса, ТРИЗ,
  * 6 шляп де Боно и др.), позволяющий сворачивать произвольное число оптик в единый O(1)
  * мультиплексор «Оптика ▾» на центральном острове шапки в режиме InStream.
  */
 export interface EpistemicOpticDescriptor {
-  /** Краткое имя для активной пилюли в центре шапки (например, 'AQAL', 'ТРИЗ', '6 Шляп') */
+  /** Краткое имя для активной пилюли в центре шапки (например, 'AQAL', 'Опоры', '⚖ Полюса') */
   shortLabel: string;
   /** Полное название методологической оптики для каталога */
   title: string;
@@ -388,10 +399,15 @@ export interface EpistemicOpticDescriptor {
   accentColor?: string;
   /** Опциональная кастомная иконка (14–16px) */
   icon?: React.ReactNode;
-  /** Активна ли данная оптика на текущем документе */
-  isActive: (doc: MapDocument) => boolean;
-  /** Переключить активность оптики на текущем документе */
+  /** Активна ли данная оптика на текущем документе (или в локальном UI-состоянии зрителя) */
+  isActive: (doc: MapDocument, editor?: EditorController) => boolean;
+  /** Переключить активность оптики */
   onToggle: (ctx: PluginEditorContext) => void;
+  /**
+   * Опциональный слот полноэкранной проекционной сцены (например, силовая арена `⚖ Полюса`),
+   * делегируемый из `map.$mapId.tsx` без мутации 4 канонических `WorkspaceViewMode` и без влияния на Yjs.
+   */
+  renderProjectionStage?: (ctx: EpistemicOpticProjectionContext) => React.ReactNode;
 }
 
 /**
@@ -890,7 +906,9 @@ export type CoThinkingSpatialIntent =
   | 'document-submap'
   | 'fast-capture-constellations'
   | 'voice-stream-atomize'
-  | 'crystallize-intention';
+  | 'crystallize-intention'
+  | 'red-team-assumptions'
+  | 'triz-split';
 
 export type CoThinkingProviderLocality = 'loopback' | 'remote';
 
@@ -1127,11 +1145,33 @@ export interface SystemOneEmbedTextsRequest {
   signal?: AbortSignal;
 }
 
+export interface SystemOneDetectAssumptionsRequest {
+  doc: MapDocument;
+  focusNodeIds?: string[];
+  language?: 'auto' | 'ru' | 'en';
+  signal?: AbortSignal;
+}
+
+export interface SystemOneAssumptionCandidate {
+  nodeId: string;
+  rationale: string;
+  confidence?: number;
+}
+
+export interface SystemOneTensionVectorsRequest {
+  doc: MapDocument;
+  poles: TensionPoleAxis[];
+  nodeIds?: string[];
+  language?: 'auto' | 'ru' | 'en';
+  signal?: AbortSignal;
+}
+
 /**
  * 24-й порт перцептивно-языкового контура `System 1` (Clean Architecture Port).
  * Качественно отделён от рефлексивных диалоговых агентов `System 2` (`CoThinkingAgentContribution`):
  * не придумывает идей от себя, а выполняет быстрый разбор живой речи, полевых связок,
- * семантической гравитации повторов и векторных представлений с соблюдением `doc.settings.aiAccessPolicy`.
+ * семантической гравитации повторов, пред-подсветку допущений, пред-разметку векторов Полюсов
+ * и векторных представлений с соблюдением `doc.settings.aiAccessPolicy`.
  */
 export interface SystemOneContribution {
   id: string;
@@ -1144,6 +1184,14 @@ export interface SystemOneContribution {
   ) => Promise<StreamSedimentationDraft>;
   /** Компактные семантические векторы текстов для гравитации повторов и валентностей */
   embedTexts?: (req: SystemOneEmbedTextsRequest) => Promise<number[][]>;
+  /** Перцептивная пред-подсветка неподтверждённых допущений для оптики `Проверка опор` (Волна II) */
+  detectAssumptions?: (
+    req: SystemOneDetectAssumptionsRequest,
+  ) => Promise<SystemOneAssumptionCandidate[]>;
+  /** Быстрая пред-разметка эфирных векторов `+ / −` узлов к полюсам арены `⚖ Полюса` (Волна II) */
+  estimateTensionVectors?: (
+    req: SystemOneTensionVectorsRequest,
+  ) => Promise<Record<string, TensionPoleVector[]>>;
 }
 
 /**

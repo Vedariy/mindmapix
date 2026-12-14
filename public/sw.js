@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-const CACHE_NAME = 'mindmapix-pwa-v2';
+const CACHE_NAME = 'mindmapix-pwa-v4';
 
 const APP_SHELL_FILES = [
   '',

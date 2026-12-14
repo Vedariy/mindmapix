@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { renderShore, SHORE_RATE, type ShorePhase } from './shore';
 import {
   PULSE_BAND_META,
   clamp01,
@@ -17,6 +18,8 @@ export interface SoundscapeEngineApplyParams {
   masterVolume: number;
   deliveryMode: EntrainmentDeliveryMode;
   mix: SoundscapeLayerMix;
+  /** Задержка перед suspend() AudioContext при остановке (например, чтобы мягкий колокольчик завершения дозвучал полностью). */
+  suspendDelayMs?: number;
 }
 
 export interface SoundscapeEngineOptions {
@@ -403,8 +406,54 @@ export class AttentionSoundscapeAudioEngine {
     this.activeNoise = { color, source, gain };
   }
 
+  private shore: {phase: ShorePhase; source: AudioBufferSourceNode; gain: GainNode} | null = null;
+  private shoreBuffers = new Map<ShorePhase, AudioBuffer>();
+
+  /** An ephemeral Home perspective. Keep the user's mixer, timer and master intact. */
+  public setShore(phase: ShorePhase | null, fromSilence = false): void {
+    if (phase && fromSilence && !this.ensureGraph()) return;
+    if ((this.shore?.phase ?? null) === phase || !this.ctx || !this.nodes) return;
+    const ctx = this.ctx;
+    let buffer: AudioBuffer | undefined;
+    if (phase) {
+      buffer = this.shoreBuffers.get(phase);
+      if (!buffer) {
+        const left = renderShore(phase,0);
+        buffer = ctx.createBuffer(2,left.length,SHORE_RATE);
+        buffer.getChannelData(0).set(left);
+        buffer.getChannelData(1).set(renderShore(phase,1));
+        this.shoreBuffers.set(phase,buffer);
+      }
+    }
+    const now = ctx.currentTime;
+    const old = this.shore;
+    if (old) {
+      rampParam(old.gain.gain,0,now,.18);
+      old.source.onended = () => { old.source.disconnect(); old.gain.disconnect(); };
+      old.source.stop(now+1.4);
+      this.shore = null;
+    }
+    if (fromSilence && phase) {
+      this.nodes.mixBus.gain.cancelScheduledValues(now);
+      this.nodes.mixBus.gain.setValueAtTime(0, now);
+    } else {
+      rampParam(this.nodes.mixBus.gain, phase ? 0 : 1, now, .18);
+    }
+    if (!phase || !buffer) return;
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    source.buffer = buffer;
+    source.loop = true;
+    source.connect(gain);
+    gain.connect(this.nodes.masterGain);
+    source.start(now);
+    rampParam(gain.gain, .96, now, .18);
+    this.shore = { phase, source, gain };
+  }
+
   public applyState(params: SoundscapeEngineApplyParams): void {
-    const { isPlaying, masterVolume, deliveryMode, mix } = params;
+    const { isPlaying, masterVolume, deliveryMode, mix, suspendDelayMs = 420 } = params;
 
     if (!isPlaying && !this.ctx) {
       // Ленивая инициализация: не создаём AudioContext до первого включения пользователем
@@ -419,7 +468,19 @@ export class AttentionSoundscapeAudioEngine {
       this.clearSuspendTimer();
       if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
         void ctx.resume().catch(() => {
-          // Браузер может ожидать прямого жеста пользователя
+          // Браузер может блокировать autoplay до прямого пользовательского жеста —
+          // вешаем одноразовый unlock на следующий pointerdown/keydown.
+          if (typeof window !== 'undefined') {
+            const unlock = () => {
+              window.removeEventListener('pointerdown', unlock, true);
+              window.removeEventListener('keydown', unlock, true);
+              if (this.ctx && this.ctx.state === 'suspended') {
+                void this.ctx.resume().catch(() => {});
+              }
+            };
+            window.addEventListener('pointerdown', unlock, { capture: true, once: true });
+            window.addEventListener('keydown', unlock, { capture: true, once: true });
+          }
         });
       }
     }
@@ -472,7 +533,7 @@ export class AttentionSoundscapeAudioEngine {
             // ignore
           });
         }
-      }, 420);
+      }, Math.max(420, suspendDelayMs));
     }
   }
 
@@ -517,6 +578,11 @@ export class AttentionSoundscapeAudioEngine {
   }
 
   public dispose(): void {
+    this.shoreBuffers.clear();
+    this.shore?.source.stop();
+    this.shore?.source.disconnect();
+    this.shore?.gain.disconnect();
+    this.shore = null;
     this.clearSuspendTimer();
     for (const timer of this.cleanupTimers) {
       clearTimeout(timer);

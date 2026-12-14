@@ -142,6 +142,7 @@ export const SplitDocumentAiBar: React.FC<FilePreviewAssistantContext> = ({
   const [manualQuoteDraft, setManualQuoteDraft] = useState('');
   const [submapCreatedTitle, setSubmapCreatedTitle] = useState<string | null>(null);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
 
   if (!isSupportedDocumentForExtraction(file)) {
     return null;
@@ -197,15 +198,22 @@ export const SplitDocumentAiBar: React.FC<FilePreviewAssistantContext> = ({
   const handleCrystallizeQuoteWithAi = async () => {
     if (!manager || !selectedQuote.trim() || !targetAnchorId) return;
     setStatusFeedback(null);
-    const res = await manager.invokeSpatialIntent({
-      intent: 'quote-crystallize',
-      focusNodeIds: [targetAnchorId],
-      promptNote: selectedQuote.trim(),
-      activeDocument: activeDocContext,
-    });
-    if (res.length > 0) {
-      setStatusFeedback(`Выращено эфирных побегов: ${res.length}`);
-      onChangeSelectedQuote('');
+    setErrorFeedback(null);
+    try {
+      const res = await manager.invokeSpatialIntent({
+        intent: 'quote-crystallize',
+        focusNodeIds: [targetAnchorId],
+        promptNote: selectedQuote.trim(),
+        activeDocument: activeDocContext,
+      });
+      if (res.length > 0) {
+        setStatusFeedback(`Выращено эфирных побегов: ${res.length}`);
+        onChangeSelectedQuote('');
+      }
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error ? err.message : 'Не удалось выжать тезис из цитаты',
+      );
     }
   };
 
@@ -230,61 +238,86 @@ export const SplitDocumentAiBar: React.FC<FilePreviewAssistantContext> = ({
   const handleExtractDocumentToGhosts = async () => {
     if (!manager || !targetAnchorId) return;
     setStatusFeedback(null);
-    const res = await manager.invokeSpatialIntent({
-      intent: 'document-extract',
-      focusNodeIds: [targetAnchorId],
-      activeDocument: activeDocContext,
-    });
-    if (res.length > 0) {
-      setStatusFeedback(`На холсте проросло ${res.length} побег. из «${file.name}»`);
+    setErrorFeedback(null);
+    try {
+      const res = await manager.invokeSpatialIntent({
+        intent: 'document-extract',
+        focusNodeIds: [targetAnchorId],
+        activeDocument: activeDocContext,
+      });
+      if (res.length > 0) {
+        setStatusFeedback(`На холсте проросло ${res.length} побег. из «${file.name}»`);
+      }
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error ? err.message : 'Не удалось разобрать документ в побеги',
+      );
     }
   };
 
   const handleVerifyBranchAgainstDocument = async () => {
     if (!manager || !targetAnchorId) return;
     setStatusFeedback(null);
-    const res = await manager.invokeSpatialIntent({
-      intent: 'document-verify',
-      focusNodeIds: [targetAnchorId],
-      activeDocument: activeDocContext,
-    });
-    if (res.length > 0) {
-      setStatusFeedback(`Скаут источников отметил ${res.length} наблюд. у ветви`);
+    setErrorFeedback(null);
+    try {
+      const res = await manager.invokeSpatialIntent({
+        intent: 'document-verify',
+        focusNodeIds: [targetAnchorId],
+        activeDocument: activeDocContext,
+      });
+      if (res.length > 0) {
+        setStatusFeedback(`Скаут источников отметил ${res.length} наблюд. у ветви`);
+      }
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error ? err.message : 'Не удалось сверить ветвь с документом',
+      );
     }
   };
 
   const handleBuildLinkedSubmap = async () => {
     if (!manager || !targetAnchorId) return;
     setStatusFeedback(null);
-    const proposals = await manager.invokeSpatialIntent({
-      intent: 'document-submap',
-      focusNodeIds: [targetAnchorId],
-      activeDocument: activeDocContext,
-      publishProposals: false,
-    });
-    if (proposals.length === 0) return;
-
-    const submapDoc = buildStructuredSubmapFromProposals({
-      sourceDoc: editor.store.state.doc,
-      ownerNodeId: targetAnchorId,
-      file,
-      proposals,
-    });
-
-    if (onCreateLinkedSubmap) {
-      await onCreateLinkedSubmap({
-        ownerNodeId: targetAnchorId,
-        submapDoc,
+    setErrorFeedback(null);
+    try {
+      const proposals = await manager.invokeSpatialIntent({
+        intent: 'document-submap',
+        focusNodeIds: [targetAnchorId],
+        activeDocument: activeDocContext,
+        publishProposals: false,
       });
-    } else {
-      editor.linkNodeToSubmap(targetAnchorId, submapDoc.id, submapDoc.meta.title);
+      if (proposals.length === 0) return;
+
+      const submapDoc = buildStructuredSubmapFromProposals({
+        sourceDoc: editor.store.state.doc,
+        ownerNodeId: targetAnchorId,
+        file,
+        proposals,
+      });
+
+      if (onCreateLinkedSubmap) {
+        await onCreateLinkedSubmap({
+          ownerNodeId: targetAnchorId,
+          submapDoc,
+        });
+      } else {
+        editor.linkNodeToSubmap(targetAnchorId, submapDoc.id, submapDoc.meta.title);
+      }
+      setSubmapCreatedTitle(submapDoc.meta.title);
+      setStatusFeedback(`Создана и привязана подкарта «${submapDoc.meta.title}»`);
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error ? err.message : 'Не удалось собрать связанную подкарту',
+      );
     }
-    setSubmapCreatedTitle(submapDoc.meta.title);
-    setStatusFeedback(`Создана и привязана подкарта «${submapDoc.meta.title}»`);
   };
 
-  // Если на карте включён Air-Gapped замок и нет выделенной цитаты — полоска занимает 0 px
-  if (!hasAiProvider && !selectedQuote) {
+  // Для текстовых файлов (.md/.txt/.docx) с активным текстовым слоем без AI и без выделенной цитаты
+  // полоска соблюдает Zero-Noise (0 px). Для PDF/сканов без текстового слоя всегда оставляем 0-token кнопку «Фрагмент».
+  const isPdfFile =
+    (file.mimeType || '').toLowerCase() === 'application/pdf' ||
+    file.name.toLowerCase().endsWith('.pdf');
+  if (!hasAiProvider && !selectedQuote && hasTextLayer && !isPdfFile) {
     return null;
   }
 
@@ -390,8 +423,8 @@ export const SplitDocumentAiBar: React.FC<FilePreviewAssistantContext> = ({
         </div>
       )}
 
-      {/* 2. Действия AI-сомыслителя («Скаут источников») над всем открытым документом */}
-      {hasAiProvider && (
+      {/* 2. Действия над документом: AI-сомыслитель (если доступен) или 0-token кнопка «Фрагмент» для PDF/сканов */}
+      {hasAiProvider ? (
         <div
           data-testid="split-doc-ai-bar"
           style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}
@@ -444,6 +477,27 @@ export const SplitDocumentAiBar: React.FC<FilePreviewAssistantContext> = ({
             <Quote size={10} /> Фрагмент
           </button>
         </div>
+      ) : (
+        (!hasTextLayer || isPdfFile) && (
+          <div
+            data-testid="split-doc-offline-quote-bar"
+            style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}
+          >
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              Офлайн-цитирование (0 токенов)
+            </span>
+            <button
+              type="button"
+              data-testid="split-doc-manual-quote-toggle"
+              className={`popup-chip ${manualQuoteOpen ? 'active' : ''}`}
+              style={{ fontSize: 10.5, marginLeft: 'auto' }}
+              onClick={() => setManualQuoteOpen((v) => !v)}
+              title="Вставить фрагмент вручную и вынести в Эфирный побег (0 токенов, удобно для PDF и Air-Gapped)"
+            >
+              <Quote size={10} /> Фрагмент
+            </button>
+          </div>
+        )
       )}
 
       {hasAiProvider && !hasTextLayer && !selectedQuote && !manualQuoteOpen && (
@@ -484,6 +538,31 @@ export const SplitDocumentAiBar: React.FC<FilePreviewAssistantContext> = ({
             }}
           >
             Выбрать
+          </button>
+        </div>
+      )}
+
+      {errorFeedback && (
+        <div
+          data-testid="split-doc-error-feedback"
+          role="alert"
+          style={{
+            fontSize: 11,
+            color: isDark ? '#fca5a5' : '#b91c1c',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <span style={{ flex: 1 }}>⚠ {errorFeedback}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 18, height: 18 }}
+            onClick={() => setErrorFeedback(null)}
+            title="Скрыть ошибку"
+          >
+            <X size={11} />
           </button>
         </div>
       )}

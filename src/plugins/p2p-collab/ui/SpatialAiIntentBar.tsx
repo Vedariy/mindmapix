@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useStore } from '@tanstack/react-store';
+import { Store } from '@tanstack/store';
 import {
+  AlertCircle,
   ArrowUpRight,
   Compass,
   FileText,
@@ -36,6 +38,21 @@ import {
 import { BranchArtifactComposerModal } from './BranchArtifactComposerModal';
 import { ContextualDialogueDrawer } from './ContextualDialogueDrawer';
 import { LensArchetypeStudioModal } from './LensArchetypeStudioModal';
+
+const spatialAiErrorStore = new Store<{ message: string | null }>({ message: null });
+
+function reportSpatialAiError(err: unknown): void {
+  if (err instanceof DOMException && err.name === 'AbortError') return;
+  const msg =
+    err instanceof Error && err.message.trim()
+      ? err.message.trim()
+      : 'Не удалось выполнить AI-запрос. Проверьте подключение провайдера.';
+  spatialAiErrorStore.setState(() => ({ message: msg }));
+}
+
+function clearSpatialAiError(): void {
+  spatialAiErrorStore.setState(() => ({ message: null }));
+}
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!target || !(target instanceof HTMLElement)) return false;
@@ -123,10 +140,13 @@ export const SingleNodeSpatialIntentFan: React.FC<SingleNodeSpatialIntentFanProp
         style={{ fontSize: 11 }}
         disabled={isBusy}
         onClick={() => {
-          void manager.invokeSpatialIntent({
-            intent: 'unfold',
-            focusNodeIds: [node.id],
-          });
+          clearSpatialAiError();
+          void manager
+            .invokeSpatialIntent({
+              intent: 'unfold',
+              focusNodeIds: [node.id],
+            })
+            .catch(reportSpatialAiError);
           onClosePopup();
         }}
         title="Предложить 2–4 лаконичных дочерних Эфирных побега для раскрытия ветви"
@@ -141,11 +161,14 @@ export const SingleNodeSpatialIntentFan: React.FC<SingleNodeSpatialIntentFanProp
         style={{ fontSize: 11 }}
         disabled={isBusy}
         onClick={() => {
-          void manager.invokeSpatialIntent({
-            intent: 'optic-challenge',
-            focusNodeIds: [node.id],
-            opticId: activeOptic?.opticId,
-          });
+          clearSpatialAiError();
+          void manager
+            .invokeSpatialIntent({
+              intent: 'optic-challenge',
+              focusNodeIds: [node.id],
+              opticId: activeOptic?.opticId,
+            })
+            .catch(reportSpatialAiError);
           onClosePopup();
         }}
         title={
@@ -165,10 +188,13 @@ export const SingleNodeSpatialIntentFan: React.FC<SingleNodeSpatialIntentFanProp
         style={{ fontSize: 11 }}
         disabled={isBusy}
         onClick={() => {
-          void manager.invokeSpatialIntent({
-            intent: 'soil-questions',
-            focusNodeIds: [node.id],
-          });
+          clearSpatialAiError();
+          void manager
+            .invokeSpatialIntent({
+              intent: 'soil-questions',
+              focusNodeIds: [node.id],
+            })
+            .catch(reportSpatialAiError);
           onClosePopup();
         }}
         title="Посеять рядом исследовательские вопросы-семена без утяжеления дерева"
@@ -314,6 +340,7 @@ export const CanvasSpatialAiHud: React.FC<CanvasSpatialAiHudProps> = ({
 
   const isAirGapped = (doc.settings.aiAccessPolicy ?? 'enabled') === 'air-gapped';
   const showAiControls = !isAirGapped && allowedProviders.length > 0;
+  const spatialError = useStore(spatialAiErrorStore, (s) => s.message);
 
   return (
     <>
@@ -323,6 +350,43 @@ export const CanvasSpatialAiHud: React.FC<CanvasSpatialAiHudProps> = ({
         isDark={isDark}
         onOpenAttachedFiles={onOpenAttachedFiles}
       />
+      {spatialError && (
+        <div
+          data-testid="spatial-ai-error-banner"
+          role="alert"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            top: 62,
+            right: 18,
+            zIndex: 39,
+            maxWidth: 'min(360px, calc(100vw - 36px))',
+            pointerEvents: 'auto',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '7px 11px',
+            borderRadius: 12,
+            background: isDark ? 'rgba(69, 10, 10, 0.94)' : 'rgba(254, 242, 242, 0.98)',
+            border: '1px solid rgba(239, 68, 68, 0.45)',
+            boxShadow: '0 10px 24px rgba(15, 23, 42, 0.18)',
+            fontSize: 11.5,
+            color: isDark ? '#fecaca' : '#991b1b',
+          }}
+        >
+          <AlertCircle size={14} style={{ flexShrink: 0 }} />
+          <span style={{ flex: 1, lineHeight: 1.35 }}>{spatialError}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 22, height: 22 }}
+            onClick={clearSpatialAiError}
+            title="Закрыть предупреждение"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
       {showAiControls && manager && (
         <CanvasSpatialAiHudActiveControls
           doc={doc}
@@ -337,6 +401,54 @@ export const CanvasSpatialAiHud: React.FC<CanvasSpatialAiHudProps> = ({
           chatEnabled={settings.aiContextualChatEnabled}
           contextScope={settings.aiContextScope}
         />
+      )}
+      {/* Офлайн 0-token плашка «📄 В документ» при мульти-выделении 2+ узлов, когда AI не подключён или в Air-Gapped */}
+      {(!showAiControls || !manager) && selectedNodeIds.length >= 2 && (
+        <div
+          data-testid="multi-selection-spatial-ai-bar"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            bottom: 124,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 34,
+            pointerEvents: 'auto',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '6px 10px',
+            borderRadius: 999,
+            border: isDark
+              ? '1px solid rgba(148, 163, 184, 0.32)'
+              : '1px solid rgba(15, 23, 42, 0.18)',
+            background: isDark
+              ? 'rgba(15, 23, 42, 0.92)'
+              : 'rgba(255, 255, 255, 0.96)',
+            backdropFilter: 'blur(12px)',
+            boxShadow: '0 10px 26px rgba(15, 23, 42, 0.16)',
+            fontSize: 11.5,
+          }}
+        >
+          <span style={{ fontWeight: 650, padding: '0 4px', color: isDark ? '#cbd5e1' : '#334155' }}>
+            {selectedNodeIds.length} узл.:
+          </span>
+          <button
+            type="button"
+            data-testid="multi-ai-artifact-btn"
+            className="popup-chip active"
+            style={{ fontSize: 11 }}
+            onClick={() => {
+              openBranchArtifactComposer({
+                mapId: doc.id,
+                focusNodeIds: selectedNodeIds,
+              });
+            }}
+            title="Собрать выбранные ветви в единый Markdown-документ (0 токенов, офлайн) и открыть в Split-Screen"
+          >
+            <FileText size={11} /> В документ
+          </button>
+        </div>
       )}
       {showAiControls && <ContextualDialogueDrawer doc={doc} editor={editor} isDark={isDark} />}
       <LensArchetypeStudioModal editor={editor} isDark={isDark} />
@@ -390,11 +502,14 @@ const CanvasSpatialAiHudActiveControls: React.FC<{
     if (!clean) return;
     const focusIds = [...promptPill.focusNodeIds];
     closeDirectionalPromptPill();
-    void manager.invokeSpatialIntent({
-      intent: 'custom-question',
-      focusNodeIds: focusIds,
-      promptNote: clean,
-    });
+    clearSpatialAiError();
+    void manager
+      .invokeSpatialIntent({
+        intent: 'custom-question',
+        focusNodeIds: focusIds,
+        promptNote: clean,
+      })
+      .catch(reportSpatialAiError);
   };
 
   return (
@@ -554,14 +669,14 @@ const CanvasSpatialAiHudActiveControls: React.FC<{
         </div>
       )}
 
-      {/* 3. Пространственная плашка синтеза при мульти-выделении 2+ узлов */}
+      {/* 3. Пространственная плашка синтеза при мульти-выделении 2+ узлов (выше .dock-context-shelf) */}
       {selectedNodeIds.length >= 2 && (
         <div
           data-testid="multi-selection-spatial-ai-bar"
           onPointerDown={(e) => e.stopPropagation()}
           style={{
             position: 'absolute',
-            bottom: 72,
+            bottom: 124,
             left: '50%',
             transform: 'translateX(-50%)',
             zIndex: 34,
@@ -592,10 +707,13 @@ const CanvasSpatialAiHudActiveControls: React.FC<{
             style={{ fontSize: 11 }}
             disabled={busyNodeId !== null}
             onClick={() => {
-              void manager.invokeSpatialIntent({
-                intent: 'bridge-selection',
-                focusNodeIds: selectedNodeIds,
-              });
+              clearSpatialAiError();
+              void manager
+                .invokeSpatialIntent({
+                  intent: 'bridge-selection',
+                  focusNodeIds: selectedNodeIds,
+                })
+                .catch(reportSpatialAiError);
             }}
             title="Найти системный мост или разрешение противоречия между выбранными ветвями"
           >
@@ -608,10 +726,13 @@ const CanvasSpatialAiHudActiveControls: React.FC<{
             style={{ fontSize: 11 }}
             disabled={busyNodeId !== null}
             onClick={() => {
-              void manager.invokeSpatialIntent({
-                intent: 'synthesize-cluster',
-                focusNodeIds: selectedNodeIds,
-              });
+              clearSpatialAiError();
+              void manager
+                .invokeSpatialIntent({
+                  intent: 'synthesize-cluster',
+                  focusNodeIds: selectedNodeIds,
+                })
+                .catch(reportSpatialAiError);
             }}
             title="Синтезировать обобщающий эфирный побег по выбранным узлам"
           >

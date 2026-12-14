@@ -718,7 +718,8 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
   });
 
-  it('показывает «Мои карты» первым экраном при повторном визите, раскрывает шаблоны по запросу, открывает меню «⋯» и поддерживает поиск по «/»', async () => {
+  it('показывает пространство сада InStream первым экраном при повторном визите, раскрывает 3-контурную полку путеводителей, меню «Среда и Архив», меню «⋯» и поддерживает поиск по «/»', async () => {
+    resetAppSettings();
     const doc = createEmptyMapDocument('Архитектура продукта');
     await mapRepository.saveMap(doc, {});
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -736,16 +737,31 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
       await new Promise((r) => setTimeout(r, 40));
     });
 
-    expect(container.querySelector('.dashboard-sidebar')).not.toBeNull();
+    // В режиме InStream по умолчанию активна верхняя парящая триада островов и Устье зарождения (без глухой левой стены)
+    expect(container.querySelector('.instream-home-rail')).not.toBeNull();
+    expect(container.querySelector('.instream-emergence-mouth')).not.toBeNull();
+    expect(container.querySelector('.dashboard-sidebar')).toBeNull();
     expect(container.querySelector('.dashboard-main')).not.toBeNull();
+
+    // Меню «Среда и Архив» объединяет Inflow и Preserve (включая бэкап .zip и local-first пояснение)
+    const preserveTrigger = container.querySelector(
+      '[data-testid="home-preserve-menu-trigger"]',
+    ) as HTMLButtonElement;
+    expect(preserveTrigger).not.toBeNull();
+    await act(async () => {
+      preserveTrigger.click();
+    });
     expect(container.textContent).toContain('Карты хранятся в этом браузере');
     expect(container.textContent).toContain('Скачать резервную копию');
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Закрыть резервные копии"]')!.click();
+    });
 
     // При повторном визите (когда карты уже есть) витрина шаблонов свёрнута — сразу видны карточки карт
     expect(container.querySelector('.dash-starter-shelf')).toBeNull();
     expect(container.querySelector('.maps-grid')).not.toBeNull();
 
-    // Открываем галерею кнопкой «Шаблоны» -> видим «Набросать идеи» и вкладки «Создать по шаблону» / «Открыть пример»
+    // Открываем 3-контурную полку кнопкой «Шаблоны и гайды» -> видим шаблоны, практики «Руки помнят» и примеры
     const templatesBtn = Array.from(container.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Шаблоны'),
     )!;
@@ -758,12 +774,13 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     const tabs = Array.from(
       container.querySelectorAll('.dash-starter-tab'),
     ) as HTMLButtonElement[];
-    expect(tabs.length).toBe(2);
+    expect(tabs.length).toBe(3);
     expect(tabs[0]!.textContent).toContain('Создать по шаблону');
-    expect(tabs[1]!.textContent).toContain('Открыть пример');
+    expect(tabs[1]!.textContent).toContain('Практики «Руки помнят»');
+    expect(tabs[2]!.textContent).toContain('Открыть пример');
 
     await act(async () => {
-      tabs[1]!.click();
+      tabs[2]!.click();
     });
     expect(container.textContent).toContain('Open-Source Product Launch');
 
@@ -776,7 +793,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
     expect(container.querySelector('.dash-starter-shelf')).toBeNull();
 
-    // Меню «⋯» на карточке раскрывает сведения об узлах и команду удаления
+    // Меню «⋯» на карточке раскрывает сведения об узлах, переход на Горизонт и команду удаления
     const moreBtn = container.querySelector('.map-card-menu-btn') as HTMLButtonElement;
     expect(moreBtn).not.toBeNull();
     await act(async () => {
@@ -784,6 +801,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
     const popoverText = container.querySelector('.map-card-popover')?.textContent ?? '';
     expect(popoverText).toContain('узлов');
+    expect(popoverText).toContain('Открыть Горизонт карты');
     expect(popoverText).toContain('Удалить карту');
 
     // Горячая клавиша «/» фокусирует строку поиска
@@ -793,13 +811,21 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
     expect(document.activeElement).toBe(searchInput);
 
-    // Переключение библиотеки из карточек (grid) в компактный табличный список (list)
+    // Переключение режима обзора библиотеки: Карты (grid) -> Топология (mycorrhiza) -> Список (list)
     const viewButtons = Array.from(
       container.querySelectorAll('.dash-view-btn'),
     ) as HTMLButtonElement[];
-    expect(viewButtons.length).toBe(2);
+    expect(viewButtons.length).toBe(3);
+    expect(viewButtons[0]!.textContent?.trim()).toBe('Карты');
+    expect(viewButtons[1]!.textContent?.trim()).toBe('Топология');
+    expect(viewButtons[2]!.textContent?.trim()).toBe('Список');
     await act(async () => {
       viewButtons[1]!.click();
+    });
+    expect(container.querySelector('[data-testid="mycorrhiza-constellation-view"]')).not.toBeNull();
+
+    await act(async () => {
+      viewButtons[2]!.click();
     });
     expect(container.querySelector('.maps-list-table')).not.toBeNull();
     expect(container.textContent).toContain('Архитектура продукта');
@@ -1658,9 +1684,9 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(Number(orbMatch![1])).toBeLessThan(0);
   });
 
-  it('по умолчанию включает режим выделения рамкой ЛКМ и панорамирует холст зажатым колёсиком мыши, тремя пальцами и Пробел + ЛКМ', async () => {
-    const editor = createEditorStore(createEmptyMapDocument('Режим выделения'));
-    expect(editor.store.state.canvasTool).toBe('select');
+  it('по умолчанию двигает холст по пустому фону (macOS 3 пальца / ЛКМ), зажатым колёсиком, 3 пальцами TouchEvent и Пробел+ЛКМ, а рамку выделения рисует через Shift + таскание или инструмент «Рамка»', async () => {
+    const editor = createEditorStore(createEmptyMapDocument('Свободный холст и жесты'));
+    expect(editor.store.state.canvasTool).toBe('pan');
 
     const rootId = editor.store.state.doc.rootIds[0]!;
     const rightA = editor.addChildNode(rootId, 'organic', {
@@ -1708,23 +1734,68 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
       root.render(<Harness space={false} />);
     });
 
-    // 1. В нижнем доке по умолчанию активна кнопка «Режим выделения ветвей»
+    // 1. В нижнем доке по умолчанию активна кнопка свободного холста («Режим панорамирования холста»), без лишней полки в покое
+    const panToolBtn = container.querySelector(
+      'button[aria-label="Режим панорамирования холста"]',
+    ) as HTMLButtonElement;
     const selectToolBtn = container.querySelector(
       'button[aria-label="Режим выделения ветвей"]',
     ) as HTMLButtonElement;
+    expect(panToolBtn).not.toBeNull();
     expect(selectToolBtn).not.toBeNull();
-    expect(selectToolBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(panToolBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(selectToolBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(container.querySelector('.dock-context-shelf')).toBeNull();
 
     const svgEl = container.querySelector('svg.canvas-stage') as SVGSVGElement;
-    expect(svgEl.classList.contains('select-mode')).toBe(true);
 
-    // 2. Протягивание прямоугольника выделения ЛКМ по правой половине выделяет правые ветви и связь, НЕ сдвигая камеру
+    // 1B. Таскание по пустому фону без Shift (включая системное «Перетягивание тремя пальцами» macOS) плавно двигает холст и НЕ вызывает рамку выделения
     await act(async () => {
       svgEl.dispatchEvent(
         new MouseEvent('pointerdown', {
           bubbles: true,
           cancelable: true,
           button: 0,
+          clientX: 100,
+          clientY: 100,
+        }),
+      );
+    });
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 165,
+          clientY: 140,
+        }),
+      );
+    });
+    expect(container.querySelector('[data-testid="canvas-marquee-rect"]')).toBeNull();
+    expect(editor.store.state.doc.viewport.x).toBe(65);
+    expect(editor.store.state.doc.viewport.y).toBe(40);
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 165,
+          clientY: 140,
+        }),
+      );
+      editor.setViewport({ x: 0, y: 0, zoom: 1 });
+    });
+
+    // 2. Shift + таскание по пустому фону рисует рамку выделения, выделяет правые ветви и связь, НЕ сдвигая камеру
+    await act(async () => {
+      svgEl.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          shiftKey: true,
           clientX: 120,
           clientY: -160,
         }),
@@ -1736,6 +1807,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
           bubbles: true,
           cancelable: true,
           button: 0,
+          shiftKey: true,
           clientX: 380,
           clientY: 160,
         }),
@@ -1758,6 +1830,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
           bubbles: true,
           cancelable: true,
           button: 0,
+          shiftKey: true,
           clientX: 380,
           clientY: 160,
         }),
@@ -1765,7 +1838,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
     expect(container.querySelector('[data-testid="canvas-marquee-rect"]')).toBeNull();
 
-    // Shift + ЛКМ рамка по левой ветке добавляет её к текущему выделению
+    // Повторный Shift + ЛКМ рамка по левой ветке добавляет её к текущему выделению
     await act(async () => {
       svgEl.dispatchEvent(
         new MouseEvent('pointerdown', {
@@ -1805,6 +1878,17 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(editor.store.state.selectedNodeIds).toEqual(
       expect.arrayContaining([rightA, rightBox, leftBranch]),
     );
+
+    // 2B. Включение инструмента «Рамка выделения» в нижнем доке позволяет тянуть рамку без Shift
+    await act(async () => {
+      selectToolBtn.click();
+    });
+    expect(editor.store.state.canvasTool).toBe('select');
+    expect(svgEl.classList.contains('select-mode')).toBe(true);
+    await act(async () => {
+      panToolBtn.click();
+    });
+    expect(editor.store.state.canvasTool).toBe('pan');
 
     // 3. Панорамирование зажатым колёсиком мыши (button === 1) работает даже поверх узла и не сбрасывает выделение
     const boxGroup = Array.from(svgEl.querySelectorAll('text')).find((t) =>
@@ -1913,6 +1997,232 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
     expect(editor.store.state.doc.viewport.x).toBe(115 - 50);
     expect(editor.store.state.doc.viewport.y).toBe(75 + 20);
+
+    // 6. Колёсико мыши и скролл двумя пальцами без Ctrl/Cmd МАСШТАБИРУЮТ холст (а не сдвигают его)
+    await act(async () => {
+      root.render(<Harness space={false} />);
+      editor.setViewport({ x: 100, y: 80, zoom: 1 });
+    });
+    await act(async () => {
+      svgEl.dispatchEvent(
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          deltaY: -100,
+          ctrlKey: false,
+          clientX: 100,
+          clientY: 80,
+        }),
+      );
+    });
+    const zoomAfterWheelIn = editor.store.state.doc.viewport.zoom;
+    expect(zoomAfterWheelIn).toBeGreaterThan(1.15);
+    // Поскольку курсор находился ровно в начале координат мира (local = viewport = (100, 80)), сдвига панорамы нет
+    expect(editor.store.state.doc.viewport.x).toBeCloseTo(100, 4);
+    expect(editor.store.state.doc.viewport.y).toBeCloseTo(80, 4);
+
+    // 7. Жест двумя пальцами (TouchEvent с 2 касаниями) масштабирует холст относительно центра между пальцами
+    const dispatchTouches = (
+      target: Element,
+      type: string,
+      touches: Array<{ clientX: number; clientY: number }>,
+    ) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'touches', { value: touches });
+      target.dispatchEvent(ev);
+    };
+
+    await act(async () => {
+      editor.setViewport({ x: 150, y: 120, zoom: 1 });
+      dispatchTouches(svgEl, 'touchstart', [
+        { clientX: 100, clientY: 120 },
+        { clientX: 200, clientY: 120 },
+      ]);
+      dispatchTouches(svgEl, 'touchmove', [
+        { clientX: 75, clientY: 120 },
+        { clientX: 225, clientY: 120 },
+      ]);
+      dispatchTouches(svgEl, 'touchend', []);
+    });
+    expect(editor.store.state.doc.viewport.zoom).toBeCloseTo(1.5, 2);
+    expect(editor.store.state.doc.viewport.x).toBeCloseTo(150, 4);
+    expect(editor.store.state.doc.viewport.y).toBeCloseTo(120, 4);
+
+    // 8. Отрыв пальцев после панорамирования 3 пальцами (3 -> 2 -> 0) не вызывает ложного скачка зума
+    await act(async () => {
+      editor.setViewport({ x: 0, y: 0, zoom: 1 });
+      dispatchTouches(svgEl, 'touchstart', [
+        { clientX: 100, clientY: 100 },
+        { clientX: 130, clientY: 100 },
+        { clientX: 160, clientY: 100 },
+      ]);
+      dispatchTouches(svgEl, 'touchmove', [
+        { clientX: 120, clientY: 110 },
+        { clientX: 150, clientY: 110 },
+        { clientX: 180, clientY: 110 },
+      ]);
+      // Один палец оторвался раньше двух других
+      dispatchTouches(svgEl, 'touchend', [
+        { clientX: 120, clientY: 110 },
+        { clientX: 180, clientY: 110 },
+      ]);
+      dispatchTouches(svgEl, 'touchmove', [
+        { clientX: 80, clientY: 110 },
+        { clientX: 240, clientY: 110 },
+      ]);
+      dispatchTouches(svgEl, 'touchend', []);
+    });
+    expect(editor.store.state.doc.viewport.x).toBe(20);
+    expect(editor.store.state.doc.viewport.y).toBe(10);
+    expect(editor.store.state.doc.viewport.zoom).toBe(1);
+
+    // 9. Единый закон жестов в режимах «Поток / Пузыри» (FastCaptureView) и «Радиус» (RadialMapView):
+    // таскание по пустому фону (macOS 3 пальца / ЛКМ), Пробел+ЛКМ, зажатое колёсико и 3 пальца двигают сцену; колесо зумит
+    const readStageTransform = (svg: SVGSVGElement) =>
+      svg.querySelector('g')?.getAttribute('transform') ?? '';
+
+    for (const renderMode of [
+      (sp: boolean) => <FastCaptureView editor={editor} spacePressed={sp} />,
+      (sp: boolean) => <RadialMapView editor={editor} spacePressed={sp} />,
+    ]) {
+      await act(async () => {
+        root.render(renderMode(false));
+      });
+      const modeSvg = container.querySelector('svg.canvas-stage') as SVGSVGElement;
+      const initialTf = readStageTransform(modeSvg);
+
+      // Таскание по пустому фону сцены (включая системное «Перетягивание тремя пальцами» macOS) панорамирует сцену
+      await act(async () => {
+        modeSvg.dispatchEvent(
+          new MouseEvent('pointerdown', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: 200,
+            clientY: 200,
+          }),
+        );
+        window.dispatchEvent(
+          new MouseEvent('pointermove', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: 260,
+            clientY: 240,
+          }),
+        );
+        window.dispatchEvent(
+          new MouseEvent('pointerup', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: 260,
+            clientY: 240,
+          }),
+        );
+      });
+      const afterBgPanTf = readStageTransform(modeSvg);
+      expect(afterBgPanTf).not.toBe(initialTf);
+
+      // Колёсико без Ctrl масштабирует сцену
+      await act(async () => {
+        modeSvg.dispatchEvent(
+          new WheelEvent('wheel', {
+            bubbles: true,
+            cancelable: true,
+            deltaY: -100,
+            clientX: 300,
+            clientY: 250,
+          }),
+        );
+      });
+      const afterWheelTf = readStageTransform(modeSvg);
+      expect(afterWheelTf).not.toBe(afterBgPanTf);
+
+      // Зажатое колёсико (button === 1), 3 пальца и Пробел + ЛКМ панорамируют сцену
+      await act(async () => {
+        modeSvg.dispatchEvent(
+          new MouseEvent('pointerdown', {
+            bubbles: true,
+            cancelable: true,
+            button: 1,
+            clientX: 200,
+            clientY: 200,
+          }),
+        );
+        window.dispatchEvent(
+          new MouseEvent('pointermove', {
+            bubbles: true,
+            cancelable: true,
+            button: 1,
+            clientX: 240,
+            clientY: 230,
+          }),
+        );
+        window.dispatchEvent(
+          new MouseEvent('pointerup', {
+            bubbles: true,
+            cancelable: true,
+            button: 1,
+            clientX: 240,
+            clientY: 230,
+          }),
+        );
+      });
+      const afterMmbTf = readStageTransform(modeSvg);
+      expect(afterMmbTf).not.toBe(afterWheelTf);
+
+      await act(async () => {
+        dispatchTouches(modeSvg, 'touchstart', [
+          { clientX: 100, clientY: 100 },
+          { clientX: 120, clientY: 100 },
+          { clientX: 140, clientY: 100 },
+        ]);
+        dispatchTouches(modeSvg, 'touchmove', [
+          { clientX: 130, clientY: 125 },
+          { clientX: 150, clientY: 125 },
+          { clientX: 170, clientY: 125 },
+        ]);
+        dispatchTouches(modeSvg, 'touchend', []);
+      });
+      const after3FingerTf = readStageTransform(modeSvg);
+      expect(after3FingerTf).not.toBe(afterMmbTf);
+
+      await act(async () => {
+        root.render(renderMode(true));
+      });
+      const spaceSvg = container.querySelector('svg.canvas-stage') as SVGSVGElement;
+      await act(async () => {
+        spaceSvg.dispatchEvent(
+          new MouseEvent('pointerdown', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: 300,
+            clientY: 300,
+          }),
+        );
+        window.dispatchEvent(
+          new MouseEvent('pointermove', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: 270,
+            clientY: 320,
+          }),
+        );
+        window.dispatchEvent(
+          new MouseEvent('pointerup', {
+            bubbles: true,
+            cancelable: true,
+            button: 0,
+            clientX: 270,
+            clientY: 320,
+          }),
+        );
+      });
+      expect(readStageTransform(spaceSvg)).not.toBe(after3FingerTf);
+    }
   });
 
   it('при редактировании текста блока занимает всё его внутреннее пространство без вложенных рамок и внешнего пунктира', async () => {
@@ -2051,7 +2361,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
         y: 740,
         toJSON: () => ({}),
       }) as DOMRect;
-    selectBtn.getBoundingClientRect = () =>
+    panBtn.getBoundingClientRect = () =>
       ({
         left: 307,
         top: 745,
@@ -2063,7 +2373,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
         y: 745,
         toJSON: () => ({}),
       }) as DOMRect;
-    panBtn.getBoundingClientRect = () =>
+    selectBtn.getBoundingClientRect = () =>
       ({
         left: 346,
         top: 745,
@@ -2095,6 +2405,9 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     };
 
     try {
+      // В состоянии покоя свободного холста ('pan') лишней полки над доком нет
+      expect(container.querySelector('.dock-context-shelf')).toBeNull();
+
       await act(async () => {
         editor.setSelectedNodes([n1, n2, n3]);
       });
@@ -2109,18 +2422,23 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
 
       const svgPath = shelfEl.querySelector('.dock-fused-silhouette-svg path') as SVGPathElement;
       expect(svgPath).not.toBeNull();
-      expect(shelfEl.style.left).toBe('7px');
 
-      // Переключение в инструмент «Панорама» переносит контекстную полку непосредственно над иконку «Панорама» (T-силуэт)
+      // При сбросе выделения и включении инструмента «Рамка выделения» полка подсказки вырастает над tool-select,
+      // а возврат в свободный холст ('pan') убирает полку
+      await act(async () => {
+        editor.selectNode(null);
+        selectBtn.click();
+      });
+      const selectShelf = container.querySelector('.dock-context-shelf') as HTMLDivElement;
+      expect(selectShelf).not.toBeNull();
+      expect(selectShelf.getAttribute('data-anchor-tool-id')).toBe('tool-select');
+      expect(selectShelf.textContent).toContain('Рамка выделения');
+      expect(selectBtn.classList.contains('is-shelf-origin')).toBe(true);
+
       await act(async () => {
         panBtn.click();
       });
-      const panShelf = container.querySelector('.dock-context-shelf') as HTMLDivElement;
-      expect(panShelf).not.toBeNull();
-      expect(panShelf.getAttribute('data-anchor-tool-id')).toBe('tool-pan');
-      expect(panShelf.textContent).toContain('Панорама холста');
-      expect(panBtn.classList.contains('is-shelf-origin')).toBe(true);
-      expect(selectBtn.classList.contains('is-shelf-origin')).toBe(false);
+      expect(container.querySelector('.dock-context-shelf')).toBeNull();
     } finally {
       HTMLElement.prototype.getBoundingClientRect = origGetBCR;
     }
@@ -2925,7 +3243,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     });
     const backupItem = Array.from(
       container.querySelectorAll<HTMLButtonElement>('.topbar-left .dropdown-item'),
-    ).find((b) => b.textContent?.includes('Бэкап пространства'))!;
+    ).find((b) => b.textContent?.includes('Резервные копии'))!;
     await act(async () => {
       backupItem.click();
     });
@@ -3512,5 +3830,58 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     } finally {
       collabSession?.stopSession();
     }
+  });
+
+  it('отображает верхнюю ручку поворота у центральной идеи, применяет поворот на холсте, в инспекторе и в SVG-экспорте, и сбрасывает по двойному клику', async () => {
+    const doc = createEmptyMapDocument('Open-Source Launch');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+
+    await act(async () => {
+      root.render(
+        <div className="editor-shell" style={{ width: 1280, height: 800 }}>
+          <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />
+          <NodeInspector
+            editor={editor}
+            activeTab="style"
+            onTabChange={() => {}}
+            onClose={() => {}}
+          />
+        </div>,
+      );
+    });
+
+    // 1. Ручка поворота сверху над пунктирной рамкой присутствует у выбранной центральной идеи
+    const rotateHandle = container.querySelector(
+      `[data-node-rotate-handle="${rootId}"]`,
+    ) as SVGGElement | null;
+    expect(rotateHandle).not.toBeNull();
+
+    // 2. Слайдер «Угол поворота узла» в инспекторе доступен для центральной идеи
+    const rotSlider = container.querySelector(
+      'input[aria-label="Угол поворота узла"]',
+    ) as HTMLInputElement | null;
+    expect(rotSlider).not.toBeNull();
+
+    // 3. Поворот центральной идеи применяется к SVG-группе узла, гизмо трансформации и SVG-экспорту
+    await act(async () => {
+      editor.setNodeRotation(rootId, 25);
+    });
+    const centralGroup = container.querySelector(`g[data-node-id="${rootId}"]`) as SVGGElement;
+    const transformGizmo = container.querySelector(
+      `g[data-node-transform-gizmo="${rootId}"]`,
+    ) as SVGGElement;
+    expect(centralGroup.getAttribute('transform')).toContain('rotate(25.0,');
+    expect(transformGizmo.getAttribute('transform')).toContain('rotate(25.0)');
+
+    const exportedSvg = renderStandaloneSvg(editor.store.state.doc);
+    expect(exportedSvg).toContain('rotate(25.0,');
+
+    // 4. Двойной клик по ручке поворота сбрасывает угол в 0°
+    await act(async () => {
+      rotateHandle!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(editor.store.state.doc.nodes[rootId]!.geometry.rotation).toBeUndefined();
+    expect(centralGroup.getAttribute('transform')).toBeNull();
   });
 });

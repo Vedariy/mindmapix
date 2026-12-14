@@ -2,6 +2,7 @@ import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
 import { useEffect, useState } from 'react';
 import type { AgentInitiativeMode, WorkspaceViewMode } from '../model/types';
+import { resetEntityVisualDefaults } from './entityVisualDefaultsStore';
 
 export type GridPatternStyle = 'dots' | 'lines' | 'none';
 export type UiAppearanceMode = 'light' | 'dark' | 'system';
@@ -57,6 +58,8 @@ export interface AppSettings {
   headerUxParadigm: HeaderUxParadigm;
   intentionGlyphFamily: IntentionGlyphFamily;
   intentionGlyphLabelMode: IntentionGlyphLabelMode;
+  /** Активный терминологический профиль интерфейса ('neutral' по умолчанию, либо id из порта uiLexicons) */
+  uiLexiconId: string;
   showHorizonCompass: boolean;
   /** Разрешена ли опциональная боковая шторка контекстного чата «✦ Диалог у ветви» */
   aiContextualChatEnabled: boolean;
@@ -105,6 +108,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   headerUxParadigm: 'instream',
   intentionGlyphFamily: 'topology',
   intentionGlyphLabelMode: 'functional',
+  uiLexiconId: 'neutral',
   showHorizonCompass: true,
   aiContextualChatEnabled: true,
   preferredAiProviderId: '',
@@ -236,6 +240,10 @@ function sanitizeSettings(raw: Partial<AppSettings> | null | undefined): AppSett
       s.intentionGlyphLabelMode === 'glyph-only'
         ? s.intentionGlyphLabelMode
         : DEFAULT_APP_SETTINGS.intentionGlyphLabelMode,
+    uiLexiconId:
+      typeof s.uiLexiconId === 'string' && s.uiLexiconId.trim().length > 0
+        ? s.uiLexiconId.trim()
+        : DEFAULT_APP_SETTINGS.uiLexiconId,
     showHorizonCompass:
       typeof s.showHorizonCompass === 'boolean'
         ? s.showHorizonCompass
@@ -352,6 +360,7 @@ export function resetAppSettings(): void {
   persistSettings(next);
   applyDocumentControlScaleVars(next);
   appSettingsStore.setState(() => next);
+  resetEntityVisualDefaults();
 }
 
 export function useAppSettings(): AppSettings {

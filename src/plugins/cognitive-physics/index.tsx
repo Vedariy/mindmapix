@@ -98,7 +98,7 @@ export const cognitivePhysicsPlugin: MindMapixPlugin = {
   attentionLenses: [
     {
       id: 'assumption-stress-test-lens',
-      priority: 95,
+      priority: 120,
       subscribe: subscribeStressLens,
       getRevision: getStressLensRevision,
       resolveAttentionMask: ({ doc }) => {

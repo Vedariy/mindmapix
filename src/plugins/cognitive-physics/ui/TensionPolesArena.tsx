@@ -97,7 +97,7 @@ export const TensionPolesArena: React.FC<EpistemicOpticProjectionContext> = ({
   );
 
   const bodiesRef = useRef<Record<string, TensionBodyState>>({});
-  const [, setFrameTick] = useState(0);
+  const [frameTick, setFrameTick] = useState(0);
   const [selectedArenaNodeId, setSelectedArenaNodeId] = useState<string | null>(null);
   const [newPoleLabel, setNewPoleLabel] = useState('');
   const [systemOneBusy, setSystemOneBusy] = useState(false);
@@ -163,16 +163,17 @@ export const TensionPolesArena: React.FC<EpistemicOpticProjectionContext> = ({
   }, []);
 
   const analysis = useMemo(
-    () =>
-      analyzeTensionFieldState({
+    () => {
+      void frameTick;
+      return analyzeTensionFieldState({
         nodeIds: arenaNodeIds,
         anchors,
         vectorsByNodeId,
         bodies: bodiesRef.current,
         arenaRadius: ARENA_RADIUS,
-      }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [arenaNodeIds, anchors, vectorsByNodeId, bodiesRef.current],
+      });
+    },
+    [arenaNodeIds, anchors, vectorsByNodeId, frameTick],
   );
 
   const selectedNode = selectedArenaNodeId ? doc.nodes[selectedArenaNodeId] : undefined;
@@ -322,6 +323,10 @@ export const TensionPolesArena: React.FC<EpistemicOpticProjectionContext> = ({
         width: '100%',
         height: '100%',
         display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+        padding: '64px 16px 16px',
+        boxSizing: 'border-box',
         background: isDark
           ? 'radial-gradient(circle at 50% 45%, #141d2f 0%, #0b1120 75%)'
           : 'radial-gradient(circle at 50% 45%, #f8fafc 0%, #eef2f7 80%)',
@@ -332,11 +337,9 @@ export const TensionPolesArena: React.FC<EpistemicOpticProjectionContext> = ({
       <div
         className="floating-panel"
         style={{
-          position: 'absolute',
-          top: 66,
-          left: 16,
-          right: 16,
+          position: 'relative',
           zIndex: 20,
+          flexShrink: 0,
           padding: '8px 12px',
           display: 'flex',
           alignItems: 'center',
@@ -412,15 +415,23 @@ export const TensionPolesArena: React.FC<EpistemicOpticProjectionContext> = ({
         </div>
       </div>
 
-      {/* Центральная круговая SVG-арена равновесия (60 FPS) */}
+      {/* Центральная круговая SVG-арена равновесия (60 FPS) + правая панель без перекрытия с шапкой */}
       <div
         style={{
           flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          alignItems: 'stretch',
+          gap: 14,
+        }}
+      >
+      <div
+        style={{
+          flex: 1,
+          minWidth: 0,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          paddingTop: 58,
-          paddingRight: 290,
         }}
       >
         <svg
@@ -628,11 +639,9 @@ export const TensionPolesArena: React.FC<EpistemicOpticProjectionContext> = ({
       <aside
         className="floating-panel"
         style={{
-          position: 'absolute',
-          top: 122,
-          right: 16,
-          bottom: 20,
+          position: 'relative',
           width: 280,
+          flexShrink: 0,
           padding: 12,
           display: 'flex',
           flexDirection: 'column',
@@ -808,6 +817,7 @@ export const TensionPolesArena: React.FC<EpistemicOpticProjectionContext> = ({
           </div>
         )}
       </aside>
+      </div>
     </div>
   );
 };

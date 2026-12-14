@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as Y from 'yjs';
+import { emptySpace, isThoughtSpace, spaceTables, THOUGHT_SPACE } from '../../core/model/thoughtSpace';
+
 import { migrateLegacyStickyLeafletsInDocument } from '../../core/model/document';
 import { CLEAN_V4_PALETTE, DEFAULT_BRANCH_THICKNESS, DEFAULT_LEVEL_FONT_SIZES } from '../../core/model/palettes';
 import type {
@@ -20,6 +22,8 @@ import type {
   Relationship,
 } from '../../core/model/types';
 import type { EditorController } from '../../core/store/editorStore';
+
+const thoughtTable = (table: string) => THOUGHT_SPACE + '/' + table;
 
 export const LOCAL_YJS_ORIGIN = 'local-editor-mutation';
 export const LOCAL_FIELD_AUX_ORIGIN = 'local-field-aux-mutation';
@@ -272,7 +276,20 @@ export function writeMapDocumentIntoYDoc(
 
     // 8. Document-level Plugin Data (за исключением строго индивидуальных ключей кокона внимания)
     const yPluginData = ydoc.getMap<unknown>('pluginData');
-    const docPlugins = doc.pluginData ?? {};
+    const docPlugins = { ...doc.pluginData };
+    // Keep separately editable objects in separate Y.Map entries. Unknown schemas
+    // still round-trip in the ordinary pluginData bucket.
+    const thought = docPlugins[THOUGHT_SPACE];
+    const valid = isThoughtSpace(thought);
+    if (valid) delete docPlugins[THOUGHT_SPACE];
+    for (const table of spaceTables) {
+      const target = ydoc.getMap<unknown>(thoughtTable(table));
+      const entries = valid ? thought[table] : {};
+      for (const id of target.keys()) if (!Object.hasOwn(entries, id)) target.delete(id);
+      for (const [id, value] of Object.entries(entries)) {
+        if (!jsonEqual(value, target.get(id))) target.set(id, structuredClone(value));
+      }
+    }
     for (const key of Array.from(yPluginData.keys())) {
       if (LOCAL_ONLY_PLUGIN_DATA_KEYS.has(key) || !(key in docPlugins)) {
         yPluginData.delete(key);
@@ -376,6 +393,17 @@ export function materializeMapDocumentFromYDoc(
     if (LOCAL_ONLY_PLUGIN_DATA_KEYS.has(key)) return;
     pluginData[key] = structuredClone(val);
   });
+
+  if (!(THOUGHT_SPACE in pluginData)) {
+    const space = emptySpace();
+    for (const table of spaceTables) {
+      const records: Record<string, unknown> = space[table];
+      ydoc.getMap(thoughtTable(table)).forEach((value, id) => {
+        if (!Object.hasOwn(Object.prototype, id)) records[id] = structuredClone(value);
+      });
+    }
+    if (spaceTables.some((t) => Object.keys(space[t]).length)) pluginData[THOUGHT_SPACE] = space;
+  }
 
   const yHorizonMeta = ydoc.getMap<unknown>('horizonMeta');
   const yHorizonFacets = ydoc.getMap<OrderedHorizonFacetRecord>('horizonFacets');
@@ -651,6 +679,7 @@ export function bindYDocToEditorStore(params: {
     ydoc.getMap('boundaries'),
     ydoc.getMap('assets'),
     ydoc.getMap('pluginData'),
+    ...spaceTables.map((table) => ydoc.getMap(thoughtTable(table))),
   ];
 
   const undoManager = new Y.UndoManager(trackedScopes, {
@@ -691,6 +720,7 @@ export function bindYDocToEditorStore(params: {
 
   let applyingFromYjs = false;
   let lastSyncedRevision = editor.store.state.revision;
+  let lastThought = editor.store.state.doc.pluginData?.[THOUGHT_SPACE];
 
   const unsubscribeStore = editor.store.subscribe(() => {
     const state = editor.store.state;
@@ -699,7 +729,11 @@ export function bindYDocToEditorStore(params: {
     lastSyncedRevision = state.revision;
     if (state.lastChangeOrigin === 'remote') return;
 
+    const changedThought = state.doc.pluginData?.[THOUGHT_SPACE] !== lastThought;
+    lastThought = state.doc.pluginData?.[THOUGHT_SPACE];
+    if (changedThought) undoManager.stopCapturing();
     writeMapDocumentIntoYDoc(ydoc, state.doc, LOCAL_YJS_ORIGIN);
+    if (changedThought) undoManager.stopCapturing();
   });
 
   const handleYUpdate = (

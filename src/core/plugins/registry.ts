@@ -7,11 +7,23 @@ import { computeRootLineageHighlightSet } from '../model/horizon';
 import { setPluginIdGeneratorResolver } from '../model/idGenerator';
 import type { AttachedFile, ContentPayload, MapDocument } from '../model/types';
 import {
+  DEFAULT_NEUTRAL_UI_LEXICON,
+  NEUTRAL_UI_LEXICON_ID,
+  type UiLexiconDictionary,
+} from '../model/uiLexicon';
+import {
+  adminTuningStore,
+  resolveReferenceLexiconById,
+  type AdminTuningState,
+} from '../store/adminTuningStore';
+import { appSettingsStore } from '../store/appSettingsStore';
+import {
   OPEN_STARTER_STUDIO_PACK,
   coThinkingStudioStore,
   findStudioLensPresetById,
 } from '../store/coThinkingStudioStore';
 import type {
+  AdminWorkbenchPanelContribution,
   ArtifactSynthesizerContribution,
   CanvasAttentionLensContribution,
   CanvasAttentionMaskInput,
@@ -41,6 +53,7 @@ import type {
   SystemOneContribution,
   TemplateContribution,
   ToolbarControlContribution,
+  UiLexiconContribution,
   VoiceTranscriberContribution,
 } from './types';
 
@@ -867,9 +880,56 @@ export function getRegisteredVoiceTranscribers(
   return out;
 }
 
+function resolvePreferredAiPluginId(
+  preferredProviderId: string,
+  state: PluginRegistryState,
+): string {
+  const clean = preferredProviderId.trim();
+  if (!clean) return '';
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.id === clean) return plugin.id;
+    const matches =
+      plugin.coThinkingAgents?.some((p) => p.id === clean) ||
+      plugin.voiceTranscribers?.some((p) => p.id === clean) ||
+      plugin.horizonProjectors?.some((p) => p.id === clean) ||
+      plugin.artifactSynthesizers?.some((p) => p.id === clean) ||
+      plugin.systemOne?.some((p) => p.id === clean);
+    if (matches) return plugin.id;
+  }
+  return '';
+}
+
+function getContributionPluginId(
+  contributionId: string,
+  selector: (plugin: MindMapixPlugin) => Array<{ id: string }> | undefined,
+  state: PluginRegistryState,
+): string {
+  for (const plugin of getEnabledPlugins(state)) {
+    if (selector(plugin)?.some((item) => item.id === contributionId)) {
+      return plugin.id;
+    }
+  }
+  return '';
+}
+
+function isPreferredAiContribution(
+  contributionId: string,
+  preferredProviderId: string,
+  preferredPluginId: string,
+  selector: (plugin: MindMapixPlugin) => Array<{ id: string }> | undefined,
+  state: PluginRegistryState,
+): boolean {
+  const clean = preferredProviderId.trim();
+  if (!clean) return false;
+  if (contributionId === clean) return true;
+  if (!preferredPluginId) return false;
+  return getContributionPluginId(contributionId, selector, state) === preferredPluginId;
+}
+
 export function resolveAllowedVoiceTranscribers(
   doc: MapDocument,
   state: PluginRegistryState = pluginRegistryStore.state,
+  preferredProviderId: string = appSettingsStore.state.preferredAiProviderId,
 ): VoiceTranscriberContribution[] {
   const policy = doc.settings.aiAccessPolicy ?? 'enabled';
   if (policy === 'air-gapped') {
@@ -883,7 +943,28 @@ export function resolveAllowedVoiceTranscribers(
       ? all.filter((provider) => provider.locality === 'loopback')
       : all;
 
+  const preferredPluginId = resolvePreferredAiPluginId(preferredProviderId, state);
   return [...filtered].sort((a, b) => {
+    const aPref = isPreferredAiContribution(
+      a.id,
+      preferredProviderId,
+      preferredPluginId,
+      (p) => p.voiceTranscribers,
+      state,
+    )
+      ? 1
+      : 0;
+    const bPref = isPreferredAiContribution(
+      b.id,
+      preferredProviderId,
+      preferredPluginId,
+      (p) => p.voiceTranscribers,
+      state,
+    )
+      ? 1
+      : 0;
+    if (aPref !== bPref) return bPref - aPref;
+
     const aRemote = a.locality === 'remote' ? 1 : 0;
     const bRemote = b.locality === 'remote' ? 1 : 0;
     return bRemote - aRemote;
@@ -896,20 +977,26 @@ export function useAllowedVoiceTranscribers(
   const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   const configRevision = useStore(pluginRegistryStore, (s) => s.configRevision ?? 0);
+  const preferredProviderId = useStore(appSettingsStore, (s) => s.preferredAiProviderId);
   const policy = doc.settings.aiAccessPolicy ?? 'enabled';
   return useMemo(() => {
     void configRevision;
-    return resolveAllowedVoiceTranscribers(doc, {
-      plugins,
-      disabledPluginIds: disabledIds,
-      configRevision,
-    });
-  }, [doc, policy, plugins, disabledIds, configRevision]);
+    return resolveAllowedVoiceTranscribers(
+      doc,
+      {
+        plugins,
+        disabledPluginIds: disabledIds,
+        configRevision,
+      },
+      preferredProviderId,
+    );
+  }, [doc, policy, preferredProviderId, plugins, disabledIds, configRevision]);
 }
 
 export function resolveAllowedHorizonProjectors(
   doc: MapDocument,
   state: PluginRegistryState = pluginRegistryStore.state,
+  preferredProviderId: string = appSettingsStore.state.preferredAiProviderId,
 ): HorizonProjectorContribution[] {
   const policy = doc.settings.aiAccessPolicy ?? 'enabled';
   if (policy === 'air-gapped') {
@@ -923,7 +1010,28 @@ export function resolveAllowedHorizonProjectors(
       ? all.filter((provider) => provider.locality === 'loopback')
       : all;
 
+  const preferredPluginId = resolvePreferredAiPluginId(preferredProviderId, state);
   return [...filtered].sort((a, b) => {
+    const aPref = isPreferredAiContribution(
+      a.id,
+      preferredProviderId,
+      preferredPluginId,
+      (p) => p.horizonProjectors,
+      state,
+    )
+      ? 1
+      : 0;
+    const bPref = isPreferredAiContribution(
+      b.id,
+      preferredProviderId,
+      preferredPluginId,
+      (p) => p.horizonProjectors,
+      state,
+    )
+      ? 1
+      : 0;
+    if (aPref !== bPref) return bPref - aPref;
+
     const aRemote = a.locality === 'remote' ? 1 : 0;
     const bRemote = b.locality === 'remote' ? 1 : 0;
     return bRemote - aRemote;
@@ -936,15 +1044,20 @@ export function useAllowedHorizonProjectors(
   const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   const configRevision = useStore(pluginRegistryStore, (s) => s.configRevision ?? 0);
+  const preferredProviderId = useStore(appSettingsStore, (s) => s.preferredAiProviderId);
   const policy = doc.settings.aiAccessPolicy ?? 'enabled';
   return useMemo(() => {
     void configRevision;
-    return resolveAllowedHorizonProjectors(doc, {
-      plugins,
-      disabledPluginIds: disabledIds,
-      configRevision,
-    });
-  }, [doc, policy, plugins, disabledIds, configRevision]);
+    return resolveAllowedHorizonProjectors(
+      doc,
+      {
+        plugins,
+        disabledPluginIds: disabledIds,
+        configRevision,
+      },
+      preferredProviderId,
+    );
+  }, [doc, policy, preferredProviderId, plugins, disabledIds, configRevision]);
 }
 
 export function getRegisteredArtifactSynthesizers(
@@ -962,6 +1075,7 @@ export function getRegisteredArtifactSynthesizers(
 export function resolveAllowedArtifactSynthesizers(
   doc: MapDocument,
   state: PluginRegistryState = pluginRegistryStore.state,
+  preferredProviderId: string = appSettingsStore.state.preferredAiProviderId,
 ): ArtifactSynthesizerContribution[] {
   const policy = doc.settings.aiAccessPolicy ?? 'enabled';
   if (policy === 'air-gapped') {
@@ -975,7 +1089,28 @@ export function resolveAllowedArtifactSynthesizers(
       ? all.filter((provider) => provider.locality === 'loopback')
       : all;
 
+  const preferredPluginId = resolvePreferredAiPluginId(preferredProviderId, state);
   return [...filtered].sort((a, b) => {
+    const aPref = isPreferredAiContribution(
+      a.id,
+      preferredProviderId,
+      preferredPluginId,
+      (p) => p.artifactSynthesizers,
+      state,
+    )
+      ? 1
+      : 0;
+    const bPref = isPreferredAiContribution(
+      b.id,
+      preferredProviderId,
+      preferredPluginId,
+      (p) => p.artifactSynthesizers,
+      state,
+    )
+      ? 1
+      : 0;
+    if (aPref !== bPref) return bPref - aPref;
+
     const aRemote = a.locality === 'remote' ? 1 : 0;
     const bRemote = b.locality === 'remote' ? 1 : 0;
     return bRemote - aRemote;
@@ -988,15 +1123,20 @@ export function useAllowedArtifactSynthesizers(
   const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   const configRevision = useStore(pluginRegistryStore, (s) => s.configRevision ?? 0);
+  const preferredProviderId = useStore(appSettingsStore, (s) => s.preferredAiProviderId);
   const policy = doc.settings.aiAccessPolicy ?? 'enabled';
   return useMemo(() => {
     void configRevision;
-    return resolveAllowedArtifactSynthesizers(doc, {
-      plugins,
-      disabledPluginIds: disabledIds,
-      configRevision,
-    });
-  }, [doc, policy, plugins, disabledIds, configRevision]);
+    return resolveAllowedArtifactSynthesizers(
+      doc,
+      {
+        plugins,
+        disabledPluginIds: disabledIds,
+        configRevision,
+      },
+      preferredProviderId,
+    );
+  }, [doc, policy, preferredProviderId, plugins, disabledIds, configRevision]);
 }
 
 export function getRegisteredSystemOneProviders(
@@ -1014,6 +1154,7 @@ export function getRegisteredSystemOneProviders(
 export function resolveAllowedSystemOneProviders(
   doc: MapDocument,
   state: PluginRegistryState = pluginRegistryStore.state,
+  preferredProviderId: string = appSettingsStore.state.preferredAiProviderId,
 ): SystemOneContribution[] {
   const policy = doc.settings.aiAccessPolicy ?? 'enabled';
   if (policy === 'air-gapped') {
@@ -1029,28 +1170,56 @@ export function resolveAllowedSystemOneProviders(
         )
       : all;
 
+  const preferredPluginId = resolvePreferredAiPluginId(preferredProviderId, state);
   const localityRank = (loc: SystemOneContribution['locality']): number => {
     if (loc === 'remote') return 3;
     if (loc === 'loopback') return 2;
     return 1;
   };
 
-  return [...filtered].sort((a, b) => localityRank(b.locality) - localityRank(a.locality));
+  return [...filtered].sort((a, b) => {
+    const aPref = isPreferredAiContribution(
+      a.id,
+      preferredProviderId,
+      preferredPluginId,
+      (p) => p.systemOne,
+      state,
+    )
+      ? 1
+      : 0;
+    const bPref = isPreferredAiContribution(
+      b.id,
+      preferredProviderId,
+      preferredPluginId,
+      (p) => p.systemOne,
+      state,
+    )
+      ? 1
+      : 0;
+    if (aPref !== bPref) return bPref - aPref;
+
+    return localityRank(b.locality) - localityRank(a.locality);
+  });
 }
 
 export function useAllowedSystemOneProviders(doc: MapDocument): SystemOneContribution[] {
   const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   const configRevision = useStore(pluginRegistryStore, (s) => s.configRevision ?? 0);
+  const preferredProviderId = useStore(appSettingsStore, (s) => s.preferredAiProviderId);
   const policy = doc.settings.aiAccessPolicy ?? 'enabled';
   return useMemo(() => {
     void configRevision;
-    return resolveAllowedSystemOneProviders(doc, {
-      plugins,
-      disabledPluginIds: disabledIds,
-      configRevision,
-    });
-  }, [doc, policy, plugins, disabledIds, configRevision]);
+    return resolveAllowedSystemOneProviders(
+      doc,
+      {
+        plugins,
+        disabledPluginIds: disabledIds,
+        configRevision,
+      },
+      preferredProviderId,
+    );
+  }, [doc, policy, preferredProviderId, plugins, disabledIds, configRevision]);
 }
 
 export function getRegisteredCanvasCreateItems(
@@ -1072,6 +1241,88 @@ export function useRegisteredCanvasCreateItems(): CanvasCreateItemContribution[]
     () => getRegisteredCanvasCreateItems({ plugins, disabledPluginIds: disabledIds }),
     [plugins, disabledIds],
   );
+}
+
+export function resolveCanvasAttentionMaskFromLenses(
+  input: CanvasAttentionMaskInput,
+  lenses: readonly CanvasAttentionLensContribution[],
+  horizonSpotlightIds: readonly string[],
+): ResolvedCanvasAttentionMask | null {
+  const activeMasks: ResolvedCanvasAttentionMask[] = [];
+
+  // 1. Сначала применяем защитные/приватные линзы высшего приоритета (например, cothinking-glade-veil >= 150),
+  // чтобы скрытые чужие поляны никогда не «протекали» сквозь Горизонт.
+  let blockedLower = false;
+  for (const lens of lenses) {
+    if ((lens.priority ?? 0) < 150) break;
+    const mask = lens.resolveAttentionMask(input);
+    if (!mask) continue;
+    activeMasks.push(mask);
+    if (!mask.composeWithLowerPriority) {
+      blockedLower = true;
+      break;
+    }
+  }
+
+  if (!blockedLower && horizonSpotlightIds.length > 0) {
+    const { anchorSet, lineageSet } = computeRootLineageHighlightSet(
+      input.doc,
+      horizonSpotlightIds,
+    );
+    if (anchorSet.size > 0) {
+      const peripheralOpacity = 0.24;
+      activeMasks.push({
+        profileId: 'horizon-root-spotlight',
+        accentColor: '#38bdf8',
+        peripheralOpacity,
+        anchorNodeIds: anchorSet,
+        focusRootIds: anchorSet,
+        getNodeOpacity: (nodeId: string) =>
+          anchorSet.has(nodeId) ? 1 : lineageSet.has(nodeId) ? 0.88 : peripheralOpacity,
+        getBranchOpacity: (nodeId: string) =>
+          anchorSet.has(nodeId) ? 1 : lineageSet.has(nodeId) ? 0.84 : peripheralOpacity,
+        getRelationshipOpacity: (rel) =>
+          lineageSet.has(rel.sourceNodeId) && lineageSet.has(rel.targetNodeId)
+            ? 0.96
+            : peripheralOpacity * 0.75,
+        getBoundaryOpacity: (nodeId: string) =>
+          lineageSet.has(nodeId) ? 0.9 : peripheralOpacity * 0.8,
+      });
+      blockedLower = true;
+    }
+  }
+
+  if (!blockedLower) {
+    for (const lens of lenses) {
+      if ((lens.priority ?? 0) >= 150) continue;
+      const mask = lens.resolveAttentionMask(input);
+      if (!mask) continue;
+      activeMasks.push(mask);
+      if (!mask.composeWithLowerPriority) {
+        break;
+      }
+    }
+  }
+
+  if (activeMasks.length === 0) return null;
+  if (activeMasks.length === 1) return activeMasks[0]!;
+
+  const primary = activeMasks[activeMasks.length - 1]!;
+  return {
+    profileId: primary.profileId,
+    accentColor: primary.accentColor,
+    peripheralOpacity: Math.min(...activeMasks.map((m) => m.peripheralOpacity)),
+    anchorNodeIds: primary.anchorNodeIds,
+    focusRootIds: primary.focusRootIds,
+    getNodeOpacity: (nodeId) =>
+      Math.min(...activeMasks.map((m) => m.getNodeOpacity(nodeId))),
+    getBranchOpacity: (nodeId) =>
+      Math.min(...activeMasks.map((m) => m.getBranchOpacity(nodeId))),
+    getRelationshipOpacity: (rel) =>
+      Math.min(...activeMasks.map((m) => m.getRelationshipOpacity(rel))),
+    getBoundaryOpacity: (nodeId) =>
+      Math.min(...activeMasks.map((m) => m.getBoundaryOpacity(nodeId))),
+  };
 }
 
 export function useResolvedCanvasAttentionMask(
@@ -1101,63 +1352,8 @@ export function useResolvedCanvasAttentionMask(
   const revision = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   return useMemo(() => {
-    if (horizonSpotlightIds.length > 0) {
-      const { anchorSet, lineageSet } = computeRootLineageHighlightSet(
-        input.doc,
-        horizonSpotlightIds,
-      );
-      if (anchorSet.size > 0) {
-        const peripheralOpacity = 0.24;
-        return {
-          profileId: 'horizon-root-spotlight',
-          accentColor: '#38bdf8',
-          peripheralOpacity,
-          anchorNodeIds: anchorSet,
-          focusRootIds: anchorSet,
-          getNodeOpacity: (nodeId: string) =>
-            anchorSet.has(nodeId) ? 1 : lineageSet.has(nodeId) ? 0.88 : peripheralOpacity,
-          getBranchOpacity: (nodeId: string) =>
-            anchorSet.has(nodeId) ? 1 : lineageSet.has(nodeId) ? 0.84 : peripheralOpacity,
-          getRelationshipOpacity: (rel) =>
-            lineageSet.has(rel.sourceNodeId) && lineageSet.has(rel.targetNodeId)
-              ? 0.96
-              : peripheralOpacity * 0.75,
-          getBoundaryOpacity: (nodeId: string) =>
-            lineageSet.has(nodeId) ? 0.9 : peripheralOpacity * 0.8,
-        };
-      }
-    }
-
     void revision;
-    const activeMasks: ResolvedCanvasAttentionMask[] = [];
-    for (const lens of lenses) {
-      const mask = lens.resolveAttentionMask(input);
-      if (!mask) continue;
-      activeMasks.push(mask);
-      if (!mask.composeWithLowerPriority) {
-        break;
-      }
-    }
-
-    if (activeMasks.length === 0) return null;
-    if (activeMasks.length === 1) return activeMasks[0]!;
-
-    const primary = activeMasks[activeMasks.length - 1]!;
-    return {
-      profileId: primary.profileId,
-      accentColor: primary.accentColor,
-      peripheralOpacity: Math.min(...activeMasks.map((m) => m.peripheralOpacity)),
-      anchorNodeIds: primary.anchorNodeIds,
-      focusRootIds: primary.focusRootIds,
-      getNodeOpacity: (nodeId) =>
-        Math.min(...activeMasks.map((m) => m.getNodeOpacity(nodeId))),
-      getBranchOpacity: (nodeId) =>
-        Math.min(...activeMasks.map((m) => m.getBranchOpacity(nodeId))),
-      getRelationshipOpacity: (rel) =>
-        Math.min(...activeMasks.map((m) => m.getRelationshipOpacity(rel))),
-      getBoundaryOpacity: (nodeId) =>
-        Math.min(...activeMasks.map((m) => m.getBoundaryOpacity(nodeId))),
-    };
+    return resolveCanvasAttentionMaskFromLenses(input, lenses, horizonSpotlightIds);
   }, [
     horizonSpotlightIds,
     lenses,
@@ -1169,4 +1365,143 @@ export function useResolvedCanvasAttentionMask(
     input.viewMode,
     input.captureTargetId,
   ]);
+}
+
+export function getRegisteredUiLexicons(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): UiLexiconContribution[] {
+  const out: UiLexiconContribution[] = [];
+  const seen = new Set<string>([NEUTRAL_UI_LEXICON_ID]);
+  for (const plugin of getEnabledPlugins(state)) {
+    for (const lex of plugin.uiLexicons ?? []) {
+      const id = lex.id.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push(lex);
+    }
+  }
+  return out;
+}
+
+export function useRegisteredUiLexicons(): UiLexiconContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredUiLexicons({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function resolveConsumerUiLexicon(
+  uiLexiconId: string | undefined,
+  state: PluginRegistryState = pluginRegistryStore.state,
+): UiLexiconDictionary {
+  if (!uiLexiconId || uiLexiconId === NEUTRAL_UI_LEXICON_ID) {
+    return DEFAULT_NEUTRAL_UI_LEXICON;
+  }
+  const found = getRegisteredUiLexicons(state).find((l) => l.id === uiLexiconId);
+  if (!found) {
+    return DEFAULT_NEUTRAL_UI_LEXICON;
+  }
+  return {
+    ...DEFAULT_NEUTRAL_UI_LEXICON,
+    ...found.dictionary,
+  };
+}
+
+export function resolveActiveUiLexicon(
+  uiLexiconId: string | undefined,
+  state: PluginRegistryState = pluginRegistryStore.state,
+  adminState: AdminTuningState = adminTuningStore.state,
+): UiLexiconDictionary {
+  const consumerLexicon = resolveConsumerUiLexicon(uiLexiconId, state);
+  if (!adminState.adminModeEnabled || !adminState.applyLiveTuning) {
+    return consumerLexicon;
+  }
+
+  let baseDictionary: UiLexiconDictionary;
+  if (adminState.previewBaseLexiconId === 'active-consumer') {
+    baseDictionary = consumerLexicon;
+  } else {
+    const pluginMatch = getRegisteredUiLexicons(state).find(
+      (l) => l.id === adminState.previewBaseLexiconId,
+    );
+    if (pluginMatch) {
+      baseDictionary = {
+        ...DEFAULT_NEUTRAL_UI_LEXICON,
+        ...pluginMatch.dictionary,
+      };
+    } else {
+      baseDictionary = resolveReferenceLexiconById(
+        adminState.previewBaseLexiconId,
+        consumerLexicon,
+      );
+    }
+  }
+
+  if (Object.keys(adminState.lexiconOverrides).length === 0) {
+    return baseDictionary;
+  }
+  return {
+    ...baseDictionary,
+    ...adminState.lexiconOverrides,
+  };
+}
+
+export function useActiveUiLexicon(): UiLexiconDictionary {
+  const uiLexiconId = useStore(appSettingsStore, (s) => s.uiLexiconId);
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  const adminModeEnabled = useStore(adminTuningStore, (s) => s.adminModeEnabled);
+  const applyLiveTuning = useStore(adminTuningStore, (s) => s.applyLiveTuning);
+  const previewBaseLexiconId = useStore(adminTuningStore, (s) => s.previewBaseLexiconId);
+  const lexiconOverrides = useStore(adminTuningStore, (s) => s.lexiconOverrides);
+
+  return useMemo(
+    () =>
+      resolveActiveUiLexicon(
+        uiLexiconId,
+        {
+          plugins,
+          disabledPluginIds: disabledIds,
+        },
+        {
+          adminModeEnabled,
+          applyLiveTuning,
+          previewBaseLexiconId,
+          lexiconOverrides,
+          workbenchOpen: false,
+        },
+      ),
+    [
+      uiLexiconId,
+      plugins,
+      disabledIds,
+      adminModeEnabled,
+      applyLiveTuning,
+      previewBaseLexiconId,
+      lexiconOverrides,
+    ],
+  );
+}
+
+export function getRegisteredAdminPanels(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): AdminWorkbenchPanelContribution[] {
+  const out: AdminWorkbenchPanelContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.adminPanels) {
+      out.push(...plugin.adminPanels);
+    }
+  }
+  return out.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
+}
+
+export function useRegisteredAdminPanels(): AdminWorkbenchPanelContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredAdminPanels({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
 }

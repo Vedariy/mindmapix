@@ -1,4 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { remapThoughtLinks } from '../../core/model/thoughtSpace';
 import {
   type ContentPayload,
   type FallbackRepresentation,
@@ -114,11 +115,12 @@ export function decodeOmxArchive(
       assignNewId
         ? {
             ...parsed,
-            id: createId(),
+            id: createId({ entity: 'map', origin: 'import' }),
             meta: { ...parsed.meta, updatedAt: new Date().toISOString() },
           }
         : parsed,
     );
+    if (assignNewId) remapThoughtLinks(doc, new Map());
     return { document: doc, assetBlobs: {} };
   }
 
@@ -153,12 +155,13 @@ export function decodeOmxArchive(
     assignNewId
       ? {
           ...parsed,
-          id: createId(),
+          id: createId({ entity: 'map', origin: 'import' }),
           meta: { ...parsed.meta, updatedAt: new Date().toISOString() },
         }
       : parsed,
   );
 
+  if (assignNewId) remapThoughtLinks(doc, new Map());
   return {
     document: doc,
     assetBlobs,

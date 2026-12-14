@@ -3,6 +3,7 @@
 import { Store } from '@tanstack/store';
 import { type Patch, applyPatches, enablePatches, produceWithPatches } from 'immer';
 import { computeRelationshipCurve } from '../geometry/annotations';
+import { readSpace, removeOrigins } from '../model/thoughtSpace';
 import {
   absControlPointToRel,
   evalCubic,
@@ -51,6 +52,15 @@ import {
   resolveTreeOverlapsFromNode,
 } from '../layout/smartLayout';
 import { appSettingsStore } from './appSettingsStore';
+import {
+  type NodeVisualDefaults,
+  type NodeVisualKind,
+  classifyNodeVisualKind,
+  getNodeVisualDefaults,
+  getRelationshipVisualDefaults,
+  rememberNodeVisualDefaults,
+  rememberRelationshipVisualDefaults,
+} from './entityVisualDefaultsStore';
 import {
   isNonTextContent,
   resolveFallbackRepresentation,
@@ -255,6 +265,7 @@ export interface EditorState {
   selectionAnchorId: string | null;
   selectedRelIds: string[];
   editingNodeId: string | null;
+  editingSeedText: string | null;
   editingRelId: string | null;
   /** ID только что созданной интерактивной ветки до её первого подтверждения текстом (для удаления пустой ветки по Esc) */
   freshlyCreatedNodeId: string | null;
@@ -805,19 +816,48 @@ function cloneSubtreeInDraft(params: {
   return idMap.get(sourceRootId) ?? null;
 }
 
-export function createEditorStore(initialDoc?: MapDocument) {
+function applyRememberedTypographyDefaults(
+  node: MindNode,
+  defaults: Pick<
+    NodeVisualDefaults,
+    'fontFamily' | 'fontSize' | 'bold' | 'italic' | 'textColor'
+  >,
+): void {
+  if (defaults.fontFamily !== undefined) node.style.fontFamily = defaults.fontFamily;
+  if (defaults.fontSize !== undefined) node.style.fontSize = defaults.fontSize;
+  if (defaults.bold !== undefined) node.style.bold = defaults.bold;
+  if (defaults.italic !== undefined) node.style.italic = defaults.italic;
+  if (defaults.textColor !== undefined) node.style.textColor = defaults.textColor;
+}
+
+export function createEditorStore(
+  initialDoc?: MapDocument,
+  confirmSourceRemoval?: (count: number) => boolean,
+) {
+  function allowRemoval(doc: MapDocument, ids: string[]) {
+    if (!confirmSourceRemoval) return true;
+    const space = readSpace(doc);
+    if (!space) return true;
+    const removed = new Set(ids.flatMap((id) => getSubtreeIds(doc, id, true)));
+    const affected = Object.values(space.revisions).filter((r) =>
+      !r.detached && !r.sourceMapId && r.members.some((m) => m.kind === 'node' && removed.has(m.id)),
+    );
+    return !affected.length || confirmSourceRemoval(affected.length);
+  }
+
   const doc = migrateLegacyStickyLeafletsInDocument(initialDoc ?? createEmptyMapDocument());
   const initialSelected = doc.rootIds[0] ?? null;
   let externalUndoAdapter: ExternalUndoAdapter | null = null;
 
   const store = new Store<EditorState>({
     doc,
-    canvasTool: 'select',
+    canvasTool: 'pan',
     selectedNodeId: initialSelected,
     selectedNodeIds: initialSelected ? [initialSelected] : [],
     selectionAnchorId: initialSelected,
     selectedRelIds: [],
     editingNodeId: null,
+    editingSeedText: null,
     editingRelId: null,
     freshlyCreatedNodeId: null,
     hoveredNodeId: null,
@@ -998,10 +1038,17 @@ export function createEditorStore(initialDoc?: MapDocument) {
   const clearEditingStateOnly = () => {
     store.setState((prev) =>
       prev.editingNodeId === null &&
+      prev.editingSeedText === null &&
       prev.editingRelId === null &&
       prev.freshlyCreatedNodeId === null
         ? prev
-        : { ...prev, editingNodeId: null, editingRelId: null, freshlyCreatedNodeId: null },
+        : {
+            ...prev,
+            editingNodeId: null,
+            editingSeedText: null,
+            editingRelId: null,
+            freshlyCreatedNodeId: null,
+          },
     );
   };
 
@@ -1105,6 +1152,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         selectionAnchorId: firstRoot,
         selectedRelIds: [],
         editingNodeId: null,
+        editingSeedText: null,
         editingRelId: null,
         freshlyCreatedNodeId: null,
         hoveredNodeId: null,
@@ -1382,7 +1430,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
       );
     },
 
-    startEditing(nodeId: string, isFreshlyCreated = false) {
+    startEditing(nodeId: string, isFreshlyCreated = false, seedText?: string) {
       const cur = store.state;
       if ((cur.editingNodeId && cur.editingNodeId !== nodeId) || cur.editingRelId) {
         this.commitActiveEditing();
@@ -1392,11 +1440,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
       const canDeleteIfUntouched =
         isFreshlyCreated &&
         (target.kind !== 'central' || store.state.doc.rootIds.length > 1);
+      const initialEditValue = seedText !== undefined ? seedText : target.text;
       activeNodeDraft = {
         nodeId,
         initialText: target.text,
-        text: target.text,
-        dirty: false,
+        text: initialEditValue,
+        dirty: seedText !== undefined && seedText !== target.text,
       };
       activeRelDraft = null;
       store.setState((prev) => ({
@@ -1406,6 +1455,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         selectionAnchorId: nodeId,
         selectedRelIds: [],
         editingNodeId: nodeId,
+        editingSeedText: seedText ?? null,
         editingRelId: null,
         freshlyCreatedNodeId: canDeleteIfUntouched ? nodeId : null,
       }));
@@ -1793,6 +1843,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         ...prev,
         ...pruneSelectionForDoc(prev.doc, prev, true),
         editingNodeId: null,
+        editingSeedText: null,
         editingRelId: null,
         freshlyCreatedNodeId: null,
       }));
@@ -1820,8 +1871,8 @@ export function createEditorStore(initialDoc?: MapDocument) {
       });
     },
 
-    fitToViewport(canvasWidth: number, canvasHeight: number) {
-      const bbox = computeMapBoundingBox(store.state.doc, 90);
+    fitToViewport(canvasWidth: number, canvasHeight: number, padding = 90) {
+      const bbox = computeMapBoundingBox(store.state.doc, padding);
       const scaleX = canvasWidth / bbox.width;
       const scaleY = canvasHeight / bbox.height;
       const zoom = Math.max(0.18, Math.min(1.5, Math.min(scaleX, scaleY)));
@@ -1939,6 +1990,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
     addCentralIdea(position?: Point, text?: string): string {
       const isDefaultPlaceholder = text === undefined;
       const resolvedText = text ?? 'Новая идея';
+      const centralDefaults = getNodeVisualDefaults('central');
       let createdId = '';
       applyDocRecipe('Добавление центральной идеи', (draft) => {
         const bbox = computeMapBoundingBox(draft, 40);
@@ -1947,13 +1999,30 @@ export function createEditorStore(initialDoc?: MapDocument) {
           y: bbox.centerY,
         };
         const palette = draft.settings.palette;
-        const color = palette[draft.rootIds.length % Math.max(1, palette.length)] ?? '#0088ce';
+        const color =
+          centralDefaults.branchColor ??
+          palette[draft.rootIds.length % Math.max(1, palette.length)] ??
+          '#0088ce';
         const node = createCentralNode({
           text: resolvedText,
           x: pos.x,
           y: pos.y,
           branchColor: color,
         });
+        if (centralDefaults.centralShape !== undefined) {
+          node.style.centralShape = centralDefaults.centralShape;
+          if (centralDefaults.centralShape === 'diamond') {
+            node.geometry.width = 252;
+            node.geometry.height = 148;
+          } else if (centralDefaults.centralShape === 'cloud') {
+            node.geometry.width = 246;
+            node.geometry.height = 138;
+          }
+        }
+        if (centralDefaults.fillColor !== undefined) {
+          node.style.fillColor = centralDefaults.fillColor;
+        }
+        applyRememberedTypographyDefaults(node, centralDefaults);
         createdId = node.id;
         draft.nodes[node.id] = node;
         draft.rootIds.push(node.id);
@@ -1995,6 +2064,36 @@ export function createEditorStore(initialDoc?: MapDocument) {
       let createdId = '';
       let isRich = false;
 
+      const previewContent: ContentPayload =
+        options.content ??
+        (options.text !== undefined
+          ? { type: 'text', text: options.text }
+          : { type: 'text', text: '' });
+      const basePresentation =
+        options.presentation ??
+        inferFreeNodePresentation(previewContent, options.fallbackRepresentation);
+      const isFramelessTarget =
+        basePresentation === 'frameless-media' || basePresentation === 'glyph';
+      const visualKind: NodeVisualKind = isFramelessTarget ? 'free-node' : 'free-note';
+      const visualDefaults = getNodeVisualDefaults(visualKind);
+
+      let resolvedPresentation = options.presentation;
+      let resolvedBoxShape = options.boxShape;
+      let resolvedColorTone = options.colorTone;
+      let resolvedBranchColor = options.branchColor;
+
+      if (!isFramelessTarget) {
+        resolvedBoxShape = options.boxShape ?? visualDefaults.boxShape ?? 'note';
+        resolvedPresentation = resolvedBoxShape === 'note' ? 'sticky-note' : 'box';
+        if (resolvedColorTone === undefined && resolvedBranchColor === undefined) {
+          if (visualDefaults.colorTone !== undefined) {
+            resolvedColorTone = visualDefaults.colorTone;
+          } else if (visualDefaults.branchColor !== undefined) {
+            resolvedBranchColor = visualDefaults.branchColor;
+          }
+        }
+      }
+
       applyDocRecipe(
         'Добавление свободного узла',
         (draft) => {
@@ -2019,7 +2118,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
           fallbackRepresentation: options.fallbackRepresentation
             ? clonePlainValue(options.fallbackRepresentation)
             : undefined,
-          presentation: options.presentation,
+          presentation: resolvedPresentation,
           projection: anchor
             ? {
                 anchorNodeId: anchor.id,
@@ -2034,12 +2133,22 @@ export function createEditorStore(initialDoc?: MapDocument) {
           height: options.height,
           rotation: options.rotation,
           userSized: options.userSized,
-          colorTone: options.colorTone,
-          branchColor: options.branchColor,
-          boxShape: options.boxShape,
+          colorTone: resolvedColorTone,
+          branchColor: resolvedBranchColor,
+          boxShape: resolvedBoxShape,
           attachedFiles: options.attachedFiles ? clonePlainValue(options.attachedFiles) : undefined,
           pluginData: options.pluginData ? clonePlainValue(options.pluginData) : undefined,
         });
+
+        if (
+          !isFramelessTarget &&
+          options.colorTone === undefined &&
+          options.branchColor === undefined &&
+          visualDefaults.fillColor !== undefined
+        ) {
+          freeNode.style.fillColor = visualDefaults.fillColor;
+        }
+        applyRememberedTypographyDefaults(freeNode, visualDefaults);
 
         if (!freeNode.geometry.userSized) {
           const dims = computeBoxDimensions(freeNode, draft);
@@ -2550,10 +2659,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     setFreeNodesTone(nodeIds: string[], tone: FreeNoteTone) {
       if (nodeIds.length === 0) return;
+      const touchedKinds = new Set<NodeVisualKind>();
       applyDocRecipe('Оттенок заметки-листка', (draft) => {
         for (const id of nodeIds) {
           const node = draft.nodes[id];
           if (!node || node.locked) continue;
+          touchedKinds.add(classifyNodeVisualKind(draft, node));
           const anchorColor =
             (node.projection?.anchorNodeId
               ? draft.nodes[node.projection.anchorNodeId]?.style.branchColor
@@ -2585,12 +2696,22 @@ export function createEditorStore(initialDoc?: MapDocument) {
           };
         }
       });
+      for (const kind of touchedKinds) {
+        rememberNodeVisualDefaults(kind, {
+          colorTone: tone,
+          branchColor: undefined,
+          fillColor: undefined,
+          textColor: undefined,
+        });
+      }
     },
 
     addChildNode(
       parentId: string,
       kind: Exclude<NodeKind, 'central'> = 'organic',
       options?: {
+        /** An embedded view can handle focus itself and leave the canvas untouched. */
+        keepCanvasFocus?: boolean;
         position?: Point;
         text?: string;
         content?: ContentPayload;
@@ -2622,6 +2743,11 @@ export function createEditorStore(initialDoc?: MapDocument) {
         const pos =
           options?.position ??
           computeNewChildPlacement(draft, parentId, kind, options?.quadrantSlot);
+        const isFramelessChild =
+          options?.presentation === 'frameless-media' || options?.presentation === 'glyph';
+        const childVisualDefaults = isFramelessChild
+          ? undefined
+          : getNodeVisualDefaults(kind === 'box' ? 'box' : 'organic');
         const child = createChildNode({
           doc: draft,
           parentId,
@@ -2635,7 +2761,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
           x: pos.x,
           y: pos.y,
           branchColor: options?.branchColor,
-          boxShape: options?.boxShape,
+          boxShape: options?.boxShape ?? (kind === 'box' ? childVisualDefaults?.boxShape : undefined),
         });
         if (options?.presentation) {
           child.presentation = options.presentation;
@@ -2643,6 +2769,12 @@ export function createEditorStore(initialDoc?: MapDocument) {
             child.style.fillColor = undefined;
             child.style.boxShape = undefined;
           }
+        }
+        if (childVisualDefaults) {
+          if (kind === 'box' && !options?.branchColor && childVisualDefaults.fillColor !== undefined) {
+            child.style.fillColor = childVisualDefaults.fillColor;
+          }
+          applyRememberedTypographyDefaults(child, childVisualDefaults);
         }
         if (options?.quadrantSlot && parent.kind === 'central') {
           child.geometry.quadrantSlot = options.quadrantSlot;
@@ -2689,7 +2821,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         }
       });
 
-      if (createdId) {
+      if (createdId && !options?.keepCanvasFocus) {
         const defaultStartEdit = !isNonTextContent(options?.content);
         if (options?.startEdit ?? defaultStartEdit) {
           this.startEditing(createdId, !options?.text && !options?.content);
@@ -2724,7 +2856,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
               x: refNode.geometry.x,
               y: placeAbove ? refNode.geometry.y - stepY : refNode.geometry.y + stepY,
             },
-            colorTone: rawTone ?? 'amber',
+            colorTone: rawTone,
             anchorNodeId: refNode.projection?.anchorNodeId,
             startEdit: true,
           });
@@ -2771,6 +2903,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
             : Math.round(refBounds.maxY + gap + newTopPad);
         }
 
+        const siblingVisualDefaults = getNodeVisualDefaults(kind === 'box' ? 'box' : 'organic');
         const child = createChildNode({
           doc: draft,
           parentId: parent.id,
@@ -2778,8 +2911,17 @@ export function createEditorStore(initialDoc?: MapDocument) {
           x: nextX,
           y: nextY,
           branchColor: parent.kind === 'central' ? undefined : ref.style.branchColor,
-          boxShape: kind === 'box' && ref.kind === 'box' ? ref.style.boxShape : undefined,
+          boxShape:
+            kind === 'box'
+              ? ref.kind === 'box' && ref.style.boxShape
+                ? ref.style.boxShape
+                : siblingVisualDefaults.boxShape
+              : undefined,
         });
+        if (kind === 'box' && siblingVisualDefaults.fillColor !== undefined) {
+          child.style.fillColor = siblingVisualDefaults.fillColor;
+        }
+        applyRememberedTypographyDefaults(child, siblingVisualDefaults);
         if (parent.kind === 'central' && ref.geometry.quadrantSlot !== undefined) {
           child.geometry.quadrantSlot = ref.geometry.quadrantSlot;
         }
@@ -3028,6 +3170,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
           for (const id of toDelete) {
             delete draft.nodes[id];
           }
+          removeOrigins(draft, toDelete);
           if (draft.relationships) {
             draft.relationships = draft.relationships.filter(
               (r) => !toDelete.has(r.sourceNodeId) && !toDelete.has(r.targetNodeId),
@@ -3065,6 +3208,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         return;
       }
 
+      if (!allowRemoval(state.doc, [nodeId])) return;
       const wasFreeRoot = isFreeRootNode(state.doc, nodeId);
       if (activeNodeDraft && getSubtreeIds(state.doc, nodeId, true).includes(activeNodeDraft.nodeId)) {
         activeNodeDraft = null;
@@ -3098,6 +3242,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         for (const id of subtreeIds) {
           delete draft.nodes[id];
         }
+        removeOrigins(draft, subtreeIds);
         if (parentIdBeforeDelete && draft.nodes[parentIdBeforeDelete]) {
           normalizeForkMetadataAfterChildRemoval(draft, parentIdBeforeDelete);
         }
@@ -3128,6 +3273,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         this.deleteNode(topIds[0]!);
         return;
       }
+      if (!allowRemoval(currentDoc, topIds)) return;
 
       if (activeNodeDraft) {
         const allSubtreeIds = new Set(topIds.flatMap((id) => getSubtreeIds(currentDoc, id, true)));
@@ -3169,6 +3315,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
           for (const id of deletedSet) {
             delete draft.nodes[id];
           }
+          removeOrigins(draft, deletedSet);
           for (const pid of affectedParentIds) {
             if (draft.nodes[pid]) {
               normalizeForkMetadataAfterChildRemoval(draft, pid);
@@ -3326,6 +3473,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
         return null;
       }
 
+      const relDefaults = getRelationshipVisualDefaults();
       let relId = '';
       applyDocRecipe('Добавление связи между узлами', (draft) => {
         if (!draft.relationships) draft.relationships = [];
@@ -3339,13 +3487,26 @@ export function createEditorStore(initialDoc?: MapDocument) {
           return;
         }
         relId = createId({ entity: 'relationship', origin: 'manual' });
+        const rememberedStyle: RelationshipStyle = {};
+        if (relDefaults.lineStyle !== undefined) rememberedStyle.lineStyle = relDefaults.lineStyle;
+        if (relDefaults.strokeWidth !== undefined) {
+          rememberedStyle.strokeWidth = relDefaults.strokeWidth;
+        }
+        if (relDefaults.arrowEnds !== undefined) rememberedStyle.arrowEnds = relDefaults.arrowEnds;
+        if (relDefaults.fillColor !== undefined) rememberedStyle.fillColor = relDefaults.fillColor;
+        if (relDefaults.fontFamily !== undefined) rememberedStyle.fontFamily = relDefaults.fontFamily;
+        if (relDefaults.fontSize !== undefined) rememberedStyle.fontSize = relDefaults.fontSize;
+        if (relDefaults.bold !== undefined) rememberedStyle.bold = relDefaults.bold;
+        if (relDefaults.italic !== undefined) rememberedStyle.italic = relDefaults.italic;
+        if (relDefaults.textColor !== undefined) rememberedStyle.textColor = relDefaults.textColor;
         draft.relationships.push({
           id: relId,
           sourceNodeId,
           targetNodeId,
           label: label?.trim() || undefined,
-          color: '#65a30d',
+          color: relDefaults.color ?? '#65a30d',
           curvatureOffset: -60,
+          ...(Object.keys(rememberedStyle).length > 0 ? { style: rememberedStyle } : {}),
         });
       });
       return relId || null;
@@ -3370,23 +3531,30 @@ export function createEditorStore(initialDoc?: MapDocument) {
     setRelationshipsColor(relIds: string[], color: string) {
       if (relIds.length === 0) return;
       const targetSet = new Set(relIds);
+      let touchedAny = false;
       applyDocRecipe('Цвет соединительной линии', (draft) => {
         if (!draft.relationships) return;
         for (const rel of draft.relationships) {
           if (targetSet.has(rel.id)) {
             rel.color = color;
+            touchedAny = true;
           }
         }
       });
+      if (touchedAny) {
+        rememberRelationshipVisualDefaults({ color });
+      }
     },
 
     updateRelationshipsStyle(relIds: string[], patch: Partial<RelationshipStyle>) {
       if (relIds.length === 0) return;
       const targetSet = new Set(relIds);
+      let touchedAny = false;
       applyDocRecipe('Стиль соединительной линии', (draft) => {
         if (!draft.relationships) return;
         for (const rel of draft.relationships) {
           if (!targetSet.has(rel.id)) continue;
+          touchedAny = true;
           const st = ensureRelationshipStyle(rel);
           if (patch.lineStyle !== undefined) st.lineStyle = patch.lineStyle;
           if (patch.strokeWidth !== undefined) {
@@ -3403,6 +3571,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
           if (patch.textColor !== undefined) st.textColor = patch.textColor;
         }
       });
+      if (touchedAny) {
+        rememberRelationshipVisualDefaults(patch);
+      }
     },
 
     updateRelationshipCurvature(relId: string, curvatureOffset: number, inTransaction = false) {
@@ -4251,11 +4422,13 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     setBranchesColor(nodeIds: string[], color: string, propagateToSubtree = true) {
       if (nodeIds.length === 0) return;
+      const touchedTargetKinds = new Set<NodeVisualKind>();
       applyDocRecipe('Изменение цвета веток', (draft) => {
         const touched = new Set<string>();
         for (const nodeId of nodeIds) {
           const rootTarget = draft.nodes[nodeId];
           if (!rootTarget || rootTarget.locked) continue;
+          touchedTargetKinds.add(classifyNodeVisualKind(draft, rootTarget));
           const ids = propagateToSubtree ? getSubtreeIds(draft, nodeId, true) : [nodeId];
           for (const id of ids) {
             if (touched.has(id)) continue;
@@ -4269,6 +4442,16 @@ export function createEditorStore(initialDoc?: MapDocument) {
           }
         }
       });
+      if (touchedTargetKinds.has('free-note')) {
+        rememberNodeVisualDefaults('free-note', {
+          branchColor: color,
+          fillColor: lightenHex(color, 0.85),
+          colorTone: undefined,
+        });
+      }
+      if (touchedTargetKinds.has('central')) {
+        rememberNodeVisualDefaults('central', { branchColor: color });
+      }
     },
 
     setFillColor(nodeId: string, fillColor: string) {
@@ -4277,13 +4460,18 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     setFillColors(nodeIds: string[], fillColor: string) {
       if (nodeIds.length === 0) return;
+      const touchedKinds = new Set<NodeVisualKind>();
       applyDocRecipe('Изменение цвета заливки', (draft) => {
         for (const nodeId of nodeIds) {
           const node = draft.nodes[nodeId];
           if (!node || node.locked) continue;
+          touchedKinds.add(classifyNodeVisualKind(draft, node));
           node.style.fillColor = fillColor;
         }
       });
+      for (const kind of touchedKinds) {
+        rememberNodeVisualDefaults(kind, { fillColor });
+      }
     },
 
     setNodesPresentation(nodeIds: string[], presentation: NodePresentation | undefined) {
@@ -4335,7 +4523,14 @@ export function createEditorStore(initialDoc?: MapDocument) {
           node.kind = kind;
           node.presentation = kind === 'box' ? 'box' : 'organic';
           if (kind === 'box') {
-            node.style.fillColor = node.style.fillColor ?? lightenHex(node.style.branchColor, 0.85);
+            const boxDefaults = getNodeVisualDefaults(
+              isFreeRootNode(draft, nodeId) ? 'free-note' : 'box',
+            );
+            if (!node.style.boxShape && boxDefaults.boxShape) {
+              node.style.boxShape = boxDefaults.boxShape;
+            }
+            node.style.fillColor =
+              node.style.fillColor ?? boxDefaults.fillColor ?? lightenHex(node.style.branchColor, 0.85);
             const dims = computeBoxDimensions(node, draft);
             node.geometry.width = dims.width;
             node.geometry.height = dims.height;
@@ -4357,6 +4552,7 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     setBoxesShape(nodeIds: string[], boxShape: BoxShape) {
       if (nodeIds.length === 0) return;
+      const touchedKinds = new Set<NodeVisualKind>();
       applyDocRecipe('Смена формы блока', (draft) => {
         const isDark =
           isDarkThemeId(draft.settings.themeId) ||
@@ -4371,8 +4567,10 @@ export function createEditorStore(initialDoc?: MapDocument) {
             node.style.fillColor = node.style.fillColor ?? tintForTheme(node.style.branchColor, isDark);
             node.geometry.userSized = false;
           }
-          node.presentation = boxShape === 'note' && isFreeRootNode(draft, nodeId) ? 'sticky-note' : 'box';
+          const isFree = isFreeRootNode(draft, nodeId);
+          node.presentation = boxShape === 'note' && isFree ? 'sticky-note' : 'box';
           node.style.boxShape = boxShape;
+          touchedKinds.add(isFree ? 'free-note' : 'box');
           if (wasOrganicOrFrameless || !node.geometry.userSized) {
             node.geometry.width = undefined;
             node.geometry.height = undefined;
@@ -4382,27 +4580,35 @@ export function createEditorStore(initialDoc?: MapDocument) {
           }
         }
       });
+      for (const kind of touchedKinds) {
+        rememberNodeVisualDefaults(kind, { boxShape });
+      }
     },
 
     applyBoxRolePreset(nodeIds: string[], presetId: BoxRolePresetId) {
       if (nodeIds.length === 0) return;
       const preset = getBoxRolePreset(presetId);
       if (!preset) return;
+      const touchedKinds = new Set<NodeVisualKind>();
+      let resolvedPresetFill: string | undefined;
       applyDocRecipe(`Пресет роли: ${preset.label}`, (draft) => {
         const isDark =
           isDarkThemeId(draft.settings.themeId) ||
           isDarkBackgroundColor(draft.settings.backgroundColor);
+        resolvedPresetFill = tintForTheme(preset.color, isDark);
         for (const nodeId of nodeIds) {
           const node = draft.nodes[nodeId];
           if (!node || node.locked || node.kind === 'central') continue;
 
           const wasOrganicOrFrameless = node.kind !== 'box' || isFramelessPresentationNode(node);
+          const isFree = isFreeRootNode(draft, nodeId);
           node.kind = 'box';
-          node.presentation = 'box';
+          node.presentation = preset.boxShape === 'note' && isFree ? 'sticky-note' : 'box';
           node.style.boxShape = preset.boxShape;
           node.style.branchColor = preset.color;
-          node.style.fillColor = tintForTheme(preset.color, isDark);
+          node.style.fillColor = resolvedPresetFill;
           node.style.bold = preset.bold;
+          touchedKinds.add(isFree ? 'free-note' : 'box');
 
           if (wasOrganicOrFrameless || !node.geometry.userSized) {
             node.geometry.userSized = false;
@@ -4414,6 +4620,19 @@ export function createEditorStore(initialDoc?: MapDocument) {
           }
         }
       });
+      for (const kind of touchedKinds) {
+        rememberNodeVisualDefaults(kind, {
+          boxShape: preset.boxShape,
+          bold: preset.bold,
+          ...(kind === 'free-note'
+            ? {
+                branchColor: preset.color,
+                fillColor: resolvedPresetFill,
+                colorTone: undefined,
+              }
+            : {}),
+        });
+      }
     },
 
     setCentralShape(nodeId: string, centralShape: CentralShape) {
@@ -4422,11 +4641,13 @@ export function createEditorStore(initialDoc?: MapDocument) {
 
     setCentralsShape(nodeIds: string[], centralShape: CentralShape) {
       if (nodeIds.length === 0) return;
+      let touchedCentral = false;
       applyDocRecipe('Смена формы центральной идеи', (draft) => {
         for (const nodeId of nodeIds) {
           const node = draft.nodes[nodeId];
           if (!node || node.locked || node.kind !== 'central') continue;
 
+          touchedCentral = true;
           node.style.centralShape = centralShape;
           if (!node.geometry.userSized && !node.attachments.centralImageAssetId) {
             if (centralShape === 'diamond') {
@@ -4442,6 +4663,9 @@ export function createEditorStore(initialDoc?: MapDocument) {
           }
         }
       });
+      if (touchedCentral) {
+        rememberNodeVisualDefaults('central', { centralShape });
+      }
     },
 
     updateNodeStyle(
@@ -4456,10 +4680,21 @@ export function createEditorStore(initialDoc?: MapDocument) {
       patch: Partial<Pick<MindNode['style'], 'fontFamily' | 'fontSize' | 'bold' | 'italic' | 'textColor'>>,
     ) {
       if (nodeIds.length === 0) return;
+      const touchedKinds = new Set<NodeVisualKind>();
+      const rememberedPatch: Partial<NodeVisualDefaults> = {};
+      if (patch.fontFamily !== undefined) rememberedPatch.fontFamily = patch.fontFamily;
+      if (patch.fontSize !== undefined) {
+        rememberedPatch.fontSize = Math.max(10, Math.min(64, patch.fontSize));
+      }
+      if (patch.bold !== undefined) rememberedPatch.bold = patch.bold;
+      if (patch.italic !== undefined) rememberedPatch.italic = patch.italic;
+      if (patch.textColor !== undefined) rememberedPatch.textColor = patch.textColor;
+
       applyDocRecipe('Изменение стиля текста', (draft) => {
         for (const nodeId of nodeIds) {
           const node = draft.nodes[nodeId];
           if (!node || node.locked) continue;
+          touchedKinds.add(classifyNodeVisualKind(draft, node));
           if (patch.fontFamily !== undefined) node.style.fontFamily = patch.fontFamily;
           if (patch.fontSize !== undefined) {
             node.style.fontSize = Math.max(10, Math.min(64, patch.fontSize));
@@ -4477,6 +4712,11 @@ export function createEditorStore(initialDoc?: MapDocument) {
           }
         }
       });
+      if (Object.keys(rememberedPatch).length > 0) {
+        for (const kind of touchedKinds) {
+          rememberNodeVisualDefaults(kind, rememberedPatch);
+        }
+      }
     },
 
     setNotesHtml(nodeId: string, notesHtml: string) {

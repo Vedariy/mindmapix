@@ -97,11 +97,15 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
     state.localSharedSpotlightRootIds && state.localSharedSpotlightRootIds.length > 0,
   );
 
+  const [agentError, setAgentError] = useState<string | null>(null);
+  const isSecureCryptoAvailable =
+    typeof window !== 'undefined' && Boolean(window.crypto?.subtle);
+
   useEffect(() => {
-    if (!state.fieldState.phaseEndsAtMs) return;
+    if (!open || !state.fieldState.phaseEndsAtMs) return;
     const id = window.setInterval(() => setClockTick((n) => n + 1), 1000);
     return () => window.clearInterval(id);
-  }, [state.fieldState.phaseEndsAtMs]);
+  }, [open, state.fieldState.phaseEndsAtMs]);
 
   useEffect(() => {
     if (!open) return;
@@ -213,7 +217,17 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                     if (obsCount > 0) {
                       collab.revealAgentObservations(agent.agentId);
                     } else {
-                      void collab.invokeAgentBeacon({ agentId: agent.agentId });
+                      setAgentError(null);
+                      void collab
+                        .invokeAgentBeacon({ agentId: agent.agentId })
+                        .catch((err: unknown) => {
+                          setAgentError(
+                            err instanceof Error
+                              ? err.message
+                              : 'Не удалось вызвать сомыслителя на ветвь',
+                          );
+                          setOpen(true);
+                        });
                     }
                   }}
                 >
@@ -519,7 +533,18 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                           className="popup-chip active"
                           style={{ fontSize: 11 }}
                           disabled={agent.busy}
-                          onClick={() => void collab.invokeAgentBeacon({ agentId: agent.agentId })}
+                          onClick={() => {
+                            setAgentError(null);
+                            void collab
+                              .invokeAgentBeacon({ agentId: agent.agentId })
+                              .catch((err: unknown) => {
+                                setAgentError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Не удалось вызвать сомыслителя на ветвь',
+                                );
+                              });
+                          }}
                         >
                           ✦ {agent.busy ? 'Синтез…' : 'Позвать на ветвь'}
                         </button>
@@ -541,6 +566,22 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                       </div>
                     </div>
                   ))}
+                  {agentError && (
+                    <div
+                      data-testid="collab-agent-error"
+                      role="alert"
+                      style={{
+                        fontSize: 11,
+                        padding: '6px 8px',
+                        borderRadius: 8,
+                        background: 'rgba(239, 68, 68, 0.12)',
+                        border: '1px solid rgba(239, 68, 68, 0.3)',
+                        color: '#ef4444',
+                      }}
+                    >
+                      ⚠ {agentError}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -697,10 +738,32 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                 Ключ шифрования передаётся в <code>#hash</code> и не покидает браузер.
               </div>
 
+              {!isSecureCryptoAvailable && (
+                <div
+                  data-testid="collab-insecure-context-warning"
+                  role="alert"
+                  style={{
+                    fontSize: 11.5,
+                    lineHeight: 1.4,
+                    padding: '7px 9px',
+                    borderRadius: 8,
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  ⚠ <strong>Незащищённый HTTP-контекст:</strong> браузер отключил{' '}
+                  <code>crypto.subtle</code> (например, при открытии по LAN IP без HTTPS).
+                  Сквозное P2P-шифрование доступно на <code>localhost</code> или по{' '}
+                  <code>https://</code>.
+                </div>
+              )}
+
               <button
                 type="button"
                 className="btn btn-primary"
                 style={{ width: '100%' }}
+                disabled={!isSecureCryptoAvailable}
                 onClick={() => onStartHosting(netSettings)}
               >
                 <Users size={16} />

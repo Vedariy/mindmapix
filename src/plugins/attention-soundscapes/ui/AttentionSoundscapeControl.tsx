@@ -40,6 +40,7 @@ import {
 } from '../soundscapePresets';
 import {
   attentionSoundscapeStore,
+  getActiveSoundscapeEngine,
   formatFocusCountdown,
   pauseAttentionSoundscape,
   resetMixToActivePreset,
@@ -1480,3 +1481,150 @@ export const AttentionFastCaptureDockChip: React.FC = () => {
     </button>
   );
 };
+
+const shoreNames = { rhythm: 'Накат', rest: 'Отлив', score: 'Партитура' };
+export function AttentionHomeControl({
+  shorePhase,
+}: {
+  shorePhase: keyof typeof shoreNames | null;
+}) {
+  const state = useAttentionSoundscapeState();
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, [open]);
+  const [sea, setSea] = useState(false);
+  const startedHere = useRef(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const phase = sea ? shorePhase : null;
+  const title = phase
+    ? shoreNames[phase]
+    : state.isCustomMix
+      ? 'Мой микс'
+      : findSoundCompositionPreset(state.activePresetId).title;
+
+  function leaveSea() {
+    if (startedHere.current && attentionSoundscapeStore.state.isPlaying) pauseAttentionSoundscape();
+    startedHere.current = false;
+    getActiveSoundscapeEngine().setShore(null);
+  }
+
+  useEffect(() => () => leaveSea(), []);
+  useEffect(() => {
+    if (!shorePhase && sea) {
+      leaveSea();
+      setSea(false);
+    } else if (phase && state.isPlaying) {
+      getActiveSoundscapeEngine().setShore(phase);
+    }
+  }, [phase, shorePhase, sea, state.isPlaying]);
+
+  function listenToSea() {
+    const engine = getActiveSoundscapeEngine();
+    if (!engine.isSupported()) {
+      setUnavailable(true);
+      return;
+    }
+    if (!sea) startedHere.current = !state.isPlaying;
+    engine.setShore(shorePhase, !state.isPlaying);
+    if (!state.isPlaying) startAttentionSoundscape();
+    setSea(true);
+  }
+  const play = () => {
+    if (!state.isPlaying && shorePhase) listenToSea();
+    else toggleAttentionSoundscape();
+  };
+  return (
+    <div
+      className="thought-audio"
+      ref={wrap}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) {
+          e.preventDefault();
+          setOpen(false);
+          trigger.current?.focus();
+        }
+      }}
+    >
+      {unavailable && <span role="alert">Звук недоступен</span>}
+      {shorePhase && state.isPlaying && !sea && (
+        <button onClick={listenToSea}>Послушать море</button>
+      )}
+      <button
+        aria-label={
+          state.isPlaying ? 'Остановить звук' : shorePhase ? 'Послушать море' : 'Включить звук'
+        }
+        onClick={play}
+      >
+        {state.isPlaying ? <Pause /> : <Play />}
+        {shorePhase && !state.isPlaying && 'Слушать'}
+      </button>
+      <button ref={trigger} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Headphones />
+        {shorePhase && (sea || !state.isPlaying)
+          ? 'Море · ' + shoreNames[shorePhase]
+          : state.isPlaying
+            ? title
+            : 'Звуки'}
+        <ChevronDown />
+      </button>
+      {open && (
+        <div className="thought-mix" role="group" aria-label="Звуковая среда">
+          {shorePhase && (
+            <button aria-pressed={sea} onClick={listenToSea}>
+              Слушать море · {shoreNames[shorePhase]}
+            </button>
+          )}
+          {COGNITIVE_MODES_ORDER.map((id) => {
+            const mode = COGNITIVE_ATTENTION_MODES[id];
+            return (
+              <button
+                key={id}
+                aria-pressed={
+                  !sea && !state.isCustomMix && state.activePresetId === mode.defaultPresetId
+                }
+                onClick={() => {
+                  startedHere.current = false;
+                  setSea(false);
+                  getActiveSoundscapeEngine().setShore(null);
+                  selectSoundCompositionPreset(mode.defaultPresetId, {
+                    syncCognitiveMode: false,
+                    autoPlay: true,
+                  });
+                }}
+              >
+                {findSoundCompositionPreset(mode.defaultPresetId).title}
+              </button>
+            );
+          })}
+          <label>
+            <Volume2 />
+            <input
+              aria-label="Громкость"
+              type="range"
+              min="0"
+              max="1"
+              step=".01"
+              value={state.masterVolume}
+              onChange={(e) => setAttentionMasterVolume(Number(e.target.value))}
+            />
+          </label>
+          <button onClick={play}>
+            {state.isPlaying ? 'Пауза' : 'Слушать'} ·{' '}
+            {shorePhase && !state.isPlaying ? shoreNames[shorePhase] : title}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

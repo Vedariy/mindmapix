@@ -2,7 +2,7 @@
 
 import { useStore } from '@tanstack/react-store';
 import { Check, Eye, EyeOff, Pencil, Sparkles, Sprout, X } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { computePersonalGladeOrbitCenter } from '../../../core/model/horizon';
 import type { FieldGhostProposal, MapDocument, Point } from '../../../core/model/types';
 import { setHorizonSpotlightNodeIds } from '../../../core/plugins/registry';
@@ -65,6 +65,61 @@ export const PeerCursorsOverlay: React.FC<PeerCursorsOverlayProps> = ({ collab, 
   const [editingProposalId, setEditingProposalId] = useState<string | null>(null);
   const [editingTitleDraft, setEditingTitleDraft] = useState<string>('');
   const [editingSelectedSeeds, setEditingSelectedSeeds] = useState<string[]>([]);
+  const [, setBeaconTick] = useState(0);
+  // Храним локальное время приёма удалённых маяков внимания, чтобы рассинхрон часов >5с между ПК не скрывал маяк
+  const remoteBeaconReceivedAtRef = useRef<
+    Map<string, { emittedAtMs: number; receivedAtMs: number }>
+  >(new Map());
+
+  useEffect(() => {
+    if (!subscribedSpotlightUserId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        collab.setSubscribedSpotlightUser(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [subscribedSpotlightUserId, collab]);
+
+  useEffect(() => {
+    const now = Date.now();
+    const seen = remoteBeaconReceivedAtRef.current;
+    const activeIds = new Set<string>();
+    let earliestExpiryMs = Number.POSITIVE_INFINITY;
+
+    if (localBeacon) {
+      const exp = localBeacon.emittedAtMs + 5000;
+      if (exp > now) earliestExpiryMs = Math.min(earliestExpiryMs, exp);
+    }
+
+    for (const peer of peers) {
+      if (!peer.activeBeacon) continue;
+      activeIds.add(peer.userId);
+      const prev = seen.get(peer.userId);
+      if (!prev || prev.emittedAtMs !== peer.activeBeacon.emittedAtMs) {
+        const entry = { emittedAtMs: peer.activeBeacon.emittedAtMs, receivedAtMs: now };
+        seen.set(peer.userId, entry);
+        earliestExpiryMs = Math.min(earliestExpiryMs, now + 5000);
+      } else {
+        const exp = prev.receivedAtMs + 5000;
+        if (exp > now) earliestExpiryMs = Math.min(earliestExpiryMs, exp);
+      }
+    }
+
+    for (const userId of Array.from(seen.keys())) {
+      if (!activeIds.has(userId)) {
+        seen.delete(userId);
+      }
+    }
+
+    if (Number.isFinite(earliestExpiryMs)) {
+      const delay = Math.max(50, earliestExpiryMs - now + 30);
+      const timer = window.setTimeout(() => setBeaconTick((n) => n + 1), delay);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [peers, localBeacon]);
 
   const gladeList = Object.values(fieldState.glades);
   const hasLocalCentaurActivity =
@@ -231,7 +286,13 @@ export const PeerCursorsOverlay: React.FC<PeerCursorsOverlayProps> = ({ collab, 
   }
 
   for (const peer of peers) {
-    if (!peer.activeBeacon || nowMs - peer.activeBeacon.emittedAtMs >= 5000) continue;
+    if (!peer.activeBeacon) continue;
+    const tracked = remoteBeaconReceivedAtRef.current.get(peer.userId);
+    const localAnchorMs =
+      tracked && tracked.emittedAtMs === peer.activeBeacon.emittedAtMs
+        ? tracked.receivedAtMs
+        : nowMs;
+    if (nowMs - localAnchorMs >= 5000) continue;
     const worldPt =
       (peer.activeBeacon.nodeId && doc.nodes[peer.activeBeacon.nodeId]?.geometry) ||
       peer.activeBeacon.worldPoint;

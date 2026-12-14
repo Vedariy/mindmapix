@@ -181,7 +181,8 @@ describe('Empty-Space Canvas Gestures: Double-Click Sticky Note & Long-Press Cre
     });
     expect(container.querySelector('[data-testid="canvas-create-pad"]')).toBeNull();
 
-    // 2B. Потянули рамку выделения Marquee (сдвиг > 6 px до 380 мс) — таймер удержания отменён, работает рамка
+    // 2B-1. Потянули пустой фон без Shift (жест 3 пальцев macOS / ЛКМ-панорама, сдвиг > 6 px до 380 мс) —
+    // таймер удержания отменён, холст плавно сдвинулся, рамка не рисуется и Пульт Создания не открывается
     await act(async () => {
       svgStage.dispatchEvent(
         new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 700, clientY: 300 }),
@@ -191,6 +192,45 @@ describe('Empty-Space Canvas Gestures: Double-Click Sticky Note & Long-Press Cre
       vi.advanceTimersByTime(100);
       window.dispatchEvent(
         new MouseEvent('pointermove', { bubbles: true, clientX: 760, clientY: 360 }),
+      );
+    });
+    expect(container.querySelector('[data-testid="canvas-marquee-rect"]')).toBeNull();
+    expect(editor.store.state.doc.viewport.x).toBe(700);
+    expect(editor.store.state.doc.viewport.y).toBe(460);
+
+    await act(async () => {
+      vi.advanceTimersByTime(450);
+    });
+    expect(container.querySelector('[data-testid="canvas-create-pad"]')).toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 760, clientY: 360 }),
+      );
+      editor.setViewport({ x: 640, y: 400, zoom: 1 });
+    });
+
+    // 2B-2. Потянули рамку выделения через Shift + таскание (сдвиг > 6 px до 380 мс) — таймер удержания отменён, работает рамка
+    await act(async () => {
+      svgStage.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          shiftKey: true,
+          clientX: 700,
+          clientY: 300,
+        }),
+      );
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+      window.dispatchEvent(
+        new MouseEvent('pointermove', {
+          bubbles: true,
+          shiftKey: true,
+          clientX: 760,
+          clientY: 360,
+        }),
       );
     });
     expect(container.querySelector('[data-testid="canvas-marquee-rect"]')).not.toBeNull();
@@ -203,7 +243,13 @@ describe('Empty-Space Canvas Gestures: Double-Click Sticky Note & Long-Press Cre
 
     await act(async () => {
       window.dispatchEvent(
-        new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 760, clientY: 360 }),
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          button: 0,
+          shiftKey: true,
+          clientX: 760,
+          clientY: 360,
+        }),
       );
     });
 

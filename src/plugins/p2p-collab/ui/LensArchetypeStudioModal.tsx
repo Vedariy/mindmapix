@@ -994,7 +994,7 @@ const StudioArchetypesTab: React.FC<{
                   </button>
                 )}
 
-                {doc && props.aiContextualChatEnabled && (
+                {doc && props.aiContextualChatEnabled && primaryProvider && (
                   <button
                     type="button"
                     data-dialogue-studio-archetype={arch.id}
@@ -1006,6 +1006,9 @@ const StudioArchetypesTab: React.FC<{
                         customArchetypeId: arch.id,
                       });
                       props.onCloseModal?.();
+                      if (typeof window !== 'undefined') {
+                        window.dispatchEvent(new CustomEvent('mindmapix:close-settings-modal'));
+                      }
                     }}
                   >
                     <MessageSquare size={10} /> В диалог

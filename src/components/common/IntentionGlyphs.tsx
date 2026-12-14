@@ -427,3 +427,141 @@ export const PresenceOrbitGlyph: React.FC<{
     </svg>
   );
 };
+
+/**
+ * Глиф 4 — Семя и Почва (Soil & Seed):
+ * спокойная чаша почвы с созревающим зерном и тонким ростком валентности (без бейджей долга).
+ */
+export const SoilSeedGlyph: React.FC<
+  IntentionGlyphProps & { resonating?: boolean }
+> = ({ size = 18, family = 'topology', resonating = false, className }) => {
+  const cls = [
+    'mmx-intention-glyph',
+    `mmx-glyph-${family}`,
+    resonating ? 'is-resonating' : '',
+    className,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  if (family === 'biomorphic') {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={cls}
+      >
+        <path d="M 3.5 15.2 C 7.2 19.8, 16.8 19.8, 20.5 15.2" />
+        <path d="M 12 13.8 C 12 10.2, 14.3 7.4, 17.5 6.4" />
+        <path d="M 12 11.4 C 10.1 9.6, 8.2 8.7, 6.4 8.9" opacity={0.78} />
+        <circle cx={12} cy={14.6} r={2.15} fill="currentColor" stroke="none" />
+      </svg>
+    );
+  }
+
+  if (family === 'portal') {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={cls}
+      >
+        <path d="M 4.4 13.5 A 7.8 5.2 0 0 0 19.6 13.5" />
+        <path d="M 7.2 18.4 H 16.8" opacity={0.55} />
+        <circle cx={12} cy={11.4} r={2.2} fill="currentColor" stroke="none" />
+        <path d="M 12 9.2 V 5.2" />
+      </svg>
+    );
+  }
+
+  if (family === 'orbit') {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={cls}
+      >
+        <ellipse cx={12} cy={15.2} rx={7.8} ry={3.2} />
+        <circle cx={12} cy={12.4} r={2.1} fill="currentColor" stroke="none" />
+        <path d="M 12 10.3 C 12 7.8, 13.8 6.1, 16.2 5.4" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={cls}
+    >
+      <path d="M 3.6 15.8 C 7.8 19.2, 16.2 19.2, 20.4 15.8" />
+      <circle cx={12} cy={13.4} r={2.15} fill="currentColor" stroke="none" />
+      <path d="M 12 11.2 V 6.2" />
+      <circle cx={12} cy={5.2} r={1.35} fill="currentColor" stroke="none" opacity={resonating ? 1 : 0.72} />
+    </svg>
+  );
+};
+
+/**
+ * Глиф 5 — Микориза пространств (Mycorrhiza Network):
+ * корневое сплетение M <-> N между интеллектуальными территориями.
+ */
+export const MycorrhizaGlyph: React.FC<IntentionGlyphProps> = ({
+  size = 18,
+  family = 'topology',
+  className,
+}) => {
+  const cls = ['mmx-intention-glyph', `mmx-glyph-${family}`, className]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={cls}
+    >
+      <path d="M 5.5 7.5 C 10.2 7.5, 10.8 16.5, 18.5 16.5" />
+      <path d="M 5.5 16.5 C 10.8 16.5, 11.2 7.5, 18.5 7.5" opacity={0.82} />
+      <circle cx={5.5} cy={7.5} r={2.05} fill="currentColor" stroke="none" />
+      <circle cx={18.5} cy={7.5} r={2.05} fill="currentColor" stroke="none" />
+      <circle cx={5.5} cy={16.5} r={1.75} fill="currentColor" stroke="none" opacity={0.85} />
+      <circle cx={18.5} cy={16.5} r={1.75} fill="currentColor" stroke="none" opacity={0.85} />
+    </svg>
+  );
+};

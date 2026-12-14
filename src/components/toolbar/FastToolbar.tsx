@@ -19,7 +19,6 @@ import {
   Lock,
   Maximize2,
   Moon,
-  MousePointer2,
   PanelRight,
   Pin,
   Play,
@@ -270,22 +269,36 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
     const core: FastActionItem[] = [
       // Правка и холст
       {
-        id: 'tool-select',
-        label: 'Выделение',
-        category: 'Правка и холст',
-        shortcut: 'V',
-        icon: <MousePointer2 size={16} />,
-        active: canvasTool === 'select',
-        onRun: () => editor.setCanvasTool('select'),
-      },
-      {
         id: 'tool-pan',
         label: 'Панорама',
         category: 'Правка и холст',
-        shortcut: 'Пробел',
+        shortcut: 'H',
         icon: <Hand size={16} />,
         active: canvasTool === 'pan',
         onRun: () => editor.setCanvasTool('pan'),
+      },
+      {
+        id: 'tool-select',
+        label: 'Рамка выделения',
+        category: 'Правка и холст',
+        shortcut: 'V',
+        icon: (
+          <svg
+            width={16}
+            height={16}
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.55}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.2" strokeDasharray="2.4 2.1" />
+          </svg>
+        ),
+        active: canvasTool === 'select',
+        onRun: () => editor.setCanvasTool(canvasTool === 'select' ? 'pan' : 'select'),
       },
       {
         id: 'undo',
@@ -855,46 +868,24 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       });
     }
 
-    if (canvasTool === 'pan' && viewMode !== 'radial') {
+    if (canvasTool === 'select' && viewMode !== 'radial') {
       candidates.push({
-        id: 'pan-tool-context',
-        anchorToolId: 'tool-pan',
+        id: 'select-tool-context',
+        anchorToolId: 'tool-select',
         accentColor: '#38bdf8',
-        priority: 110,
-        ariaLabel: 'Контекст режима панорамирования холста',
+        priority: 90,
+        ariaLabel: 'Контекст режима выделения рамкой',
         content: (
           <>
-            <span className="dock-shelf-title">Панорама холста</span>
+            <span className="dock-shelf-title">Рамка выделения</span>
             <div className="toolbar-divider" />
             <button
               type="button"
-              className="btn dock-shelf-chip"
-              onClick={onFitScreen}
-              title="Вписать всю карту в экран (F)"
-            >
-              <span>В экран (F)</span>
-            </button>
-            <button
-              type="button"
-              className="btn dock-shelf-chip"
-              onClick={() =>
-                editor.setViewport({
-                  x: editor.store.state.doc.viewport.x,
-                  y: editor.store.state.doc.viewport.y,
-                  zoom: 1,
-                })
-              }
-              title="Масштаб 100%"
-            >
-              <span>100%</span>
-            </button>
-            <button
-              type="button"
               className="btn btn-primary dock-shelf-chip"
-              onClick={() => editor.setCanvasTool('select')}
-              title="Вернуться в режим выделения рамкой (V)"
+              onClick={() => editor.setCanvasTool('pan')}
+              title="Вернуться к панораме по пустому фону (H / Esc)"
             >
-              <span>Выделение (V)</span>
+              <span>Панорама по фону (H)</span>
             </button>
           </>
         ),
@@ -1061,20 +1052,6 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
           <>
             <button
               type="button"
-              data-dock-tool-id="tool-select"
-              data-has-context-shelf={activeOriginId === 'tool-select' ? 'true' : undefined}
-              className={`icon-btn fast-toolbar-btn ${canvasTool === 'select' ? 'active' : ''} ${
-                activeOriginId === 'tool-select' ? 'is-shelf-origin' : ''
-              }`}
-              aria-label="Режим выделения ветвей"
-              aria-pressed={canvasTool === 'select'}
-              onClick={() => editor.setCanvasTool('select')}
-              title="Режим выделения рамкой ЛКМ (по умолчанию · Shift — добавить, Cmd/Ctrl — инвертировать)"
-            >
-              <MousePointer2 size={16} />
-            </button>
-            <button
-              type="button"
               data-dock-tool-id="tool-pan"
               data-has-context-shelf={activeOriginId === 'tool-pan' ? 'true' : undefined}
               className={`icon-btn fast-toolbar-btn ${canvasTool === 'pan' ? 'active' : ''} ${
@@ -1082,10 +1059,36 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
               }`}
               aria-label="Режим панорамирования холста"
               aria-pressed={canvasTool === 'pan'}
-              onClick={() => editor.setCanvasTool(canvasTool === 'pan' ? 'select' : 'pan')}
-              title="Панорамирование холста (также: зажатое колёсико мыши, 3 пальца или Пробел + ЛКМ)"
+              onClick={() => editor.setCanvasTool('pan')}
+              title="Свободный холст (по умолчанию · H): таскание / 3 пальца по пустому фону двигают холст, по узлам — правка · Shift + таскание — рамка выделения"
             >
               <Hand size={16} />
+            </button>
+            <button
+              type="button"
+              data-dock-tool-id="tool-select"
+              data-has-context-shelf={activeOriginId === 'tool-select' ? 'true' : undefined}
+              className={`icon-btn fast-toolbar-btn ${canvasTool === 'select' ? 'active' : ''} ${
+                activeOriginId === 'tool-select' ? 'is-shelf-origin' : ''
+              }`}
+              aria-label="Режим выделения ветвей"
+              aria-pressed={canvasTool === 'select'}
+              onClick={() => editor.setCanvasTool(canvasTool === 'select' ? 'pan' : 'select')}
+              title="Инструмент «Рамка выделения» (V · или зажмите Shift при таскании по пустому фону)"
+            >
+              <svg
+                width={16}
+                height={16}
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.6}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2.2" strokeDasharray="2.4 2.1" />
+              </svg>
             </button>
 
             <div className="toolbar-divider" />

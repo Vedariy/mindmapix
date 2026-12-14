@@ -12,12 +12,13 @@ import {
   type MapSnapshot,
   type MapSnapshotKind,
   type MapSummary,
+  type SoilSeed,
   type Workspace,
 } from '../../core/model/types';
 import { renderPreviewSvg } from '../exporters/svgExporter';
 
 const DB_NAME = 'mindmapix-db';
-const DB_VERSION = 5;
+const DB_VERSION = 6;
 const MAX_AUTO_SNAPSHOTS_PER_MAP = 25;
 
 export function createDefaultWorkspace(): Workspace {
@@ -26,7 +27,7 @@ export function createDefaultWorkspace(): Workspace {
     id: DEFAULT_WORKSPACE_ID,
     name: 'Основное пространство',
     color: '#0284c7',
-    icon: '🗂️',
+    icon: '🧭',
     createdAt: now,
     updatedAt: now,
   };
@@ -50,6 +51,14 @@ interface StoredFileHandleRecord {
   mapId: string;
   handle: unknown;
   fileName: string;
+  updatedAt: string;
+}
+
+export interface StoredValenceVectorRecord {
+  cacheKey: string; // `${entityKey}:${modelSignature}`
+  entityKey: string;
+  modelSignature: string;
+  vector: number[];
   updatedAt: string;
 }
 
@@ -83,6 +92,14 @@ interface MindMapixDBSchema {
     key: string;
     value: MapSnapshot;
     indexes: { 'by-map': string };
+  };
+  soilSeeds: {
+    key: string;
+    value: SoilSeed;
+  };
+  valenceVectors: {
+    key: string;
+    value: StoredValenceVectorRecord;
   };
 }
 
@@ -150,6 +167,12 @@ function getDb(): Promise<IDBPDatabase<MindMapixDBSchema>> {
           const snapStore = db.createObjectStore('snapshots', { keyPath: 'id' });
           snapStore.createIndex('by-map', 'mapId', { unique: false });
         }
+        if (!db.objectStoreNames.contains('soilSeeds')) {
+          db.createObjectStore('soilSeeds', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('valenceVectors')) {
+          db.createObjectStore('valenceVectors', { keyPath: 'cacheKey' });
+        }
       },
     }).then(async (db) => {
       await migrateLegacyDbIfEmpty(db);
@@ -169,6 +192,8 @@ const memoryWorkspaces = new Map<string, Workspace>([
 ]);
 const memoryFileHandles = new Map<string, StoredFileHandleRecord>();
 const memorySnapshots = new Map<string, MapSnapshot>();
+const memorySoilSeeds = new Map<string, SoilSeed>();
+const memoryValenceVectors = new Map<string, StoredValenceVectorRecord>();
 
 // Кэш Object URL для мгновенного отображения ассетов на SVG-холсте
 const objectUrlCache = new Map<string, string>();
@@ -268,11 +293,49 @@ export function buildMapSummary(doc: MapDocument): MapSummary {
     ...(pulseCounters.linkedSubmapIds.length > 0
       ? { linkedSubmapIds: pulseCounters.linkedSubmapIds }
       : {}),
+    ...(doc.settings.themeId ? { themeId: doc.settings.themeId } : {}),
+    ...(doc.settings.backgroundColor ? { backgroundColor: doc.settings.backgroundColor } : {}),
+    ...(doc.settings.viewMode ? { viewMode: doc.settings.viewMode } : {}),
     previewSvg: renderPreviewSvg(doc),
   };
 }
 
 export const mapRepository = {
+  // Validate summaries before the first write. add() also guards against a
+  // concurrent import in another tab after the preview was opened.
+  async insertBackup(
+    workspaces: Workspace[],
+    maps: Array<{ document: MapDocument; assetBlobs: Record<string, Uint8Array> }>,
+    seeds: SoilSeed[],
+  ): Promise<void> {
+    const summaries = maps.map(({ document }) => buildMapSummary(document));
+    if (!hasIndexedDB()) {
+      for (const ws of workspaces) await this.saveWorkspace(ws);
+      for (const { document, assetBlobs } of maps) await this.saveMap(document, assetBlobs);
+      for (const seed of seeds) await this.saveSoilSeed(seed);
+      return;
+    }
+
+    const db = await getDb();
+    const tx = db.transaction(['workspaces', 'maps', 'summaries', 'assets', 'soilSeeds'], 'readwrite');
+    const writes: Promise<unknown>[] = [];
+    for (const ws of workspaces) writes.push(tx.objectStore('workspaces').add(ws));
+    for (const [index, { document: doc, assetBlobs }] of maps.entries()) {
+      writes.push(tx.objectStore('maps').add(doc), tx.objectStore('summaries').add(summaries[index]));
+      for (const [assetId, bytes] of Object.entries(assetBlobs)) {
+        writes.push(tx.objectStore('assets').add({
+          key: makeAssetKey(doc.id, assetId),
+          mapId: doc.id,
+          assetId,
+          mimeType: doc.assets[assetId]?.mimeType ?? 'application/octet-stream',
+          bytes,
+        }));
+      }
+    }
+    for (const seed of seeds) writes.push(tx.objectStore('soilSeeds').add(seed));
+    await Promise.all([...writes, tx.done]);
+  },
+
   async listSummaries(): Promise<MapSummary[]> {
     if (!hasIndexedDB()) {
       return Array.from(memorySummaries.values()).sort((a, b) =>
@@ -623,7 +686,7 @@ export const mapRepository = {
           })}`;
 
     const snapshot: MapSnapshot = {
-      id: createId(),
+      id: createId({ entity: 'snapshot', origin: kind === 'auto' ? 'system' : 'manual' }),
       mapId: doc.id,
       label: cleanedLabel || fallbackLabel,
       kind,
@@ -710,5 +773,87 @@ export const mapRepository = {
       }
     }
     await tx.done;
+  },
+
+  async listSoilSeeds(): Promise<SoilSeed[]> {
+    if (!hasIndexedDB()) {
+      return Array.from(memorySoilSeeds.values())
+        .map((s) => structuredClone(s))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    const db = await getDb();
+    const all = await db.getAll('soilSeeds');
+    return all.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  },
+
+  async saveSoilSeed(seed: SoilSeed): Promise<SoilSeed> {
+    const next: SoilSeed = {
+      ...structuredClone(seed),
+      updatedAt: seed.updatedAt || new Date().toISOString(),
+    };
+    if (!hasIndexedDB()) {
+      memorySoilSeeds.set(next.id, structuredClone(next));
+      return next;
+    }
+    const db = await getDb();
+    await db.put('soilSeeds', next);
+    return next;
+  },
+
+  async deleteSoilSeed(seedId: string): Promise<void> {
+    if (!hasIndexedDB()) {
+      memorySoilSeeds.delete(seedId);
+      return;
+    }
+    const db = await getDb();
+    await db.delete('soilSeeds', seedId);
+  },
+
+  async clearSoilSeeds(): Promise<void> {
+    if (!hasIndexedDB()) {
+      memorySoilSeeds.clear();
+      memoryValenceVectors.clear();
+      return;
+    }
+    const db = await getDb();
+    const tx = db.transaction(['soilSeeds', 'valenceVectors'], 'readwrite');
+    await tx.objectStore('soilSeeds').clear();
+    await tx.objectStore('valenceVectors').clear();
+    await tx.done;
+  },
+
+  async saveValenceVector(params: {
+    entityKey: string;
+    modelSignature: string;
+    vector: readonly number[];
+  }): Promise<void> {
+    const cacheKey = `${params.entityKey}:${params.modelSignature}`;
+    const rec: StoredValenceVectorRecord = {
+      cacheKey,
+      entityKey: params.entityKey,
+      modelSignature: params.modelSignature,
+      vector: Array.from(params.vector),
+      updatedAt: new Date().toISOString(),
+    };
+    if (!hasIndexedDB()) {
+      memoryValenceVectors.set(cacheKey, rec);
+      return;
+    }
+    const db = await getDb();
+    await db.put('valenceVectors', rec);
+  },
+
+  async getValenceVector(
+    entityKey: string,
+    modelSignature: string,
+  ): Promise<number[] | null> {
+    const cacheKey = `${entityKey}:${modelSignature}`;
+    if (!hasIndexedDB()) {
+      const rec = memoryValenceVectors.get(cacheKey);
+      return rec ? [...rec.vector] : null;
+    }
+    const db = await getDb();
+    const rec = await db.get('valenceVectors', cacheKey);
+    return rec ? [...rec.vector] : null;
   },
 };

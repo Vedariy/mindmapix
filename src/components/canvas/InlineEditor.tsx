@@ -15,6 +15,7 @@ import type { MapDocument, MindNode } from '../../core/model/types';
 interface InlineEditorProps {
   doc: MapDocument;
   node: MindNode;
+  initialSeedText?: string | null;
   isDarkTheme?: boolean;
   onDraftChange?: (nodeId: string, draftText: string) => void;
   onCommit: (nodeId: string, nextText: string) => void;
@@ -26,6 +27,7 @@ interface InlineEditorProps {
 export const InlineEditor: React.FC<InlineEditorProps> = ({
   doc,
   node,
+  initialSeedText = null,
   isDarkTheme = false,
   onDraftChange,
   onCommit,
@@ -33,7 +35,8 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
   onCancel,
   onCommitAndAddChild,
 }) => {
-  const [draft, setDraft] = useState(node.text);
+  const effectiveInitialText = initialSeedText ?? node.text;
+  const [draft, setDraft] = useState(effectiveInitialText);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const handledRef = useRef(false);
   const prevNodeIdRef = useRef(node.id);
@@ -44,13 +47,13 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
     prevNodeIdRef.current = node.id;
     handledRef.current = false;
     pendingSelectNodeIdRef.current = node.id;
-    setDraft(node.text);
+    setDraft(effectiveInitialText);
   }
 
   useEffect(() => {
     handledRef.current = false;
-    setDraft(node.text);
-  }, [node.id, node.text]);
+    setDraft(initialSeedText ?? node.text);
+  }, [node.id, node.text, initialSeedText]);
 
   useEffect(() => {
     onDraftChange?.(node.id, draft);
@@ -59,16 +62,25 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el || pendingSelectNodeIdRef.current !== node.id) return;
-    if (el.value !== node.text) return;
+    if (el.value !== effectiveInitialText) return;
     pendingSelectNodeIdRef.current = null;
     el.focus({ preventScroll: true });
-    el.select();
-    try {
-      el.setSelectionRange(0, el.value.length);
-    } catch {
-      // Безопасно игнорируем ограничения старых/тестовых окружений
+    if (initialSeedText !== null) {
+      const end = el.value.length;
+      try {
+        el.setSelectionRange(end, end);
+      } catch {
+        // Безопасно игнорируем ограничения старых/тестовых окружений
+      }
+    } else {
+      el.select();
+      try {
+        el.setSelectionRange(0, el.value.length);
+      } catch {
+        // Безопасно игнорируем ограничения старых/тестовых окружений
+      }
     }
-  }, [node.id, node.text, draft]);
+  }, [node.id, effectiveInitialText, initialSeedText, draft]);
 
   const zoom = doc.viewport.zoom;
   const isFrameless = isFramelessPresentationNode(node);

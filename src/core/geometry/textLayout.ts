@@ -83,6 +83,9 @@ export function computeTextPathD(curve: CubicBezier): string {
 
 export interface OrganicTextGuide {
   pathD: string;
+  /** Baseline in reading order, including the tangent extension. */
+  points: readonly Point[];
+  textWidth: number;
   startOffsetPx: number;
   shelfLength: number;
   runwayLen: number;
@@ -371,6 +374,8 @@ export function computeOrganicTextGuide(
 
   return {
     pathD: pathParts.join(' '),
+    points: fullPoints,
+    textWidth: effectiveTextWidth,
     startOffsetPx,
     shelfLength,
     runwayLen,

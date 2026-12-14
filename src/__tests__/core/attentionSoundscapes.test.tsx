@@ -1,3 +1,5 @@
+import { AttentionHomeControl } from '../../plugins/attention-soundscapes/ui/AttentionSoundscapeControl';
+import { renderShore, SHORE_RATE } from '../../plugins/attention-soundscapes/shore';
 import { act } from 'react';
 import ReactDOM from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -220,6 +222,46 @@ describe('Attention & Psychoacoustic Soundscapes + Visual Spotlight Plugin', () 
     pauseAttentionSoundscape();
     setAttentionSpotlightEnabled(false);
     setPluginEnabled(ATTENTION_SOUNDSCAPES_PLUGIN_ID, true);
+  });
+
+  it('оставляет тишину между накатами и добавляет ноты только в партитуре', () => {
+    const rhythm = renderShore('rhythm', 0);
+    const rest = renderShore('rest', 0);
+    const score = renderShore('score', 0);
+    const energy = (pcm: Float32Array) =>
+      pcm.subarray(6 * SHORE_RATE, 10 * SHORE_RATE).reduce((sum, x) => sum + x * x, 0);
+    expect(energy(rest)).toBeLessThan(energy(rhythm) / 20);
+    expect(score[SHORE_RATE]).not.toEqual(rhythm[SHORE_RATE]);
+    for (const pcm of [rhythm, rest, score, renderShore('score', 1)]) {
+      expect(Math.abs(pcm[0])).toBe(0);
+      expect(Math.abs(pcm[pcm.length - 1])).toBe(0);
+      expect(pcm.reduce((peak, x) => Math.max(peak, Math.abs(x)), 0)).toBeLessThan(1);
+    }
+  });
+
+  it('запускает море по запросу, меняет фазу и останавливает при выходе', async () => {
+    const host = document.createElement('div');
+    const root = ReactDOM.createRoot(host);
+    const show = (phase: 'rhythm' | 'rest' | null) =>
+      act(async () => root.render(<AttentionHomeControl shorePhase={phase} />));
+    try {
+      await show('rhythm');
+      expect(mockAudio.bufferSources).toHaveLength(0);
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Послушать море"]')!.click());
+      const first = mockAudio.bufferSources.find(
+        source => (source.buffer as AudioBuffer)?.sampleRate === SHORE_RATE,
+      )!;
+      expect(first.buffer).toMatchObject({ numberOfChannels: 2, sampleRate: SHORE_RATE });
+      await show('rest');
+      expect(first.stop).toHaveBeenCalled();
+      expect(mockAudio.bufferSources.at(-1)!.buffer).not.toBe(first.buffer);
+      await show('rhythm');
+      expect(mockAudio.bufferSources.at(-1)!.buffer).toBe(first.buffer);
+      await show(null);
+      expect(attentionSoundscapeStore.state.isPlaying).toBe(false);
+    } finally {
+      await act(async () => root.unmount());
+    }
   });
 
   it('синтезирует бесшовные буферы белого, розового (1/f) и коричневого (1/f²) шума с корректным спектральным наклоном', () => {

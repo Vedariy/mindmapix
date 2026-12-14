@@ -9,6 +9,7 @@ import {
 } from '../../core/model/content';
 import { getChildForkVariantMeta } from '../../core/model/decisionForks';
 import { getFreeRootIds } from '../../core/model/document';
+import { readSpace } from '../../core/model/thoughtSpace';
 import { resolveActiveGoalLabel } from '../../core/model/horizon';
 import type { MapDocument, MindNode } from '../../core/model/types';
 import type { MindMapixPlugin } from '../../core/plugins/types';
@@ -230,6 +231,36 @@ export function exportDocumentToMarkdown(doc: MapDocument): string {
     lines.push('');
   }
 
+  const thoughts = readSpace(doc);
+  if (thoughts) {
+    const clean = (text: string) =>
+      text
+        .replace(/\s+/g, ' ')
+        .replace(/[<>&]/g, (c) => (c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&amp;'))
+        .replace(/([\\[\]*_`])/g, '\\$1');
+    const labels = (rid: string) =>
+      thoughts.revisions[rid]?.members.map((m) => clean(m.label || 'Подпись удалена')).join(' · ') ||
+      'Источник недоступен';
+    const context = (ids: string[]) =>
+      ids.map((id) => clean(doc.nodes[id]?.text || 'Недоступно')).join(' + ');
+    const records: string[] = [];
+    for (const c of Object.values(thoughts.contours)) {
+      records.push(`- Контур «${clean(c.title || 'Без названия')}» — ${labels(c.headRevisionId)}`);
+    }
+    for (const p of Object.values(thoughts.placements)) {
+      const themes = context(p.contextRefs) || 'Без окружения';
+      const note = p.note ? ' — ' + clean(p.note) : '';
+      records.push(`- Проекция «${themes}» — ${labels(p.revisionId)}${note}`);
+    }
+    for (const [id, origin] of Object.entries(thoughts.origins)) {
+      if (!doc.nodes[id]) continue;
+      const inputs = origin.inputs.map((i) =>
+        [labels(i.revisionId), context(i.contextRefs), clean(i.note || '')].filter(Boolean).join(' — '),
+      );
+      records.push(`- Основания «${clean(doc.nodes[id].text || 'Без названия')}» — ${inputs.join(' / ')}`);
+    }
+    if (records.length) lines.push('', '## Пространство мысли', '', ...records);
+  }
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n';
 }
 

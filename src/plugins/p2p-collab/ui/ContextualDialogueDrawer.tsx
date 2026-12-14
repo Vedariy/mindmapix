@@ -90,8 +90,13 @@ export const ContextualDialogueDrawer: React.FC<ContextualDialogueDrawerProps> =
   useEffect(() => {
     if (drawerOpen) {
       ensureMapDialogueThread(doc.id);
+      // Закрываем конкурирующие правые панели (Инспектор и Нарративный Split), чтобы шторка диалога не перекрывала их
+      editor.setNarrativeSplitOpen(false);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('mindmapix:close-right-inspector'));
+      }
     }
-  }, [drawerOpen, doc.id]);
+  }, [drawerOpen, doc.id, editor]);
 
   const thread =
     threadFromStore ?? {

@@ -9,6 +9,7 @@ import { getAqalDocMeta, getAqalNodeMeta } from '../../plugins/aqal-methodology/
 import { resolveLeafletCardPalette } from '../../plugins/sticky-clusters/ui/StickyCanvasLayers';
 import { setPluginEnabled } from '../../core/plugins/registry';
 import { createEditorStore } from '../../core/store/editorStore';
+import { resetEntityVisualDefaults } from '../../core/store/entityVisualDefaultsStore';
 import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
 import { registerBuiltinPlugins } from '../../plugins';
 import { exportDocumentToMarkdown } from '../../plugins/markdown-export';
@@ -43,11 +44,13 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
     registerBuiltinPlugins();
     setPluginEnabled('sticky-clusters', true);
     resetStickyUiState();
+    resetEntityVisualDefaults();
   });
 
   afterEach(() => {
     setPluginEnabled('sticky-clusters', true);
     resetStickyUiState();
+    resetEntityVisualDefaults();
   });
 
   function createTwoBranchMap() {
@@ -855,6 +858,138 @@ describe('Sticky Leaflets & Organic Clusters Plugin (sticky-clusters)', () => {
     expect(container.textContent).toContain('Оттенок стикера:');
     // Неизвестный оттенок в setFreeNodesTone также не падает
     expect(() => editor.setFreeNodesTone([noteId], 'slate' as never)).not.toThrow();
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('отображает нижнюю строку пульта заметки/узла с форматированием текста и дропдауном фигуры блока', async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const { doc } = createTwoBranchMap();
+    const editor = createEditorStore(doc);
+
+    const noteId = createStickyLeaflet(editor, {
+      worldPos: { x: 420, y: -60 },
+      text: 'Порядок действий',
+      startEdit: false,
+    });
+    editor.selectNode(noteId);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    const renderCanvas = async () => {
+      await act(async () => {
+        root.render(
+          React.createElement(MindMapCanvas, {
+            editor,
+            spacePressed: false,
+            onOpenInspectorTab: () => {},
+          }),
+        );
+      });
+    };
+
+    await renderCanvas();
+
+    const formatRow = container.querySelector('[data-testid="sticky-mini-bar-format-row"]');
+    expect(formatRow).not.toBeNull();
+
+    const fontSizeEl = container.querySelector('[data-testid="sticky-mini-font-size"]');
+    expect(fontSizeEl?.textContent).toBe('13 px');
+
+    const incBtn = formatRow!.querySelector('button[aria-label="Увеличить шрифт"]') as HTMLButtonElement;
+    const decBtn = formatRow!.querySelector('button[aria-label="Уменьшить шрифт"]') as HTMLButtonElement;
+    const boldBtn = formatRow!.querySelector('button[aria-label="Жирный"]') as HTMLButtonElement;
+    const italicBtn = formatRow!.querySelector('button[aria-label="Курсив"]') as HTMLButtonElement;
+    const shapeTrigger = container.querySelector(
+      '[data-testid="sticky-mini-shape-trigger"]',
+    ) as HTMLButtonElement;
+
+    expect(incBtn).not.toBeNull();
+    expect(decBtn).not.toBeNull();
+    expect(boldBtn).not.toBeNull();
+    expect(italicBtn).not.toBeNull();
+    expect(shapeTrigger).not.toBeNull();
+    expect(shapeTrigger.textContent).toContain('Заметка');
+
+    // Увеличиваем и уменьшаем шрифт, переключаем Bold и Italic
+    await act(async () => {
+      incBtn.click();
+    });
+    await renderCanvas();
+    expect(editor.store.state.doc.nodes[noteId]!.style.fontSize).toBe(15);
+    expect(container.querySelector('[data-testid="sticky-mini-font-size"]')?.textContent).toBe(
+      '15 px',
+    );
+
+    await act(async () => {
+      decBtn.click();
+    });
+    await renderCanvas();
+    expect(editor.store.state.doc.nodes[noteId]!.style.fontSize).toBe(13);
+
+    await act(async () => {
+      boldBtn.click();
+      italicBtn.click();
+    });
+    await renderCanvas();
+    expect(editor.store.state.doc.nodes[noteId]!.style.bold).toBe(true);
+    expect(editor.store.state.doc.nodes[noteId]!.style.italic).toBe(true);
+
+    // Открываем дропдаун фигур и проверяем все 9 фигур
+    await act(async () => {
+      shapeTrigger.click();
+    });
+    const popover = container.querySelector('[data-testid="sticky-mini-shape-popover"]');
+    expect(popover).not.toBeNull();
+    const shapeBtns = Array.from(popover!.querySelectorAll('.box-shape-btn')) as HTMLButtonElement[];
+    expect(shapeBtns).toHaveLength(9);
+
+    // Выбираем «Ромб» — фигура меняется и дропдаун закрывается
+    const diamondBtn = shapeBtns.find((b) => b.textContent?.includes('Ромб'))!;
+    expect(diamondBtn).toBeDefined();
+    await act(async () => {
+      diamondBtn.click();
+    });
+    await renderCanvas();
+
+    expect(editor.store.state.doc.nodes[noteId]!.style.boxShape).toBe('diamond');
+    expect(container.querySelector('[data-testid="sticky-mini-shape-popover"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="sticky-mini-shape-trigger"]')?.textContent,
+    ).toContain('Ромб');
+
+    // Повторно открываем дропдаун и закрываем по Escape — выделение узла сохраняется
+    await act(async () => {
+      (
+        container.querySelector('[data-testid="sticky-mini-shape-trigger"]') as HTMLButtonElement
+      ).click();
+    });
+    expect(container.querySelector('[data-testid="sticky-mini-shape-popover"]')).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="sticky-mini-shape-popover"]')).toBeNull();
+    expect(editor.store.state.selectedNodeId).toBe(noteId);
+
+    // Блокировка узла отключает элементы форматирования и дропдаун фигур
+    await act(async () => {
+      editor.toggleLock(noteId);
+    });
+    await renderCanvas();
+    expect(
+      (container.querySelector('button[aria-label="Увеличить шрифт"]') as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (container.querySelector('[data-testid="sticky-mini-shape-trigger"]') as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
 
     await act(async () => {
       root.unmount();

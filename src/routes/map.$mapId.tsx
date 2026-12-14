@@ -2,7 +2,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createRoute, useNavigate } from '@tanstack/react-router';
 import { useStore } from '@tanstack/react-store';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { remember, returning } from '../components/dashboard/universeModel';
 import { MindMapCanvas } from '../components/canvas/MindMapCanvas';
+import { QuickSeedDropOverlay } from '../components/common/QuickSeedDropOverlay';
 import { ScenarioGuidesModal } from '../components/guides/ScenarioGuidesModal';
 import { HistoryDrawer } from '../components/history/HistoryDrawer';
 import { ContextualWhisperToast } from '../components/onboarding/ContextualWhisperToast';
@@ -16,6 +18,7 @@ import { NodeInspector } from '../components/inspector/NodeInspector';
 import { OutlineDrawer } from '../components/outline/OutlineDrawer';
 import { PresentationOverlay } from '../components/presentation/PresentationOverlay';
 import { AppSettingsModal } from '../components/settings/AppSettingsModal';
+import { AdminWorkbenchModal } from '../components/settings/AdminWorkbenchModal';
 import { EditorToolbars } from '../components/toolbar/EditorToolbars';
 import { FastCaptureView } from '../components/views/FastCaptureView';
 import { RadialMapView } from '../components/views/RadialMapView';
@@ -47,7 +50,9 @@ import {
 import {
   getRegisteredCanvasOverlays,
   isSupportedImportFileName,
+  resolveActiveUiLexicon,
   useActiveCollabProvider,
+  useRegisteredCanvasOverlays,
   useRegisteredExporters,
   useRegisteredToolbarControls,
   useSupportedImportAccept,
@@ -58,6 +63,9 @@ import type {
   ExporterContribution,
   OnboardingBeaconTarget,
 } from '../core/plugins/types';
+import {
+  useAdminWorkbenchGlobalShortcut,
+} from '../core/store/adminTuningStore';
 import { useAppSettings, useResolvedUiDark } from '../core/store/appSettingsStore';
 import {
   createEditorStore,
@@ -68,11 +76,8 @@ import { printVectorMapToPdf, renderMapPdfBlob } from '../io/exporters/pdfExport
 import { renderHiDpiPngBlob, triggerFileDownload } from '../io/exporters/pngExporter';
 import { renderStandaloneSvg } from '../io/exporters/svgExporter';
 import { encodeOmxArchive } from '../io/omx/omxCodec';
-import {
-  buildWorkspaceBackupArchive,
-  isWorkspaceBackupArchive,
-  restoreWorkspaceBackupToRepository,
-} from '../io/omx/workspaceBackupCodec';
+import { BackupDialog, type BackupRequest } from '../components/dashboard/BackupDialog';
+import { isWorkspaceBackupArchive, type BackupContents } from '../io/omx/workspaceBackupCodec';
 import {
   mapDetailQueryOptions,
   mapQueryKeys,
@@ -81,7 +86,6 @@ import {
   useExtractSubtreeToSubmapMutation,
   useImportMapFileMutation,
   useSproutProjectedMapMutation,
-  workspaceQueryKeys,
   workspacesListQueryOptions,
 } from '../io/queries/mapQueries';
 import { getLinkedLocalFileName, saveOmxToLocalFile } from '../io/storage/localFileSync';
@@ -89,18 +93,22 @@ import { getCachedAssetBytes, mapRepository } from '../io/storage/mapRepository'
 import { rootRoute } from './__root';
 
 export interface MapEditorSearch {
+  overview?: string;
   focus?: string;
   panel?: 'style' | 'content';
   guide?: string;
+  horizon?: string;
 }
 
 export const mapEditorRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/map/$mapId',
   validateSearch: (search: Record<string, unknown>): MapEditorSearch => ({
+    overview: search.overview === '1' ? '1' : undefined,
     focus: typeof search.focus === 'string' ? search.focus : undefined,
     panel: search.panel === 'content' || search.panel === 'style' ? search.panel : undefined,
     guide: typeof search.guide === 'string' ? search.guide : undefined,
+    horizon: typeof search.horizon === 'string' ? search.horizon : undefined,
   }),
   component: MapEditorRoutePage,
 });
@@ -121,8 +129,25 @@ const IDLE_COLLAB_SNAPSHOT: CollabSessionSnapshot = {
 
 function MapEditorRoutePage(): React.ReactElement {
   const { mapId } = mapEditorRoute.useParams();
+  // Dispose subscribers with their map instead of stopping a previous session during render.
+  return <MapEditorInstance key={mapId} mapId={mapId} />;
+}
+
+function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const search = mapEditorRoute.useSearch();
   const navigate = useNavigate();
+  const returnHome = useCallback(() => {
+    const view = returning();
+    const rect = document.querySelector('.canvas-stage [data-map-center]')?.getBoundingClientRect();
+    if (view && rect) {
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      if (x >= 0 && x <= innerWidth && y >= 0 && y <= innerHeight) {
+        remember({ ...view, origin: { x, y } });
+      }
+    }
+    void navigate({ to: '/' });
+  }, [navigate]);
   const queryClient = useQueryClient();
 
   const { data: bundle, isLoading } = useQuery(mapDetailQueryOptions(mapId));
@@ -133,8 +158,13 @@ function MapEditorRoutePage(): React.ReactElement {
   const extractSubmapMutation = useExtractSubtreeToSubmapMutation();
   const sproutProjectedMapMutation = useSproutProjectedMapMutation();
 
-  const editorRef = useRef(createEditorStore());
-  const editor = editorRef.current;
+  const [editor] = useState(() =>
+    createEditorStore(bundle?.document, (count) =>
+      window.confirm(
+        `Сохранённых составов с этим материалом — ${count}. После удаления подписи останутся в них. Убрать выдержки можно в панели «Мысли». Удалить выбранное?`,
+      ),
+    ),
+  );
 
   const collabProvider = useActiveCollabProvider();
   const pluginExporters = useRegisteredExporters();
@@ -163,7 +193,7 @@ function MapEditorRoutePage(): React.ReactElement {
   const initializedMapIdRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(search.overview !== '1');
   const [inspectorTab, setInspectorTab] = useState<'style' | 'content'>(search.panel ?? 'style');
   const [filePreview, setFilePreview] = useState<FilePreviewRequest | null>(null);
   const [referenceSplit, setReferenceSplit] = useState<ReferenceMapSplitRequest | null>(null);
@@ -178,6 +208,7 @@ function MapEditorRoutePage(): React.ReactElement {
   const lastAutoSnapshotAtRef = useRef<number>(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guidesOpen, setGuidesOpen] = useState(false);
+  const [quickSeedDropOpen, setQuickSeedDropOpen] = useState(false);
   const [hasOpenedSplitPreview, setHasOpenedSplitPreview] = useState(false);
   const [activeOnboardingBeacon, setActiveOnboardingBeacon] =
     useState<OnboardingBeaconTarget | null>(null);
@@ -190,6 +221,8 @@ function MapEditorRoutePage(): React.ReactElement {
   const diskFeedbackTimerRef = useRef<number | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const appSettings = useAppSettings();
+  useAdminWorkbenchGlobalShortcut();
+  const canvasOverlays = useRegisteredCanvasOverlays();
   const [browserPinchViewport, setBrowserPinchViewport] = useState<{
     scale: number;
     offsetLeft: number;
@@ -425,6 +458,10 @@ function MapEditorRoutePage(): React.ReactElement {
     lastAutoSnapshotAtRef.current = 0;
     editor.loadDocument(bundle.document);
 
+    if (search.horizon === '1') {
+      setHorizonOpen(true);
+    }
+
     if (search.guide === '1') {
       const rootWithGuide = bundle.document.rootIds
         .map((rid) => bundle.document.nodes[rid])
@@ -453,10 +490,10 @@ function MapEditorRoutePage(): React.ReactElement {
       });
     } else if (bundle.document.viewport.x === 0 && bundle.document.viewport.y === 0) {
       requestAnimationFrame(() => {
-        editor.fitToViewport(window.innerWidth, window.innerHeight);
+        editor.fitToViewport(window.innerWidth, window.innerHeight, search.overview ? 175 : 90);
       });
     }
-  }, [bundle, editor, handleOpenAttachedFiles, search.focus, search.guide, splitWidthPct]);
+  }, [bundle, editor, handleOpenAttachedFiles, search.focus, search.guide, search.horizon, search.overview, splitWidthPct]);
 
   // Автоподключение к комнате совместной работы через порт плагина при наличии приглашения в URL
   useEffect(() => {
@@ -585,18 +622,24 @@ function MapEditorRoutePage(): React.ReactElement {
       }
       // Сохраняем текущую карту перед переходом во вложенную/соседнюю/корневую
       await mapRepository.saveMap(currentDoc);
+      queryClient.setQueryData(
+        mapQueryKeys.detail(currentDoc.id),
+        (old: { document: typeof currentDoc; assetBlobs: Record<string, Uint8Array> } | undefined) =>
+          old ? { ...old, document: currentDoc } : old,
+      );
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
       setFilePreview(null);
       setReferenceSplit(null);
       setHorizonOpen(false);
       setRootsPopoverOpen(false);
       setPickingRootNodes(false);
-      void navigate({
+      await navigate({
         to: '/map/$mapId',
         params: { mapId: targetMapId },
         search: focusNodeId ? { focus: focusNodeId } : {},
       });
     },
-    [editor, navigate],
+    [editor, navigate, queryClient],
   );
 
   const handleSendNodesToHorizon = useCallback((nodeIds: string[]) => {
@@ -760,35 +803,24 @@ function MapEditorRoutePage(): React.ReactElement {
     printVectorMapToPdf(currentDoc, collectAllAssetBlobs());
   }, [collectAllAssetBlobs, flushActiveEditAndGetDoc]);
 
-  const handleExportWorkspaceBackup = useCallback(async () => {
-    await mapRepository.saveMap(editor.store.state.doc);
-    const { bytes, fileName, mapCount } = await buildWorkspaceBackupArchive({
-      workspaceId: docWorkspaceId,
+  const [backup, setBackup] = useState<{
+    request: BackupRequest;
+    currentMap: BackupContents['maps'][number];
+  } | null>(null);
+  const openBackup = useCallback((request: BackupRequest = 'export') => {
+    setBackup({
+      request,
+      currentMap: { document: flushActiveEditAndGetDoc(), assetBlobs: collectAllAssetBlobs() },
     });
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    triggerFileDownload(new Blob([copy], { type: 'application/zip' }), fileName);
-    flashDiskFeedback(`Бэкап: ${mapCount} карт`);
-  }, [docWorkspaceId, editor, flashDiskFeedback]);
+  }, [flushActiveEditAndGetDoc, collectAllAssetBlobs]);
 
   const handleOpenOrRestoreFile = useCallback(
     async (file: File) => {
-      if (file.name.toLowerCase().endsWith('.zip')) {
-        const buf = await file.arrayBuffer();
-        if (isWorkspaceBackupArchive(buf)) {
-          const restored = await restoreWorkspaceBackupToRepository(buf);
-          await queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
-          await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.list() });
-          flashDiskFeedback(`Восстановлено карт: ${restored.restoredMaps}`);
-          if (restored.firstMapId) {
-            void navigate({
-              to: '/map/$mapId',
-              params: { mapId: restored.firstMapId },
-              search: {},
-            });
-          }
-          return;
-        }
+      const name = file.name.toLowerCase();
+      if (name.endsWith('.mindmapix.zip') ||
+        (name.endsWith('.zip') && isWorkspaceBackupArchive(await file.arrayBuffer()))) {
+        openBackup(file);
+        return;
       }
       const imported = await importMapMutation.mutateAsync({
         file,
@@ -800,7 +832,7 @@ function MapEditorRoutePage(): React.ReactElement {
         search: {},
       });
     },
-    [docWorkspaceId, flashDiskFeedback, importMapMutation, navigate, queryClient],
+    [docWorkspaceId, importMapMutation, navigate, openBackup],
   );
 
   const handleExportSvg = useCallback(() => {
@@ -847,6 +879,21 @@ function MapEditorRoutePage(): React.ReactElement {
   );
 
   useEffect(() => {
+    const onCloseRightInspector = () => {
+      setInspectorOpen(false);
+    };
+    const onCloseSettingsModal = () => {
+      setSettingsOpen(false);
+    };
+    window.addEventListener('mindmapix:close-right-inspector', onCloseRightInspector);
+    window.addEventListener('mindmapix:close-settings-modal', onCloseSettingsModal);
+    return () => {
+      window.removeEventListener('mindmapix:close-right-inspector', onCloseRightInspector);
+      window.removeEventListener('mindmapix:close-settings-modal', onCloseSettingsModal);
+    };
+  }, []);
+
+  useEffect(() => {
     const isFormInputFocused = (el: EventTarget | null): boolean => {
       if (!(el instanceof HTMLElement)) return false;
       return (
@@ -855,6 +902,24 @@ function MapEditorRoutePage(): React.ReactElement {
         el.tagName === 'SELECT' ||
         el.isContentEditable
       );
+    };
+
+    const isInteractiveControlFocused = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      return (
+        el.tagName === 'BUTTON' ||
+        el.tagName === 'A' ||
+        el.tagName === 'SUMMARY' ||
+        el.getAttribute('role') === 'button' ||
+        el.getAttribute('role') === 'menuitem' ||
+        el.getAttribute('role') === 'tab'
+      );
+    };
+
+    const hasBlockingModalDialogOpen = (): boolean => {
+      if (settingsOpen || guidesOpen || horizonOpen || quickSeedDropOpen) return true;
+      if (typeof document === 'undefined') return false;
+      return Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
     };
 
     const isNodeBusyByRemotePeer = (nodeId: string): boolean => {
@@ -874,6 +939,26 @@ function MapEditorRoutePage(): React.ReactElement {
       if (mod && e.code === 'KeyO') {
         e.preventDefault();
         fileInputRef.current?.click();
+        return;
+      }
+
+      if (mod && e.code === 'Comma') {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
+        return;
+      }
+
+      if (!mod && e.altKey && e.shiftKey && e.code === 'KeyS') {
+        e.preventDefault();
+        setQuickSeedDropOpen((v) => !v);
+        return;
+      }
+
+      if (
+        isFormInputFocused(e.target) ||
+        editor.store.state.editingNodeId ||
+        editor.store.state.editingRelId
+      ) {
         return;
       }
 
@@ -903,12 +988,6 @@ function MapEditorRoutePage(): React.ReactElement {
         return;
       }
 
-      if (mod && e.code === 'Comma') {
-        e.preventDefault();
-        setSettingsOpen((v) => !v);
-        return;
-      }
-
       if (e.key === 'F5') {
         e.preventDefault();
         const curMode = editor.store.state.doc.settings.viewMode;
@@ -919,15 +998,22 @@ function MapEditorRoutePage(): React.ReactElement {
         return;
       }
 
+      // Не перехватываем хоткеи редактирования холста, пока открыт модальный диалог
+      if (hasBlockingModalDialogOpen()) {
+        return;
+      }
+
+      // Если фокус стоит на кнопке/ссылке/вкладке UI — Space и Enter должны активировать её, а не холст
       if (
-        isFormInputFocused(e.target) ||
-        editor.store.state.editingNodeId ||
-        editor.store.state.editingRelId
+        isInteractiveControlFocused(e.target) &&
+        (e.code === 'Space' || e.key === 'Enter') &&
+        !mod &&
+        !e.altKey
       ) {
         return;
       }
 
-      if (e.code === 'Space') {
+      if (e.code === 'Space' && !mod && !e.altKey && !e.shiftKey) {
         e.preventDefault();
         setSpacePressed(true);
         return;
@@ -1032,7 +1118,12 @@ function MapEditorRoutePage(): React.ReactElement {
         return;
       }
 
-      if (!mod && e.altKey && !e.shiftKey) {
+      if (
+        !mod &&
+        e.altKey &&
+        !e.shiftKey &&
+        editor.store.state.doc.settings.viewMode !== 'capture'
+      ) {
         if (e.code === 'Digit0') {
           e.preventDefault();
           editor.expandAll();
@@ -1053,7 +1144,12 @@ function MapEditorRoutePage(): React.ReactElement {
 
       if (!selectedId) {
         if (selectedRelIds.length === 0 && !mod && !e.altKey) {
-          if (e.code === 'KeyV') {
+          if (e.key === 'Escape' && editor.store.state.canvasTool === 'select') {
+            e.preventDefault();
+            editor.setCanvasTool('pan');
+            return;
+          }
+          if (e.code === 'KeyV' || e.code === 'KeyM') {
             e.preventDefault();
             editor.setCanvasTool('select');
             return;
@@ -1225,7 +1321,8 @@ function MapEditorRoutePage(): React.ReactElement {
 
       if (!mod && !e.altKey && e.key.length === 1 && e.key !== ' ') {
         if (!isNodeBusyByRemotePeer(selectedId)) {
-          editor.startEditing(selectedId);
+          e.preventDefault();
+          editor.startEditing(selectedId, false, e.key);
         }
       }
     };
@@ -1272,7 +1369,16 @@ function MapEditorRoutePage(): React.ReactElement {
       window.removeEventListener('gesturestart', onGestureBlock);
       window.removeEventListener('gesturechange', onGestureBlock);
     };
-  }, [collabSession, editor, handleSaveOmx, presenting]);
+  }, [
+    collabSession,
+    editor,
+    guidesOpen,
+    handleSaveOmx,
+    horizonOpen,
+    presenting,
+    quickSeedDropOpen,
+    settingsOpen,
+  ]);
 
   const hasInviteHash =
     typeof window !== 'undefined' && collabSession
@@ -1301,7 +1407,7 @@ function MapEditorRoutePage(): React.ReactElement {
     return (
       <>
         {collabSession.renderGuestHandshakeScreen({
-          onNavigateDashboard: () => void navigate({ to: '/' }),
+          onNavigateDashboard: returnHome,
           onRetryJoin: () => {
             if (typeof window !== 'undefined') {
               void collabSession.joinFromLocationHash({
@@ -1441,7 +1547,7 @@ function MapEditorRoutePage(): React.ReactElement {
               }}
               onSendNodesToHorizon={handleSendNodesToHorizon}
               onStartPresentation={() => setPresenting(true)}
-              onNavigateDashboard={() => void navigate({ to: '/' })}
+              onNavigateDashboard={returnHome}
               onCreateNewMap={async () => {
                 const doc = await createMapMutation.mutateAsync({
                   withStarterBranches: false,
@@ -1458,7 +1564,7 @@ function MapEditorRoutePage(): React.ReactElement {
               onSaveOmxAs={() => void handleSaveOmx(true)}
               linkedDiskFileName={linkedDiskFileName}
               diskSaveFeedback={diskSaveFeedback}
-              onExportWorkspaceBackup={() => void handleExportWorkspaceBackup()}
+              onExportWorkspaceBackup={() => openBackup()}
               onExportPdf={() => void handleExportPdf()}
               onPrintVectorPdf={handlePrintVectorPdf}
               onExportSvg={handleExportSvg}
@@ -1552,9 +1658,13 @@ function MapEditorRoutePage(): React.ReactElement {
               onExitProjection: () => editor.setActiveProjectionOptic(null),
             })
           ) : viewMode === 'radial' && !presenting ? (
-            <RadialMapView editor={editor} availableMaps={allMaps} />
+            <RadialMapView editor={editor} availableMaps={allMaps} spacePressed={spacePressed} />
           ) : viewMode === 'capture' && !presenting ? (
-            <FastCaptureView editor={editor} collabSession={collabSession} />
+            <FastCaptureView
+              editor={editor}
+              collabSession={collabSession}
+              spacePressed={spacePressed}
+            />
           ) : (
             <MindMapCanvas
               editor={editor}
@@ -1572,13 +1682,46 @@ function MapEditorRoutePage(): React.ReactElement {
                 editor.setNarrativeSplitOpen(false);
                 handleOpenAttachedFiles(files, activeIndex, sourceLabel);
               }}
-              onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
+              onOpenLinkedMap={handleOpenLinkedMap}
               onPickHorizonRootNode={handlePickHorizonRootNode}
               onSproutForkVariant={handleSproutForkVariant}
               onSendNodesToHorizon={handleSendNodesToHorizon}
               availableMaps={allMaps}
             />
           )}
+
+          {!presenting &&
+            (Boolean(activeProjectionStageOptic) ||
+              viewMode === 'radial' ||
+              viewMode === 'capture') &&
+            canvasOverlays.map((ov) =>
+              ov.renderHudOverlay ? (
+                <React.Fragment key={`stage-hud-overlay-${ov.id}`}>
+                  {ov.renderHudOverlay({
+                    doc: editor.store.state.doc,
+                    editor,
+                    isDark: shellIsDark,
+                    collabSession,
+                    onOpenLinkedMap: handleOpenLinkedMap,
+                    availableMaps: allMaps,
+                    onOpenAttachedFiles: (files, activeIndex, sourceLabel) => {
+                      setReferenceSplit(null);
+                      editor.setNarrativeSplitOpen(false);
+                      handleOpenAttachedFiles(files, activeIndex, sourceLabel);
+                    },
+                    onOpenInspectorTab: (tab) => {
+                      setFilePreview(null);
+                      setReferenceSplit(null);
+                      editor.setNarrativeSplitOpen(false);
+                      setInspectorOpen(true);
+                      setInspectorTab(tab);
+                    },
+                    onSproutForkVariant: handleSproutForkVariant,
+                    onSendNodesToHorizon: handleSendNodesToHorizon,
+                  })}
+                </React.Fragment>
+              ) : null,
+            )}
 
           {inspectorOpen && !presenting && (
             <NodeInspector
@@ -1642,7 +1785,46 @@ function MapEditorRoutePage(): React.ReactElement {
               editor={editor}
               collabSession={collabSession}
               onCreateLinkedSubmap={async ({ ownerNodeId, submapDoc }) => {
-                await mapRepository.saveMap(submapDoc);
+                const sourceDoc = editor.store.state.doc;
+                const activePreviewFile =
+                  filePreview?.files[filePreview.activeIndex] ?? filePreview?.files[0];
+                const newAssets: Record<string, Uint8Array> = {};
+                if (activePreviewFile) {
+                  const cached = getCachedAssetBytes(sourceDoc.id, activePreviewFile.assetId);
+                  let fileBytes = cached?.bytes;
+                  if (!fileBytes) {
+                    const loaded = await mapRepository.loadMapWithAssets(sourceDoc.id);
+                    fileBytes = loaded?.assetBlobs[activePreviewFile.assetId];
+                  }
+                  if (fileBytes && fileBytes.byteLength > 0) {
+                    newAssets[activePreviewFile.assetId] = fileBytes;
+                  }
+                  if (sourceDoc.assets[activePreviewFile.assetId] && !submapDoc.assets[activePreviewFile.assetId]) {
+                    submapDoc.assets[activePreviewFile.assetId] = structuredClone(
+                      sourceDoc.assets[activePreviewFile.assetId]!,
+                    );
+                  }
+                  const subRoot = submapDoc.nodes[submapDoc.rootIds[0] ?? ''];
+                  if (subRoot) {
+                    const existingFiles = subRoot.attachments.attachedFiles ?? [];
+                    if (!existingFiles.some((f) => f.assetId === activePreviewFile.assetId)) {
+                      subRoot.attachments.attachedFiles = [
+                        ...existingFiles,
+                        { ...activePreviewFile },
+                      ];
+                    }
+                    // Перепривязываем sourceAnchor.ownerNodeId на корень подкарты, где теперь лежит файл
+                    for (const node of Object.values(submapDoc.nodes)) {
+                      const anchor = node.pluginData?.sourceAnchor as
+                        | { assetId?: string; ownerNodeId?: string }
+                        | undefined;
+                      if (anchor && anchor.assetId === activePreviewFile.assetId) {
+                        anchor.ownerNodeId = subRoot.id;
+                      }
+                    }
+                  }
+                }
+                await mapRepository.saveMap(submapDoc, newAssets);
                 editor.linkNodeToSubmap(ownerNodeId, submapDoc.id, submapDoc.meta.title);
                 await mapRepository.saveMap(editor.store.state.doc);
                 void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
@@ -1778,10 +1960,29 @@ function MapEditorRoutePage(): React.ReactElement {
         </div>
       )}
 
+      {backup && (
+        <BackupDialog request={backup.request} currentMap={backup.currentMap} workspaceId={docWorkspaceId}
+          maps={allMaps} workspaces={allWorkspaces} onClose={() => setBackup(null)} />
+      )}
       <AppSettingsModal
+        onBackups={() => openBackup()}
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         editor={editor}
+      />
+
+      <AdminWorkbenchModal />
+
+      <QuickSeedDropOverlay
+        open={quickSeedDropOpen}
+        onClose={() => setQuickSeedDropOpen(false)}
+        workspaceId={docWorkspaceId}
+        originMapId={editor.store.state.doc.id}
+        originMapTitle={docTitle}
+        onSeedDropped={() => {
+          const lex = resolveActiveUiLexicon(appSettings.uiLexiconId);
+          flashDiskFeedback(lex.quickDropSavedFeedback);
+        }}
       />
 
       <ScenarioGuidesModal

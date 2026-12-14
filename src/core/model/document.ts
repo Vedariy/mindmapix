@@ -340,6 +340,7 @@ export function createFreeNode(params: {
     params.presentation ??
     inferFreeNodePresentation(effectiveContent, params.fallbackRepresentation);
   const isStickyNote = presentation === 'sticky-note';
+  const hasBoxFrame = isStickyNote || presentation === 'box';
 
   const nodeId =
     params.id ??
@@ -364,13 +365,13 @@ export function createFreeNode(params: {
     doc.nodes[doc.rootIds[0] ?? '']?.style.branchColor ??
     CLEAN_V4_PALETTE[0]!;
 
-  const tone: FreeNoteTone = params.colorTone ?? (isStickyNote ? 'amber' : 'auto');
+  const tone: FreeNoteTone = params.colorTone ?? (hasBoxFrame ? 'amber' : 'auto');
   const swatch = tone !== 'auto' ? FREE_NOTE_TONE_PALETTE[tone] : null;
   const branchColor = params.branchColor ?? (swatch ? swatch.stroke : anchorColor);
-  const fillColor = isStickyNote
+  const fillColor = hasBoxFrame
     ? (swatch ? swatch.fill : lightenHex(branchColor, 0.89))
     : undefined;
-  const textColor = isStickyNote ? (swatch ? swatch.text : '#0f172a') : '#1e293b';
+  const textColor = hasBoxFrame ? (swatch ? swatch.text : '#0f172a') : '#1e293b';
 
   const rotation =
     params.rotation !== undefined
@@ -399,7 +400,7 @@ export function createFreeNode(params: {
     'sticky-clusters': {
       ...((params.pluginData?.['sticky-clusters'] as Record<string, unknown> | undefined) ?? {}),
       colorTone: tone,
-      variant: isStickyNote ? 'note' : 'free-node',
+      variant: hasBoxFrame ? 'note' : 'free-node',
     },
   };
 
@@ -420,8 +421,8 @@ export function createFreeNode(params: {
     geometry: {
       x,
       y,
-      width: params.width ?? (isStickyNote ? 142 : undefined),
-      height: params.height ?? (isStickyNote ? 54 : undefined),
+      width: params.width ?? (hasBoxFrame ? 142 : undefined),
+      height: params.height ?? (hasBoxFrame ? 54 : undefined),
       ...(rotation ? { rotation } : {}),
       userSized: Boolean(params.userSized),
     },
@@ -430,7 +431,7 @@ export function createFreeNode(params: {
       ...(fillColor ? { fillColor } : {}),
       boxShape: isStickyNote ? (params.boxShape ?? 'note') : params.boxShape,
       fontFamily: 'Inter',
-      fontSize: isStickyNote ? 13 : 12,
+      fontSize: hasBoxFrame ? 13 : 12,
       bold: false,
       italic: false,
       textColor,

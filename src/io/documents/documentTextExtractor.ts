@@ -118,19 +118,116 @@ function decodePdfLiteralString(raw: string): string {
   return out;
 }
 
-function decodePdfHexString(hexRaw: string): string {
-  const clean = hexRaw.replace(/\s+/g, '');
+function decodeUtf16BeHex(hex: string): string {
+  const clean = hex.replace(/\s+/g, '');
   if (!clean) return '';
-  const padded = clean.length % 2 === 1 ? `${clean}0` : clean;
-  if (padded.toUpperCase().startsWith('FEFF') && padded.length >= 8) {
-    let out = '';
-    for (let i = 4; i + 3 < padded.length; i += 4) {
-      const code = Number.parseInt(padded.slice(i, i + 4), 16);
-      if (!Number.isNaN(code) && code > 0) {
-        out += String.fromCharCode(code);
+  if (clean.length <= 2) {
+    const code = Number.parseInt(clean, 16);
+    return Number.isNaN(code) || code === 0 ? '' : String.fromCharCode(code);
+  }
+  let out = '';
+  for (let i = 0; i + 3 < clean.length; i += 4) {
+    const code = Number.parseInt(clean.slice(i, i + 4), 16);
+    if (!Number.isNaN(code) && code > 0) {
+      out += String.fromCharCode(code);
+    }
+  }
+  return out;
+}
+
+/**
+ * Разбирает секции `beginbfchar`/`endbfchar` и `beginbfrange`/`endbfrange` из PDF `/ToUnicode` CMap.
+ * Позволяет извлекать чистую кириллицу и современные Type0/CIDFont PDF без сторонних воркеров.
+ */
+export function parsePdfToUnicodeCMap(cmapText: string, target: Map<string, string>): void {
+  const bfcharBlocks = cmapText.match(/beginbfchar[\s\S]*?endbfchar/g) ?? [];
+  for (const block of bfcharBlocks) {
+    const pairRegex = /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/g;
+    let m: RegExpExecArray | null;
+    while ((m = pairRegex.exec(block)) !== null) {
+      const src = m[1]!.toUpperCase();
+      const dst = decodeUtf16BeHex(m[2]!);
+      if (dst) target.set(src, dst);
+    }
+  }
+
+  const bfrangeBlocks = cmapText.match(/beginbfrange[\s\S]*?endbfrange/g) ?? [];
+  for (const block of bfrangeBlocks) {
+    const rangeRegex =
+      /<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:<([0-9A-Fa-f]+)>|\[([\s\S]*?)\])/g;
+    let m: RegExpExecArray | null;
+    while ((m = rangeRegex.exec(block)) !== null) {
+      const startHex = m[1]!.toUpperCase();
+      const endHex = m[2]!.toUpperCase();
+      const width = startHex.length;
+      const startCode = Number.parseInt(startHex, 16);
+      const endCode = Number.parseInt(endHex, 16);
+      if (Number.isNaN(startCode) || Number.isNaN(endCode) || endCode < startCode) continue;
+      // Защита от аномально больших диапазонов
+      const count = Math.min(endCode - startCode + 1, 2048);
+
+      if (m[3] !== undefined) {
+        const baseDstHex = m[3]!;
+        const baseCode = Number.parseInt(baseDstHex, 16);
+        if (Number.isNaN(baseCode)) continue;
+        for (let offset = 0; offset < count; offset += 1) {
+          const srcKey = (startCode + offset).toString(16).toUpperCase().padStart(width, '0');
+          const dstCode = baseCode + offset;
+          if (dstCode > 0 && dstCode <= 0x10ffff) {
+            target.set(srcKey, String.fromCodePoint(dstCode));
+          }
+        }
+      } else if (m[4] !== undefined) {
+        const items = m[4].match(/<([0-9A-Fa-f]+)>/g) ?? [];
+        for (let offset = 0; offset < Math.min(count, items.length); offset += 1) {
+          const srcKey = (startCode + offset).toString(16).toUpperCase().padStart(width, '0');
+          const dst = decodeUtf16BeHex(items[offset]!.slice(1, -1));
+          if (dst) target.set(srcKey, dst);
+        }
       }
     }
-    return out;
+  }
+}
+
+function decodePdfHexString(hexRaw: string, toUnicodeMap?: Map<string, string>): string {
+  const clean = hexRaw.replace(/\s+/g, '');
+  if (!clean) return '';
+  const padded = (clean.length % 2 === 1 ? `${clean}0` : clean).toUpperCase();
+  if (padded.startsWith('FEFF') && padded.length >= 8) {
+    return decodeUtf16BeHex(padded.slice(4));
+  }
+  if (toUnicodeMap && toUnicodeMap.size > 0) {
+    // Сначала пробуем 2-байтовые (4 hex) глиф-коды (CIDFont / Type0), затем 1-байтовые (2 hex)
+    if (padded.length % 4 === 0) {
+      let mapped = '';
+      let hits = 0;
+      const chunks = padded.length / 4;
+      for (let i = 0; i < padded.length; i += 4) {
+        const key4 = padded.slice(i, i + 4);
+        const val = toUnicodeMap.get(key4);
+        if (val !== undefined) {
+          mapped += val;
+          hits += 1;
+        }
+      }
+      if (hits > 0 && hits * 2 >= chunks) {
+        return mapped;
+      }
+    }
+    let mapped1 = '';
+    let hits1 = 0;
+    const chunks1 = padded.length / 2;
+    for (let i = 0; i < padded.length; i += 2) {
+      const key2 = padded.slice(i, i + 2);
+      const val = toUnicodeMap.get(key2);
+      if (val !== undefined) {
+        mapped1 += val;
+        hits1 += 1;
+      }
+    }
+    if (hits1 > 0 && hits1 * 2 >= chunks1) {
+      return mapped1;
+    }
   }
   const bytes = new Uint8Array(padded.length / 2);
   for (let i = 0; i < bytes.length; i += 1) {
@@ -139,7 +236,10 @@ function decodePdfHexString(hexRaw: string): string {
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 }
 
-function extractTextOperatorsFromPdfContent(contentLatin1: string): string[] {
+function extractTextOperatorsFromPdfContent(
+  contentLatin1: string,
+  toUnicodeMap?: Map<string, string>,
+): string[] {
   const fragments: string[] = [];
   const btRegex = /\bBT\b([\s\S]*?)\bET\b/g;
   let btMatch: RegExpExecArray | null;
@@ -152,7 +252,7 @@ function extractTextOperatorsFromPdfContent(contentLatin1: string): string[] {
     while ((m = opRegex.exec(block)) !== null) {
       const full = m[0]!;
       if (m[1] !== undefined) {
-        const decoded = decodePdfHexString(m[1]);
+        const decoded = decodePdfHexString(m[1], toUnicodeMap);
         if (decoded.trim()) lineParts.push(decoded);
       } else if (m[2] !== undefined) {
         const arrayBody = m[2];
@@ -163,7 +263,7 @@ function extractTextOperatorsFromPdfContent(contentLatin1: string): string[] {
           if (item[1] !== undefined) {
             word += decodePdfLiteralString(item[1]);
           } else if (item[2] !== undefined) {
-            word += decodePdfHexString(item[2]);
+            word += decodePdfHexString(item[2], toUnicodeMap);
           }
         }
         if (word.trim()) lineParts.push(word);
@@ -199,7 +299,8 @@ function tryDecompressFlateStream(rawStream: Uint8Array): Uint8Array | null {
 
 function extractPdfPlainText(bytes: Uint8Array): string {
   const latin1 = new TextDecoder('latin1').decode(bytes);
-  const collected: string[] = [];
+  const contentStreams: string[] = [];
+  const toUnicodeMap = new Map<string, string>();
 
   let searchPos = 0;
   while (searchPos < latin1.length) {
@@ -240,8 +341,11 @@ function extractPdfPlainText(bytes: Uint8Array): string {
       const decodedBytes = isFlate ? tryDecompressFlateStream(rawSlice) : rawSlice;
       if (decodedBytes && decodedBytes.byteLength > 0) {
         const streamText = new TextDecoder('latin1').decode(decodedBytes);
+        if (streamText.includes('beginbfchar') || streamText.includes('beginbfrange')) {
+          parsePdfToUnicodeCMap(streamText, toUnicodeMap);
+        }
         if (streamText.includes('BT') && streamText.includes('ET')) {
-          collected.push(...extractTextOperatorsFromPdfContent(streamText));
+          contentStreams.push(streamText);
         }
       }
     }
@@ -249,6 +353,10 @@ function extractPdfPlainText(bytes: Uint8Array): string {
     searchPos = endStreamIdx + 9;
   }
 
+  const collected: string[] = [];
+  for (const streamText of contentStreams) {
+    collected.push(...extractTextOperatorsFromPdfContent(streamText, toUnicodeMap));
+  }
   return collected.join('\n').trim();
 }
 

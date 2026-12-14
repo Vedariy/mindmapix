@@ -10,7 +10,7 @@ Welcome to **`mindmapix`** — a private, **Local-First** organic mind map edito
 
 1. [Local-First Philosophy & Storage Architecture](#1-local-first-philosophy--storage-architecture)
 2. [Get Started: Launch & Your First Mind Map in 5 Minutes](#2-get-started-launch--your-first-mind-map-in-5-minutes)
-3. [Dashboard, Workspaces & Library Management](#3-dashboard-workspaces--library-management)
+3. [InStream Home Sanctuary, Workspaces, Soil & Mycorrhiza](#3-instream-home-sanctuary-workspaces-soil--mycorrhiza)
 4. [4 Synchronized Thinking Modes (Views)](#4-4-synchronized-thinking-modes-views)
 5. [Working with Nodes, Context-Adaptive Gizmo, 2D Canopy Rotation, Tree Folding, Alt-Relinking & Sticky Leaflets](#5-working-with-nodes-context-adaptive-gizmo-2d-canopy-rotation-tree-folding-alt-relinking--sticky-leaflets)
 6. [Rich Node Content, Split-Screen Document Reader & Nested Sub-maps](#6-rich-node-content-split-screen-document-reader--nested-sub-maps)
@@ -69,14 +69,24 @@ flowchart LR
 
 ---
 
-## 3. Dashboard, Workspaces & Library Management
+## 3. InStream Home Workspace, Impulses & Topology
 
-- **Two-Pane Calm Workspace Dashboard:** The left navigation sidebar organizes personal notes, engineering architectures, client engagements, and research into color-coded **Workspaces** with custom icons.
-  - Create a new workspace via **`+ Workspace`**.
-  - Move or delete maps from the compact **`⋯`** menu on any card, switch between **Grid** and **List** views, press **`/`** to jump straight into search, or click **`Download Backup`** to export your entire library as `.mindmapix.zip`.
-  - Deleting a workspace **never deletes your maps** — they safely return to the default workspace.
-- **Full-Window Drag & Drop Rescue:** Drop `.imx`, `.mmap`, `.mytx`, `.omx`, `.mindmapix.zip`, or `.json` files anywhere on the Dashboard (or directly onto an open editor window) to unpack and open them locally in milliseconds.
-- **Adaptive Progressive Start:** First-time visitors get guided action cards (*Jot Ideas*, *Break Down a Problem*, *Open Sample*), while returning users immediately see their recent maps at the top.
+By default, the Home screen uses the spatial **`InStream`** paradigm matching the editor canvas (you can switch anytime between **`InStream`** and the two-pane **`Classic`** sidebar layout in **Settings → Appearance**):
+
+- **Top Floating 3-Island Triad (`InStream`):**
+  1. **Left Island (Workspaces):** Switch across **`All`** and color-coded **Workspaces**, or click **`+`** to create a new workspace. Deleting a workspace **never deletes your maps** — they safely return to the default workspace.
+  2. **Center Island (Search `/` & 3 Library Views):** Press **`/`** to search across map titles, Horizon goals, and Impulse notes, and switch between **`Maps`** (preview cards), **`Topology`** (interactive SVG graph of cross-map `Sources ↔ Projections` and nested sub-maps across workspaces), and **`List`** (compact index).
+  3. **Right Island (`Impulses`, `Templates & Guides`, `Backups`, Personal Cocoon):** Access your zero-guilt Impulse buffer, the 3-tab guides/practices shelf, unified file import & `.mindmapix.zip` backup menu (`Inflow` vs `Preserve`), **`👓 Comfort Mode`**, theme toggle, and App Settings.
+- **Quick-Start & Stream Bar:**
+  - **Zero-Friction 1-Click Start:** Pick any of the 4 Living Surfaces (**`Organic` · `Capsules (Speed)` · `Radial` · `Stream (Fast Capture)`**) and click **`+ New Map`** for an instant blank canvas with zero questionnaires.
+  - **Topic, Question, or Stream Input:** Type (or dictate via **`🎙`**) right into the prompt bar (top islands gently quiet down while typing):
+    - **`Enter` (`To Impulses ↵`)** — captures a raw hypothesis, observation, or question into **`Impulses`** in under 2 seconds without leaving Home;
+    - **`Cmd/Ctrl + Enter` (`Unfold to Map →`)** — immediately creates a map centered on your topic (questions automatically anchor the map's **Intention**, and multi-line thought streams open straight into **`Stream / Fast Capture`** bubbles).
+- **Zero-Guilt `Impulses` Buffer & Global `Alt + Shift + S` (`⌥⇧S`) Quick Capture:**
+  - Free of `Inbox (N)` debt counters: impulses persist quietly in `IndexedDB` and surface semantic resonances (**`+ Supports`**, **`⚡ Grounding Check`**, **`✧ Cross-Map Bridge`**) against open `?` questions, unverified assumptions, and `✧ Goals` in your maps (strictly honoring `air-gapped` map privacy policies).
+  - Integrate any impulse into a map as a sticky leaflet in 1 click (automatically linking the source map when bridging across maps) or unfold it into a new map. Inside any open map, press **`Alt + Shift + S` (`⌥⇧S`)** to capture an impulse without losing focus.
+- **Continue Flow Hero, Sub-map Stacking & Full-Window Drag & Drop:**
+  - Your most recently developed map is highlighted at the top (**Continue Flow**, with 1-click entry into the canvas or its **`✧ Horizon`**). Nested **`🗺️ Sub-maps`** fold cleanly into an expandable stack on their parent card, hovering a card illuminates related source models & projections, the 3-tab **Templates & Guides** shelf lets you launch hands-on interactive practice tracks anytime, and dropping `.omx`, `.imx`, `.mmap`, `.mytx`, or `.mindmapix.zip` anywhere on the window imports instantly.
 
 ---
 
@@ -154,9 +164,9 @@ When a branch grows a wide horizontal fan of sub-branches that collides with nei
   - inside the **`•••` popup**, use the one-click preset strip: **`↺ −45°`**, **`↑ Up`**, **`↓ Down`**, **`↻ +45°`**, and **`Reset`**.
 - **Seamless Editing & 2D Canopy Untangling (`MagicWand`):** Pressing **`Tab`** on a rotated branch spawns new children further along the rotated growth vector (e.g., upward), **`Enter`** fans siblings laterally perpendicular to the growth angle, and **`Clean Up / SmartLayout`** recursively formats every nested canopy in its own 2D frame, unfolds self-crossing backward stem loops, and separates 2D subtree + Bezier contours across siblings, hemispheres, and `MultiMaps` while preserving intentional canopy rotations.
 
-### Marquee Selection, Pro Panning & Smart Clipboard Paste (`Cmd/Ctrl + V`)
-- **Marquee Selection by Default:** Drag with the **Left Mouse Button (LMB)** on empty canvas space to box-select branches, blocks, relationships, and sticky notes (`Shift` / `Cmd/Ctrl` adds or toggles selection).
-- **Editor-Standard Panning:** Pan freely with the **Middle Mouse Button (MMB)**, a **three-finger gesture** on trackpad/touchscreen, two-finger trackpad scroll, or **`Space + LMB Drag`**.
+### Free-Canvas Panning, Cursor Zoom, Marquee Selection & Smart Clipboard Paste (`Cmd/Ctrl + V`)
+- **Natural Panning & Zoom:** Pan the canvas with a **three-finger gesture** on trackpad/touchscreen, dragging on empty canvas background, **Middle Mouse Button (MMB)**, or **`Space + LMB Drag`** (`MMB` and `Space + LMB` work even directly over nodes). Zoom smoothly around the cursor / touch midpoint with **two fingers** or the **mouse wheel** (no `Ctrl/Cmd` needed).
+- **Marquee Box Selection:** Hold **`Shift` + Drag** on empty canvas space (`Cmd/Ctrl + Drag` toggles selection) or toggle the **Marquee (`V` / `M`, `H` or `Esc` to return)** tool in the bottom dock to box-select branches, blocks, relationships, and sticky notes.
 - **3-State Context-Aware Paste (`Cmd/Ctrl + V`):**
   1. **Tree node / branch selected:** Pasted text, URLs, or images immediately attach as a new **`Box` child branch** of the selected node.
   2. **Free sticky note selected:** Pasted content lands in the nearest free slot next to that note, growing or forming an **organic cluster**.
@@ -177,6 +187,28 @@ The **`sticky-clusters`** plugin lets you jot down loose thoughts anywhere near 
 - **Spawn Leaflets:** **`Alt + Double-Click`** anywhere on the empty canvas (or enable **`🗒 Leaflets`** mode in the top-right toolbar for plain double-click creation). Pressing **`Tab`** while typing spawns the next adjacent leaflet in the same cluster.
 - **Automatic Organic Clusters:** Nearby leaflets automatically merge inside a smooth organic hull (double-click its pill header to name the cluster). Each cluster is coordinate-tethered to the nearest map branch and moves smoothly with it (collapsing neatly into a `🗒 N` badge when its host branch is folded).
 - **Clone & Crystallize into Branches:** Hold **`Shift + Drag`** to clone a leaflet or entire cluster, or drag any leaflet/cluster **onto a map node** (or click `🌿` on the cluster header) to crystallize it into real child branches!
+
+### Thought space
+
+Open **Мысли** in the upper left of the free canvas. The commands below use the labels shown in the editor.
+
+1. Select several notes, or choose them in **Мысли → Выбрать состав…**. Click **Обвести вместе** to keep them together without changing their parents or positions. A name is optional.
+2. Open the group label and choose **Примерить рядом**. Move the preview with the pointer or arrow keys. Nearby topics are suggestions. Only checked topics are stored. Press **Esc** to cancel.
+3. Check two topics and click **Оставить здесь** to save one projection in both contexts. Use **Сравнить по отдельности → Оставить обе** to create two readings with independent annotations. Undo restores the original projection.
+4. Choose **Собрать мысль**, select the readings and choose a position. Write a conclusion or use **Оставить без названия**. Revisit its sources or give it a name later in **Из чего возникло**.
+
+A projection keeps the labels it was based on. Open it to compare with changed sources. After deleting a source, use **Мысли → Выдержки из удалённых записей** to remove its saved labels from the current document. This cannot retract copies already shared.
+
+**Показать в другой карте** works between local maps outside a live session. Review any text you include, then confirm the placement in the destination. Anyone you later share that map with will receive the included text. In a live session, saved changes are visible to participants. A read-only participant can still preview a placement locally.
+
+### Exploring a thought in depth
+
+Select a node and open **Мысли → Погрузиться**. The circular layers button on a composition also opens this view. Use the **Целое — Части** slider, the mouse wheel or a two-finger gesture to reveal its parts. Select a part to go deeper. **Esc** dismisses details or returns one level. The path at the top lets you return to an earlier level. Close the view to return to the canvas.
+
+- **Свернуть в узел** folds a contour or a selection into a node. Choose a position, optionally name it and click **Свернуть здесь**. The original nodes keep their positions, parents and connections. Dashed lines represent external links. **Связи и контекст** lists their actual endpoints.
+- **Развернуть на карте** shows the original parts alongside the new node. **Скрыть части на карте** restores the compact view. This toggle is local to the current session. A part shared by two folded groups stays visible. Undo reverses creation of the composition.
+- **Другое раскрытие** adds an alternative grouping of existing nodes. **Добавить ветвь** creates an actual child in the document.
+- **Мысли → Вставить карту как узел** links a local map. Open **Погрузиться → Войти в карту** to explore it read-only. Private map navigation is unavailable in shared sessions. A standalone OMX import keeps only the caption. Include both maps in the same backup to retain the link.
 
 ### Central & Box Semantic Shapes
 - **6 Central Idea Shapes:** Ellipse, Rounded Card, Rectangle, Cloud, Hexagon, Diamond.
@@ -319,10 +351,17 @@ Collaborate live across browsers over **WebRTC + Yjs CRDT** with zero database s
 
 ## 11. Import, Export & Backup Format Matrix
 
+Choose **My maps → Backups** next to **Library**. The same panel opens from the library, Home settings and the editor’s **Projection** menu.
+
+Choose a workspace or **All workspaces**. Review the maps, attachments and notes, including linked submaps from other workspaces. On desktop, hover over a title to locate its star. Download the ZIP and check your downloads. The date records when this browser generated the archive. The change count compares map IDs and modification times for the selected scope.
+
+Choose **Restore from file** or drop the ZIP into the window. Review the preview and confirm to add the contents. Matching IDs create separate copies. New archives include star positions and manual links between included maps. Version history stays in the original browser.
+
+
 | Format | Import | Export | Fidelity & Included Data |
 | :--- | :---: | :---: | :--- |
 | **`.omx` (`mindmapix` archive)** | ✅ | ✅ (`Cmd/Ctrl+S`) | **100% lossless:** geometry, curves, themes, MultiMaps, notes, sticky clusters, images, all `📎` binary files, relationships, AQAL plugin metadata |
-| **`.mindmapix.zip` (library backup)** | ✅ | ✅ | Complete backup of all workspaces, mind maps, nested sub-maps, and binary assets in one archive |
+| **`.mindmapix.zip` (library backup)** | ✅ | ✅ | Complete backup of workspaces, mind maps, nested sub-maps, Horizon source links, `Impulses` buffer, and binary assets in one archive |
 | **`.imx` (iMindMap v7 / v10 / v11)** | ✅ | — | Trees, `MultiMaps`, `branchBox`, custom Bezier handles, colors, HTML notes, links, task metadata, relationships, embedded images |
 | **`.mmap` (MindManager)** | ✅ | — | Central & subtopics, `FloatingTopics`, colors, bold text, notes, hyperlinks, task completion/priority, `Relationships` |
 | **`.mytx` (ThinkIt / MyThoughts)** | ✅ | — | Nodes, Bezier curves, Cocoa-HTML titles, `#RRGGBBAA` colors, auto-detected URLs, embedded images |
@@ -370,13 +409,15 @@ Press **`Cmd/Ctrl + ,`** (or click the gear icon in the top-right toolbar):
 | `Alt + L` | Lock / unlock node against edits |
 | `Alt + 1` / `2` / `3` / `4` *(Fast Capture + AQAL)* | Target bubble stream into `UL` / `UR` / `LR` / `LL` quadrant |
 | `Delete` or `Backspace` | Delete selected nodes, sticky leaflets, and/or relationships |
-| `LMB Drag` *(on empty canvas)* | Marquee box selection across branches, boxes, relationships, and sticky notes |
-| `Middle Mouse Drag (MMB)` / `3-Finger Drag` / `Space + LMB` | Pan canvas (`Cmd/Ctrl + Wheel` to zoom) |
+| `3-Finger Drag` / Empty-Space Drag / `MMB` / `Space + LMB` | Pan canvas (`2-Finger` or `Mouse Wheel` to zoom) |
+| `Shift + Drag` *(or `Marquee` tool `V` in dock)* | Marquee box selection across branches, boxes, relationships, and sticky notes |
 | `Cmd/Ctrl + V` | Smart context paste: into `Box` child branch (if tree node selected), adjacent cluster slot (if sticky note selected), or under cursor on visible canvas |
 | `Drag / Click ↺ Orb` *(on expanded parent branch)* | Smooth 2D canopy rotation with compass HUD (`Shift` `15°`, `Alt/⌘` freehand) / Click `+45°` (`Shift+Click` `−45°`, `Alt+Click` or double-click reset) |
 | `F` or `Cmd/Ctrl + 0` | Fit entire map to viewport |
 | `Cmd/Ctrl + Z` / `Cmd/Ctrl + Shift + Z` (`Cmd+Y`) | Undo / Redo (150+ steps; isolated per user in `Live P2P`) |
 | `Alt + H` | Toggle History drawer (session action timeline + persistent version snapshots) |
+| `Alt + Shift + S` (`⌥⇧S`) | Quick-capture an idea, hypothesis, or question into `Impulses` without leaving the open map (on Home: focus the quick-start prompt) |
+| `/` *(on Home screen)* | Instant focus on search across maps, Horizon goals, and Impulses |
 | `Cmd/Ctrl + K` | Toggle Outline & live search drawer |
 | `Cmd/Ctrl + S` / `Cmd/Ctrl + O` | Save `.omx` archive (or overwrite linked local file) / Open map archive |
 | `Cmd/Ctrl + ,` | Open App Settings |

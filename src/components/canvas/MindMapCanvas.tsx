@@ -1,4 +1,5 @@
 import { useStore } from '@tanstack/react-store';
+import { resolveCanvasFolds } from '../../core/model/canvasFolds';
 import React, {
   useCallback,
   useEffect,
@@ -34,6 +35,12 @@ import {
   findCanvasObjectsInRect,
   normalizeWorldRect,
 } from '../../core/geometry/hitTest';
+import {
+  type CanvasMultiFingerCallbacks,
+  type CanvasMultiFingerController,
+  attachCanvasMultiFingerGestures,
+  computeWheelZoomFactor,
+} from '../../core/geometry/canvasGesturePhysics';
 import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoomGuard';
 import {
@@ -116,6 +123,14 @@ type DragState =
       type: 'pan';
       lastClientX: number;
       lastClientY: number;
+    }
+  | {
+      type: 'bgPan';
+      startClientX: number;
+      startClientY: number;
+      lastClientX: number;
+      lastClientY: number;
+      moved: boolean;
     }
   | {
       type: 'threeFingerPan';
@@ -239,7 +254,7 @@ interface MindMapCanvasProps {
   spacePressed: boolean;
   onOpenInspectorTab: (tab: 'style' | 'content') => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
-  onOpenLinkedMap?: (linkedMapId: string) => void;
+  onOpenLinkedMap?: (linkedMapId: string, focusNodeId?: string) => void | Promise<void>;
   onPickHorizonRootNode?: (nodeId: string) => boolean;
   onSproutForkVariant?: (parentNodeId: string, variantId: string) => Promise<void> | void;
   onSendNodesToHorizon?: (nodeIds: string[]) => void;
@@ -376,13 +391,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     getPinnedGizmoSnapshot,
   );
   const [dragState, setDragState] = useState<DragState | null>(null);
-  const threeFingerTouchRef = useRef<{ active: boolean; lastX: number; lastY: number } | null>(
-    null,
-  );
-  const activeTouchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const threeFingerPointerRef = useRef<{ active: boolean; lastX: number; lastY: number } | null>(
-    null,
-  );
+  const multiFingerControllerRef = useRef<CanvasMultiFingerController | null>(null);
+  const multiFingerCallbacksRef = useRef<CanvasMultiFingerCallbacks>({
+    onZoomAtLocalPoint: () => {},
+    onPanBy: () => {},
+  });
   const [popupNodeId, setPopupNodeId] = useState<string | null>(null);
   const [connectingSourceId, setConnectingSourceId] = useState<string | null>(null);
   const [cursorWorld, setCursorWorld] = useState<Point>({ x: 0, y: 0 });
@@ -431,13 +444,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
   const doc = useStore(editor.store, (s) => s.doc);
   const canvasTool = useStore(editor.store, (s) => s.canvasTool);
-  const effectivePanMode = spacePressed || canvasTool === 'pan';
+  const forceCapturePanMode = spacePressed;
   const appSettings = useAppSettings();
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
   const selectedRelIds = useStore(editor.store, (s) => s.selectedRelIds);
   const hoveredNodeId = useStore(editor.store, (s) => s.hoveredNodeId);
   const editingNodeId = useStore(editor.store, (s) => s.editingNodeId);
+  const editingSeedText = useStore(editor.store, (s) => s.editingSeedText);
   const editingRelId = useStore(editor.store, (s) => s.editingRelId);
   const localPreviewVariantByNodeId = useStore(
     editor.store,
@@ -591,15 +605,19 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return () => window.clearTimeout(timer);
   }, [editingRelId, editor]);
 
-  // Отмена режима проведения связи или Quick Look по Escape
+  // Отмена режима проведения связи, Quick Look или меню «•••» по Escape
   useEffect(() => {
-    if (!connectingSourceId && !quickLookNodeId) return;
+    if (!connectingSourceId && !quickLookNodeId && !popupNodeId) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (quickLookNodeId) {
           e.preventDefault();
           e.stopPropagation();
           setQuickLookNodeId(null);
+        } else if (popupNodeId) {
+          e.preventDefault();
+          e.stopPropagation();
+          setPopupNodeId(null);
         } else if (connectingSourceId) {
           setConnectingSourceId(null);
         }
@@ -607,13 +625,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [connectingSourceId, quickLookNodeId]);
+  }, [connectingSourceId, quickLookNodeId, popupNodeId]);
 
   useEffect(() => {
-    if (effectivePanMode) {
+    if (forceCapturePanMode) {
       cancelEmptySpaceHold();
     }
-  }, [effectivePanMode, cancelEmptySpaceHold]);
+  }, [forceCapturePanMode, cancelEmptySpaceHold]);
 
   const clientToWorld = (clientX: number, clientY: number): Point => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -695,157 +713,63 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       const localX = e.clientX - rect.left;
       const localY = e.clientY - rect.top;
 
-      // Ручной скролл/зум отключает режим следования за чужой камерой
+      // Ручной зум отключает режим следования за чужой камерой
       collabSession?.onManualViewportInteraction();
 
-      if (e.ctrlKey || e.metaKey) {
-        const sens = appSettingsStore.state.zoomSensitivity;
-        const zoomFactor = Math.exp(-e.deltaY * 0.0045 * sens);
+      const zoomFactor = computeWheelZoomFactor(e, appSettingsStore.state.zoomSensitivity);
+      if (zoomFactor !== 1) {
         editor.zoomAtScreenPoint(zoomFactor, localX, localY);
-      } else {
-        editor.panBy(-e.deltaX, -e.deltaY);
       }
     };
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, [editor, collabSession]);
+  }, [cancelEmptySpaceHold, editor, collabSession]);
 
-  // Панорамирование тремя пальцами (TouchEvent + W3C Multi-Touch PointerEvent)
+  multiFingerCallbacksRef.current = {
+    onGestureInterrupt: () => {
+      cancelEmptySpaceHold();
+      setCreatePadState(null);
+      setPopupNodeId(null);
+      if (editor.store.state.activeTransaction) {
+        editor.cancelTransaction();
+      }
+      setDragState((prev) => (prev && prev.type !== 'threeFingerPan' ? null : prev));
+    },
+    onZoomAtLocalPoint: (zoomFactor, localX, localY) => {
+      collabSession?.onManualViewportInteraction();
+      editor.zoomAtScreenPoint(zoomFactor, localX, localY);
+    },
+    onPanBy: (dx, dy) => {
+      collabSession?.onManualViewportInteraction();
+      editor.panBy(dx, dy);
+    },
+    onThreeFingerPanStateChange: (active, centroid) => {
+      if (active) {
+        setDragState({
+          type: 'threeFingerPan',
+          lastCentroidX: centroid?.x ?? 0,
+          lastCentroidY: centroid?.y ?? 0,
+        });
+      } else {
+        setDragState((prev) => (prev?.type === 'threeFingerPan' ? null : prev));
+      }
+    },
+  };
+
+  // Масштабирование двумя пальцами (Touch / Pointer / Safari Gesture) и панорамирование тремя пальцами
   useEffect(() => {
     const el = svgRef.current;
     if (!el) return;
-
-    const getThreeTouchesCentroid = (touches: TouchList): { x: number; y: number } => ({
-      x: (touches[0]!.clientX + touches[1]!.clientX + touches[2]!.clientX) / 3,
-      y: (touches[0]!.clientY + touches[1]!.clientY + touches[2]!.clientY) / 3,
-    });
-
-    const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length >= 2) {
-        cancelEmptySpaceHold();
-      }
-      if (e.touches.length === 3) {
-        e.preventDefault();
-        const c = getThreeTouchesCentroid(e.touches);
-        if (editor.store.state.activeTransaction) {
-          editor.cancelTransaction();
-        }
-        threeFingerTouchRef.current = { active: true, lastX: c.x, lastY: c.y };
-        setPopupNodeId(null);
-        collabSession?.onManualViewportInteraction();
-        setDragState({ type: 'threeFingerPan', lastCentroidX: c.x, lastCentroidY: c.y });
-      } else if (threeFingerTouchRef.current?.active) {
-        e.preventDefault();
-      }
-    };
-
-    const onTouchMove = (e: TouchEvent) => {
-      if (!threeFingerTouchRef.current?.active) return;
-      e.preventDefault();
-      if (e.touches.length === 3) {
-        const c = getThreeTouchesCentroid(e.touches);
-        const dx = c.x - threeFingerTouchRef.current.lastX;
-        const dy = c.y - threeFingerTouchRef.current.lastY;
-        threeFingerTouchRef.current.lastX = c.x;
-        threeFingerTouchRef.current.lastY = c.y;
-        if (dx !== 0 || dy !== 0) {
-          editor.panBy(dx, dy);
-        }
-      }
-    };
-
-    const onTouchEndOrCancel = (e: TouchEvent) => {
-      if (!threeFingerTouchRef.current?.active) return;
-      if (e.touches.length === 0) {
-        threeFingerTouchRef.current = null;
-        setDragState((prev) => (prev?.type === 'threeFingerPan' ? null : prev));
-      } else if (e.touches.length === 3) {
-        const c = getThreeTouchesCentroid(e.touches);
-        threeFingerTouchRef.current.lastX = c.x;
-        threeFingerTouchRef.current.lastY = c.y;
-      }
-    };
-
-    const computePointerCentroid = (
-      pts: Map<number, { x: number; y: number }>,
-    ): { x: number; y: number } => {
-      let sx = 0;
-      let sy = 0;
-      for (const p of pts.values()) {
-        sx += p.x;
-        sy += p.y;
-      }
-      const n = Math.max(1, pts.size);
-      return { x: sx / n, y: sy / n };
-    };
-
-    const onTouchPointerDown = (e: PointerEvent) => {
-      if (e.pointerType !== 'touch') return;
-      activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (activeTouchPointersRef.current.size >= 2) {
-        cancelEmptySpaceHold();
-      }
-      if (activeTouchPointersRef.current.size === 3 && !threeFingerTouchRef.current?.active) {
-        const c = computePointerCentroid(activeTouchPointersRef.current);
-        if (editor.store.state.activeTransaction) {
-          editor.cancelTransaction();
-        }
-        threeFingerPointerRef.current = { active: true, lastX: c.x, lastY: c.y };
-        setPopupNodeId(null);
-        collabSession?.onManualViewportInteraction();
-        setDragState({ type: 'threeFingerPan', lastCentroidX: c.x, lastCentroidY: c.y });
-      }
-    };
-
-    const onTouchPointerMove = (e: PointerEvent) => {
-      if (e.pointerType !== 'touch' || !activeTouchPointersRef.current.has(e.pointerId)) return;
-      activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (
-        threeFingerPointerRef.current?.active &&
-        !threeFingerTouchRef.current?.active &&
-        activeTouchPointersRef.current.size === 3
-      ) {
-        const c = computePointerCentroid(activeTouchPointersRef.current);
-        const dx = c.x - threeFingerPointerRef.current.lastX;
-        const dy = c.y - threeFingerPointerRef.current.lastY;
-        threeFingerPointerRef.current.lastX = c.x;
-        threeFingerPointerRef.current.lastY = c.y;
-        if (dx !== 0 || dy !== 0) {
-          editor.panBy(dx, dy);
-        }
-      }
-    };
-
-    const onTouchPointerUp = (e: PointerEvent) => {
-      if (e.pointerType !== 'touch') return;
-      activeTouchPointersRef.current.delete(e.pointerId);
-      if (threeFingerPointerRef.current?.active && activeTouchPointersRef.current.size === 0) {
-        threeFingerPointerRef.current = null;
-        setDragState((prev) => (prev?.type === 'threeFingerPan' ? null : prev));
-      }
-    };
-
-    el.addEventListener('touchstart', onTouchStart, { passive: false });
-    el.addEventListener('touchmove', onTouchMove, { passive: false });
-    el.addEventListener('touchend', onTouchEndOrCancel);
-    el.addEventListener('touchcancel', onTouchEndOrCancel);
-    el.addEventListener('pointerdown', onTouchPointerDown, { capture: true });
-    window.addEventListener('pointermove', onTouchPointerMove);
-    window.addEventListener('pointerup', onTouchPointerUp);
-    window.addEventListener('pointercancel', onTouchPointerUp);
-
+    const ctrl = attachCanvasMultiFingerGestures(el, multiFingerCallbacksRef);
+    multiFingerControllerRef.current = ctrl;
     return () => {
-      el.removeEventListener('touchstart', onTouchStart);
-      el.removeEventListener('touchmove', onTouchMove);
-      el.removeEventListener('touchend', onTouchEndOrCancel);
-      el.removeEventListener('touchcancel', onTouchEndOrCancel);
-      el.removeEventListener('pointerdown', onTouchPointerDown, { capture: true });
-      window.removeEventListener('pointermove', onTouchPointerMove);
-      window.removeEventListener('pointerup', onTouchPointerUp);
-      window.removeEventListener('pointercancel', onTouchPointerUp);
+      ctrl.detach();
+      if (multiFingerControllerRef.current === ctrl) {
+        multiFingerControllerRef.current = null;
+      }
     };
-  }, [editor, collabSession]);
+  }, []);
 
   useEffect(() => {
     if (!dragState) return;
@@ -853,8 +777,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     const onPointerMove = (e: PointerEvent) => {
       if (
         dragState.type === 'threeFingerPan' ||
-        threeFingerTouchRef.current?.active ||
-        threeFingerPointerRef.current?.active
+        multiFingerControllerRef.current?.isMultiFingerActive()
       ) {
         return;
       }
@@ -867,6 +790,37 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           ...dragState,
           lastClientX: e.clientX,
           lastClientY: e.clientY,
+        });
+        return;
+      }
+
+      if (dragState.type === 'bgPan') {
+        const screenDist = Math.hypot(
+          e.clientX - dragState.startClientX,
+          e.clientY - dragState.startClientY,
+        );
+        if (emptySpaceHoldRef.current && screenDist > EMPTY_SPACE_HOLD_DRIFT_PX) {
+          cancelEmptySpaceHold();
+        }
+        if (!dragState.moved && screenDist < 3) {
+          return;
+        }
+        if (screenDist > EMPTY_SPACE_HOLD_DRIFT_PX) {
+          cancelEmptySpaceHold();
+        }
+        const refX = dragState.moved ? dragState.lastClientX : dragState.startClientX;
+        const refY = dragState.moved ? dragState.lastClientY : dragState.startClientY;
+        const dx = e.clientX - refX;
+        const dy = e.clientY - refY;
+        if (dx !== 0 || dy !== 0) {
+          collabSession?.onManualViewportInteraction();
+          editor.panBy(dx, dy);
+        }
+        setDragState({
+          ...dragState,
+          lastClientX: e.clientX,
+          lastClientY: e.clientY,
+          moved: true,
         });
         return;
       }
@@ -1166,12 +1120,40 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
     const onPointerUp = (e: PointerEvent) => {
       if (dragState.type === 'threeFingerPan') {
-        if (
-          !threeFingerTouchRef.current?.active &&
-          !threeFingerPointerRef.current?.active
-        ) {
+        if (!multiFingerControllerRef.current?.isMultiFingerActive()) {
           setDragState(null);
         }
+        return;
+      }
+
+      if (dragState.type === 'bgPan') {
+        const wasStationaryTouchHoldCandidate =
+          e.pointerType === 'touch' && emptySpaceHoldRef.current !== null && !dragState.moved;
+        cancelEmptySpaceHold();
+
+        if (!dragState.moved) {
+          editor.selectNode(null);
+          for (const ov of canvasOverlays) {
+            ov.onCanvasBackgroundClearSelection?.();
+          }
+          if (wasStationaryTouchHoldCandidate) {
+            const now = Date.now();
+            const prevTap = lastTouchBgTapRef.current;
+            if (
+              prevTap &&
+              now - prevTap.ts <= TOUCH_DOUBLE_TAP_MAX_DELAY_MS &&
+              Math.hypot(e.clientX - prevTap.clientX, e.clientY - prevTap.clientY) <=
+                TOUCH_DOUBLE_TAP_MAX_DIST_PX
+            ) {
+              lastTouchBgTapRef.current = null;
+              setDragState(null);
+              createStickyNoteAtWorldPoint(clientToWorld(e.clientX, e.clientY));
+              return;
+            }
+            lastTouchBgTapRef.current = { ts: now, clientX: e.clientX, clientY: e.clientY };
+          }
+        }
+        setDragState(null);
         return;
       }
 
@@ -1370,6 +1352,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
 
     const onKeyChange = (e: KeyboardEvent) => {
+      if (dragState.type === 'bgPan') {
+        if (e.key === 'Escape') {
+          cancelEmptySpaceHold();
+          setDragState(null);
+        }
+        return;
+      }
+
       if (dragState.type === 'marquee') {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -1449,9 +1439,49 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       canopySummariesByNodeId,
     ],
   );
-  const visibleIds = semanticLod.lodVisibleNodeIds;
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+  const toggleGroup = useCallback((id: string) => {
+    setExpandedGroups((before) => {
+      const next = new Set(before);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const groups = useMemo(() => {
+    const result = new Map<string, readonly string[]>();
+    for (const layer of canvasOverlays) {
+      layer.nodeCompositions?.(doc).forEach((members, id) => result.set(id, members));
+    }
+    return result;
+  }, [canvasOverlays, doc.nodes, doc.pluginData]);
+  const hiddenGroups = useMemo(() => {
+    if (!groups.size) return new Map<string, string>();
+    return resolveCanvasFolds(
+      groups,
+      semanticLod.lodVisibleNodeIds,
+      expandedGroups,
+      editingNodeId ? [...selectedNodeIds, editingNodeId] : selectedNodeIds,
+    );
+  }, [groups, semanticLod.lodVisibleNodeIds, expandedGroups, selectedNodeIds, editingNodeId]);
+  const visibleIds = useMemo(
+    () =>
+      hiddenGroups.size
+        ? semanticLod.lodVisibleNodeIds.filter((id) => !hiddenGroups.has(id))
+        : semanticLod.lodVisibleNodeIds,
+    [hiddenGroups, semanticLod.lodVisibleNodeIds],
+  );
   lodVisibleIdsRef.current = visibleIds;
   const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
+  const canvasFolds = useMemo(
+    () => ({
+      hidden: hiddenGroups,
+      expanded: expandedGroups,
+      toggle: toggleGroup,
+      visible: visibleSet,
+    }),
+    [hiddenGroups, expandedGroups, toggleGroup, visibleSet],
+  );
   const collapsedHiddenFreeByHost = useMemo(
     () =>
       new Map(
@@ -1504,7 +1534,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const startNodeMove = (nodeId: string, e: React.PointerEvent) => {
     editor.dismissActiveEditing();
     blurActiveExternalTextControl(e.target);
-    if (e.button === 1 || effectivePanMode) {
+    if (e.button === 1 || forceCapturePanMode) {
       setDragState({ type: 'pan', lastClientX: e.clientX, lastClientY: e.clientY });
       return;
     }
@@ -2163,13 +2193,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       <svg
         ref={svgRef}
         className={`canvas-stage ${
-          dragState?.type === 'pan' || dragState?.type === 'threeFingerPan'
+          dragState?.type === 'pan' ||
+          dragState?.type === 'threeFingerPan' ||
+          (dragState?.type === 'bgPan' && dragState.moved)
             ? 'panning'
-            : effectivePanMode
+            : forceCapturePanMode
               ? 'pan-ready'
               : dragState?.type === 'marquee' && dragState.moved
                 ? 'marquee-selecting'
-                : 'select-mode'
+                : canvasTool === 'select'
+                  ? 'select-mode'
+                  : ''
         } ${dragState?.type === 'createBranch' || connectingSourceId ? 'creating-branch' : ''}`}
         data-spotlight-active={attentionMask ? 'true' : undefined}
         data-spotlight-profile={attentionMask?.profileId}
@@ -2180,14 +2214,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           }
         }}
         onPointerDownCapture={(e) => {
-          if (
-            threeFingerTouchRef.current?.active ||
-            threeFingerPointerRef.current?.active
-          ) {
+          if (multiFingerControllerRef.current?.isMultiFingerActive()) {
             return;
           }
-          // Панорамирование зажатым колёсиком мыши (MMB) или ЛКМ с Пробелом / в режиме «Панорама» работает из любой точки холста
-          if (e.button === 1 || (e.button === 0 && effectivePanMode)) {
+          // Панорамирование зажатым колёсиком мыши (MMB) или Пробел + ЛКМ работает из любой точки холста (в т.ч. поверх узлов)
+          if (e.button === 1 || (e.button === 0 && forceCapturePanMode)) {
             e.preventDefault();
             e.stopPropagation();
             editor.dismissActiveEditing();
@@ -2269,14 +2300,11 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           }
         }}
         onPointerDown={(e) => {
-          if (
-            threeFingerTouchRef.current?.active ||
-            threeFingerPointerRef.current?.active
-          ) {
+          if (multiFingerControllerRef.current?.isMultiFingerActive()) {
             cancelEmptySpaceHold();
             return;
           }
-          if (e.button === 0 && !effectivePanMode) {
+          if (e.button === 0 && !forceCapturePanMode) {
             const targetEl = e.target as Element;
             const isBgTarget =
               e.target === svgRef.current ||
@@ -2292,43 +2320,56 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 return;
               }
               const isMod = e.metaKey || e.ctrlKey;
-              const mode: 'replace' | 'add' | 'toggle' = isMod
-                ? 'toggle'
-                : e.shiftKey
-                  ? 'add'
-                  : 'replace';
               const startWorld = clientToWorld(e.clientX, e.clientY);
-              const st = editor.store.state;
-              const initRect = normalizeWorldRect(startWorld, startWorld);
-              for (const ov of canvasOverlays) {
-                ov.onCanvasMarqueeSelect?.({
-                  doc: st.doc,
-                  editor,
-                  worldRect: initRect,
+              const wantMarquee = canvasTool === 'select' || e.shiftKey || isMod;
+
+              if (wantMarquee) {
+                const mode: 'replace' | 'add' | 'toggle' = isMod
+                  ? 'toggle'
+                  : e.shiftKey
+                    ? 'add'
+                    : 'replace';
+                const st = editor.store.state;
+                const initRect = normalizeWorldRect(startWorld, startWorld);
+                for (const ov of canvasOverlays) {
+                  ov.onCanvasMarqueeSelect?.({
+                    doc: st.doc,
+                    editor,
+                    worldRect: initRect,
+                    mode,
+                    phase: 'start',
+                  });
+                }
+                setDragState({
+                  type: 'marquee',
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  currentClientX: e.clientX,
+                  currentClientY: e.clientY,
+                  startWorld,
+                  currentWorld: startWorld,
                   mode,
-                  phase: 'start',
+                  baseNodeIds: [...st.selectedNodeIds],
+                  baseRelIds: [...st.selectedRelIds],
+                  moved: false,
+                });
+              } else {
+                setDragState({
+                  type: 'bgPan',
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  lastClientX: e.clientX,
+                  lastClientY: e.clientY,
+                  moved: false,
                 });
               }
-              setDragState({
-                type: 'marquee',
-                startClientX: e.clientX,
-                startClientY: e.clientY,
-                currentClientX: e.clientX,
-                currentClientY: e.clientY,
-                startWorld,
-                currentWorld: startWorld,
-                mode,
-                baseNodeIds: [...st.selectedNodeIds],
-                baseRelIds: [...st.selectedRelIds],
-                moved: false,
-              });
 
               cancelEmptySpaceHold();
               if (
                 !isMod &&
                 !e.shiftKey &&
                 !e.altKey &&
-                activeTouchPointersRef.current.size <= 1
+                (multiFingerControllerRef.current?.getActiveTouchPointerCount() ?? 0) <= 1
               ) {
                 const containerRect =
                   containerRef.current?.getBoundingClientRect() ??
@@ -2355,7 +2396,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   emptySpaceHoldRef.current = null;
                   setHoldProgressPoint(null);
                   setDragState((prev) =>
-                    prev?.type === 'marquee' && !prev.moved ? null : prev,
+                    (prev?.type === 'marquee' || prev?.type === 'bgPan') && !prev.moved
+                      ? null
+                      : prev,
                   );
                   suppressContextMenuUntilRef.current = Date.now() + 700;
                   setCreatePadState({
@@ -2474,11 +2517,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             ov.renderWorldUnderlay ? (
               <React.Fragment key={`world-underlay-${ov.id}`}>
                 {ov.renderWorldUnderlay({
+                  canvasFolds,
                   doc,
                   editor,
                   isDark: isDarkTheme,
                   zoom,
-                  spacePressed: effectivePanMode,
+                  spacePressed: forceCapturePanMode,
                   onOpenAttachedFiles,
                   onOpenInspectorTab,
                 })}
@@ -2488,6 +2532,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
           {/* Слой 0: Облачные границы (Cloud Boundaries) вокруг поддеревьев */}
           {(doc.boundaries ?? []).map((b) => {
+            if (hiddenGroups.has(b.nodeId)) return null;
             const cloud = computeSubtreeCloudPath(doc, b.nodeId);
             if (!cloud) return null;
             return (
@@ -2548,6 +2593,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               <g
                 key={`branch-${id}`}
                 data-branch-node-id={id}
+                data-root-topic={parent.id === doc.rootIds[0] ? parent.childrenIds.indexOf(id) : undefined}
                 opacity={branchOpacity}
                 onPointerEnter={() => enterNodeHover(id)}
                 onPointerLeave={() => scheduleLeaveNodeHover(id)}
@@ -3145,6 +3191,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               return (
                 <g
                   key={`central-${id}`}
+                  data-map-center={id === doc.rootIds[0] && (doc.viewport.x !== 0 || doc.viewport.y !== 0) ? true : undefined}
                   data-node-id={id}
                   opacity={attentionMask ? attentionMask.getNodeOpacity(id) : undefined}
                   transform={
@@ -4892,11 +4939,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             ov.renderWorldOverlay ? (
               <React.Fragment key={`world-overlay-${ov.id}`}>
                   {ov.renderWorldOverlay({
+                    canvasFolds,
                     doc,
                     editor,
                     isDark: isDarkTheme,
                     zoom,
-                    spacePressed: effectivePanMode,
+                    spacePressed: forceCapturePanMode,
                     onOpenAttachedFiles,
                     onOpenInspectorTab,
                     onSproutForkVariant,
@@ -5335,6 +5383,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           key={editingNode.id}
           doc={doc}
           node={editingNode}
+          initialSeedText={editingSeedText}
           isDarkTheme={isDarkTheme}
           onDraftChange={handleInlineDraftChange}
           onCommit={(nodeId, text) => {
@@ -5483,6 +5532,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         ov.renderHudOverlay ? (
           <React.Fragment key={`hud-overlay-${ov.id}`}>
             {ov.renderHudOverlay({
+              canvasFolds,
+              collabSession,
+              onOpenLinkedMap,
               doc,
               editor,
               isDark: isDarkTheme,

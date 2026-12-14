@@ -112,6 +112,7 @@ export interface ActiveFieldAgentState {
 }
 
 export interface PeerPresence {
+  thoughtSpaceVersion?: number;
   clientId: number;
   userId: string;
   name: string;
@@ -289,6 +290,7 @@ export class CollabSessionManager {
     networkSettings?: CustomNetworkSettings;
   }): Promise<RoomCredentials> {
     const preSessionProposals = this.store.state.proposals;
+    const preSessionFieldState = this.store.state.fieldState;
     this.stopSession();
     const myEpoch = ++this.sessionEpoch;
 
@@ -350,9 +352,26 @@ export class CollabSessionManager {
       },
     });
 
-    if (options.hasLocalMap && preSessionProposals.length > 0) {
-      for (const prop of preSessionProposals) {
-        upsertFieldProposalInYDoc(ydoc, prop, 'initial-seed');
+    if (options.hasLocalMap) {
+      if (preSessionProposals.length > 0) {
+        for (const prop of preSessionProposals) {
+          upsertFieldProposalInYDoc(ydoc, prop, 'initial-seed');
+        }
+      }
+      if (
+        preSessionFieldState.phase !== 'divergence' ||
+        preSessionFieldState.phaseEndsAtMs !== null
+      ) {
+        writeFieldPhaseInYDoc(
+          ydoc,
+          preSessionFieldState.phase,
+          preSessionFieldState.phaseEndsAtMs,
+          'initial-seed',
+        );
+      }
+      const preSessionGlades = Object.values(preSessionFieldState.glades);
+      for (const glade of preSessionGlades) {
+        upsertPersonalGladeInYDoc(ydoc, glade, 'initial-seed');
       }
     }
     this.refreshFieldAuxiliaryFromYDoc();
@@ -662,6 +681,7 @@ export class CollabSessionManager {
         name: st.name || 'Участник',
         color: st.color || '#0284c7',
         role: st.role || 'editor',
+        thoughtSpaceVersion: st.thoughtSpaceVersion,
         cursorWorld: st.cursorWorld ?? null,
         selectedNodeId: st.selectedNodeId ?? null,
         editingNodeId: st.editingNodeId ?? null,
@@ -746,6 +766,7 @@ export class CollabSessionManager {
       name: profile.name,
       color: profile.color,
       role: this.store.state.localRole,
+      thoughtSpaceVersion: 1,
       cursorWorld:
         patch.cursorWorld !== undefined ? patch.cursorWorld : (prevLocal.cursorWorld ?? null),
       selectedNodeId: edState.selectedNodeId,

@@ -794,7 +794,61 @@ export interface MapSummary {
   unverifiedAssumptionCount?: number;
   /** Прямые порталы `Sub-maps 🗺️` из узлов этой карты для рекурсивного `rollupSubmapPulse` */
   linkedSubmapIds?: string[];
+  /** Идентификатор визуальной темы карты для атмосферного превью на домашнем экране */
+  themeId?: string;
+  /** Цвет фона холста карты для органической преемственности карточки */
+  backgroundColor?: string;
+  /** Последняя активная живая поверхность карты */
+  viewMode?: WorkspaceViewMode;
   previewSvg?: string;
+}
+
+export type SoilSeedState = 'active' | 'grafted' | 'composted';
+
+export type SoilValenceReactionKind = 'supports' | 'counterexample' | 'bridge';
+
+/**
+ * Семя мысли в поисковом слое «Почва» (Zero-Guilt: без счётчиков долга и дедлайнов).
+ * Включается в библиотечный бэкап `.mindmapix.zip` (контур Preserve).
+ */
+export interface SoilSeed {
+  id: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Активное пространство в момент сброса (не запирает семя в жёсткой папке) */
+  workspaceId?: string;
+  /** ID карты, поверх которой семя было сброшено по ⌥⇧S (для авто-сшивки 🌱 Корней) */
+  originMapId?: string;
+  /** Кэшированное имя карты-источника */
+  originMapTitle?: string;
+  sourceKind?: 'typed' | 'voice' | 'stream';
+  state: SoilSeedState;
+  graftedToMapId?: string;
+  graftedNodeId?: string;
+}
+
+export interface SoilValenceHook {
+  hookId: string;
+  mapId: string;
+  mapTitle: string;
+  workspaceId: string;
+  nodeId?: string;
+  kind: 'goal' | 'intention' | 'question' | 'assumption' | 'topic';
+  text: string;
+  aiAccessPolicy?: MapAiAccessPolicy;
+}
+
+export interface SoilValenceMatch {
+  seedId: string;
+  mapId: string;
+  mapTitle: string;
+  workspaceId: string;
+  targetNodeId?: string;
+  hookKind: SoilValenceHook['kind'];
+  hookText: string;
+  reaction: SoilValenceReactionKind;
+  score: number;
 }
 
 export type MapSnapshotKind = 'manual' | 'auto';

@@ -58,6 +58,44 @@ function executeCanopyRotationStep(
   editor.rotateSubtreeCanopy(node.id, snapped.angleRad);
 }
 
+const recentRotationClickHistory = new Map<
+  string,
+  { atMs: number; pastLengthBeforeFirstClick: number }
+>();
+
+function runCanopyRotationClickWithDblClickGuard(
+  ctx: NodeGizmoOrbContext,
+  mods: Parameters<typeof executeCanopyRotationStep>[1],
+): void {
+  const now = Date.now();
+  const prev = recentRotationClickHistory.get(ctx.node.id);
+  if (!prev || now - prev.atMs > 400) {
+    recentRotationClickHistory.set(ctx.node.id, {
+      atMs: now,
+      pastLengthBeforeFirstClick: ctx.editor.store.state.past.length,
+    });
+  } else {
+    recentRotationClickHistory.set(ctx.node.id, {
+      atMs: now,
+      pastLengthBeforeFirstClick: prev.pastLengthBeforeFirstClick,
+    });
+  }
+  executeCanopyRotationStep(ctx, mods);
+}
+
+function resetCanopyRotationFromDoubleClick(ctx: NodeGizmoOrbContext): void {
+  const now = Date.now();
+  const prev = recentRotationClickHistory.get(ctx.node.id);
+  recentRotationClickHistory.delete(ctx.node.id);
+  // Схлопываем промежуточные клики (+45°, +45°), предшествующие dblclick, чтобы сброс давал ровно 1 чистый шаг Undo
+  if (prev && now - prev.atMs <= 450) {
+    while (ctx.editor.store.state.past.length > prev.pastLengthBeforeFirstClick) {
+      ctx.editor.undo();
+    }
+  }
+  ctx.editor.resetSubtreeCanopyRotation(ctx.node.id);
+}
+
 function handleBranchRotationPointerDown(
   ctx: NodeGizmoOrbContext,
   e: React.PointerEvent<SVGGElement>,
@@ -88,13 +126,14 @@ function handleBranchRotationPointerDown(
     transactionLabel: 'Поворот кроны ветки',
     onImmediateModifierClick: (mods) => {
       if (mods.altKey) {
+        recentRotationClickHistory.delete(node.id);
         editor.resetSubtreeCanopyRotation(node.id);
         return true;
       }
       return false;
     },
     onClick: (mods) => {
-      executeCanopyRotationStep(ctx, mods);
+      runCanopyRotationClickWithDblClickGuard(ctx, mods);
     },
     onDragStart: (startPayload) => {
       if (
@@ -224,7 +263,7 @@ function resolveBranchRotationIntent(
     onPointerDown: (c, e) => handleBranchRotationPointerDown(c, e),
     onDoubleClick: (c, e) => {
       e.preventDefault();
-      c.editor.resetSubtreeCanopyRotation(c.node.id);
+      resetCanopyRotationFromDoubleClick(c);
     },
     renderGlyph: () => renderBranchRotationGlyph(),
   };

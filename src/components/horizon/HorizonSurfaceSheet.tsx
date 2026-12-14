@@ -19,7 +19,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { computeAssumptionStressTestImpact } from '../../core/model/cognitiveGrounding';
 import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
 import { createId } from '../../core/model/document';
-import { resolveActiveGoalLabel } from '../../core/model/horizon';
+import {
+  buildDeterministicWeIntentionCandidates,
+  resolveActiveGoalLabel,
+} from '../../core/model/horizon';
 import {
   DEFAULT_WORKSPACE_ID,
   type FieldGhostProposal,
@@ -269,9 +272,11 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
   const crystallizerProjector = projectors.find((p) => Boolean(p.crystallizeWeIntention));
   const primaryCoThinker = coThinkers[0];
   const canCrystallizeIntention = Boolean(crystallizerProjector || primaryCoThinker);
+  const canCrystallizeOffline =
+    !canCrystallizeIntention && (Object.keys(doc.nodes).length > 0 || facets.length > 0);
 
   const handleCrystallizeWeIntention = async () => {
-    if (!canCrystallizeIntention) return;
+    if (!canCrystallizeIntention && !canCrystallizeOffline) return;
     setCrystallizingIntention(true);
     setProjectorError(null);
     try {
@@ -303,8 +308,13 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
           rationale: p.rationale,
           sourceNodeIds: p.sourceNodeIds,
         }));
+      } else {
+        candidates = buildDeterministicWeIntentionCandidates(doc);
       }
-      setIntentionCandidates(candidates.filter((c) => Boolean(c.intention?.trim())));
+      const clean = candidates.filter((c) => Boolean(c.intention?.trim()));
+      setIntentionCandidates(
+        clean.length > 0 ? clean : buildDeterministicWeIntentionCandidates(doc),
+      );
     } catch (err) {
       setProjectorError(
         err instanceof Error ? err.message : 'Не удалось кристаллизовать Мы-Намерение',
@@ -366,10 +376,19 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
         ];
       }
 
-      onPublishFieldProposals?.(proposals);
-      setRedTeamStatusNote(
-        `Появилось ${proposals.length} эфирных побега в почве — привьёте вручную при необходимости`,
-      );
+      if (onPublishFieldProposals) {
+        onPublishFieldProposals(proposals);
+        setRedTeamStatusNote(
+          `Появилось ${proposals.length} эфирных побега в почве — привьёте вручную при необходимости`,
+        );
+      } else {
+        for (const proposal of proposals) {
+          editor.graftFieldProposal(proposal, { mode: 'plant-as-seed' });
+        }
+        setRedTeamStatusNote(
+          `Добавлено ${proposals.length} узлов проверки опор прямо в почву карты`,
+        );
+      }
     } catch (err) {
       setProjectorError(
         err instanceof Error ? err.message : 'Не удалось найти скрытые допущения',
@@ -500,6 +519,18 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                   title="Синтезировать общее Мы-Намерение из личных граней участников и структуры карты без авто-перезаписи"
                 >
                   {crystallizingIntention ? '✦ Синтез…' : '✦ Кристаллизовать'}
+                </button>
+              )}
+              {canCrystallizeOffline && (
+                <button
+                  type="button"
+                  data-testid="horizon-crystallize-offline-btn"
+                  className="horizon-text-link"
+                  disabled={crystallizingIntention}
+                  onClick={() => void handleCrystallizeWeIntention()}
+                  title="Собрать варианты Намерения локально по структуре карты и граням (0 токенов, офлайн)"
+                >
+                  Собрать из карты
                 </button>
               )}
               <button

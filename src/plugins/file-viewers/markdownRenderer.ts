@@ -23,6 +23,14 @@ function renderInlineMarkdown(line: string): string {
       /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
     )
+    .replace(
+      /\[([^\]]+)\]\((#[^\s)]+)\)/g,
+      '<a href="$2">$1</a>',
+    )
+    .replace(
+      /\[([^\]]+)\]\(((?:\.\.?\/|\/)?[^\s)]+\.(?:md|markdown|txt|pdf|png|jpe?g|svg)(?:#[^\s)]*)?)\)/gi,
+      '<span class="md-relative-link" data-relative-href="$2" title="Локальный путь: $2">$1</span>',
+    )
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/__([^_]+)__/g, '<strong>$1</strong>')
     .replace(/~~([^~]+)~~/g, '<del>$1</del>')
@@ -184,6 +192,6 @@ export function renderMarkdownToSafeHtml(markdown: string): string {
   }
 
   return DOMPurify.sanitize(out.join('\n'), {
-    ADD_ATTR: ['target', 'rel', 'data-lang'],
+    ADD_ATTR: ['target', 'rel', 'data-lang', 'data-relative-href'],
   });
 }

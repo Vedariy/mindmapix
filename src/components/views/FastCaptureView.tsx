@@ -14,6 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CanvasMultiFingerCallbacks,
+  type CanvasMultiFingerController,
+  attachCanvasMultiFingerGestures,
+  computeWheelZoomFactor,
+  zoomPanAroundLocalPoint,
+} from '../../core/geometry/canvasGesturePhysics';
 import { estimateTextWidth } from '../../core/geometry/textLayout';
 import { blurActiveExternalTextControl } from '../common/blurActiveTextControl';
 import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoomGuard';
@@ -55,7 +62,7 @@ import type {
   FastCaptureBubbleAnchorPoint,
   FastCaptureStageOverlayContext,
 } from '../../core/plugins/types';
-import { useResolvedUiDark } from '../../core/store/appSettingsStore';
+import { appSettingsStore, useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 
 export interface BubbleNodeLayout {
@@ -666,10 +673,16 @@ export function computeBubbleWebLayout(
 interface FastCaptureViewProps {
   editor: EditorController;
   collabSession?: CollabSessionPort | null;
+  spacePressed?: boolean;
 }
 
-export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collabSession }) => {
+export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
+  editor,
+  collabSession,
+  spacePressed = false,
+}) => {
   const doc = useStore(editor.store, (s) => s.doc);
+  const forceCapturePanMode = spacePressed;
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
   const selectedSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
@@ -706,7 +719,16 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
 
   const [pan, setPan] = useState({ x: 0, y: -24 });
   const [zoom, setZoom] = useState(0.95);
-  const [panning, setPanning] = useState<{ lastX: number; lastY: number } | null>(null);
+  const [panning, setPanning] = useState(false);
+  const panningRef = useRef<{ lastX: number; lastY: number } | null>(null);
+  const [threeFingerPanning, setThreeFingerPanning] = useState(false);
+  const panZoomRef = useRef({ pan, zoom });
+  panZoomRef.current = { pan, zoom };
+  const multiFingerControllerRef = useRef<CanvasMultiFingerController | null>(null);
+  const multiFingerCallbacksRef = useRef<CanvasMultiFingerCallbacks>({
+    onZoomAtLocalPoint: () => {},
+    onPanBy: () => {},
+  });
   const [draggingBubble, setDraggingBubble] = useState<{
     nodeId: string;
     startClientX: number;
@@ -839,7 +861,31 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
     };
   };
 
-  // Колесо / тачпад для зума и панорамирования облака пузырей
+  const applyZoomFactorAtLocalPoint = useCallback((factor: number, localX: number, localY: number) => {
+    if (factor === 1) return;
+    const el = svgRef.current;
+    const originX =
+      (el?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280)) / 2;
+    const originY =
+      (el?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 800)) / 2;
+    const cur = panZoomRef.current;
+    const nextZoom = Math.max(0.15, Math.min(2.6, cur.zoom * factor));
+    if (nextZoom === cur.zoom) return;
+    const nextPan = zoomPanAroundLocalPoint({
+      pan: cur.pan,
+      zoom: cur.zoom,
+      nextZoom,
+      localX,
+      localY,
+      originX,
+      originY,
+    });
+    panZoomRef.current = { pan: nextPan, zoom: nextZoom };
+    setZoom(nextZoom);
+    setPan(nextPan);
+  }, []);
+
+  // Колёсико мыши и жест двумя пальцами на трекпаде масштабируют облако пузырей относительно курсора
   useEffect(() => {
     const el = svgRef.current;
     if (!el) return;
@@ -848,32 +894,82 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
         return;
       }
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey) {
-        const factor = Math.exp(-e.deltaY * 0.0042);
-        setZoom((z) => Math.max(0.15, Math.min(2.6, z * factor)));
-      } else {
-        setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
+      const factor = computeWheelZoomFactor(e, appSettingsStore.state.zoomSensitivity);
+      if (factor !== 1) {
+        const rect = el.getBoundingClientRect();
+        applyZoomFactorAtLocalPoint(factor, e.clientX - rect.left, e.clientY - rect.top);
       }
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
+  }, [applyZoomFactorAtLocalPoint]);
+
+  multiFingerCallbacksRef.current = {
+    onGestureInterrupt: () => {
+      panningRef.current = null;
+      setPanning(false);
+      setDraggingBubble(null);
+    },
+    onZoomAtLocalPoint: (factor, localX, localY) => {
+      applyZoomFactorAtLocalPoint(factor, localX, localY);
+    },
+    onPanBy: (dx, dy) => {
+      setPan((p) => {
+        const next = { x: p.x + dx, y: p.y + dy };
+        panZoomRef.current = { ...panZoomRef.current, pan: next };
+        return next;
+      });
+    },
+    onThreeFingerPanStateChange: (active) => {
+      setThreeFingerPanning(active);
+    },
+  };
+
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const ctrl = attachCanvasMultiFingerGestures(el, multiFingerCallbacksRef);
+    multiFingerControllerRef.current = ctrl;
+    return () => {
+      ctrl.detach();
+      if (multiFingerControllerRef.current === ctrl) {
+        multiFingerControllerRef.current = null;
+      }
+    };
   }, []);
 
-  // Глобальное панорамирование холста
+  // Глобальное панорамирование холста (зажатое колёсико или Пробел + ЛКМ)
   useEffect(() => {
-    if (!panning) return;
     const onMove = (e: PointerEvent) => {
-      setPan((p) => ({ x: p.x + (e.clientX - panning.lastX), y: p.y + (e.clientY - panning.lastY) }));
-      setPanning({ lastX: e.clientX, lastY: e.clientY });
+      const cur = panningRef.current;
+      if (!cur) return;
+      const dx = e.clientX - cur.lastX;
+      const dy = e.clientY - cur.lastY;
+      cur.lastX = e.clientX;
+      cur.lastY = e.clientY;
+      if (dx !== 0 || dy !== 0) {
+        setPan((p) => {
+          const next = { x: p.x + dx, y: p.y + dy };
+          panZoomRef.current = { ...panZoomRef.current, pan: next };
+          return next;
+        });
+      }
     };
-    const onUp = () => setPanning(null);
+    const onUp = () => {
+      if (panningRef.current) {
+        panningRef.current = null;
+        setPanning(false);
+      }
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-  }, [panning]);
+  }, []);
 
   // Перетаскивание пузыря + определение drop-цели для перепривязки в другую группу
   useEffect(() => {
@@ -1224,12 +1320,35 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({ editor, collab
     <div className="fast-capture-wrapper">
       <svg
         ref={svgRef}
-        className={`canvas-stage fast-capture-stage ${panning ? 'panning' : ''}`}
+        className={`canvas-stage fast-capture-stage ${
+          panning || threeFingerPanning ? 'panning' : forceCapturePanMode ? 'pan-ready' : ''
+        }`}
         style={{ backgroundColor: effectiveBg }}
+        onAuxClick={(e) => {
+          if (e.button === 1) {
+            e.preventDefault();
+          }
+        }}
+        onPointerDownCapture={(e) => {
+          if (multiFingerControllerRef.current?.isMultiFingerActive()) {
+            return;
+          }
+          if (e.button === 1 || (e.button === 0 && forceCapturePanMode)) {
+            e.preventDefault();
+            e.stopPropagation();
+            blurActiveExternalTextControl(e.target);
+            panningRef.current = { lastX: e.clientX, lastY: e.clientY };
+            setPanning(true);
+          }
+        }}
         onPointerDown={(e) => {
+          if (multiFingerControllerRef.current?.isMultiFingerActive()) {
+            return;
+          }
           blurActiveExternalTextControl(e.target);
-          if (e.target === svgRef.current) {
-            setPanning({ lastX: e.clientX, lastY: e.clientY });
+          if (e.button === 0 && e.target === svgRef.current) {
+            panningRef.current = { lastX: e.clientX, lastY: e.clientY };
+            setPanning(true);
           }
         }}
       >

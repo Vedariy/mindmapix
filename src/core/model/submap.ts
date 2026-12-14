@@ -7,6 +7,7 @@ import {
   resolveContentDisplaySummary,
 } from './content';
 import { getNodeForkMeta, remapForkMetadataInDocument } from './decisionForks';
+import { copyThoughtSubset } from './thoughtSpace';
 import {
   createCentralNode,
   createEmptyMapDocument,
@@ -254,23 +255,26 @@ export function createSubmapFromNode(params: {
     }
   }
 
+  const relationshipIds = new Map<string, string>();
   // Переносим внутренние перекрёстные связи, оба конца которых попали в подкарту
   for (const rel of sourceDoc.relationships ?? []) {
     const newSrc = oldToNewId.get(rel.sourceNodeId);
     const newDst = oldToNewId.get(rel.targetNodeId);
     if (newSrc && newDst && newSrc !== newDst) {
       const clonedRel: Relationship = structuredClone(rel);
-      clonedRel.id = createId();
+      clonedRel.id = createId({ entity: 'relationship', origin: 'submap' });
       clonedRel.sourceNodeId = newSrc;
       clonedRel.targetNodeId = newDst;
       for (const img of clonedRel.attachments?.branchImages ?? []) copyAssetIfPresent(img.assetId);
       for (const f of clonedRel.attachments?.attachedFiles ?? []) copyAssetIfPresent(f.assetId);
+      relationshipIds.set(rel.id, clonedRel.id);
       subDoc.relationships.push(clonedRel);
     }
   }
 
   // Перемапливаем внутренние ID развилок `⑂ [ А | Б ]` по oldToNewId (сохраняя grounding и sourceAnchor)
   remapForkMetadataInDocument(subDoc, oldToNewId);
+  copyThoughtSubset(sourceDoc, subDoc, oldToNewId, { x: originX, y: originY }, relationshipIds);
 
   // Раскладываем подкарту симметрично вокруг нового центра, если есть дочерние ветки
   if (central.childrenIds.length > 0) {
@@ -384,19 +388,22 @@ export function createForkSproutMap(params: {
     }
   }
 
+  const relationshipIds = new Map<string, string>();
   for (const rel of sourceDoc.relationships ?? []) {
     const newSrc = oldToNewId.get(rel.sourceNodeId);
     const newDst = oldToNewId.get(rel.targetNodeId);
     if (newSrc && newDst && newSrc !== newDst) {
       const clonedRel: Relationship = structuredClone(rel);
-      clonedRel.id = createId();
+      clonedRel.id = createId({ entity: 'relationship', origin: 'horizon-sprout' });
       clonedRel.sourceNodeId = newSrc;
       clonedRel.targetNodeId = newDst;
+      relationshipIds.set(rel.id, clonedRel.id);
       sprouted.relationships.push(clonedRel);
     }
   }
 
   remapForkMetadataInDocument(sprouted, oldToNewId);
+  copyThoughtSubset(sourceDoc, sprouted, oldToNewId, { x: 0, y: 0 }, relationshipIds);
   if (central.childrenIds.length > 0) {
     applySmartLayoutInPlace(sprouted);
   }

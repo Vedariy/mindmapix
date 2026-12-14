@@ -127,6 +127,12 @@ function buildCollabSnapshot(
 
   return {
     status: state.status,
+    canEditThoughtSpace:
+      state.syncedInitialDoc &&
+      state.localRole !== 'viewer' &&
+      (state.status === 'connected' || state.status === 'waiting-for-peers') &&
+      state.peers.length === state.connectedTransportPeers &&
+      state.peers.every(peer => peer.thoughtSpaceVersion === 1),
     syncedInitialDoc: state.syncedInitialDoc,
     localParticipant,
     participants,

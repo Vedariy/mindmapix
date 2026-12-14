@@ -2,11 +2,14 @@
 
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createId } from '../../core/model/document';
+import { remapThoughtLinks } from '../../core/model/thoughtSpace';
 import {
   DEFAULT_WORKSPACE_ID,
   type MapDocument,
+  type SoilSeed,
   type Workspace,
 } from '../../core/model/types';
+import { type Layout, subsetLayout, mergeLayout, parseLayout } from '../storage/universeLayout';
 import { mapRepository } from '../storage/mapRepository';
 
 export const WORKSPACE_BACKUP_FORMAT = 'mindmapix-workspace-backup' as const;
@@ -18,6 +21,8 @@ export interface WorkspaceBackupManifest {
   scope: 'workspace' | 'library';
   workspaces: Workspace[];
   mapIds: string[];
+  soilSeedCount?: number;
+  universe?: Layout;
 }
 
 export interface WorkspaceBackupPayload {
@@ -26,28 +31,40 @@ export interface WorkspaceBackupPayload {
     document: MapDocument;
     assetBlobs: Record<string, Uint8Array>;
   }>;
+  soilSeeds?: SoilSeed[];
 }
 
-export function encodeWorkspaceBackup(params: {
+export interface BackupContents {
+  universe?: Layout;
   scope: 'workspace' | 'library';
   workspaces: Workspace[];
   maps: Array<{
     document: MapDocument;
     assetBlobs: Record<string, Uint8Array>;
   }>;
-}): Uint8Array {
+  soilSeeds?: SoilSeed[];
+}
+
+export function encodeWorkspaceBackup(params: BackupContents): Uint8Array {
+  const soilSeeds = params.soilSeeds ?? [];
   const manifest: WorkspaceBackupManifest = {
     format: WORKSPACE_BACKUP_FORMAT,
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
     scope: params.scope,
+    universe: params.universe,
     workspaces: params.workspaces,
     mapIds: params.maps.map((m) => m.document.id),
+    ...(soilSeeds.length > 0 ? { soilSeedCount: soilSeeds.length } : {}),
   };
 
   const entries: Record<string, Uint8Array> = {
     'manifest.json': strToU8(JSON.stringify(manifest, null, 2)),
   };
+
+  if (soilSeeds.length > 0) {
+    entries['soilSeeds.json'] = strToU8(JSON.stringify(soilSeeds, null, 2));
+  }
 
   for (const { document: doc, assetBlobs } of params.maps) {
     entries[`maps/${doc.id}/document.json`] = strToU8(JSON.stringify(doc, null, 2));
@@ -88,19 +105,48 @@ export function decodeWorkspaceBackup(input: ArrayBuffer | Uint8Array): Workspac
     throw new Error('Неподдерживаемый формат архива бэкапа mindmapix');
   }
 
+  if (
+    !Array.isArray(manifest.mapIds) ||
+    new Set(manifest.mapIds).size !== manifest.mapIds.length ||
+    !manifest.mapIds.every((id) => typeof id === 'string' && id.length > 0) ||
+    !Array.isArray(manifest.workspaces) ||
+    !manifest.workspaces.every(
+      (ws) =>
+        ws &&
+        typeof ws.id === 'string' &&
+        typeof ws.name === 'string' &&
+        typeof ws.createdAt === 'string',
+    )
+  ) {
+    throw new Error('Повреждён список карт или пространств.');
+  }
+  if (manifest.universe) manifest.universe = parseLayout(manifest.universe);
   const maps: WorkspaceBackupPayload['maps'] = [];
   for (const mapId of manifest.mapIds) {
     const docBytes = files[`maps/${mapId}/document.json`];
-    if (!docBytes) continue;
+    if (!docBytes) throw new Error('В архиве отсутствует одна из карт.');
     const doc = JSON.parse(strFromU8(docBytes)) as MapDocument;
-    if (!doc || doc.schemaVersion !== 1 || !doc.nodes) continue;
+    if (
+      doc?.id !== mapId ||
+      doc.schemaVersion !== 1 ||
+      !doc.nodes ||
+      !doc.settings ||
+      typeof doc.meta?.createdAt !== 'string' ||
+      typeof doc.meta?.title !== 'string' ||
+      typeof doc.meta?.updatedAt !== 'string' ||
+      !Array.isArray(doc.rootIds) ||
+      !doc.assets ||
+      !Object.values(doc.nodes).every((n) => n?.attachments)
+    ) {
+      throw new Error('Одна из карт в архиве повреждена.');
+    }
 
-    const assetBlobs: Record<string, Uint8Array> = {};
+    const assetBlobs: Record<string, Uint8Array> = Object.create(null);
     const prefix = `maps/${mapId}/assets/`;
     for (const [path, fileBytes] of Object.entries(files)) {
       if (path.startsWith(prefix) && fileBytes.byteLength > 0) {
         const assetId = path.slice(prefix.length).trim();
-        if (assetId) {
+        if (assetId && Object.hasOwn(doc.assets, assetId)) {
           assetBlobs[assetId] = fileBytes;
         }
       }
@@ -109,23 +155,52 @@ export function decodeWorkspaceBackup(input: ArrayBuffer | Uint8Array): Workspac
     maps.push({ document: doc, assetBlobs });
   }
 
-  return { manifest, maps };
+  let soilSeeds: SoilSeed[] | undefined;
+  const soilBytes = files['soilSeeds.json'];
+  if (soilBytes) {
+    try {
+      const parsedSeeds = JSON.parse(strFromU8(soilBytes)) as unknown;
+      if (Array.isArray(parsedSeeds)) {
+        soilSeeds = parsedSeeds.filter((s): s is SoilSeed =>
+          Boolean(
+            s &&
+            typeof s === 'object' &&
+            typeof (s as SoilSeed).id === 'string' &&
+            typeof (s as SoilSeed).text === 'string',
+          ),
+        );
+      }
+    } catch {
+      // Безопасно пропускаем битый файл семян, не блокируя восстановление карт
+    }
+  }
+
+  if (manifest.soilSeedCount !== undefined && manifest.soilSeedCount !== (soilSeeds?.length ?? 0)) {
+    throw new Error('Состав записей не совпадает с описанием архива.');
+  }
+  return {
+    manifest,
+    maps,
+    ...(soilSeeds && soilSeeds.length > 0 ? { soilSeeds } : {}),
+  };
 }
 
 /**
  * Экспортирует либо одно выбранное пространство (вместе со всеми вложенными Sub-maps,
  * на которые ведут узлы!), либо всю библиотеку целиком в единый ZIP-архив.
  */
-export async function buildWorkspaceBackupArchive(params: {
-  workspaceId?: string | 'all';
-}): Promise<{ bytes: Uint8Array; fileName: string; mapCount: number; workspaceCount: number }> {
+export async function prepareWorkspaceBackup(params: {
+  workspaceId?: string;
+  currentMap?: BackupContents['maps'][number];
+  signal?: AbortSignal;
+}): Promise<BackupContents> {
   const allWorkspaces = await mapRepository.listWorkspaces();
   const allSummaries = await mapRepository.listSummaries();
 
   const isWholeLibrary = !params.workspaceId || params.workspaceId === 'all';
   const targetWorkspace = isWholeLibrary
     ? null
-    : allWorkspaces.find((w) => w.id === params.workspaceId) ?? null;
+    : (allWorkspaces.find((w) => w.id === params.workspaceId) ?? null);
 
   const initialMapIds = isWholeLibrary
     ? allSummaries.map((s) => s.id)
@@ -133,6 +208,13 @@ export async function buildWorkspaceBackupArchive(params: {
         .filter((s) => (s.workspaceId ?? DEFAULT_WORKSPACE_ID) === params.workspaceId)
         .map((s) => s.id);
 
+  if (
+    params.currentMap &&
+    (isWholeLibrary ||
+      (params.currentMap.document.meta.workspaceId ?? DEFAULT_WORKSPACE_ID) === params.workspaceId)
+  ) {
+    initialMapIds.push(params.currentMap.document.id);
+  }
   // Рекурсивно подтягиваем все связанные вложенные подкарты (linkedMapId), чтобы не было битых порталов
   const loadedMaps = new Map<
     string,
@@ -142,12 +224,23 @@ export async function buildWorkspaceBackupArchive(params: {
   while (queue.length > 0) {
     const id = queue.shift()!;
     if (loadedMaps.has(id)) continue;
-    const loaded = await mapRepository.loadMapWithAssets(id);
-    if (!loaded) continue;
+    params.signal?.throwIfAborted();
+    const loaded =
+      params.currentMap?.document.id === id
+        ? params.currentMap
+        : await mapRepository.loadMapWithAssets(id);
+    if (!loaded) {
+      if (initialMapIds.includes(id))
+        throw new Error('Состав карт изменился. Откройте панель заново.');
+      continue;
+    }
     loadedMaps.set(id, loaded);
 
     for (const node of Object.values(loaded.document.nodes)) {
       const linked = node.attachments.linkedMapId;
+      // A map used as a thought is an independent source. Its reference
+      // must not silently widen the scope of a workspace export.
+      if (node.pluginData?.['thought-space:map'] === true) continue;
       if (linked && !loadedMaps.has(linked)) {
         queue.push(linked);
       }
@@ -164,11 +257,30 @@ export async function buildWorkspaceBackupArchive(params: {
     ? allWorkspaces
     : allWorkspaces.filter((w) => includedWorkspaceIds.has(w.id));
 
-  const bytes = encodeWorkspaceBackup({
+  const allSoilSeeds = await mapRepository.listSoilSeeds();
+  const exportedSoilSeeds = isWholeLibrary
+    ? allSoilSeeds
+    : allSoilSeeds.filter((seed) => {
+        if (seed.originMapId && loadedMaps.has(seed.originMapId)) return true;
+        if (seed.graftedToMapId && loadedMaps.has(seed.graftedToMapId)) return true;
+        const wsId = seed.workspaceId ?? DEFAULT_WORKSPACE_ID;
+        return wsId === params.workspaceId;
+      });
+
+  return {
+    universe: subsetLayout(new Set(loadedMaps.keys())),
     scope: isWholeLibrary ? 'library' : 'workspace',
     workspaces: exportedWorkspaces,
     maps: Array.from(loadedMaps.values()),
-  });
+    soilSeeds: exportedSoilSeeds,
+  };
+}
+
+// Encode the exact snapshot shown in the preview.
+export function packWorkspaceBackup(contents: BackupContents, workspaceId?: string) {
+  const bytes = encodeWorkspaceBackup(contents);
+  const isWholeLibrary = contents.scope === 'library';
+  const targetWorkspace = contents.workspaces.find((w) => w.id === workspaceId);
 
   const dateSlug = new Date().toISOString().slice(0, 10);
   const rawSlug = isWholeLibrary
@@ -183,32 +295,30 @@ export async function buildWorkspaceBackupArchive(params: {
   return {
     bytes,
     fileName: `${cleanSlug}.mindmapix.zip`,
-    mapCount: loadedMaps.size,
-    workspaceCount: exportedWorkspaces.length,
+    mapCount: contents.maps.length,
+    workspaceCount: contents.workspaces.length,
+    soilSeedCount: contents.soilSeeds?.length ?? 0,
   };
 }
 
-/**
- * Восстанавливает бэкап пространства/библиотеки в локальный IndexedDB.
- * При коллизии ID существующих карт безопасно переназначает ID и атомарно перелинковывает
- * все `parentMapId` и `node.attachments.linkedMapId`, сохраняя 100% целостность вложенных подкарт!
- */
-export async function restoreWorkspaceBackupToRepository(
-  input: ArrayBuffer | Uint8Array,
-): Promise<{
-  restoredWorkspaces: number;
-  restoredMaps: number;
-  firstMapId: string | null;
-  primaryWorkspaceId: string | null;
-}> {
-  const payload = decodeWorkspaceBackup(input);
+export async function buildWorkspaceBackupArchive(params: { workspaceId?: string }) {
+  return packWorkspaceBackup(await prepareWorkspaceBackup(params), params.workspaceId);
+}
+
+export async function restoreWorkspaceBackupToRepository(input: ArrayBuffer | Uint8Array) {
+  return restoreBackupPayload(decodeWorkspaceBackup(input));
+}
+
+export async function restoreBackupPayload(payload: WorkspaceBackupPayload) {
   const existingWorkspaces = await mapRepository.listWorkspaces();
   const existingSummaries = await mapRepository.listSummaries();
   const existingWsIds = new Set(existingWorkspaces.map((w) => w.id));
   const existingMapIds = new Set(existingSummaries.map((s) => s.id));
 
-  // 1. Восстанавливаем пространства (повторно используя существующие по ID)
-  let restoredWorkspaces = 0;
+  // 1. Подготавливаем пространства (повторно используя существующие по ID)
+  const newWorkspaces: Workspace[] = [];
+  const newMaps: BackupContents['maps'] = [];
+  const newSeeds: SoilSeed[] = [];
   const wsIdMap = new Map<string, string>();
   let primaryWorkspaceId: string | null = null;
 
@@ -222,10 +332,10 @@ export async function restoreWorkspaceBackupToRepository(
       wsIdMap.set(ws.id, ws.id);
       if (!primaryWorkspaceId) primaryWorkspaceId = ws.id;
     } else {
-      await mapRepository.saveWorkspace(ws);
+      newWorkspaces.push(ws);
       existingWsIds.add(ws.id);
       wsIdMap.set(ws.id, ws.id);
-      restoredWorkspaces += 1;
+
       if (!primaryWorkspaceId) primaryWorkspaceId = ws.id;
     }
   }
@@ -233,7 +343,9 @@ export async function restoreWorkspaceBackupToRepository(
   // 2. Готовим таблицу переназначения ID карт (если карта с таким ID уже есть локально)
   const mapIdRemap = new Map<string, string>();
   for (const { document: doc } of payload.maps) {
-    const nextId = existingMapIds.has(doc.id) ? createId() : doc.id;
+    const nextId = existingMapIds.has(doc.id)
+      ? createId({ entity: 'map', origin: 'import' })
+      : doc.id;
     mapIdRemap.set(doc.id, nextId);
     existingMapIds.add(nextId);
   }
@@ -243,6 +355,7 @@ export async function restoreWorkspaceBackupToRepository(
   for (const { document: rawDoc, assetBlobs } of payload.maps) {
     const doc = structuredClone(rawDoc);
     doc.id = mapIdRemap.get(rawDoc.id) ?? rawDoc.id;
+    remapThoughtLinks(doc, mapIdRemap);
 
     const origWs = doc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID;
     doc.meta.workspaceId = wsIdMap.get(origWs) ?? DEFAULT_WORKSPACE_ID;
@@ -273,13 +386,47 @@ export async function restoreWorkspaceBackupToRepository(
       }
     }
 
-    await mapRepository.saveMap(doc, assetBlobs);
+    newMaps.push({ document: doc, assetBlobs });
     if (!firstMapId) firstMapId = doc.id;
   }
 
+  if (payload.soilSeeds && payload.soilSeeds.length > 0) {
+    const existingSeeds = await mapRepository.listSoilSeeds();
+    const existingSeedIds = new Set(existingSeeds.map((s) => s.id));
+
+    for (const rawSeed of payload.soilSeeds) {
+      const seed = structuredClone(rawSeed);
+      if (existingSeedIds.has(seed.id)) {
+        seed.id = createId({
+          entity: 'note',
+          origin: 'import',
+          contentType: 'text',
+          traits: ['free', 'note'],
+        });
+      }
+      existingSeedIds.add(seed.id);
+
+      if (seed.workspaceId) {
+        seed.workspaceId = wsIdMap.get(seed.workspaceId) ?? DEFAULT_WORKSPACE_ID;
+      }
+      if (seed.originMapId && mapIdRemap.has(seed.originMapId)) {
+        seed.originMapId = mapIdRemap.get(seed.originMapId);
+      }
+      if (seed.graftedToMapId && mapIdRemap.has(seed.graftedToMapId)) {
+        seed.graftedToMapId = mapIdRemap.get(seed.graftedToMapId);
+      }
+      newSeeds.push(seed);
+    }
+  }
+
+  await mapRepository.insertBackup(newWorkspaces, newMaps, newSeeds);
+  const layoutSaved =
+    !payload.manifest.universe || mergeLayout(payload.manifest.universe, mapIdRemap);
   return {
-    restoredWorkspaces,
+    layoutSaved,
+    restoredWorkspaces: newWorkspaces.length,
     restoredMaps: payload.maps.length,
+    restoredSoilSeeds: newSeeds.length,
     firstMapId,
     primaryWorkspaceId,
   };

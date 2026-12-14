@@ -133,8 +133,9 @@ export const stickyClustersPlugin: MindMapixPlugin = {
   canvasOverlays: [
     {
       id: 'sticky-clusters-canvas-layers',
-      renderWorldUnderlay: ({ doc, editor, isDark, zoom, spacePressed }) =>
+      renderWorldUnderlay: ({ doc, editor, isDark, zoom, spacePressed, canvasFolds }) =>
         React.createElement(StickyClustersUnderlay, {
+          hidden: canvasFolds?.hidden,
           doc,
           editor,
           isDark,

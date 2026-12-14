@@ -1,18 +1,24 @@
+// SPDX-License-Identifier: MIT
+
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Archive,
+  ArrowUp,
+  ArrowRight,
   Check,
+  ChevronDown,
   ChevronUp,
+  CircleDot,
   Compass,
   CornerDownRight,
   Disc3,
   Eye,
   FileUp,
-  FolderPlus,
   Globe,
   GraduationCap,
   LayoutGrid,
   List,
+  Mic,
+  MicOff,
   Moon,
   MoreHorizontal,
   Network,
@@ -29,11 +35,31 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import productLaunchImxUrl from '../../../fixtures/imx/Product_Launch_v11.imx?url';
 import researchNotesImxUrl from '../../../fixtures/imx/Research_Notes_v7.imx?url';
 import systemArchImxUrl from '../../../fixtures/imx/System_Architecture_MultiMap_v10.imx?url';
-import { DEFAULT_WORKSPACE_ID } from '../../core/model/types';
+import { rollupSubmapPulse } from '../../core/model/gardenPulseAndLod';
+import { isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
 import {
+  extractSummaryValenceHooks,
+  matchSoilSeedsToHooks,
+  parseEmergenceMouthInput,
+} from '../../core/model/soilAndValences';
+import {
+  DEFAULT_WORKSPACE_ID,
+  type MapSummary,
+  type WorkspaceViewMode,
+} from '../../core/model/types';
+import { formatLexiconString } from '../../core/model/uiLexicon';
+import {
+  useActiveUiLexicon,
+  useRegisteredOnboardingTracks,
   useRegisteredTemplates,
   useSupportedImportAccept,
 } from '../../core/plugins/registry';
+import type { OnboardingTrackContribution } from '../../core/plugins/types';
+import {
+  openAdminWorkbench,
+  useAdminTuningState,
+  useAdminWorkbenchGlobalShortcut,
+} from '../../core/store/adminTuningStore';
 import {
   isComfortErgonomicMode,
   toggleComfortErgonomicMode,
@@ -44,48 +70,94 @@ import {
 import {
   ARCHIVE_MIGRATION_TRACK_ID,
   CORE_BASICS_TRACK_ID,
+  CORE_ONBOARDING_TRACKS,
   dismissOnboardingWelcomeBanner,
   markFirstBlankMapQuestOffered,
   startOnboardingTrack,
   useOnboardingState,
 } from '../../core/store/onboardingStore';
-import { triggerFileDownload } from '../../io/exporters/pngExporter';
 import { importImxArchive } from '../../io/imx/imxImporter';
-import {
-  buildWorkspaceBackupArchive,
-  isWorkspaceBackupArchive,
-  restoreWorkspaceBackupToRepository,
-} from '../../io/omx/workspaceBackupCodec';
+import { BackupDialog, type BackupRequest } from './BackupDialog';
+import { isWorkspaceBackupArchive } from '../../io/omx/workspaceBackupCodec';
 import {
   mapQueryKeys,
   mapsListQueryOptions,
+  soilSeedsListQueryOptions,
   useCreateMapMutation,
   useCreateWorkspaceMutation,
   useDeleteMapMutation,
   useDeleteWorkspaceMutation,
+  useDropSoilSeedMutation,
   useImportMapFileMutation,
   useMoveMapToWorkspaceMutation,
-  workspaceQueryKeys,
   workspacesListQueryOptions,
 } from '../../io/queries/mapQueries';
 import { mapRepository } from '../../io/storage/mapRepository';
+import {
+  EmergenceGlyph,
+  HorizonCompassGlyph,
+  MycorrhizaGlyph,
+  PreserveProjectGlyph,
+  SoilSeedGlyph,
+} from '../common/IntentionGlyphs';
+import { Universe } from './Universe';
+import { remember, returning } from './universeModel';
+import { ThoughtPortal } from './ThoughtPortal';
 import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
 import {
   GUIDE_CATEGORY_CHIPS,
   type GuideFilterCategoryId,
   formatComplexityBadge,
 } from '../guides/guideCategories';
+import { AdminWorkbenchModal } from '../settings/AdminWorkbenchModal';
 import { AppSettingsModal } from '../settings/AppSettingsModal';
+import { MycorrhizaConstellationView } from './MycorrhizaConstellationView';
+import { SoilDrawerSheet } from './SoilDrawerSheet';
 
 const ACTIVE_WORKSPACE_STORAGE_KEY = 'mindmapix-active-workspace-v1';
 const LIBRARY_LAYOUT_STORAGE_KEY = 'mindmapix-library-layout-v1';
 
-const WORKSPACE_ICONS = ['📁', '🚀', '🧠', '💼', '🎓', '🏡', '🎨', '⚡'];
+// Смысловые символы пространств (без канцелярских бумажных папок 90-х)
+const WORKSPACE_ICONS = ['🧭', '🧠', '🚀', '🔬', '📐', '🎓', '🏡', '⚡'];
 const WORKSPACE_COLORS = ['#0284c7', '#7c3aed', '#059669', '#ea580c', '#db2777', '#0f766e'];
+const LEGACY_CLERICAL_ICONS = new Set(['📁', '📂', '🗂️', '🗂']);
 
-type StarterTab = 'templates' | 'examples';
-type LibraryLayout = 'grid' | 'list';
+type StarterTab = 'templates' | 'tracks' | 'examples';
+type LibraryLayout = 'grid' | 'mycorrhiza' | 'list';
 type LibrarySort = 'recent' | 'title' | 'nodes';
+type GardenFilterLens = 'all' | 'horizon' | 'lineage' | 'pulse';
+
+const LIVING_SURFACES: ReadonlyArray<{
+  id: WorkspaceViewMode;
+  label: string;
+  hint: string;
+  renderIcon: () => React.ReactNode;
+}> = [
+  {
+    id: 'organic',
+    label: 'Органика',
+    hint: 'Живые кривые Безье для развития глубокой структуры',
+    renderIcon: () => <Sparkles size={13} />,
+  },
+  {
+    id: 'speed',
+    label: 'Капсулы',
+    hint: 'Быстрая структурная сборка (Speed Map)',
+    renderIcon: () => <Zap size={13} />,
+  },
+  {
+    id: 'radial',
+    label: 'Радиус',
+    hint: 'Кольцевой обзор баланса системы 360°',
+    renderIcon: () => <Disc3 size={13} />,
+  },
+  {
+    id: 'capture',
+    label: 'Поток',
+    hint: 'Запись мыслей и речи без преждевременной иерархии (Fast Capture)',
+    renderIcon: () => <CircleDot size={13} />,
+  },
+];
 
 interface BundledSample {
   label: string;
@@ -115,58 +187,212 @@ const BUNDLED_IMX_SAMPLES: BundledSample[] = [
   },
 ];
 
-interface DashboardViewProps {
-  onOpenMap: (mapId: string, options?: { openRootGuideInSplit?: boolean }) => void;
+interface BrowserSpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+function getBrowserSpeechRecognitionCtor(): (new () => BrowserSpeechRecognitionLike) | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: new () => BrowserSpeechRecognitionLike;
+    webkitSpeechRecognition?: new () => BrowserSpeechRecognitionLike;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+function isPlaceholderBlankMap(m: MapSummary): boolean {
+  return (
+    m.nodeCount <= 1 &&
+    !m.activeFocusLabel &&
+    !m.intentionLabel &&
+    /^(?:новая\s+(?:интеллект-)?карта|центральная\s+идея|untitled)$/i.test(m.title.trim())
+  );
+}
+
+function formatSurfaceLabel(mode?: WorkspaceViewMode): string {
+  if (mode === 'speed') return 'Капсулы';
+  if (mode === 'radial') return 'Радиус 360°';
+  if (mode === 'capture') return 'Поток';
+  return 'Органика';
+}
+
+function resolveCardPreviewStyle(
+  m: MapSummary,
+  uiIsDark: boolean,
+): React.CSSProperties | undefined {
+  if (!m.backgroundColor && !m.themeId) return undefined;
+  const mapIsDark =
+    isDarkThemeId(m.themeId) ||
+    (m.backgroundColor ? isDarkBackgroundColor(m.backgroundColor) : false);
+  if (uiIsDark) {
+    if (mapIsDark && m.backgroundColor && m.backgroundColor.toLowerCase() !== '#ffffff') {
+      return {
+        background: `radial-gradient(circle at 50% 45%, ${m.backgroundColor} 0%, #0e1420 100%)`,
+      };
+    }
+    return undefined;
+  }
+  if (!mapIsDark && m.backgroundColor && m.backgroundColor.toLowerCase() !== '#ffffff') {
+    return {
+      background: m.backgroundColor,
+    };
+  }
+  return undefined;
+}
+
+export interface DashboardOpenMapOptions {
+  fromPortal?: boolean;
+  fromUniverse?: boolean;
+  showWholeMap?: boolean;
+  openRootGuideInSplit?: boolean;
+  openHorizonOnEntry?: boolean;
+  focusNodeId?: string;
+}
+
+export interface DashboardViewProps {
+  onOpenMap: (mapId: string, options?: DashboardOpenMapOptions) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const queryClient = useQueryClient();
   const { data: maps = [], isLoading } = useQuery(mapsListQueryOptions());
   const { data: workspaces = [] } = useQuery(workspacesListQueryOptions());
+  const { data: soilSeeds = [] } = useQuery(soilSeedsListQueryOptions());
+
   const createMapMutation = useCreateMapMutation();
   const importFileMutation = useImportMapFileMutation();
   const deleteMapMutation = useDeleteMapMutation();
   const createWorkspaceMutation = useCreateWorkspaceMutation();
   const deleteWorkspaceMutation = useDeleteWorkspaceMutation();
   const moveMapWorkspaceMutation = useMoveMapToWorkspaceMutation();
+  const dropSoilSeedMutation = useDropSoilSeedMutation();
+
+  const appSettings = useAppSettings();
+  const lex = useActiveUiLexicon();
+  const adminTuning = useAdminTuningState();
+  useAdminWorkbenchGlobalShortcut();
+  const onboarding = useOnboardingState();
+  const comfortActive = isComfortErgonomicMode(appSettings);
+  const uiIsDark = useResolvedUiDark();
+  const isInStream = appSettings.headerUxParadigm === 'instream';
+  const libraryIsDark = isInStream || uiIsDark;
+  const glyphFamily = appSettings.intentionGlyphFamily;
+  const glyphLabelMode = appSettings.intentionGlyphLabelMode;
+
+  const pluginTemplates = useRegisteredTemplates();
+  const pluginTracks = useRegisteredOnboardingTracks();
+  const importAccept = useSupportedImportAccept();
+
+  const allOnboardingTracks = useMemo<OnboardingTrackContribution[]>(() => {
+    return [...CORE_ONBOARDING_TRACKS, ...pluginTracks].sort(
+      (a, b) => (a.order ?? 100) - (b.order ?? 100),
+    );
+  }, [pluginTracks]);
 
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(() => {
     if (typeof window === 'undefined' || !window.localStorage) return 'all';
     return window.localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY) || 'all';
   });
-  // По умолчанию: в пустой библиотеке шаблоны открыты, а при наличии своих карт — свёрнуты, чтобы «Мои карты» были первым экраном
+
   const [starterManualOpen, setStarterManualOpen] = useState<boolean | null>(null);
   const [starterTab, setStarterTab] = useState<StarterTab>('templates');
   const [libraryLayout, setLibraryLayout] = useState<LibraryLayout>(() => {
     if (typeof window === 'undefined' || !window.localStorage) return 'grid';
-    return window.localStorage.getItem(LIBRARY_LAYOUT_STORAGE_KEY) === 'list' ? 'list' : 'grid';
+    const saved = window.localStorage.getItem(LIBRARY_LAYOUT_STORAGE_KEY);
+    if (saved === 'list' || saved === 'mycorrhiza') return saved;
+    return 'grid';
   });
   const [librarySort, setLibrarySort] = useState<LibrarySort>('recent');
+  const [gardenFilterLens, setGardenFilterLens] = useState<GardenFilterLens>('all');
+  const [flattenSubmaps, setFlattenSubmaps] = useState(false);
+  const [expandedSubmapParentId, setExpandedSubmapParentId] = useState<string | null>(null);
+  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
   const [openMenuMapId, setOpenMenuMapId] = useState<string | null>(null);
 
+  // Устье зарождения и потока (Emergence & Seed Mouth)
+  const [emergenceText, setEmergenceText] = useState('');
+  const [emergenceFocused, setEmergenceFocused] = useState(false);
+  const [emergenceSurface, setEmergenceSurface] = useState<WorkspaceViewMode>(
+    () => appSettings.defaultViewMode ?? 'organic',
+  );
+  const [emergenceVoiceListening, setEmergenceVoiceListening] = useState(false);
+  const [emergenceUsedVoice, setEmergenceUsedVoice] = useState(false);
+  const [seedWhisper, setSeedWhisper] = useState<{
+    text: string;
+    matchedMapTitle?: string;
+  } | null>(null);
+
+  // Панели и меню верхней среды
+  const [soilOpen, setSoilOpen] = useState(false);
+  const [backupQueue, setBackupQueue] = useState<BackupRequest[]>([]);
+  const backup = backupQueue[0];
+  const [highlight, setHighlight] = useState<Set<string> | null>(null);
+  const [backupFocus, setBackupFocus] = useState<string | null>(null);
+  const openBackup = () => setBackupQueue(['export']);
+  const [wsOverflowOpen, setWsOverflowOpen] = useState(false);
+
+  // Создание территории (Workspace)
   const [creatingWorkspace, setCreatingWorkspace] = useState(false);
   const [newWsName, setNewWsName] = useState('');
-  const [newWsIcon, setNewWsIcon] = useState('🚀');
+  const [newWsIcon, setNewWsIcon] = useState('🧭');
   const [newWsColor, setNewWsColor] = useState('#7c3aed');
   const wsCreateCardRef = useRef<HTMLFormElement | null>(null);
-  const wsDraftRef = useRef({ name: '', icon: '🚀', color: '#7c3aed' });
+  const wsDraftRef = useRef({ name: '', icon: '🧭', color: '#7c3aed' });
   wsDraftRef.current = { name: newWsName, icon: newWsIcon, color: newWsColor };
 
   const [search, setSearch] = useState('');
   const [dragging, setDragging] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [exportingBackup, setExportingBackup] = useState(false);
   const [loadingSample, setLoadingSample] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideCategory, setGuideCategory] = useState<GuideFilterCategoryId>('all');
-  const migrationImportPendingRef = useRef(false);
+  const migrationInputRef = useRef<HTMLInputElement>(null);
 
-  const appSettings = useAppSettings();
-  const onboarding = useOnboardingState();
-  const comfortActive = isComfortErgonomicMode(appSettings);
-  const uiIsDark = useResolvedUiDark();
-  const pluginTemplates = useRegisteredTemplates();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const emergenceInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const wsOverflowRef = useRef<HTMLDivElement | null>(null);
+  const speechRecRef = useRef<BrowserSpeechRecognitionLike | null>(null);
+  const whisperTimerRef = useRef<number | null>(null);
+
+  const [surface, setSurface] = useState<'home' | 'sky' | 'library'>(() =>
+    isInStream && returning()?.expanded ? 'sky' : 'home'
+  );
+  const [exampleIndex, setExampleIndex] = useState<number | null>(null);
+  const [showSurfaces, setShowSurfaces] = useState(false);
+  const libraryRef = useRef<HTMLDivElement>(null);
+  const lastSector = useRef<number | null>(null);
+  const focusLibrary = (search: boolean) => {
+    const target = search ? searchInputRef.current : libraryRef.current;
+    target?.focus({ preventScroll: true });
+  };
+  const searchRequested = useRef(false);
+  const showLibrary = (view: 'search' | 'maps' | 'guides') => {
+    setSurface('library');
+    setStarterManualOpen(view === 'guides');
+    if (view === 'guides') setStarterTab('templates');
+    searchRequested.current = view === 'search';
+    if (surface === 'library') focusLibrary(searchRequested.current);
+  };
+  const focusThought = () => {
+    setSurface('home');
+    setExampleIndex(null);
+    requestAnimationFrame(() => emergenceInputRef.current?.focus({ preventScroll: true }));
+  };
+  useEffect(() => {
+    if (surface === 'library') focusLibrary(searchRequested.current);
+    if (libraryRef.current?.parentElement) libraryRef.current.parentElement.scrollTop = 0;
+  }, [surface]);
+  const speechSupported = Boolean(getBrowserSpeechRecognitionCtor());
+  const starterOpen = starterManualOpen ?? (!isInStream && !isLoading && maps.length === 0);
+
   const filteredPluginTemplates = useMemo(
     () =>
       guideCategory === 'all'
@@ -174,20 +400,75 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         : pluginTemplates.filter((tpl) => tpl.category === guideCategory),
     [pluginTemplates, guideCategory],
   );
-  const importAccept = useSupportedImportAccept();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const starterOpen = starterManualOpen ?? (!isLoading && maps.length === 0);
+  // Сводный словарь всех карт для `rollupSubmapPulse` и резонанса корней
+  const allMapsById = useMemo(() => {
+    const m = new Map<string, MapSummary>();
+    for (const item of maps) m.set(item.id, item);
+    return m;
+  }, [maps]);
 
-  // Быстрый фокус поиска по «/» и закрытие меню «⋯» по Esc или клику вне
+  const wsById = useMemo(() => {
+    const m = new Map<string, (typeof workspaces)[number]>();
+    for (const ws of workspaces) m.set(ws.id, ws);
+    return m;
+  }, [workspaces]);
+
+  // Мгновенный лёгкий индекс резонансов `Почвы` для тихого биоморфного маяка (без счётчиков долга!)
+  const activeSoilSeeds = useMemo(
+    () => soilSeeds.filter((s) => s.state === 'active'),
+    [soilSeeds],
+  );
+
+  const quickSoilMatches = useMemo(() => {
+    if (activeSoilSeeds.length === 0 || maps.length === 0) return [];
+    const hooks = maps.flatMap((m) => extractSummaryValenceHooks(m));
+    return matchSoilSeedsToHooks(activeSoilSeeds, hooks);
+  }, [activeSoilSeeds, maps]);
+
+  const hasSoilResonance = quickSoilMatches.length > 0;
+
+  useEffect(() => {
+    return () => {
+      if (whisperTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(whisperTimerRef.current);
+      }
+      if (speechRecRef.current) {
+        try {
+          speechRecRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
+
+  // Глобальные клавиши домашнего экрана: `/` — поиск, `⌥⇧S` — фокус на Устье/Почву, `Esc` — закрытие поповеров
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (settingsOpen) return;
-      if (e.key === 'Escape' && openMenuMapId) {
-        setOpenMenuMapId(null);
+      if (settingsOpen || soilOpen || backup) return;
+
+      if (e.altKey && e.shiftKey && e.code === 'KeyS') {
+        e.preventDefault();
+        focusThought();
         return;
       }
+
+      if (e.key === 'Escape') {
+        if (openMenuMapId) {
+          setOpenMenuMapId(null);
+          return;
+        }
+        if (wsOverflowOpen) {
+          setWsOverflowOpen(false);
+          return;
+        }
+        if (expandedSubmapParentId) {
+          setExpandedSubmapParentId(null);
+          return;
+        }
+      }
+
       const target = e.target as HTMLElement | null;
       const isEditable =
         target &&
@@ -197,22 +478,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           target.isContentEditable);
       if (!isEditable && e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        if (isInStream && surface === 'sky') document.querySelector<HTMLInputElement>('.uni-search input')?.focus();
+        else if (isInStream) showLibrary('search');
+        else searchInputRef.current?.focus();
       }
     };
+
     const onPointerDown = (e: PointerEvent) => {
-      if (!openMenuMapId) return;
       const el = e.target as HTMLElement | null;
-      if (el?.closest('.map-card-menu-wrap')) return;
-      setOpenMenuMapId(null);
+      if (openMenuMapId && !el?.closest('.map-card-menu-wrap')) {
+        setOpenMenuMapId(null);
+      }
+      if (wsOverflowOpen && wsOverflowRef.current && !wsOverflowRef.current.contains(e.target as Node)) {
+        setWsOverflowOpen(false);
+      }
+      if (expandedSubmapParentId && !el?.closest('.map-card-submaps-wrap')) {
+        setExpandedSubmapParentId(null);
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('pointerdown', onPointerDown);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointerdown', onPointerDown);
     };
-  }, [settingsOpen, openMenuMapId]);
+  }, [surface, exampleIndex, isInStream, settingsOpen, soilOpen, openMenuMapId, backup, wsOverflowOpen, expandedSubmapParentId]);
 
   const changeLibraryLayout = (next: LibraryLayout) => {
     setLibraryLayout(next);
@@ -227,6 +518,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
 
   const selectWorkspace = (wsId: string) => {
     setActiveWorkspaceId(wsId);
+    setWsOverflowOpen(false);
     if (typeof window !== 'undefined' && window.localStorage) {
       try {
         window.localStorage.setItem(ACTIVE_WORKSPACE_STORAGE_KEY, wsId);
@@ -255,12 +547,83 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     return counts;
   }, [maps]);
 
+  // Вычисляем восходящий пульс (включая вложенные подкарты) за O(M)
+  const rolledPulseByMapId = useMemo(() => {
+    const out = new Map<string, ReturnType<typeof rollupSubmapPulse>>();
+    for (const m of maps) {
+      out.set(m.id, rollupSubmapPulse(m.id, allMapsById));
+    }
+    return out;
+  }, [maps, allMapsById]);
+
+  const workspaceScopedMaps = useMemo(() => {
+    return maps.filter((m) => {
+      const wsId = m.workspaceId ?? DEFAULT_WORKSPACE_ID;
+      return activeWorkspaceId === 'all' || wsId === activeWorkspaceId;
+    });
+  }, [maps, activeWorkspaceId]);
+
+  const emptyWorkspace = activeWorkspace && maps.length > 0 && workspaceScopedMaps.length === 0;
+  const gardenSignals = useMemo(() => {
+    let horizonMaps = 0;
+    let lineageMaps = 0;
+    let pulseMaps = 0;
+    let nestedSubmaps = 0;
+    const scopedIds = new Set(workspaceScopedMaps.map((m) => m.id));
+
+    for (const m of workspaceScopedMaps) {
+      if (m.activeFocusLabel || m.intentionLabel || (m.horizonCount ?? 0) > 0) {
+        horizonMaps += 1;
+      }
+      if (
+        (m.rootSourceMapIds?.length ?? 0) > 0 ||
+        (m.sproutedMapIds?.length ?? 0) > 0 ||
+        (m.linkedSubmapIds?.length ?? 0) > 0 ||
+        Boolean(m.parentMapId)
+      ) {
+        lineageMaps += 1;
+      }
+      const p = rolledPulseByMapId.get(m.id);
+      if (
+        p &&
+        (p.openQuestionCount > 0 || p.tensionCount > 0 || p.unverifiedAssumptionCount > 0)
+      ) {
+        pulseMaps += 1;
+      }
+      if (m.parentMapId && scopedIds.has(m.parentMapId)) {
+        nestedSubmaps += 1;
+      }
+    }
+    return { horizonMaps, lineageMaps, pulseMaps, nestedSubmaps };
+  }, [workspaceScopedMaps, rolledPulseByMapId]);
+
   const filteredMaps = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const matching = maps.filter((m) => {
-      const wsId = m.workspaceId ?? DEFAULT_WORKSPACE_ID;
-      if (activeWorkspaceId !== 'all' && wsId !== activeWorkspaceId) return false;
-      if (q && !m.title.toLowerCase().includes(q)) return false;
+    const matching = workspaceScopedMaps.filter((m) => {
+      if (q) {
+        const hay = `${m.title} ${m.activeFocusLabel ?? ''} ${m.intentionLabel ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (gardenFilterLens === 'horizon') {
+        return Boolean(m.activeFocusLabel || m.intentionLabel || (m.horizonCount ?? 0) > 0);
+      }
+      if (gardenFilterLens === 'lineage') {
+        return (
+          (m.rootSourceMapIds?.length ?? 0) > 0 ||
+          (m.sproutedMapIds?.length ?? 0) > 0 ||
+          (m.linkedSubmapIds?.length ?? 0) > 0 ||
+          Boolean(m.parentMapId)
+        );
+      }
+      if (gardenFilterLens === 'pulse') {
+        const p = rolledPulseByMapId.get(m.id);
+        return Boolean(
+          p &&
+            (p.openQuestionCount > 0 ||
+              p.tensionCount > 0 ||
+              p.unverifiedAssumptionCount > 0),
+        );
+      }
       return true;
     });
 
@@ -273,29 +636,107 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     return [...matching].sort(
       (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
     );
-  }, [maps, search, activeWorkspaceId, librarySort]);
+  }, [workspaceScopedMaps, search, gardenFilterLens, librarySort, rolledPulseByMapId]);
 
-  const handleFiles = async (files: FileList | null) => {
+  // Поиск совпавших семян в `Почве`, когда пользователь ищет через `/`
+  const matchingSoilSeedsForSearch = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return [];
+    return activeSoilSeeds.filter((s) => s.text.toLowerCase().includes(q)).slice(0, 4);
+  }, [search, activeSoilSeeds]);
+
+  // Укладка вертикальных Sub-maps под родительские карты в сетке `Сад`
+  const { visibleRootOrFlatMaps, childSubmapsByParentId } = useMemo(() => {
+    const subByParent = new Map<string, MapSummary[]>();
+    if (flattenSubmaps || search.trim() !== '' || gardenFilterLens !== 'all') {
+      return {
+        visibleRootOrFlatMaps: filteredMaps,
+        childSubmapsByParentId: subByParent,
+      };
+    }
+
+    const filteredIdSet = new Set(filteredMaps.map((m) => m.id));
+    const roots: MapSummary[] = [];
+    for (const m of filteredMaps) {
+      if (m.parentMapId && filteredIdSet.has(m.parentMapId)) {
+        const list = subByParent.get(m.parentMapId) ?? [];
+        list.push(m);
+        subByParent.set(m.parentMapId, list);
+      } else {
+        roots.push(m);
+      }
+    }
+    return {
+      visibleRootOrFlatMaps: roots,
+      childSubmapsByParentId: subByParent,
+    };
+  }, [filteredMaps, flattenSubmaps, search, gardenFilterLens]);
+
+  // Фокусная карточка «В потоке» (самая свежая содержательно культивируемая карта)
+  const continueHeroMap = useMemo<MapSummary | null>(() => {
+    if (
+      libraryLayout !== 'grid' ||
+      search.trim() !== '' ||
+      gardenFilterLens !== 'all' ||
+      librarySort !== 'recent' ||
+      visibleRootOrFlatMaps.length < 2
+    ) {
+      return null;
+    }
+    const cultivated = visibleRootOrFlatMaps.find((m) => !isPlaceholderBlankMap(m));
+    return cultivated ?? null;
+  }, [libraryLayout, search, gardenFilterLens, librarySort, visibleRootOrFlatMaps]);
+
+  const gridMaps = useMemo(() => {
+    if (!continueHeroMap) return visibleRootOrFlatMaps;
+    return visibleRootOrFlatMaps.filter((m) => m.id !== continueHeroMap.id);
+  }, [visibleRootOrFlatMaps, continueHeroMap]);
+
+  // Взаимная подсветка микоризы (`🌱 Корни` / `✧ Ростки`) при наведении на карточку в сетке
+  const hoveredCardRelations = useMemo(() => {
+    const rel = new Map<string, 'root' | 'sprout'>();
+    if (!hoveredCardId) return rel;
+    const hovered = allMapsById.get(hoveredCardId);
+    if (!hovered) return rel;
+
+    for (const rootId of hovered.rootSourceMapIds ?? []) {
+      rel.set(rootId, 'root');
+    }
+    for (const sproutId of hovered.sproutedMapIds ?? []) {
+      rel.set(sproutId, 'sprout');
+    }
+    // Проверяем и обратные ссылки, если hovered сама является корнем или ростком соседней карточки
+    for (const candidate of workspaceScopedMaps) {
+      if (candidate.id === hoveredCardId) continue;
+      if (candidate.sproutedMapIds?.includes(hoveredCardId)) {
+        rel.set(candidate.id, 'root');
+      } else if (candidate.rootSourceMapIds?.includes(hoveredCardId)) {
+        rel.set(candidate.id, 'sprout');
+      }
+    }
+    return rel;
+  }, [hoveredCardId, allMapsById, workspaceScopedMaps]);
+
+  const parsedEmergence = useMemo(
+    () => parseEmergenceMouthInput(emergenceText),
+    [emergenceText],
+  );
+
+  const isHomeKineticTyping = emergenceFocused && emergenceText.trim().length > 0;
+
+  const handleFiles = async (files: FileList | File[] | null, mode: 'open' | 'migration' = 'open') => {
     if (!files || files.length === 0) return;
     setErrorMsg(null);
-    setStatusMsg(null);
     try {
+      const batch = Array.from(files);
+      const archives: File[] = [];
       let lastId: string | null = null;
-      let restoredBackupSummary: string | null = null;
-
-      for (const file of Array.from(files)) {
-        if (file.name.toLowerCase().endsWith('.zip')) {
-          const buf = await file.arrayBuffer();
-          if (isWorkspaceBackupArchive(buf)) {
-            const restored = await restoreWorkspaceBackupToRepository(buf);
-            await queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
-            await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.list() });
-            if (restored.primaryWorkspaceId) {
-              selectWorkspace(restored.primaryWorkspaceId);
-            }
-            restoredBackupSummary = `Восстановлено из резервной копии «${file.name}»: карт — ${restored.restoredMaps}, новых пространств — ${restored.restoredWorkspaces}.`;
-            continue;
-          }
+      for (const file of batch) {
+        const name = file.name.toLowerCase();
+        if (name.endsWith('.mindmapix.zip') ||
+          (name.endsWith('.zip') && isWorkspaceBackupArchive(await file.arrayBuffer()))) {
+          archives.push(file);
+          continue;
         }
         const bundle = await importFileMutation.mutateAsync({
           file,
@@ -304,39 +745,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         lastId = bundle.document.id;
       }
 
-      if (restoredBackupSummary) {
-        setStatusMsg(restoredBackupSummary);
+      if (archives.length) {
+        setBackupQueue(archives);
       } else if (lastId) {
-        if (migrationImportPendingRef.current) {
-          migrationImportPendingRef.current = false;
+        if (mode === 'migration') {
           startOnboardingTrack(ARCHIVE_MIGRATION_TRACK_ID, { resetTrackSteps: true });
         }
         onOpenMap(lastId);
       }
     } catch (err) {
-      migrationImportPendingRef.current = false;
       setErrorMsg(err instanceof Error ? err.message : 'Ошибка импорта файла');
-    }
-  };
-
-  const handleExportWorkspaceBackup = async () => {
-    setErrorMsg(null);
-    setStatusMsg(null);
-    setExportingBackup(true);
-    try {
-      const { bytes, fileName, mapCount, workspaceCount } = await buildWorkspaceBackupArchive({
-        workspaceId: activeWorkspaceId,
-      });
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      triggerFileDownload(new Blob([copy], { type: 'application/zip' }), fileName);
-      setStatusMsg(
-        `Резервная копия «${fileName}» сохранена (карт: ${mapCount}, пространств: ${workspaceCount}).`,
-      );
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Не удалось создать резервную копию');
-    } finally {
-      setExportingBackup(false);
     }
   };
 
@@ -363,7 +781,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     }
   };
 
-  const handleCreateBlankMap = async () => {
+  const maybeOfferFirstBlankQuest = () => {
     const isVeryFirstVisit =
       !isLoading &&
       maps.length === 0 &&
@@ -373,8 +791,116 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       markFirstBlankMapQuestOffered();
       startOnboardingTrack(CORE_BASICS_TRACK_ID, { resetTrackSteps: true });
     }
+  };
+
+  const handleCreateMapFromEmergence = async (overrideSurface?: WorkspaceViewMode) => {
+    if (createMapMutation.isPending) return;
+    if (!isInStream) maybeOfferFirstBlankQuest();
+
+    const chosenSurface =
+      overrideSurface ??
+      (parsedEmergence.mode === 'stream' ? 'capture' : emergenceSurface);
+
+    setErrorMsg(null);
     const doc = await createMapMutation.mutateAsync({
+      title: parsedEmergence.isEmpty ? undefined : parsedEmergence.title,
+      intention: parsedEmergence.intention,
+      initialStreamLines: parsedEmergence.streamLines,
       withStarterBranches: false,
+      initialViewMode: chosenSurface,
+      fromPortal: isInStream,
+      workspaceId: targetWorkspaceId,
+    }).catch(() => {
+      setErrorMsg('Не удалось создать карту. Текст остался в поле ввода.');
+      focusThought();
+      return null;
+    });
+    if (!doc) return;
+    if (!isInStream) setEmergenceText('');
+    setEmergenceUsedVoice(false);
+    if (isInStream) remember({ id: doc.id, expanded: false });
+    onOpenMap(doc.id, isInStream ? { fromPortal: true } : undefined);
+  };
+
+  const handleDropSeedFromEmergence = async () => {
+    const cleaned = emergenceText.trim();
+    if (!cleaned || dropSoilSeedMutation.isPending) return;
+    setErrorMsg(null);
+    const saved = await dropSoilSeedMutation.mutateAsync({
+      text: cleaned,
+      workspaceId: targetWorkspaceId,
+      sourceKind: emergenceUsedVoice ? 'voice' : 'typed',
+    }).catch(() => {
+      setErrorMsg('Не удалось сохранить запись. Текст остался в поле ввода.');
+      return null;
+    });
+    if (!saved) return;
+    setEmergenceText(prev => prev === emergenceText ? '' : prev);
+    setEmergenceUsedVoice(false);
+
+    // Проверяем мгновенный отклик валентностей и показываем тихий шёпот без модалок
+    const hooks = maps.flatMap((m) => extractSummaryValenceHooks(m));
+    const immediateMatches = matchSoilSeedsToHooks([saved], hooks);
+    setSeedWhisper({
+      text: saved.text,
+      matchedMapTitle: immediateMatches[0]?.mapTitle,
+    });
+    if (typeof window !== 'undefined') {
+      if (whisperTimerRef.current !== null) {
+        window.clearTimeout(whisperTimerRef.current);
+      }
+      whisperTimerRef.current = window.setTimeout(() => {
+        setSeedWhisper(null);
+      }, 5500);
+    }
+  };
+
+  const toggleEmergenceDictation = () => {
+    const Ctor = getBrowserSpeechRecognitionCtor();
+    if (!Ctor) return;
+    if (emergenceVoiceListening && speechRecRef.current) {
+      speechRecRef.current.stop();
+      setEmergenceVoiceListening(false);
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = appSettings.aiResponseLanguage === 'en' ? 'en-US' : 'ru-RU';
+      rec.interimResults = true;
+      rec.continuous = false;
+      const prefix = emergenceText.trim() ? `${emergenceText.trim()} ` : '';
+      rec.onresult = (ev) => {
+        let chunk = '';
+        for (let i = 0; i < ev.results.length; i += 1) {
+          const item = ev.results[i]?.[0];
+          if (item?.transcript) chunk += item.transcript;
+        }
+        if (chunk.trim()) {
+          setEmergenceUsedVoice(true);
+          setEmergenceText(`${prefix}${chunk.trim()}`);
+        }
+      };
+      rec.onerror = () => setEmergenceVoiceListening(false);
+      rec.onend = () => setEmergenceVoiceListening(false);
+      speechRecRef.current = rec;
+      setEmergenceVoiceListening(true);
+      rec.start();
+    } catch {
+      setEmergenceVoiceListening(false);
+    }
+  };
+
+  const handleStartOnboardingPracticeTrack = async (track: OnboardingTrackContribution) => {
+    if (createMapMutation.isPending) return;
+    markFirstBlankMapQuestOffered();
+    startOnboardingTrack(track.id, { resetTrackSteps: true });
+    const isStarterNeeded = track.id !== CORE_BASICS_TRACK_ID;
+    const doc = await createMapMutation.mutateAsync({
+      title:
+        track.id === CORE_BASICS_TRACK_ID
+          ? 'Моя первая живая карта'
+          : `Практика: ${track.title}`,
+      withStarterBranches: isStarterNeeded,
       workspaceId: targetWorkspaceId,
     });
     onOpenMap(doc.id);
@@ -443,15 +969,86 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     return () => window.removeEventListener('pointerdown', onPointerDownCapture, true);
   }, [creatingWorkspace]);
 
-  const renderCardMenu = (m: (typeof maps)[number]) => {
+  const renderWorkspaceCreationForm = (floating = false) => (
+    <form
+      ref={wsCreateCardRef}
+      className={`dash-ws-create-card ${floating ? 'is-floating-popover' : ''}`}
+      onSubmit={(e) => void handleCreateWorkspace(e)}
+    >
+      <input
+        type="text"
+        className="input-control"
+        style={{ height: 32, fontSize: 12.5 }}
+        placeholder="Название пространства (Исследования, Работа, Идеи)…"
+        value={newWsName}
+        onChange={(e) => setNewWsName(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            setNewWsName('');
+            setCreatingWorkspace(false);
+          }
+        }}
+        autoFocus
+      />
+      <div className="dash-ws-picker-row">
+        {WORKSPACE_ICONS.map((ic) => (
+          <button
+            key={ic}
+            type="button"
+            className={`dash-ws-emoji-btn ${newWsIcon === ic ? 'active' : ''}`}
+            onClick={() => setNewWsIcon(ic)}
+          >
+            {ic}
+          </button>
+        ))}
+      </div>
+      <div className="dash-ws-picker-row" style={{ justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {WORKSPACE_COLORS.map((col) => (
+            <button
+              key={col}
+              type="button"
+              aria-label={`Цвет ${col}`}
+              className="dash-ws-color-btn"
+              style={{
+                background: col,
+                outline: newWsColor === col ? '2px solid var(--text-primary)' : 'none',
+                outlineOffset: 2,
+              }}
+              onClick={() => setNewWsColor(col)}
+            />
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 4 }}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ height: 28, padding: '0 8px', fontSize: 12 }}
+            onClick={() => setCreatingWorkspace(false)}
+          >
+            Отмена
+          </button>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            style={{ height: 28, padding: '0 10px', fontSize: 12 }}
+            disabled={!newWsName.trim() || createWorkspaceMutation.isPending}
+          >
+            Создать
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+
+  const renderCardMenu = (m: MapSummary) => {
     const isMenuOpen = openMenuMapId === m.id;
     const currentWsId = m.workspaceId ?? DEFAULT_WORKSPACE_ID;
 
     return (
-      <div
-        className="map-card-menu-wrap"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="map-card-menu-wrap" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           className={`map-card-menu-btn ${isMenuOpen ? 'active' : ''}`}
@@ -468,7 +1065,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
             <div className="map-card-popover-info">
               <span>{m.nodeCount} узлов</span>
               {m.rootCount > 1 && <span>· {m.rootCount} центра</span>}
+              <span>· {formatSurfaceLabel(m.viewMode)}</span>
               {m.sourceImxVersion && <span>· IMX v{m.sourceImxVersion}</span>}
+            </div>
+
+            <div className="map-card-popover-section">
+              <button
+                type="button"
+                role="menuitem"
+                className="map-card-popover-item"
+                onClick={() => {
+                  setOpenMenuMapId(null);
+                  onOpenMap(m.id, { openHorizonOnEntry: true });
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <HorizonCompassGlyph size={14} family={glyphFamily} />
+                  <span>Открыть Горизонт карты</span>
+                </span>
+              </button>
             </div>
 
             {workspaces.length > 1 && (
@@ -476,6 +1091,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                 <div className="map-card-popover-label">Пространство</div>
                 {workspaces.map((ws) => {
                   const active = currentWsId === ws.id;
+                  const cleanIcon = LEGACY_CLERICAL_ICONS.has(ws.icon) ? '' : `${ws.icon} `;
                   return (
                     <button
                       key={ws.id}
@@ -492,8 +1108,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                         }
                       }}
                     >
-                      <span>
-                        {ws.icon} {ws.name}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                        <span
+                          className="workspace-color-dot"
+                          style={{ background: ws.color }}
+                        />
+                        <span>
+                          {cleanIcon}
+                          {ws.name}
+                        </span>
                       </span>
                       {active && <Check size={13} />}
                     </button>
@@ -524,11 +1147,268 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     );
   };
 
+  // Определение видимых пилюль территорий в левом острове InStream
+  const inlineWorkspaces = useMemo(() => {
+    if (workspaces.length <= 5) return { visible: workspaces, overflow: [] as typeof workspaces };
+    const head = workspaces.slice(0, 4);
+    if (
+      activeWorkspace &&
+      !head.some((w) => w.id === activeWorkspace.id)
+    ) {
+      head[3] = activeWorkspace;
+    }
+    const visibleSet = new Set(head.map((w) => w.id));
+    return {
+      visible: head,
+      overflow: workspaces.filter((w) => !visibleSet.has(w.id)),
+    };
+  }, [workspaces, activeWorkspace]);
+
+  const recent = useMemo(() => workspaceScopedMaps
+    .filter(m => !isPlaceholderBlankMap(m))
+    .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt))[0], [workspaceScopedMaps]);
+
+  const universe = (expanded: boolean) => (
+    <Universe
+      maps={backup && expanded ? maps : workspaceScopedMaps}
+      backupIds={highlight}
+      backupFocus={backupFocus}
+      backups={openBackup}
+      all={maps}
+      expanded={expanded}
+      lastSector={lastSector}
+      remove={id => deleteMapMutation.mutateAsync(id)}
+      workspace={backup && expanded ? undefined : activeWorkspace?.name}
+      expand={() => setSurface('sky')}
+      home={() => setSurface('home')}
+      library={() => showLibrary('maps')}
+      open={id => onOpenMap(id, { fromUniverse: true })}
+      create={async title => {
+        const doc = await createMapMutation.mutateAsync({
+          title, fromPortal: true, workspaceId: targetWorkspaceId, initialViewMode: 'organic',
+        });
+        return doc.id;
+      }}
+    />
+  );
+  const composer = (
+    <section
+      className={`instream-emergence-mouth ${
+        emergenceFocused ? 'is-focused' : ''
+      } ${!parsedEmergence.isEmpty ? 'has-content' : ''}`}
+      data-testid="instream-emergence-mouth"
+      aria-label={lex.emergenceMouthAria}
+    >
+      <div className="emergence-mouth-main">
+        <div className="emergence-mouth-glyph" aria-hidden="true">
+          <EmergenceGlyph size={20} family={glyphFamily} />
+        </div>
+
+        <textarea
+          ref={emergenceInputRef}
+          rows={emergenceText.includes('\n') ? 3 : 1}
+          data-testid="emergence-mouth-input"
+          className="emergence-mouth-input"
+          aria-label="Записать мысль"
+          placeholder={isInStream ? 'Начните с одной фразы…' : lex.emergencePlaceholder}
+          value={emergenceText}
+          onFocus={() => setEmergenceFocused(true)}
+          onBlur={() => setEmergenceFocused(false)}
+          onChange={(e) => setEmergenceText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape' && isInStream) {
+              setShowSurfaces(false);
+              e.currentTarget.blur();
+              return;
+            }
+            if (e.key === 'Escape' && emergenceText) {
+              e.preventDefault();
+              setEmergenceText('');
+              return;
+            }
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              void handleCreateMapFromEmergence();
+              return;
+            }
+            if (e.key === 'Enter' && !e.shiftKey && !emergenceText.includes('\n')) {
+              e.preventDefault();
+              if (emergenceText.trim()) {
+                void handleDropSeedFromEmergence();
+              } else {
+                void handleCreateMapFromEmergence();
+              }
+            }
+          }}
+        />
+
+        {speechSupported && (
+          <button
+            type="button"
+            data-testid="emergence-voice-btn"
+            className={`emergence-voice-btn ${
+              emergenceVoiceListening ? 'is-recording-voice' : ''
+            }`}
+            onClick={toggleEmergenceDictation}
+            title={
+              emergenceVoiceListening
+                ? 'Остановить голосовой ввод'
+                : 'Надиктовать мысль или импульс голосом'
+            }
+            aria-label="Голосовой ввод мысли"
+          >
+            {emergenceVoiceListening ? <MicOff size={15} /> : <Mic size={15} />}
+          </button>
+        )}
+
+        <div className="emergence-mouth-actions">
+          {!parsedEmergence.isEmpty && (
+            <button
+              type="button"
+              data-testid="emergence-drop-seed-btn"
+              className="btn emergence-seed-btn"
+              disabled={dropSoilSeedMutation.isPending}
+              onClick={() => void handleDropSeedFromEmergence()}
+              title={lex.bufferDropActionHint}
+            >
+              <SoilSeedGlyph size={15} family={glyphFamily} />
+              <span>{isInStream ? (emergenceText.includes('\n') ? 'Записать' : 'Записать ↵') : lex.bufferDropActionShort}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            data-testid="emergence-create-map-btn"
+            className="btn btn-primary emergence-create-btn"
+            disabled={createMapMutation.isPending}
+            onClick={() => void handleCreateMapFromEmergence()}
+            title={
+              parsedEmergence.isEmpty
+                ? `Создать чистую карту в поверхности «${formatSurfaceLabel(emergenceSurface)}»`
+                : parsedEmergence.mode === 'stream'
+                  ? 'Раскрыть поток мыслей в новой карте (⌘↵)'
+                  : 'Создать карту с этой темой и намерением (⌘↵)'
+            }
+          >
+            {isInStream ? <ArrowRight size={20} /> : <Plus size={16} />}
+            <span>
+              {parsedEmergence.isEmpty
+                ? 'Новая карта'
+                : parsedEmergence.mode === 'stream'
+                  ? 'Раскрыть в Поток →'
+                  : 'Раскрыть в карту →'}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* Нижняя микро-полоса выбора живой поверхности и тихого отклика буфера импульсов */}
+      <div className={`emergence-mouth-subbar ${showSurfaces ? "expanded" : ""}`} aria-live="polite">
+        {isInStream && (
+          <button className="thought-surface" type="button" aria-expanded={showSurfaces}
+            onClick={() => setShowSurfaces(!showSurfaces)}>
+            Вид карты <ChevronDown/>
+          </button>
+        )}
+        <div
+          hidden={isInStream && !showSurfaces}
+          className="emergence-surfaces-row"
+          role="radiogroup"
+          aria-label="Стартовая живая поверхность новой карты"
+        >
+          <span className="emergence-surfaces-caption">Поверхность:</span>
+          {LIVING_SURFACES.map((surf) => {
+            const effectiveActive =
+              parsedEmergence.mode === 'stream'
+                ? surf.id === 'capture'
+                : emergenceSurface === surf.id;
+            const surfLabel =
+              surf.id === 'organic'
+                ? lex.surfaceOrganicLabel
+                : surf.id === 'speed'
+                  ? lex.surfaceSpeedLabel
+                  : surf.id === 'radial'
+                    ? lex.surfaceRadialLabel
+                    : lex.surfaceCaptureLabel;
+            return (
+              <button
+                key={surf.id}
+                type="button"
+                role="radio"
+                aria-checked={effectiveActive}
+                data-testid={`emergence-surface-${surf.id}`}
+                className={`emergence-surface-chip ${effectiveActive ? 'active' : ''}`}
+                title={surf.hint}
+                onClick={() => setEmergenceSurface(surf.id)}
+              >
+                {surf.renderIcon()}
+                <span>{surfLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {seedWhisper ? (
+          <button
+            type="button"
+            data-testid="emergence-seed-whisper"
+            className="emergence-seed-whisper"
+            onClick={() => {
+              setSeedWhisper(null);
+              setSoilOpen(true);
+            }}
+          >
+            <SoilSeedGlyph size={13} family={glyphFamily} resonating />
+            <span>
+              {seedWhisper.matchedMapTitle
+                ? formatLexiconString(lex.emergenceWhisperMatched, {
+                    title: seedWhisper.matchedMapTitle,
+                  })
+                : isInStream ? 'Запись сохранена' : lex.emergenceWhisperSaved}
+            </span>
+          </button>
+        ) : (
+          <div className="emergence-mouth-hint">
+            {isInStream
+              ? (parsedEmergence.isEmpty ? 'Enter — новая карта' : 'Ctrl / ⌘ + Enter — открыть на карте')
+              : parsedEmergence.isEmpty
+              ? lex.emergenceIdleHint
+              : parsedEmergence.intention
+                ? 'Вопрос автоматически станет ориентиром Намерения карты (⌘↵)'
+                : lex.emergenceActiveHint}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+  const messages = (
+    <>
+      {errorMsg && (
+        <div className="dash-alert dash-alert-error">
+          <span>{errorMsg}</span>
+          <button
+            type="button"
+            className="dash-icon-btn"
+            onClick={() => setErrorMsg(null)}
+            aria-label="Закрыть сообщение об ошибке"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+    </>
+  );
+
   return (
     <div
-      className="dashboard-shell"
+      className={`dashboard-shell ${isInStream ? 'is-instream' : 'is-classic'}`}
+      data-home-paradigm={isInStream ? 'instream' : 'classic'}
+      data-home-kinetic={isHomeKineticTyping ? 'typing' : 'calm'}
       onDragOver={(e) => {
         e.preventDefault();
+        if (!e.dataTransfer.types.includes('Files')) return;
         if (!dragging) setDragging(true);
       }}
       onDragLeave={(e) => {
@@ -540,6 +1420,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       onDrop={(e) => {
         e.preventDefault();
         setDragging(false);
+        if (!e.dataTransfer.files.length) return;
+        setExampleIndex(null);
         void handleFiles(e.dataTransfer.files);
       }}
     >
@@ -555,261 +1437,357 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         }}
       />
 
+      <input ref={migrationInputRef} type="file" accept={importAccept} hidden multiple
+        onChange={e => {
+          void handleFiles(e.currentTarget.files, 'migration');
+          e.currentTarget.value = '';
+        }} />
       {/* Подсветка окна при перетаскивании файла */}
       {dragging && (
         <div className="dashboard-drop-overlay" aria-live="polite">
           <div className="dashboard-drop-card">
-            <FileUp size={32} />
-            <div className="dashboard-drop-title">
-              Отпустите файл, чтобы импортировать в библиотеку
-            </div>
+            <EmergenceGlyph size={32} family={glyphFamily} />
+            <div className="dashboard-drop-title">{lex.dropOverlayTitle}</div>
             <div className="dashboard-drop-sub">
-              Поддерживаются <code>.imx</code>, <code>.omx</code>, <code>.mmap</code>,{' '}
-              <code>.mytx</code> и резервные копии <code>.mindmapix.zip</code>
+              Поддерживаются <code>.omx</code>, <code>.imx</code>, <code>.mmap</code>,{' '}
+              <code>.mytx</code> и резервные копии среды <code>.mindmapix.zip</code>
             </div>
           </div>
         </div>
       )}
 
-      <div className="dashboard-layout">
-        {/* ================= ЛЕВАЯ БОКОВАЯ ПАНЕЛЬ ================= */}
-        <aside className="dashboard-sidebar" aria-label="Навигация и пространства">
-          <div className="dash-sidebar-header">
-            <div className="dash-brand">
-              <MindMapixBrandMark size={34} />
-              <div style={{ minWidth: 0 }}>
-                <h1 className="brand-title">mindmapix</h1>
-                <div className="brand-tag">Local-first · P2P</div>
+      <div className={`dashboard-layout ${isInStream ? 'is-instream-layout' : ''}`}>
+        {/* ================= РЕЖИМ CLASSIC: ЛЕВАЯ БОКОВАЯ КОЛОНКА ================= */}
+        {!isInStream && (
+          <aside className="dashboard-sidebar" aria-label="Навигация и пространства">
+            <div className="dash-sidebar-header">
+              <div className="dash-brand">
+                <MindMapixBrandMark size={32} />
+                <div style={{ minWidth: 0 }}>
+                  <h1 className="brand-title">mindmapix</h1>
+                </div>
+              </div>
+
+              <div className="dash-utility-icons">
+                <button
+                  type="button"
+                  className="dash-icon-btn"
+                  onClick={() => toggleUiDarkAppearance()}
+                  title={uiIsDark ? 'Включить светлую тему' : 'Включить тёмную тему'}
+                  aria-label="Переключить тему интерфейса"
+                >
+                  {uiIsDark ? <Sun size={16} color="#fbbf24" /> : <Moon size={16} />}
+                </button>
+                <button
+                  type="button"
+                  className="dash-icon-btn"
+                  onClick={() => setSettingsOpen(true)}
+                  title="Настройки приложения"
+                  aria-label="Настройки приложения"
+                >
+                  <Settings size={16} />
+                </button>
               </div>
             </div>
 
-            <div className="dash-utility-icons">
-              <button
-                type="button"
-                className="dash-icon-btn"
-                onClick={() => toggleUiDarkAppearance()}
-                title={uiIsDark ? 'Включить светлую тему' : 'Включить тёмную тему'}
-                aria-label="Переключить тему интерфейса"
-              >
-                {uiIsDark ? <Sun size={16} color="#fbbf24" /> : <Moon size={16} />}
-              </button>
-              <button
-                type="button"
-                className="dash-icon-btn"
-                onClick={() => setSettingsOpen(true)}
-                title="Настройки приложения"
-                aria-label="Настройки приложения"
-              >
-                <Settings size={16} />
-              </button>
-            </div>
-          </div>
-
-          <div className="dash-sidebar-section">
-            <div className="dash-section-heading">
-              <span>Пространства</span>
-              <button
-                type="button"
-                className="dash-section-add"
-                title="Создать новое пространство"
-                onClick={() => setCreatingWorkspace((v) => !v)}
-              >
-                <FolderPlus size={14} />
-              </button>
-            </div>
-
-            <nav className="dash-ws-nav" aria-label="Пространства (Workspaces)">
-              <button
-                type="button"
-                className={`dash-ws-item ${activeWorkspaceId === 'all' ? 'active' : ''}`}
-                onClick={() => selectWorkspace('all')}
-              >
-                <Globe size={15} className="dash-ws-icon-svg" />
-                <span className="dash-ws-name">Все карты</span>
-                <span className="dash-ws-count">{maps.length}</span>
-              </button>
-
-              {workspaces.map((ws) => {
-                const isActive = activeWorkspaceId === ws.id;
-                const count = mapCountByWorkspace.get(ws.id) ?? 0;
-                return (
-                  <div
-                    key={ws.id}
-                    className={`dash-ws-item-wrap ${isActive ? 'active' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      className={`dash-ws-item ${isActive ? 'active' : ''}`}
-                      onClick={() => selectWorkspace(ws.id)}
-                    >
-                      <span
-                        className="workspace-color-dot"
-                        style={{ background: ws.color }}
-                      />
-                      <span className="dash-ws-emoji">{ws.icon}</span>
-                      <span className="dash-ws-name">{ws.name}</span>
-                      <span className="dash-ws-count">{count}</span>
-                    </button>
-                    {ws.id !== DEFAULT_WORKSPACE_ID && (
-                      <button
-                        type="button"
-                        className="dash-ws-del"
-                        title="Удалить пространство (карты перейдут в основное)"
-                        onClick={() => {
-                          if (activeWorkspaceId === ws.id) selectWorkspace('all');
-                          void deleteWorkspaceMutation.mutateAsync(ws.id);
-                        }}
-                      >
-                        <X size={13} />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-
-              {!creatingWorkspace && (
+            <div className="dash-sidebar-section">
+              <div className="dash-section-heading">
+                <span>Пространства</span>
                 <button
                   type="button"
-                  className="dash-ws-create-trigger"
-                  onClick={() => setCreatingWorkspace(true)}
+                  className="dash-section-add"
+                  title="Создать новое пространство"
+                  onClick={() => setCreatingWorkspace((v) => !v)}
                 >
                   <Plus size={14} />
-                  <span>Новое пространство</span>
                 </button>
-              )}
-            </nav>
+              </div>
 
-            {creatingWorkspace && (
-              <form
-                ref={wsCreateCardRef}
-                className="dash-ws-create-card"
-                onSubmit={(e) => void handleCreateWorkspace(e)}
-              >
-                <input
-                  type="text"
-                  className="input-control"
-                  style={{ height: 32, fontSize: 12.5 }}
-                  placeholder="Название (Работа, Идеи)…"
-                  value={newWsName}
-                  onChange={(e) => setNewWsName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setNewWsName('');
-                      setCreatingWorkspace(false);
-                    }
-                  }}
-                  autoFocus
-                />
-                <div className="dash-ws-picker-row">
-                  {WORKSPACE_ICONS.map((ic) => (
-                    <button
-                      key={ic}
-                      type="button"
-                      className={`dash-ws-emoji-btn ${newWsIcon === ic ? 'active' : ''}`}
-                      onClick={() => setNewWsIcon(ic)}
+              <nav className="dash-ws-nav" aria-label="Пространства (Workspaces)">
+                <button
+                  type="button"
+                  className={`dash-ws-item ${activeWorkspaceId === 'all' ? 'active' : ''}`}
+                  onClick={() => selectWorkspace('all')}
+                >
+                  <Globe size={15} className="dash-ws-icon-svg" />
+                  <span className="dash-ws-name">Все карты</span>
+                  <span className="dash-ws-count">{maps.length}</span>
+                </button>
+
+                {workspaces.map((ws) => {
+                  const isActive = activeWorkspaceId === ws.id;
+                  const count = mapCountByWorkspace.get(ws.id) ?? 0;
+                  const showEmoji = !LEGACY_CLERICAL_ICONS.has(ws.icon);
+                  return (
+                    <div
+                      key={ws.id}
+                      className={`dash-ws-item-wrap ${isActive ? 'active' : ''}`}
                     >
-                      {ic}
-                    </button>
-                  ))}
-                </div>
-                <div className="dash-ws-picker-row" style={{ justifyContent: 'space-between' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {WORKSPACE_COLORS.map((col) => (
                       <button
-                        key={col}
                         type="button"
-                        aria-label={`Цвет ${col}`}
-                        className="dash-ws-color-btn"
-                        style={{
-                          background: col,
-                          outline:
-                            newWsColor === col ? '2px solid var(--text-primary)' : 'none',
-                          outlineOffset: 2,
-                        }}
-                        onClick={() => setNewWsColor(col)}
-                      />
-                    ))}
-                  </div>
-                  <div style={{ display: 'flex', gap: 4 }}>
+                        className={`dash-ws-item ${isActive ? 'active' : ''}`}
+                        onClick={() => selectWorkspace(ws.id)}
+                      >
+                        <span
+                          className="workspace-color-dot"
+                          style={{ background: ws.color }}
+                        />
+                        {showEmoji && <span className="dash-ws-emoji">{ws.icon}</span>}
+                        <span className="dash-ws-name">{ws.name}</span>
+                        <span className="dash-ws-count">{count}</span>
+                      </button>
+                      {ws.id !== DEFAULT_WORKSPACE_ID && (
+                        <button
+                          type="button"
+                          className="dash-ws-del"
+                          title="Удалить пространство (карты перейдут в основное)"
+                          onClick={() => {
+                            if (activeWorkspaceId === ws.id) selectWorkspace('all');
+                            void deleteWorkspaceMutation.mutateAsync(ws.id);
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {!creatingWorkspace && (
+                  <button
+                    type="button"
+                    className="dash-ws-create-trigger"
+                    onClick={() => setCreatingWorkspace(true)}
+                  >
+                    <Plus size={14} />
+                    <span>Новое пространство</span>
+                  </button>
+                )}
+              </nav>
+
+              {creatingWorkspace && renderWorkspaceCreationForm(false)}
+            </div>
+
+            <div className="dash-sidebar-footer">
+              <button
+                type="button"
+                className="dash-footer-action"
+                onClick={() => setSoilOpen(true)}
+              >
+                <SoilSeedGlyph size={15} family={glyphFamily} resonating={hasSoilResonance} />
+                <span>{lex.bufferSidebarLabel}</span>
+                {hasSoilResonance && <span className="instream-soil-resonance-dot" />}
+              </button>
+
+              <button
+                type="button"
+                className="dash-footer-action"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importFileMutation.isPending}
+              >
+                <EmergenceGlyph size={15} family={glyphFamily} />
+                <span>Импорт файла…</span>
+              </button>
+
+              <button
+                type="button"
+                className="dash-footer-action"
+                onClick={openBackup}
+              >
+                <PreserveProjectGlyph size={15} family={glyphFamily} />
+                <span>Резервные копии</span>
+              </button>
+
+              <div className="dash-privacy-note">
+                Карты хранятся в этом браузере. Перетащите файл в окно для импорта.
+              </div>
+            </div>
+          </aside>
+        )}
+
+        {/* ================= ГЛАВНАЯ ПРОСТРАНСТВЕННАЯ СЦЕНА ================= */}
+        <main className="dashboard-main" data-surface={isInStream ? surface : undefined} data-theme={isInStream ? 'dark' : undefined}>
+          {isInStream && surface === 'sky' && !isLoading && universe(true)}
+          {isInStream && (
+            <ThoughtPortal
+              expand={() => setSurface('sky')}
+              compact={surface === 'home' && workspaceScopedMaps.length ? universe(false) : null}
+              glyphFamily={glyphFamily}
+              workspace={activeWorkspace?.name}
+              recent={recent}
+              openMap={id => { remember({ id, expanded: false }); onOpenMap(id); }}
+              library={showLibrary}
+              settings={() => setSettingsOpen(true)}
+              importFile={() => fileInputRef.current?.click()}
+              recordCount={activeSoilSeeds.length}
+              records={() => setSoilOpen(true)}
+              draft={emergenceText}
+              focusDraft={focusThought}
+              growMap={async (title, initialBranches, projectionText) => {
+                const doc = await createMapMutation.mutateAsync({
+                  title,
+                  initialBranches,
+                  fromPortal: true,
+                  projectionText,
+                  workspaceId: targetWorkspaceId,
+                  initialViewMode: 'organic',
+                });
+                remember({ id: doc.id, expanded: false });
+                onOpenMap(doc.id, { showWholeMap: true, fromPortal: true });
+              }}
+              selected={exampleIndex}
+              setSelected={setExampleIndex}
+              useIdea={idea => {
+                setEmergenceText(prev => prev ? prev + '\n' + idea : idea);
+                focusThought();
+              }}
+            >
+              {composer}
+              {messages}
+            </ThoughtPortal>
+          )}
+          <div className="thought-library" ref={libraryRef} tabIndex={-1}>
+          {isInStream && messages}
+          {isInStream ? (
+            /* -------- ВЕРХНЯЯ ПАРЯЩАЯ ТРИАДА ОСТРОВОВ INSTREAM -------- */
+            <header className="instream-home-rail" aria-label="Верхняя среда InStream">
+              {/* ОСТРОВ 1: БРЕНД И ТЕРРИТОРИИ (ПРОСТРАНСТВА) */}
+              <div className="instream-home-island instream-territory-island">
+                <button type="button" className="instream-rail-btn" onClick={focusThought}>
+                  <ArrowUp size={16} /> К началу
+                </button>
+                <button type="button" className="instream-rail-btn" onClick={() => setSurface('sky')}>
+                  На карте
+                </button>
+
+                <span className="instream-island-sep" aria-hidden="true" />
+
+                <nav
+                  className="instream-territory-pills"
+                  aria-label="Пространства (Workspaces)"
+                >
+                  <button
+                    type="button"
+                    className={`instream-territory-pill ${
+                      activeWorkspaceId === 'all' ? 'active' : ''
+                    }`}
+                    onClick={() => selectWorkspace('all')}
+                  >
+                    <span>Все</span>
+                    {maps.length > 0 && (
+                      <span className="instream-territory-count">{maps.length}</span>
+                    )}
+                  </button>
+
+                  {inlineWorkspaces.visible.map((ws) => {
+                    const isActive = activeWorkspaceId === ws.id;
+                    const count = mapCountByWorkspace.get(ws.id) ?? 0;
+                    const showIcon = !LEGACY_CLERICAL_ICONS.has(ws.icon);
+                    return (
+                      <div
+                        key={ws.id}
+                        className={`instream-territory-pill-wrap ${isActive ? 'active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className={`instream-territory-pill ${isActive ? 'active' : ''}`}
+                          onClick={() => selectWorkspace(ws.id)}
+                          title={`${ws.name} (${count})`}
+                        >
+                          <span
+                            className="workspace-color-dot"
+                            style={{ background: ws.color }}
+                          />
+                          {showIcon && (
+                            <span className="instream-territory-emoji">{ws.icon}</span>
+                          )}
+                          <span className="instream-territory-name">{ws.name}</span>
+                          {count > 0 && (
+                            <span className="instream-territory-count">{count}</span>
+                          )}
+                        </button>
+                        {isActive && ws.id !== DEFAULT_WORKSPACE_ID && (
+                          <button
+                            type="button"
+                            className="instream-territory-del"
+                            title="Удалить пространство (карты перейдут в основное)"
+                            aria-label={`Удалить пространство ${ws.name}`}
+                            onClick={() => {
+                              selectWorkspace('all');
+                              void deleteWorkspaceMutation.mutateAsync(ws.id);
+                            }}
+                          >
+                            <X size={11} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {inlineWorkspaces.overflow.length > 0 && (
+                    <div className="instream-popover-anchor" ref={wsOverflowRef}>
+                      <button
+                        type="button"
+                        className="instream-territory-pill"
+                        onClick={() => setWsOverflowOpen((v) => !v)}
+                        aria-expanded={wsOverflowOpen}
+                      >
+                        <span>+{inlineWorkspaces.overflow.length}</span>
+                        <ChevronDown size={12} />
+                      </button>
+                      {wsOverflowOpen && (
+                        <div className="instream-home-dropdown" role="menu">
+                          {inlineWorkspaces.overflow.map((ws) => {
+                            const count = mapCountByWorkspace.get(ws.id) ?? 0;
+                            return (
+                              <button
+                                key={ws.id}
+                                type="button"
+                                role="menuitem"
+                                className="map-card-popover-item"
+                                onClick={() => selectWorkspace(ws.id)}
+                              >
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                                  <span
+                                    className="workspace-color-dot"
+                                    style={{ background: ws.color }}
+                                  />
+                                  <span>{ws.name}</span>
+                                </span>
+                                <span className="dash-ws-count">{count}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="instream-popover-anchor">
                     <button
                       type="button"
-                      className="btn btn-ghost"
-                      style={{ height: 28, padding: '0 8px', fontSize: 12 }}
-                      onClick={() => setCreatingWorkspace(false)}
+                      className={`instream-territory-add-btn ${creatingWorkspace ? 'active' : ''}`}
+                      title="Создать новое пространство"
+                      aria-label="Создать новое пространство"
+                      onClick={() => setCreatingWorkspace((v) => !v)}
                     >
-                      Отмена
+                      <Plus size={14} />
                     </button>
-                    <button
-                      type="submit"
-                      className="btn btn-primary"
-                      style={{ height: 28, padding: '0 10px', fontSize: 12 }}
-                      disabled={!newWsName.trim() || createWorkspaceMutation.isPending}
-                    >
-                      Создать
-                    </button>
+                    {creatingWorkspace && renderWorkspaceCreationForm(true)}
                   </div>
-                </div>
-              </form>
-            )}
-          </div>
+                </nav>
+              </div>
 
-          <div className="dash-sidebar-footer">
-            <button
-              type="button"
-              className="dash-footer-action"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={importFileMutation.isPending}
-              title="Поддерживаются форматы .imx (v7–11), .omx, .mmap, .mytx и архивы резервных копий .mindmapix.zip"
-            >
-              <FileUp size={15} />
-              <span>Импорт файла…</span>
-            </button>
-
-            <button
-              type="button"
-              className="dash-footer-action"
-              disabled={exportingBackup || maps.length === 0}
-              onClick={() => void handleExportWorkspaceBackup()}
-              title="Сохранить .zip копию текущего пространства или всей библиотеки со вложенными подкартами и файлами"
-            >
-              <Archive size={15} />
-              <span>
-                {exportingBackup ? 'Сборка архива…' : 'Скачать резервную копию'}
-              </span>
-            </button>
-
-            <div className="dash-privacy-note">
-              Карты хранятся в этом браузере. Перетащите файл в окно для импорта.
-            </div>
-          </div>
-        </aside>
-
-        {/* ================= ГЛАВНАЯ СЦЕНА ================= */}
-        <main className="dashboard-main">
-          <header className="dash-main-topbar">
-            <div className="dash-workspace-heading">
-              {activeWorkspace ? (
-                <>
-                  <span className="dash-heading-emoji">{activeWorkspace.icon}</span>
-                  <h2 className="dash-heading-title">{activeWorkspace.name}</h2>
-                </>
-              ) : (
-                <h2 className="dash-heading-title">Мои карты</h2>
-              )}
-              <span className="dash-heading-count">{filteredMaps.length}</span>
-            </div>
-
-            <div className="dash-topbar-controls">
-              {maps.length > 0 && (
-                <div className="dash-search-box">
-                  <Search size={15} className="dash-search-icon" />
+              {/* ОСТРОВ 2: ПОИСК `/` И 3 РЕЖИМА ОБЗОРА БИБЛИОТЕКИ */}
+              <div className="instream-home-island instream-center-island">
+                <div className="instream-home-search">
+                  <Search size={14} className="dash-search-icon" />
                   <input
                     ref={searchInputRef}
                     type="search"
-                    className="dash-search-input"
-                    placeholder="Найти карту…"
+                    className="dash-search-input instream-search-input"
+                    aria-label={lex.searchPlaceholder}
+                    placeholder={lex.searchPlaceholder}
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     onKeyDown={(e) => {
@@ -821,92 +1799,249 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                   />
                   {!search && <kbd className="dash-search-kbd">/</kbd>}
                 </div>
-              )}
 
-              <button
-                type="button"
-                data-testid="dashboard-comfort-mode-toggle"
-                className={`btn comfort-mode-pill ${comfortActive ? 'btn-primary' : ''}`}
-                style={{ height: 36, padding: '0 11px', fontSize: 12.5 }}
-                onClick={() => toggleComfortErgonomicMode()}
-                aria-pressed={comfortActive}
-                title="Укрупнить элементы управления и включить текстовые подписи кнопок (удобно детям и старшему поколению 60+)"
-              >
-                <Eye size={15} />
-                <span>👓 Крупный режим</span>
-              </button>
+                {maps.length > 0 && (
+                  <>
+                    <span className="instream-island-sep" aria-hidden="true" />
+                    <div
+                      className="dash-view-switch instream-optic-switch"
+                      role="group"
+                      aria-label={lex.opticSwitcherAria}
+                    >
+                      <button
+                        type="button"
+                        data-testid="garden-view-grid"
+                        className={`dash-view-btn ${libraryLayout === 'grid' ? 'active' : ''}`}
+                        onClick={() => changeLibraryLayout('grid')}
+                        title={lex.libraryGridHint}
+                        aria-pressed={libraryLayout === 'grid'}
+                      >
+                        <LayoutGrid size={14} />
+                        <span>{lex.libraryGridLabel}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="garden-view-mycorrhiza"
+                        className={`dash-view-btn ${
+                          libraryLayout === 'mycorrhiza' ? 'active' : ''
+                        }`}
+                        onClick={() => changeLibraryLayout('mycorrhiza')}
+                        title={lex.libraryTopologyHint}
+                        aria-pressed={libraryLayout === 'mycorrhiza'}
+                      >
+                        <MycorrhizaGlyph size={14} family={glyphFamily} />
+                        <span>{lex.libraryTopologyLabel}</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="garden-view-list"
+                        className={`dash-view-btn ${libraryLayout === 'list' ? 'active' : ''}`}
+                        onClick={() => changeLibraryLayout('list')}
+                        title={lex.libraryListHint}
+                        aria-pressed={libraryLayout === 'list'}
+                      >
+                        <List size={14} />
+                        <span>{lex.libraryListLabel}</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
 
-              <button
-                type="button"
-                className="btn"
-                style={{ height: 36, padding: '0 12px', fontSize: 13 }}
-                onClick={() => fileInputRef.current?.click()}
-                disabled={importFileMutation.isPending}
-                title="Открыть файл .imx, .omx, .mmap, .mytx или восстановить бэкап .mindmapix.zip"
-              >
-                <FileUp size={15} />
-                <span>Импорт</span>
-              </button>
+              {/* ОСТРОВ 3: БУФЕР ИМПУЛЬСОВ, ПУТЕВОДИТЕЛИ, СРЕДА/АРХИВ И ЛИЧНЫЙ КОКОН */}
+              <div className="instream-home-island instream-right-island">
+                <button
+                  type="button"
+                  data-testid="home-soil-trigger"
+                  className={`instream-rail-btn ${soilOpen ? 'active' : ''} ${
+                    hasSoilResonance ? 'has-resonance' : ''
+                  }`}
+                  onClick={() => setSoilOpen(true)}
+                  title={
+                    hasSoilResonance
+                      ? lex.bufferTriggerResonanceHint
+                      : lex.bufferTriggerCalmHint
+                  }
+                >
+                  <SoilSeedGlyph
+                    size={16}
+                    family={glyphFamily}
+                    resonating={hasSoilResonance}
+                  />
+                  <span>{lex.bufferName}</span>
+                  {hasSoilResonance && (
+                    <span
+                      className="instream-soil-resonance-dot"
+                      data-testid="home-soil-resonance-dot"
+                      aria-label={lex.bufferResonanceAria}
+                    />
+                  )}
+                </button>
 
-              <button
-                type="button"
-                className={`btn ${starterOpen ? 'dash-shelf-toggle-active' : ''}`}
-                style={{ height: 36, padding: '0 12px', fontSize: 13 }}
-                onClick={() => setStarterManualOpen(!starterOpen)}
-                aria-expanded={starterOpen}
-                title={
-                  starterOpen
-                    ? 'Скрыть шаблоны, гайды и примеры'
-                    : 'Открыть жизненные гайды, шаблоны и примеры'
-                }
-              >
-                <Sparkles size={15} />
-                <span>Шаблоны и гайды</span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="home-guides-trigger"
+                  className={`instream-rail-btn ${starterOpen ? 'active' : ''}`}
+                  onClick={() => setStarterManualOpen(!starterOpen)}
+                  aria-expanded={starterOpen}
+                  title="Жизненные путеводители, шаблоны, практики «Руки помнят» и примеры"
+                >
+                  <Compass size={15} />
+                  <span>Шаблоны и гайды</span>
+                </button>
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ height: 36, padding: '0 15px', fontSize: 13.5 }}
-                disabled={createMapMutation.isPending}
-                onClick={() => void handleCreateBlankMap()}
-              >
-                <Plus size={17} />
-                <span>Новая карта</span>
-              </button>
-            </div>
-          </header>
+                <button type="button" className="instream-rail-btn" onClick={() => fileInputRef.current?.click()}
+                  aria-label="Открыть файл" title="Открыть файл">
+                  <EmergenceGlyph size={17} family={glyphFamily} />
+                  {glyphLabelMode !== 'glyph-only' && <span>Открыть</span>}
+                </button>
+                <button type="button" className="instream-rail-btn" data-testid="home-preserve-menu-trigger"
+                  onClick={openBackup} aria-haspopup="dialog">
+                  <PreserveProjectGlyph size={17} family={glyphFamily} />
+                  <span>Резервные копии</span>
+                </button>
 
-          {errorMsg && (
-            <div className="dash-alert dash-alert-error">
-              <span>{errorMsg}</span>
-              <button
-                type="button"
-                className="dash-icon-btn"
-                onClick={() => setErrorMsg(null)}
-                aria-label="Закрыть сообщение об ошибке"
-              >
-                <X size={14} />
-              </button>
-            </div>
+                <span className="instream-island-sep" aria-hidden="true" />
+
+                <div className="instream-cocoon-icons">
+                  <button
+                    type="button"
+                    data-testid="dashboard-comfort-mode-toggle"
+                    className={`instream-cocoon-btn ${comfortActive ? 'active' : ''}`}
+                    onClick={() => toggleComfortErgonomicMode()}
+                    aria-pressed={comfortActive}
+                    title="Крупный спокойный режим (удобно детям и старшему поколению 60+)"
+                    aria-label="Крупный спокойный режим"
+                  >
+                    <Eye size={15} />
+                    {comfortActive && <span>Крупно</span>}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="instream-cocoon-btn"
+                    onClick={() => toggleUiDarkAppearance()}
+                    title={uiIsDark ? 'Светлая тема приложения за пределами Home' : 'Тёмная тема приложения за пределами Home'}
+                    aria-label="Переключить тему интерфейса"
+                  >
+                    {uiIsDark ? <Sun size={15} /> : <Moon size={15} />}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="instream-cocoon-btn"
+                    onClick={() => setSettingsOpen(true)}
+                    title="Настройки приложения"
+                    aria-label="Настройки приложения"
+                  >
+                    <Settings size={15} />
+                  </button>
+
+                  {adminTuning.adminModeEnabled && (
+                    <button
+                      type="button"
+                      data-testid="open-admin-workbench-btn"
+                      className="admin-pill-trigger"
+                      onClick={() => openAdminWorkbench()}
+                      title="Открыть Лабораторию Admin: онтология и fine-tuning терминологии (⌘⌥⇧A)"
+                    >
+                      Admin
+                    </button>
+                  )}
+                </div>
+              </div>
+            </header>
+          ) : (
+            /* -------- CLASSIC TOPBAR -------- */
+            <header className="dash-main-topbar">
+              <div className="dash-workspace-heading">
+                {activeWorkspace ? (
+                  <>
+                    {!LEGACY_CLERICAL_ICONS.has(activeWorkspace.icon) && (
+                      <span className="dash-heading-emoji">{activeWorkspace.icon}</span>
+                    )}
+                    <h2 className="dash-heading-title">{activeWorkspace.name}</h2>
+                  </>
+                ) : (
+                  <h2 className="dash-heading-title">Мои карты</h2>
+                )}
+                <span className="dash-heading-count">{filteredMaps.length}</span>
+              </div>
+
+              <div className="dash-topbar-controls">
+                {maps.length > 0 && (
+                  <div className="dash-search-box">
+                    <Search size={15} className="dash-search-icon" />
+                    <input
+                      ref={searchInputRef}
+                      type="search"
+                      className="dash-search-input"
+                      placeholder="Найти карту…"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && search) {
+                          e.stopPropagation();
+                          setSearch('');
+                        }
+                      }}
+                    />
+                    {!search && <kbd className="dash-search-kbd">/</kbd>}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="dashboard-comfort-mode-toggle"
+                  className={`btn comfort-mode-pill ${comfortActive ? 'btn-primary' : ''}`}
+                  style={{ height: 36, padding: '0 11px', fontSize: 12.5 }}
+                  onClick={() => toggleComfortErgonomicMode()}
+                  aria-pressed={comfortActive}
+                >
+                  <Eye size={15} />
+                  <span>Крупный режим</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ height: 36, padding: '0 12px', fontSize: 13 }}
+                  onClick={() => setSoilOpen(true)}
+                >
+                  <SoilSeedGlyph size={15} family={glyphFamily} resonating={hasSoilResonance} />
+                  <span>{lex.bufferName}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`btn ${starterOpen ? 'dash-shelf-toggle-active' : ''}`}
+                  style={{ height: 36, padding: '0 12px', fontSize: 13 }}
+                  onClick={() => setStarterManualOpen(!starterOpen)}
+                  aria-expanded={starterOpen}
+                >
+                  <Compass size={15} />
+                  <span>Шаблоны и гайды</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ height: 36, padding: '0 15px', fontSize: 13.5 }}
+                  disabled={createMapMutation.isPending}
+                  onClick={() => void handleCreateMapFromEmergence()}
+                >
+                  <EmergenceGlyph size={17} family={glyphFamily} />
+                  <span>Новая карта</span>
+                </button>
+              </div>
+            </header>
           )}
 
-          {statusMsg && (
-            <div className="dash-alert dash-alert-ok">
-              <span>{statusMsg}</span>
-              <button
-                type="button"
-                className="dash-icon-btn"
-                onClick={() => setStatusMsg(null)}
-                aria-label="Закрыть уведомление"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          )}
+          {!isInStream && composer}
+          {!isInStream && messages}
 
-          {/* Спокойная полоса первого входа (без блокирующих модалок): выбор комфортного ритма + живая практика за 60 сек */}
-          {!isLoading &&
+          {/* Спокойная полоса первого входа (без блокирующих модалок) */}
+          {!isInStream && !isLoading &&
             maps.length === 0 &&
             !onboarding.welcomeBannerDismissed &&
             !onboarding.completedTrackIds.includes(CORE_BASICS_TRACK_ID) && (
@@ -916,11 +2051,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                 aria-label="Быстрый старт и настройка комфорта"
               >
                 <div className="dash-welcome-copy">
-                  <div className="dash-welcome-title">
-                    🌱 Добро пожаловать в живой сад мыслей (без аккаунтов и облаков)
-                  </div>
+                  <div className="dash-welcome-title">{lex.welcomeBannerTitle}</div>
                   <div className="dash-welcome-desc">
-                    Выберите удобный масштаб экрана или пройдите 5 базовых движений руками на своей
+                    Выберите комфортный масштаб или пройдите 5 базовых движений руками на своей
                     первой карте за одну минуту.
                   </div>
                 </div>
@@ -936,8 +2069,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     <Eye size={14} />
                     <span>
                       {comfortActive
-                        ? '👓 Крупный режим включён'
-                        : '👓 Крупно и просто (детям и 60+)'}
+                        ? 'Крупный режим включён'
+                        : 'Крупно и просто (детям и 60+)'}
                     </span>
                   </button>
 
@@ -947,8 +2080,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     className="btn"
                     style={{ height: 34, padding: '0 11px', fontSize: 12.5 }}
                     onClick={() => {
-                      migrationImportPendingRef.current = true;
-                      fileInputRef.current?.click();
+                      migrationInputRef.current?.click();
                     }}
                     title="Импортировать архивы iMindMap (.imx), MindManager (.mmap) или ThinkIt (.mytx) с коротким туром адаптации"
                   >
@@ -982,9 +2114,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               </section>
             )}
 
-          {/* Сворачиваемая галерея: по умолчанию открыта только при первом визите, а при наличии карт вызывается по кнопке «Шаблоны» */}
+          {/* ================= ТРЁХКОНТУРНАЯ ПОЛКА: ПУТЕВОДИТЕЛИ, ПРАКТИКИ И ПРИМЕРЫ ================= */}
           {starterOpen && (
-            <section className="dash-starter-shelf" aria-label="Шаблоны и примеры">
+            <section className="dash-starter-shelf" aria-label="Путеводители, практики и примеры">
               <div className="dash-starter-header">
                 <div className="dash-starter-tabs" role="tablist">
                   <button
@@ -995,6 +2127,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     onClick={() => setStarterTab('templates')}
                   >
                     Создать по шаблону и гайду ({pluginTemplates.length + 2})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="starter-tab-tracks"
+                    aria-selected={starterTab === 'tracks'}
+                    className={`dash-starter-tab ${starterTab === 'tracks' ? 'active' : ''}`}
+                    onClick={() => setStarterTab('tracks')}
+                  >
+                    Практики «Руки помнят» ({allOnboardingTracks.length})
                   </button>
                   <button
                     type="button"
@@ -1012,7 +2154,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     type="button"
                     className="dash-shelf-collapse-btn"
                     onClick={() => setStarterManualOpen(false)}
-                    title="Скрыть галерею шаблонов"
+                    title="Скрыть галерею путеводителей"
                   >
                     <span>Скрыть</span>
                     <ChevronUp size={14} />
@@ -1052,13 +2194,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                           type="button"
                           className="dash-starter-card"
                           disabled={createMapMutation.isPending}
-                          onClick={() => void handleCreateBlankMap()}
+                          onClick={() => void handleCreateMapFromEmergence('organic')}
                         >
                           <div
                             className="dash-starter-icon"
                             style={{ background: 'rgba(2, 132, 199, 0.14)', color: '#0284c7' }}
                           >
-                            <Plus size={18} />
+                            <EmergenceGlyph size={18} family={glyphFamily} />
                           </div>
                           <div className="dash-starter-meta">
                             <div className="dash-starter-title">Чистый холст</div>
@@ -1077,13 +2219,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                             className="dash-starter-icon"
                             style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}
                           >
-                            <Zap size={17} />
+                            <CircleDot size={17} />
                           </div>
                           <div className="dash-starter-meta">
                             <div className="dash-starter-title">Набросать идеи</div>
-                            <div className="dash-starter-desc">Быстрый сбор мыслей · Fast Capture</div>
+                            <div className="dash-starter-desc">Поток мыслей · Седиментация</div>
                           </div>
-                          <span className="dash-starter-verb">Создать</span>
+                          <span className="dash-starter-verb">Поток →</span>
                         </button>
                       </>
                     )}
@@ -1143,6 +2285,46 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     })}
                   </div>
                 </>
+              ) : starterTab === 'tracks' ? (
+                <div className="dash-starter-grid">
+                  {allOnboardingTracks.map((track) => {
+                    const completed = onboarding.completedTrackIds.includes(track.id);
+                    return (
+                      <button
+                        key={track.id}
+                        type="button"
+                        data-onboarding-track-card={track.id}
+                        className="dash-starter-card"
+                        disabled={createMapMutation.isPending}
+                        onClick={() => void handleStartOnboardingPracticeTrack(track)}
+                      >
+                        <div
+                          className="dash-starter-icon"
+                          style={{
+                            background: completed
+                              ? 'rgba(16, 185, 129, 0.14)'
+                              : 'rgba(56, 189, 248, 0.14)',
+                            color: completed ? '#10b981' : '#0284c7',
+                            fontSize: 17,
+                          }}
+                        >
+                          <span aria-hidden="true">{track.emoji || '🧭'}</span>
+                        </div>
+                        <div className="dash-starter-meta">
+                          <div className="dash-starter-title">{track.title}</div>
+                          <div className="dash-starter-desc">{track.subtitle}</div>
+                          <div className="dash-starter-subpill">
+                            {track.estimatedDurationLabel} · {track.steps.length} шагов
+                            {completed ? ' · ✓ Пройдено' : ''}
+                          </div>
+                        </div>
+                        <span className="dash-starter-verb">
+                          {completed ? 'Повторить' : 'Практика →'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               ) : (
                 <div className="dash-starter-grid">
                   <button
@@ -1159,7 +2341,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     </div>
                     <div className="dash-starter-meta">
                       <div className="dash-starter-title">Стартовый пример</div>
-                      <div className="dash-starter-desc">Простая карта с готовыми ветками</div>
+                      <div className="dash-starter-desc">Живая карта с готовыми ветками</div>
                     </div>
                     <span className="dash-starter-verb">Открыть</span>
                   </button>
@@ -1187,105 +2369,416 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                       <span className="dash-starter-verb">Открыть</span>
                     </button>
                   ))}
+
+                  <button
+                    type="button"
+                    className="dash-starter-card"
+                    disabled={importFileMutation.isPending}
+                    onClick={() => {
+                      migrationInputRef.current?.click();
+                    }}
+                  >
+                    <div
+                      className="dash-starter-icon"
+                      style={{ background: 'rgba(124, 58, 237, 0.14)', color: '#8b5cf6' }}
+                    >
+                      <FileUp size={17} />
+                    </div>
+                    <div className="dash-starter-meta">
+                      <div className="dash-starter-title">Перевезти свой архив</div>
+                      <div className="dash-starter-desc">
+                        Импорт .imx, .mmap, .mytx с туром адаптации
+                      </div>
+                    </div>
+                    <span className="dash-starter-verb">Импорт →</span>
+                  </button>
                 </div>
               )}
             </section>
           )}
 
-          {/* Панель сортировки и переключения вида — сразу над карточками пользователя */}
+          {/* Совпадения в буфере импульсов при глобальном поиске `/` */}
+          {matchingSoilSeedsForSearch.length > 0 && (
+            <section
+              className="instream-soil-search-hits"
+              data-testid="home-soil-search-hits"
+              aria-label={lex.bufferSearchHitsPrefix}
+            >
+              <div className="instream-soil-hits-label">
+                <SoilSeedGlyph size={14} family={glyphFamily} />
+                <span>
+                  {lex.bufferSearchHitsPrefix} ({matchingSoilSeedsForSearch.length}):
+                </span>
+              </div>
+              <div className="instream-soil-hits-list">
+                {matchingSoilSeedsForSearch.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className="instream-soil-hit-chip"
+                    onClick={() => setSoilOpen(true)}
+                  >
+                    «{s.text.length > 64 ? `${s.text.slice(0, 61)}…` : s.text}»
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* ================= ФОКУСНЫЙ ВОЗВРАТ «В ПОТОКЕ» (CONTINUE FLOW HERO) ================= */}
+          {continueHeroMap && (() => {
+            const heroPulse = rolledPulseByMapId.get(continueHeroMap.id);
+            const heroSubmaps = childSubmapsByParentId.get(continueHeroMap.id) ?? [];
+            const heroWs = wsById.get(continueHeroMap.workspaceId ?? DEFAULT_WORKSPACE_ID);
+            return (
+              <section
+                className="instream-continue-hero"
+                data-testid="instream-continue-hero"
+                onClick={() => onOpenMap(continueHeroMap.id)}
+                onMouseEnter={() => setHoveredCardId(continueHeroMap.id)}
+                onMouseLeave={() =>
+                  setHoveredCardId((prev) => (prev === continueHeroMap.id ? null : prev))
+                }
+              >
+                <div
+                  className="instream-hero-preview"
+                  style={resolveCardPreviewStyle(continueHeroMap, libraryIsDark)}
+                  dangerouslySetInnerHTML={{
+                    __html: continueHeroMap.previewSvg ?? '',
+                  }}
+                />
+
+                <div className="instream-hero-content">
+                  <div className="instream-hero-eyebrow">
+                    <span className="instream-hero-live-pill">В потоке</span>
+                    <span className="dash-quiet-tag">
+                      {formatSurfaceLabel(continueHeroMap.viewMode)}
+                    </span>
+                    {activeWorkspaceId === 'all' && heroWs && (
+                      <span className="dash-quiet-tag">
+                        <span
+                          className="workspace-color-dot"
+                          style={{ background: heroWs.color, width: 7, height: 7 }}
+                        />
+                        {heroWs.name}
+                      </span>
+                    )}
+                    <span className="map-card-date">
+                      {new Date(continueHeroMap.updatedAt).toLocaleString('ru-RU', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+
+                  <h2 className="instream-hero-title">{continueHeroMap.title}</h2>
+
+                  {(continueHeroMap.activeFocusLabel || continueHeroMap.intentionLabel) && (
+                    <div className="instream-hero-horizon-callout">
+                      <HorizonCompassGlyph size={15} family={glyphFamily} />
+                      <span>
+                        {continueHeroMap.activeFocusLabel
+                          ? `Цель: ${continueHeroMap.activeFocusLabel}`
+                          : `Намерение: ${continueHeroMap.intentionLabel}`}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="instream-hero-signals">
+                    <span className="dash-quiet-tag">{continueHeroMap.nodeCount} узлов</span>
+                    {(continueHeroMap.rootSourceMapIds?.length ?? 0) > 0 && (
+                      <span className="dash-quiet-tag" title={lex.sourcesTooltip}>
+                        ↗ {lex.sourcesLabel}: {continueHeroMap.rootSourceMapIds!.length}
+                      </span>
+                    )}
+                    {(continueHeroMap.sproutedMapIds?.length ?? 0) > 0 && (
+                      <span className="dash-quiet-tag" title={lex.projectionsTooltip}>
+                        ✧ {lex.projectionsLabel}: {continueHeroMap.sproutedMapIds!.length}
+                      </span>
+                    )}
+                    {(continueHeroMap.horizonCount ?? 0) > 0 && (
+                      <span className="dash-quiet-tag">
+                        Горизонт: {continueHeroMap.horizonCount}
+                      </span>
+                    )}
+                    {heroPulse && heroPulse.openQuestionCount > 0 && (
+                      <span className="dash-quiet-tag" title="Открытые вопросы в карте и подкартах">
+                        ? Вопросы: {heroPulse.openQuestionCount}
+                      </span>
+                    )}
+                    {heroPulse && heroPulse.tensionCount > 0 && (
+                      <span className="dash-quiet-tag" title="Точки трения и компромиссов">
+                        ⚡ Трения: {heroPulse.tensionCount}
+                      </span>
+                    )}
+                    {heroPulse && heroPulse.unverifiedAssumptionCount > 0 && (
+                      <span className="dash-quiet-tag" title="Допущения для проверки опор">
+                        Опоры: {heroPulse.unverifiedAssumptionCount}
+                      </span>
+                    )}
+                  </div>
+
+                  {heroSubmaps.length > 0 && (
+                    <div
+                      className="instream-hero-submaps"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="instream-hero-submaps-label">Подкарты:</span>
+                      {heroSubmaps.slice(0, 4).map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          className="instream-submap-jump-chip"
+                          onClick={() => onOpenMap(sub.id)}
+                        >
+                          <CornerDownRight size={11} />
+                          <span>{sub.title}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div
+                    className="instream-hero-actions"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-primary instream-hero-open-btn"
+                      onClick={() => onOpenMap(continueHeroMap.id)}
+                    >
+                      <span>Продолжить поток →</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn instream-hero-horizon-btn"
+                      onClick={() =>
+                        onOpenMap(continueHeroMap.id, { openHorizonOnEntry: true })
+                      }
+                      title="Открыть карту сразу на поверхности ✧ Горизонт"
+                    >
+                      <HorizonCompassGlyph size={15} family={glyphFamily} />
+                      <span>Горизонт</span>
+                    </button>
+
+                    {renderCardMenu(continueHeroMap)}
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+
+          {/* ================= ПАНЕЛЬ ЛИНЗ ОТБОРА И СОРТИРОВКИ БИБЛИОТЕКИ ================= */}
           {maps.length > 0 && (
-            <div className="dash-library-bar">
-              <div className="dash-library-label">
-                {search.trim()
-                  ? `Найдено: ${filteredMaps.length}`
-                  : 'Недавние карты'}
+            <div className="dash-library-bar instream-garden-bar">
+              <div className="instream-garden-bar-left">
+                <div className="dash-library-label">
+                  {search.trim()
+                    ? `Найдено: ${filteredMaps.length}`
+                    : activeWorkspace
+                      ? activeWorkspace.name
+                      : continueHeroMap
+                        ? lex.librarySectionAllHeading
+                        : 'Недавние карты'}
+                </div>
+
+                {(gardenSignals.horizonMaps > 0 ||
+                  gardenSignals.lineageMaps > 0 ||
+                  gardenSignals.pulseMaps > 0) && (
+                  <div
+                    className="instream-garden-lenses"
+                    role="group"
+                    aria-label="Линзы отбора пространств"
+                  >
+                    <button
+                      type="button"
+                      data-testid="garden-lens-all"
+                      className={`instream-lens-chip ${gardenFilterLens === 'all' ? 'active' : ''}`}
+                      onClick={() => setGardenFilterLens('all')}
+                    >
+                      Все
+                    </button>
+                    {gardenSignals.horizonMaps > 0 && (
+                      <button
+                        type="button"
+                        data-testid="garden-lens-horizon"
+                        className={`instream-lens-chip ${
+                          gardenFilterLens === 'horizon' ? 'active' : ''
+                        }`}
+                        onClick={() =>
+                          setGardenFilterLens((prev) => (prev === 'horizon' ? 'all' : 'horizon'))
+                        }
+                      >
+                        {lex.lensHorizonLabel}
+                      </button>
+                    )}
+                    {gardenSignals.lineageMaps > 0 && (
+                      <button
+                        type="button"
+                        data-testid="garden-lens-lineage"
+                        className={`instream-lens-chip ${
+                          gardenFilterLens === 'lineage' ? 'active' : ''
+                        }`}
+                        onClick={() =>
+                          setGardenFilterLens((prev) => (prev === 'lineage' ? 'all' : 'lineage'))
+                        }
+                      >
+                        {lex.lensLineageLabel}
+                      </button>
+                    )}
+                    {gardenSignals.pulseMaps > 0 && (
+                      <button
+                        type="button"
+                        data-testid="garden-lens-pulse"
+                        className={`instream-lens-chip ${
+                          gardenFilterLens === 'pulse' ? 'active' : ''
+                        }`}
+                        onClick={() =>
+                          setGardenFilterLens((prev) => (prev === 'pulse' ? 'all' : 'pulse'))
+                        }
+                        title={lex.lensPulseTooltip}
+                      >
+                        {lex.lensPulseLabel}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="dash-library-controls">
-                <select
-                  aria-label="Сортировка карт"
-                  className="dash-sort-select"
-                  value={librarySort}
-                  onChange={(e) => setLibrarySort(e.target.value as LibrarySort)}
-                >
-                  <option value="recent">По дате изменения</option>
-                  <option value="title">По названию</option>
-                  <option value="nodes">По размеру карты</option>
-                </select>
+                {libraryLayout === 'grid' &&
+                  gardenSignals.nestedSubmaps > 0 &&
+                  !search.trim() && (
+                    <button
+                      type="button"
+                      data-testid="toggle-submap-stacking"
+                      className={`instream-lens-chip ${flattenSubmaps ? 'active' : ''}`}
+                      onClick={() => setFlattenSubmaps((v) => !v)}
+                      title={
+                        flattenSubmaps
+                          ? 'Собрать вложенные подкарты обратно под родительские карты'
+                          : 'Развернуть все вложенные подкарты отдельными карточками'
+                      }
+                    >
+                      {flattenSubmaps
+                        ? 'Свернуть подкарты'
+                        : `Подкарты в стеке (${gardenSignals.nestedSubmaps})`}
+                    </button>
+                  )}
 
-                <div className="dash-view-switch" role="group" aria-label="Вид библиотеки">
-                  <button
-                    type="button"
-                    className={`dash-view-btn ${libraryLayout === 'grid' ? 'active' : ''}`}
-                    onClick={() => changeLibraryLayout('grid')}
-                    title="Карточки с обложкой"
-                    aria-pressed={libraryLayout === 'grid'}
+                {filteredMaps.length > 0 && libraryLayout !== 'mycorrhiza' && (
+                  <select
+                    aria-label="Сортировка карт"
+                    className="dash-sort-select"
+                    value={librarySort}
+                    onChange={(e) => setLibrarySort(e.target.value as LibrarySort)}
                   >
-                    <LayoutGrid size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className={`dash-view-btn ${libraryLayout === 'list' ? 'active' : ''}`}
-                    onClick={() => changeLibraryLayout('list')}
-                    title="Компактный список"
-                    aria-pressed={libraryLayout === 'list'}
-                  >
-                    <List size={15} />
-                  </button>
-                </div>
+                    <option value="recent">По дате изменения</option>
+                    <option value="title">По названию</option>
+                    <option value="nodes">По глубине карты</option>
+                  </select>
+                )}
+
+                {!isInStream && (
+                  <div className="dash-view-switch" role="group" aria-label="Вид библиотеки">
+                    <button
+                      type="button"
+                      className={`dash-view-btn ${libraryLayout === 'grid' ? 'active' : ''}`}
+                      onClick={() => changeLibraryLayout('grid')}
+                      title="Карточки с обложкой"
+                      aria-pressed={libraryLayout === 'grid'}
+                    >
+                      <LayoutGrid size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`dash-view-btn ${libraryLayout === 'mycorrhiza' ? 'active' : ''}`}
+                      onClick={() => changeLibraryLayout('mycorrhiza')}
+                      title={lex.libraryTopologyHint}
+                      aria-pressed={libraryLayout === 'mycorrhiza'}
+                    >
+                      <MycorrhizaGlyph size={15} family={glyphFamily} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`dash-view-btn ${libraryLayout === 'list' ? 'active' : ''}`}
+                      onClick={() => changeLibraryLayout('list')}
+                      title="Компактный список"
+                      aria-pressed={libraryLayout === 'list'}
+                    >
+                      <List size={15} />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* Контент: первый визит vs повторный визит */}
+          {/* ================= СЦЕНА ПРОСТРАНСТВ: КАРТЫ / ТОПОЛОГИЯ / СПИСОК ================= */}
           {isLoading ? (
             <div style={{ padding: 48, textAlign: 'center', color: 'var(--text-secondary)' }}>
-              Загрузка локальной библиотеки…
+              {lex.libraryLoadingLabel}
             </div>
           ) : filteredMaps.length === 0 ? (
             <div className="dashboard-empty-card">
               <div className="dash-empty-icon">
-                <Network size={24} />
+                <EmergenceGlyph size={24} family={glyphFamily} />
               </div>
               <div style={{ fontSize: 17, fontWeight: 650, marginBottom: 6 }}>
                 {search.trim()
                   ? 'По запросу ничего не найдено'
-                  : maps.length === 0
-                    ? 'Добро пожаловать в mindmapix'
-                    : 'В этом пространстве пока нет карт'}
+                  : gardenFilterLens !== 'all'
+                    ? 'В выбранном фильтре пока нет карт'
+                    : maps.length === 0
+                      ? lex.emptyLibraryTitle
+                      : lex.emptyTerritoryTitle}
               </div>
               <div
                 style={{
                   fontSize: 13.5,
                   color: 'var(--text-secondary)',
-                  maxWidth: 460,
+                  maxWidth: 470,
                   margin: '0 auto 20px',
                   lineHeight: 1.5,
                 }}
               >
-                {search.trim()
-                  ? 'Проверьте запрос или переключитесь на «Все карты» в панели слева.'
-                  : 'Карты хранятся прямо в этом браузере без отправки на сервер. Начните с чистого листа, готового примера или своего файла.'}
+                {search.trim() || gardenFilterLens !== 'all'
+                  ? 'Сбросьте фильтр или переключитесь на «Все» для обзора всей библиотеки.'
+                  : emptyWorkspace
+                    ? `Создайте первую карту в «${activeWorkspace.name}» или откройте карты из других пространств.`
+                    : lex.emptyLibraryDesc}
               </div>
               <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
-                {search.trim() ? (
+                {search.trim() || gardenFilterLens !== 'all' ? (
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => setSearch('')}
+                    onClick={() => {
+                      setSearch('');
+                      setGardenFilterLens('all');
+                    }}
                   >
-                    Сбросить поиск
+                    Показать все карты
                   </button>
                 ) : (
                   <>
                     <button
                       type="button"
                       className="btn btn-primary"
-                      onClick={() => void handleCreateBlankMap()}
+                      onClick={() => void handleCreateMapFromEmergence()}
                     >
-                      <Plus size={16} />
+                      <EmergenceGlyph size={16} family={glyphFamily} />
                       <span>Создать карту</span>
                     </button>
+                    {emptyWorkspace && (
+                      <button type="button" className="btn" onClick={() => selectWorkspace('all')}>
+                        <LayoutGrid size={16} />
+                        <span>Все карты ({maps.length})</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn"
@@ -1310,76 +2803,230 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                 )}
               </div>
             </div>
+          ) : libraryLayout === 'mycorrhiza' ? (
+            <MycorrhizaConstellationView
+              maps={filteredMaps}
+              allMaps={maps}
+              workspaces={workspaces}
+              activeWorkspaceId={activeWorkspaceId}
+              isDark={libraryIsDark}
+              onOpenMap={onOpenMap}
+            />
           ) : libraryLayout === 'grid' ? (
-            <div className="maps-grid">
-              {filteredMaps.map((m) => (
-                <article
-                  key={m.id}
-                  className="map-card"
-                  onClick={() => onOpenMap(m.id)}
-                >
-                  <div
-                    className="map-card-preview"
-                    dangerouslySetInnerHTML={{
-                      __html: m.previewSvg ?? '',
-                    }}
-                  />
-                  <div className="map-card-body">
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <h3 className="map-card-title">{m.title}</h3>
-                      <div className="map-card-subline">
-                        <span className="map-card-date">
-                          {new Date(m.updatedAt).toLocaleString('ru-RU', {
-                            day: '2-digit',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                        {m.parentMapId && (
-                          <span className="dash-quiet-tag">
-                            <CornerDownRight size={10} /> Подкарта
-                          </span>
-                        )}
-                        {(m.rootSourceMapIds?.length ?? 0) > 0 && (
-                          <span
-                            className="dash-quiet-tag"
-                            title="Питающие корни из других интеллектуальных пространств"
-                          >
-                            Корни: {m.rootSourceMapIds!.length}
-                          </span>
-                        )}
-                        {(m.sproutedMapIds?.length ?? 0) > 0 && (
-                          <span
-                            className="dash-quiet-tag"
-                            title="Отпочкованные пространства-ростки из Горизонта этой карты"
-                          >
-                            Ростки: {m.sproutedMapIds!.length}
-                          </span>
-                        )}
-                      </div>
-                      {m.activeFocusLabel && (
-                        <div
-                          style={{
-                            fontSize: 11,
-                            color: 'var(--text-secondary)',
-                            marginTop: 3,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                          title={`Цель: ${m.activeFocusLabel}`}
-                        >
-                          ✧ {m.activeFocusLabel}
+            gridMaps.length > 0 && (
+              <div className="maps-grid">
+                {gridMaps.map((m) => {
+                  const childSubmaps = childSubmapsByParentId.get(m.id) ?? [];
+                  const isSubmapsExpanded = expandedSubmapParentId === m.id;
+                  const lineageRel = hoveredCardRelations.get(m.id);
+                  const rolledPulse = rolledPulseByMapId.get(m.id);
+                  const parentTitle = m.parentMapId ? allMapsById.get(m.parentMapId)?.title : undefined;
+                  const mapWs =
+                    activeWorkspaceId === 'all'
+                      ? wsById.get(m.workspaceId ?? DEFAULT_WORKSPACE_ID)
+                      : undefined;
+
+                  return (
+                    <article
+                      key={m.id}
+                      data-map-card-id={m.id}
+                      data-in-backup={highlight?.has(m.id)}
+                      data-lineage-relation={lineageRel}
+                      className={`map-card ${lineageRel ? `is-lineage-${lineageRel}` : ''}`}
+                      onClick={() => onOpenMap(m.id)}
+                      onMouseEnter={() => setHoveredCardId(m.id)}
+                      onMouseLeave={() =>
+                        setHoveredCardId((prev) => (prev === m.id ? null : prev))
+                      }
+                    >
+                      <div
+                        className="map-card-preview"
+                        style={resolveCardPreviewStyle(m, libraryIsDark)}
+                        dangerouslySetInnerHTML={{
+                          __html: m.previewSvg ?? '',
+                        }}
+                      />
+
+                      {lineageRel && (
+                        <div className={`map-card-lineage-whisper is-${lineageRel}`}>
+                          {lineageRel === 'root'
+                            ? lex.hoverSourceBadge
+                            : lex.hoverProjectionBadge}
                         </div>
                       )}
-                    </div>
 
-                    {renderCardMenu(m)}
-                  </div>
-                </article>
-              ))}
-            </div>
+                      <div className="map-card-body">
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <h3 className="map-card-title">{m.title}</h3>
+                          <div className="map-card-subline">
+                            <span className="map-card-date">
+                              {new Date(m.updatedAt).toLocaleString('ru-RU', {
+                                day: '2-digit',
+                                month: 'short',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+
+                            {mapWs && workspaces.length > 1 && (
+                              <span
+                                className="dash-quiet-tag"
+                                title={`Территория: ${mapWs.name}`}
+                              >
+                                <span
+                                  className="workspace-color-dot"
+                                  style={{ background: mapWs.color, width: 6, height: 6 }}
+                                />
+                                {mapWs.name}
+                              </span>
+                            )}
+
+                            {m.parentMapId && (
+                              <span
+                                className="dash-quiet-tag"
+                                title={
+                                  parentTitle
+                                    ? `Подкарта пространства «${parentTitle}»`
+                                    : 'Вложенная подкарта'
+                                }
+                              >
+                                <CornerDownRight size={10} />{' '}
+                                {parentTitle ? `${parentTitle}` : 'Подкарта'}
+                              </span>
+                            )}
+
+                            {(m.rootSourceMapIds?.length ?? 0) > 0 && (
+                              <span
+                                className="dash-quiet-tag"
+                                title={lex.sourcesTooltip}
+                              >
+                                ↗ {lex.sourcesLabel}: {m.rootSourceMapIds!.length}
+                              </span>
+                            )}
+
+                            {(m.sproutedMapIds?.length ?? 0) > 0 && (
+                              <span
+                                className="dash-quiet-tag"
+                                title={lex.projectionsTooltip}
+                              >
+                                ✧ {lex.projectionsLabel}: {m.sproutedMapIds!.length}
+                              </span>
+                            )}
+
+                            {rolledPulse &&
+                              (rolledPulse.openQuestionCount > 0 ||
+                                rolledPulse.tensionCount > 0) && (
+                                <span
+                                  className="dash-quiet-tag"
+                                  title={lex.pulseBadgeTooltip}
+                                >
+                                  {rolledPulse.openQuestionCount > 0
+                                    ? `?${rolledPulse.openQuestionCount}`
+                                    : ''}
+                                  {rolledPulse.openQuestionCount > 0 &&
+                                  rolledPulse.tensionCount > 0
+                                    ? ' · '
+                                    : ''}
+                                  {rolledPulse.tensionCount > 0
+                                    ? `⚡${rolledPulse.tensionCount}`
+                                    : ''}
+                                </span>
+                              )}
+
+                            {/* Свёрнутый стек вложенных вертикальных подкарт */}
+                            {childSubmaps.length > 0 && (
+                              <div
+                                className="map-card-submaps-wrap"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  data-testid={`submaps-stack-btn-${m.id}`}
+                                  className={`map-card-submaps-pill ${
+                                    isSubmapsExpanded ? 'active' : ''
+                                  }`}
+                                  onClick={() =>
+                                    setExpandedSubmapParentId((prev) =>
+                                      prev === m.id ? null : m.id,
+                                    )
+                                  }
+                                  aria-expanded={isSubmapsExpanded}
+                                >
+                                  <CornerDownRight size={10} />
+                                  <span>Подкарты: {childSubmaps.length}</span>
+                                  <ChevronDown size={11} />
+                                </button>
+
+                                {isSubmapsExpanded && (
+                                  <div
+                                    className="map-card-submaps-popover"
+                                    data-testid={`submaps-popover-${m.id}`}
+                                    role="menu"
+                                  >
+                                    <div className="map-card-popover-label">
+                                      Вложенные подкарты ({childSubmaps.length})
+                                    </div>
+                                    {childSubmaps.map((sub) => (
+                                      <button
+                                        key={sub.id}
+                                        type="button"
+                                        role="menuitem"
+                                        className="map-card-popover-item"
+                                        onClick={() => {
+                                          setExpandedSubmapParentId(null);
+                                          onOpenMap(sub.id);
+                                        }}
+                                      >
+                                        <span
+                                          style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 6,
+                                            minWidth: 0,
+                                          }}
+                                        >
+                                          <CornerDownRight size={12} />
+                                          <span
+                                            style={{
+                                              overflow: 'hidden',
+                                              textOverflow: 'ellipsis',
+                                              whiteSpace: 'nowrap',
+                                            }}
+                                          >
+                                            {sub.title}
+                                          </span>
+                                        </span>
+                                        <span className="dash-ws-count">{sub.nodeCount}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {(m.activeFocusLabel || m.intentionLabel) && (
+                            <div
+                              className="map-card-horizon-line"
+                              title={
+                                m.activeFocusLabel
+                                  ? `Цель: ${m.activeFocusLabel}`
+                                  : `Намерение: ${m.intentionLabel}`
+                              }
+                            >
+                              <HorizonCompassGlyph size={12} family={glyphFamily} />
+                              <span>{m.activeFocusLabel ?? m.intentionLabel}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {renderCardMenu(m)}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )
           ) : (
             <div className="maps-list-table" role="list">
               {filteredMaps.map((m) => (
@@ -1387,37 +3034,46 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                   key={m.id}
                   role="listitem"
                   className="maps-list-row"
+                  data-in-backup={highlight?.has(m.id)}
                   onClick={() => onOpenMap(m.id)}
                 >
                   <div
                     className="maps-list-thumb"
+                    style={resolveCardPreviewStyle(m, libraryIsDark)}
                     dangerouslySetInnerHTML={{ __html: m.previewSvg ?? '' }}
                   />
                   <div className="maps-list-main">
                     <div className="maps-list-title">{m.title}</div>
                     {(m.parentMapId ||
                       m.activeFocusLabel ||
+                      m.intentionLabel ||
                       (m.rootSourceMapIds?.length ?? 0) > 0 ||
                       (m.sproutedMapIds?.length ?? 0) > 0) && (
-                      <div className="maps-list-sub" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <div
+                        className="maps-list-sub"
+                        style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}
+                      >
                         {m.parentMapId && (
                           <span className="dash-quiet-tag">
                             <CornerDownRight size={10} /> Подкарта
                           </span>
                         )}
-                        {m.activeFocusLabel && (
-                          <span className="dash-quiet-tag" title={`Цель: ${m.activeFocusLabel}`}>
-                            ✧ {m.activeFocusLabel}
+                        {(m.activeFocusLabel || m.intentionLabel) && (
+                          <span
+                            className="dash-quiet-tag"
+                            title={`Ориентир: ${m.activeFocusLabel ?? m.intentionLabel}`}
+                          >
+                            ✧ {m.activeFocusLabel ?? m.intentionLabel}
                           </span>
                         )}
                         {(m.rootSourceMapIds?.length ?? 0) > 0 && (
-                          <span className="dash-quiet-tag">
-                            Корни: {m.rootSourceMapIds!.length}
+                          <span className="dash-quiet-tag" title={lex.sourcesTooltip}>
+                            ↗ {lex.sourcesLabel}: {m.rootSourceMapIds!.length}
                           </span>
                         )}
                         {(m.sproutedMapIds?.length ?? 0) > 0 && (
-                          <span className="dash-quiet-tag">
-                            Ростки: {m.sproutedMapIds!.length}
+                          <span className="dash-quiet-tag" title={lex.projectionsTooltip}>
+                            ✧ {lex.projectionsLabel}: {m.sproutedMapIds!.length}
                           </span>
                         )}
                       </div>
@@ -1438,10 +3094,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               ))}
             </div>
           )}
+          </div>
         </main>
       </div>
 
-      <AppSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SoilDrawerSheet
+        open={soilOpen}
+        onClose={() => setSoilOpen(false)}
+        seeds={soilSeeds}
+        maps={maps}
+        targetWorkspaceId={targetWorkspaceId}
+        onOpenMap={onOpenMap}
+      />
+
+      <AppSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} onBackups={openBackup} />
+      {backup && (
+        <BackupDialog
+          key={backupQueue.length}
+          request={backup}
+          workspaceId={activeWorkspaceId}
+          maps={maps}
+          workspaces={workspaces}
+          onHighlight={setHighlight}
+          onLocate={isInStream && surface === 'sky' ? setBackupFocus : undefined}
+          onClose={() => setBackupQueue(queue => queue.slice(1))}
+          onRestored={() => {
+            selectWorkspace('all');
+            setSearch('');
+            showLibrary('maps');
+          }}
+        />
+      )}
+
+      <AdminWorkbenchModal />
     </div>
   );
 };

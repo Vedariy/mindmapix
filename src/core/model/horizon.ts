@@ -360,7 +360,7 @@ export function computeRootLineageHighlightSet(
   return { anchorSet, lineageSet };
 }
 
-function escapePlainTextToNoteParagraph(text: string): string {
+export function escapePlainTextToNoteParagraph(text: string): string {
   const escaped = text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

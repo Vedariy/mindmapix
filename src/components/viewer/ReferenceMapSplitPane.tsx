@@ -55,9 +55,28 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const dragRef = useRef<{ startX: number; startY: number; initX: number; initY: number } | null>(
-    null,
-  );
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    initX: number;
+    initY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.12 : -0.12;
+      setZoom((z) => Math.max(0.45, Math.min(3.6, Math.round((z + delta) * 100) / 100)));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, [loading, sourceDoc]);
 
   useEffect(() => {
     let cancelled = false;
@@ -217,6 +236,7 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
         ) : (
           <>
             <div
+              ref={viewportRef}
               className="reference-map-viewport"
               style={{
                 flex: 1,
@@ -225,19 +245,20 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
                 cursor: 'grab',
                 userSelect: 'none',
               }}
-              onWheel={(e) => {
-                e.preventDefault();
-                const delta = e.deltaY < 0 ? 0.12 : -0.12;
-                setZoom((z) => Math.max(0.45, Math.min(3.6, Math.round((z + delta) * 100) / 100)));
-              }}
               onPointerDown={(e) => {
                 if ((e.target as HTMLElement).closest('[data-ref-node-hit]')) return;
                 dragRef.current = {
+                  pointerId: e.pointerId,
                   startX: e.clientX,
                   startY: e.clientY,
                   initX: pan.x,
                   initY: pan.y,
                 };
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore in environments without pointer capture
+                }
               }}
               onPointerMove={(e) => {
                 if (!dragRef.current) return;
@@ -245,10 +266,17 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
                 const dy = e.clientY - dragRef.current.startY;
                 setPan({ x: dragRef.current.initX + dx, y: dragRef.current.initY + dy });
               }}
-              onPointerUp={() => {
-                dragRef.current = null;
+              onPointerUp={(e) => {
+                if (dragRef.current?.pointerId === e.pointerId) {
+                  try {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // ignore
+                  }
+                  dragRef.current = null;
+                }
               }}
-              onPointerLeave={() => {
+              onPointerCancel={() => {
                 dragRef.current = null;
               }}
             >

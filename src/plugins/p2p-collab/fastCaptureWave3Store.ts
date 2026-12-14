@@ -597,12 +597,26 @@ export async function startVoiceFastCapture(params: {
   const doc = editor.store.state.doc;
   const mapId = doc.id;
 
+  const policy = doc.settings.aiAccessPolicy ?? 'enabled';
+  const isAirGapped = policy === 'air-gapped';
+
   stopVoiceFastCapture(mapId);
   patchVoiceState(mapId, (prev) => ({
     ...prev,
     panelOpen: true,
     error: null,
   }));
+
+  if (isAirGapped) {
+    patchVoiceState(mapId, (prev) => ({
+      ...prev,
+      recording: false,
+      recordingEngine: null,
+      error:
+        'На карте включён режим «Только локально (Air-Gapped)»: браузерный Web Speech API (облачный STT Chrome/Safari) заблокирован. Используйте офлайн-диктовку ОС (Fn Fn / Win+H) прямо в поле монолога ниже.',
+    }));
+    return;
+  }
 
   const SpeechCtor = resolveSpeechRecognitionCtor();
   if (SpeechCtor) {

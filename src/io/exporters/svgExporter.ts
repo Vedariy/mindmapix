@@ -357,12 +357,14 @@ export function renderStandaloneSvg(
       }
     } else if (node.kind === 'central') {
       const { width: w, height: h } = computeCentralDimensions(node);
+      const rot = node.geometry.rotation ?? 0;
       const x = node.geometry.x - w / 2;
       const y = node.geometry.y - h / 2;
       const coverHref = dataUrlForAsset(node.attachments.centralImageAssetId);
+      const centralParts: string[] = [];
 
       if (coverHref) {
-        boxesAndCentralsSvg.push(
+        centralParts.push(
           `<image href="${coverHref}" x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${w.toFixed(2)}" height="${h.toFixed(2)}" preserveAspectRatio="xMidYMid meet" />`,
         );
       } else {
@@ -375,10 +377,10 @@ export function renderStandaloneSvg(
           h,
           -3.2,
         );
-        boxesAndCentralsSvg.push(
+        centralParts.push(
           `<path d="${centralGeom.pathD}" fill="${escapeXml(node.style.fillColor ?? '#ffffff')}" stroke="${escapeXml(node.style.branchColor)}" stroke-width="6" stroke-linejoin="${centralGeom.strokeLinejoin}" />`,
         );
-        boxesAndCentralsSvg.push(
+        centralParts.push(
           `<path d="${centralInnerGeom.pathD}" fill="none" stroke="${escapeXml(lightenHex(node.style.branchColor, 0.55))}" stroke-width="1.6" stroke-opacity="0.68" stroke-linejoin="${centralInnerGeom.strokeLinejoin}" />`,
         );
       }
@@ -395,17 +397,24 @@ export function renderStandaloneSvg(
           surface: 'node-central',
           resolveAssetDataUrl: dataUrlForAsset,
         });
-        boxesAndCentralsSvg.push(
+        centralParts.push(
           `<g transform="translate(${node.geometry.x.toFixed(2)}, ${node.geometry.y.toFixed(2)})">${innerSvg}</g>`,
         );
       } else {
         renderWrappedNodeText(
           node,
           w,
-          boxesAndCentralsSvg,
+          centralParts,
           'center',
           coverHref ? Math.max(96, w - 32) : getCentralTextInnerWidth(node.style.centralShape, w),
         );
+      }
+      if (Math.abs(rot) >= 0.05) {
+        boxesAndCentralsSvg.push(
+          `<g transform="rotate(${rot.toFixed(1)}, ${node.geometry.x.toFixed(2)}, ${node.geometry.y.toFixed(2)})">${centralParts.join('')}</g>`,
+        );
+      } else {
+        boxesAndCentralsSvg.push(...centralParts);
       }
     }
 

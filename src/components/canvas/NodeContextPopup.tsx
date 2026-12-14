@@ -82,18 +82,22 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
         <button
           type="button"
           className="popup-tile tile-yellow"
+          disabled={isLocked}
           onMouseEnter={() =>
             setHoverHint(
-              isCentral || isFreeRoot
-                ? isFreeRoot && isFrameless
-                  ? 'Обернуть в рамку блока (Box)'
-                  : 'Добавить дочерний блок (Box)'
-                : node.kind === 'box'
-                  ? 'Преобразовать в органическую ветку'
-                  : 'Преобразовать в ветку-блок (Box)',
+              isLocked
+                ? 'Узел заблокирован — снимите замок (🔒) в Кисти или Инспекторе'
+                : isCentral || isFreeRoot
+                  ? isFreeRoot && isFrameless
+                    ? 'Обернуть в рамку блока (Box)'
+                    : 'Добавить дочерний блок (Box)'
+                  : node.kind === 'box'
+                    ? 'Преобразовать в органическую ветку'
+                    : 'Преобразовать в ветку-блок (Box)',
             )
           }
           onClick={() => {
+            if (isLocked) return;
             if (isFreeRoot && isFrameless) {
               editor.setNodesPresentation([node.id], 'box');
             } else if (isCentral || isFreeRoot) {
@@ -219,18 +223,23 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
         <button
           type="button"
           className="popup-tile tile-green"
+          disabled={!isCentral && isLocked}
           onMouseEnter={() =>
             setHoverHint(
-              isCentral
-                ? 'Авто-выравнивание веток карты (Clean Up)'
-                : isFreeRoot
-                  ? 'Сделать новой центральной идеей карты'
-                  : 'Вставить промежуточную родительскую ветку',
+              !isCentral && isLocked
+                ? 'Узел заблокирован — снимите замок (🔒) в Кисти или Инспекторе'
+                : isCentral
+                  ? 'Авто-выравнивание веток карты (Clean Up)'
+                  : isFreeRoot
+                    ? 'Сделать новой центральной идеей карты'
+                    : 'Вставить промежуточную родительскую ветку',
             )
           }
           onClick={() => {
             if (isCentral) {
               editor.cleanUpLayout();
+            } else if (isLocked) {
+              return;
             } else if (isFreeRoot) {
               editor.promoteFreeNodeToCentralIdea(node.id);
             } else {
@@ -280,8 +289,16 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
         <button
           type="button"
           className="popup-tile tile-indigo"
-          onMouseEnter={() => setHoverHint('Редактировать текст узла (F2)')}
+          disabled={isLocked}
+          onMouseEnter={() =>
+            setHoverHint(
+              isLocked
+                ? 'Узел заблокирован — снимите замок (🔒) в Кисти или Инспекторе'
+                : 'Редактировать текст узла (F2)',
+            )
+          }
           onClick={() => {
+            if (isLocked) return;
             editor.startEditing(node.id);
             onClose();
           }}
@@ -345,12 +362,16 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
               <button
                 key={hex}
                 type="button"
+                disabled={isLocked}
                 className={`color-swatch ${
                   node.style.branchColor.toLowerCase() === hex.toLowerCase() ? 'selected' : ''
                 }`}
                 style={{ width: 20, height: 20, backgroundColor: hex }}
-                onClick={() => editor.setBranchColor(node.id, hex)}
-                title={hex}
+                onClick={() => {
+                  if (isLocked) return;
+                  editor.setBranchColor(node.id, hex);
+                }}
+                title={isLocked ? 'Узел заблокирован' : hex}
               />
             ))}
           </div>
@@ -489,8 +510,12 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
                 <button
                   key={ic}
                   type="button"
+                  disabled={isLocked}
                   className={`popup-icon-btn ${active ? 'active' : ''}`}
-                  onClick={() => editor.toggleNodeIcon(node.id, ic)}
+                  onClick={() => {
+                    if (isLocked) return;
+                    editor.toggleNodeIcon(node.id, ic);
+                  }}
                 >
                   {ic}
                 </button>

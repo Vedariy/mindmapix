@@ -816,6 +816,7 @@ function matchExistingClusterMeta(
 export function resolveStickyScene(
   doc: MapDocument,
   dragPreview?: StickyDragPreview | null,
+  hidden?: ReadonlyMap<string, string>,
 ): ResolvedStickyScene {
   const data = getStickyDocData(doc);
   const allNotes = Object.values(data.notes);
@@ -844,6 +845,7 @@ export function resolveStickyScene(
   const floatingClones: ResolvedLeaflet[] = [];
 
   for (const note of allNotes) {
+    if (hidden?.has(note.id)) continue;
     const collapsedHost = findCollapsedVisibleAncestorId(doc, note.anchorNodeId, visibleSet);
     if (collapsedHost) {
       collapsedCounts.set(collapsedHost, (collapsedCounts.get(collapsedHost) ?? 0) + 1);

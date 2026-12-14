@@ -1,5 +1,6 @@
 import { useStore } from '@tanstack/react-store';
 import {
+  Archive,
   Blocks,
   Eye,
   GraduationCap,
@@ -24,12 +25,19 @@ import type {
   MapAiAccessPolicy,
   WorkspaceViewMode,
 } from '../../core/model/types';
+import { NEUTRAL_UI_LEXICON_ID } from '../../core/model/uiLexicon';
 import {
   setPluginEnabled,
   usePluginCatalog,
   useRegisteredCoThinkingAgents,
   useRegisteredSettingsSections,
+  useRegisteredUiLexicons,
 } from '../../core/plugins/registry';
+import {
+  openAdminWorkbench,
+  setAdminModeEnabled,
+  useAdminTuningState,
+} from '../../core/store/adminTuningStore';
 import {
   type AiContextScope,
   type AiNodeDensity,
@@ -230,17 +238,20 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
 };
 
 interface AppSettingsModalProps {
+  onBackups?: () => void;
   open: boolean;
   onClose: () => void;
   editor?: EditorController;
 }
 
-export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClose, editor }) => {
+export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClose, onBackups, editor }) => {
   const settings = useAppSettings();
   const uiDark = useResolvedUiDark();
   const pluginCatalog = usePluginCatalog();
   const coThinkingProviders = useRegisteredCoThinkingAgents();
   const intelligenceSections = useRegisteredSettingsSections('intelligence');
+  const registeredUiLexicons = useRegisteredUiLexicons();
+  const adminTuning = useAdminTuningState();
 
   useEffect(() => {
     if (!open) return;
@@ -281,6 +292,12 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
         </div>
 
         <div className="app-settings-body">
+          {onBackups && (
+            <button type="button" className="btn" aria-haspopup="dialog"
+              onClick={() => { onClose(); onBackups(); }}>
+              <Archive size={16} /> Резервные копии
+            </button>
+          )}
           {/* Секция 0: Тема интерфейса */}
           <section className="app-settings-section">
             <h3 className="app-settings-section-title">Внешний вид и тёмная тема</h3>
@@ -526,6 +543,55 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                 ))}
               </div>
             </div>
+
+            {registeredUiLexicons.length > 0 && (
+              <div
+                className="field-group"
+                style={{ marginTop: 4 }}
+                data-testid="settings-ui-lexicon-group"
+              >
+                <span className="field-label">Терминология интерфейса</span>
+                <div
+                  className="segmented-row"
+                  style={{
+                    gridTemplateColumns: `repeat(${Math.min(
+                      3,
+                      registeredUiLexicons.length + 1,
+                    )}, minmax(0, 1fr))`,
+                  }}
+                >
+                  <button
+                    type="button"
+                    data-ui-lexicon-option={NEUTRAL_UI_LEXICON_ID}
+                    className={`btn ${
+                      settings.uiLexiconId === NEUTRAL_UI_LEXICON_ID ||
+                      !registeredUiLexicons.some((l) => l.id === settings.uiLexiconId)
+                        ? 'btn-primary'
+                        : ''
+                    }`}
+                    style={{ height: 32, fontSize: 12, padding: '0 8px' }}
+                    title="Универсальная светская и научно-когнитивная терминология без ботанических метафор"
+                    onClick={() => updateAppSettings({ uiLexiconId: NEUTRAL_UI_LEXICON_ID })}
+                  >
+                    Когнитивная (стандарт)
+                  </button>
+
+                  {registeredUiLexicons.map((lex) => (
+                    <button
+                      key={lex.id}
+                      type="button"
+                      data-ui-lexicon-option={lex.id}
+                      className={`btn ${settings.uiLexiconId === lex.id ? 'btn-primary' : ''}`}
+                      style={{ height: 32, fontSize: 12, padding: '0 8px' }}
+                      title={lex.hint ?? lex.label}
+                      onClick={() => updateAppSettings({ uiLexiconId: lex.id })}
+                    >
+                      {lex.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
 
           {/* Секция 0.5: Холст и стиль текущей открытой карты */}
@@ -1137,6 +1203,66 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
               </div>
             </section>
           )}
+
+          {/* Секция автора / калибровки (Режим Admin) */}
+          <section className="app-settings-section" data-testid="settings-admin-mode-section">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <h3 className="app-settings-section-title" style={{ margin: 0 }}>
+                Лаборатория автора (режим Admin)
+              </h3>
+              <span className="badge">⌘⌥⇧A</span>
+            </div>
+
+            <label
+              className="app-settings-toggle-row"
+              style={{ alignItems: 'flex-start', gap: 12 }}
+            >
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>
+                  Включить режим Admin (калибровка терминологии и среды)
+                </div>
+                <div
+                  style={{
+                    fontSize: 11.5,
+                    color: 'var(--text-secondary)',
+                    marginTop: 3,
+                    lineHeight: 1.4,
+                  }}
+                >
+                  Открывает доступ к эталонному садовому канону (Источнику правды), сопоставлению
+                  всех словарных регистров, живому fine-tuning терминов и экспорту JSON / TypeScript.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="settings-admin-mode-checkbox"
+                checked={adminTuning.adminModeEnabled}
+                onChange={(e) => setAdminModeEnabled(e.target.checked)}
+              />
+            </label>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                data-testid="settings-open-admin-workbench-btn"
+                className="btn btn-primary"
+                style={{ height: 32, fontSize: 12.5, padding: '0 12px' }}
+                onClick={() => {
+                  onClose();
+                  openAdminWorkbench();
+                }}
+              >
+                Открыть лабораторию Admin →
+              </button>
+            </div>
+          </section>
         </div>
 
         <div className="app-settings-footer">

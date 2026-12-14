@@ -57,10 +57,10 @@
 | **🗒️ Sticky Leaflets & Organic Clusters** | Drop freeform sticky notes anywhere on the canvas — nearby notes auto-merge into titled organic cluster hulls tethered to the nearest branch, spawn cluster neighbors from the adaptive gizmo, clone with `Shift+Drag`, and crystallize into map branches in 1 Undo step. |
 | **📦 Universal Archive Rescue** | Open legacy **`.imx`** (v7 / v10 / v11), **MindManager (`.mmap`)**, **ThinkIt / MyThoughts (`.mytx`)**, **`.omx`**, and full-library **`.mindmapix.zip`** backups 100% client-side — preserving MultiMaps, notes, links, tasks, relationships, and embedded images. |
 | **🧠 4 Synchronized Thinking Modes** | Switch the same graph instantaneously between **Organic**, **Speed Map**, **360° Radial Sunburst**, and **Fast Capture (Idea Bubbles)** with hierarchical cluster packing. |
-| **🗂️ Workspaces & Nested Sub-maps** | Organize independent contexts into color-coded **Workspaces**, and drill down infinitely with **Nested Sub-maps** (extract any subtree into a child map in 1 click, jump via `🗺️` portal badges, navigate back via **Breadcrumbs**). |
+| **🧭 InStream Home, Workspaces, Impulses (`⌥⇧S`) & Topology** | Spatial **InStream Home** with floating islands, **Quick-Start & Stream Prompt** (start in any of 4 surfaces or capture an idea into the zero-guilt **Impulses** buffer in 2s, plus `⌥⇧S` inside any map with semantic resonances), **Continue Flow** focal card, color-coded **Workspaces**, **Nested Sub-maps** (`🗺️`), and interactive **Topology** cross-map lineage graph. |
 | **📄 Split-Screen Document Preview** | Click any `📎` attachment (`.md`, `.docx`/`.docs`, `.txt`, `.pdf`) to auto-hide the formatting panel and split the screen — **mind map on the left, live document reader on the right** (resizable divider, plugin-extensible). |
 | **🔐 Zero-Backend E2EE P2P Collab** | Real-time multiplayer over **Yjs CRDT + WebRTC** (`#room=...&key=...`): AES-256-GCM key never leaves your browser URL fragment, per-user isolated `Undo/Redo`, live cursors, camera follow, and 32 KB chunked binary asset streaming. |
-| **🔢 Power-User Editing** | Marquee selection by default (`LMB Drag`, `MMB` / 3-finger / `Space+Drag` pan), **context-aware `Cmd/Ctrl+V` paste** (into selected branch, sticky cluster, or cursor position), fused contextual dock shelves & `+` creation menu, `1. 2. 3.` numbering, `Alt+H` History timeline & version snapshots, `Alt+L` node locking, presentation (`F5`), and **Obsidian Velvet** Dark Theme. |
+| **🔢 Power-User Editing** | Free-canvas panning on empty space (3-finger trackpad / `LMB` on background, `MMB` / `Space+Drag` anywhere), `Shift+Drag` or dock `Marquee` (`V`) box selection, 2-finger / wheel cursor-anchored zoom, **context-aware `Cmd/Ctrl+V` paste** (into selected branch, sticky cluster, or cursor position), fused contextual dock shelves & `+` creation menu, `1. 2. 3.` numbering, `Alt+H` History timeline & version snapshots, `Alt+L` node locking, presentation (`F5`), and **Obsidian Velvet** Dark Theme. |
 
 <details>
 <summary><strong>🗺️ View MultiMaps Showcase (Multiple Central Ideas on One Canvas)</strong></summary>
@@ -95,7 +95,7 @@
 flowchart LR
     subgraph CORE["MIT Core (src/core · src/io · src/components · src/routes)"]
         UI["React 19 Views\nOrganic · Speed · Radial · Fast Capture"] <--> Store["TanStack Store\n+ Immer Patches (150-step Undo)"]
-        Store <--> IDB["IndexedDB v3\nWorkspaces · Maps · Sub-maps · Assets"]
+        Store <--> IDB["IndexedDB v6\nWorkspaces · Maps · Sub-maps · Impulses · Assets"]
         Ports["Plugin Ports & Adaptive Gizmo Solver\nTemplates · Importers · Exporters · Content · Gizmos · Collab"]
     end
 
@@ -192,7 +192,7 @@ Room topics are `SHA-256` hashed and all SDP/ICE/Yjs payloads are `AES-256-GCM` 
 | `Enter` / `Shift + Enter` | Add sibling branch (after / before) |
 | `F2` or start typing | Inline edit selected branch or relationship label |
 | `Shift + Click` / `Cmd/Ctrl + Click` | Multi-select nodes (batch style & `1. 2. 3.` numbering) |
-| `Space + Drag` / Wheel | Pan canvas (`Cmd/Ctrl + Wheel` to zoom) |
+| `3-Finger` / Empty-Space Drag / `MMB` / `Space + Drag` | Pan canvas (`2-Finger` / Wheel to zoom; `Shift + Drag` or `V` for Marquee selection) |
 | `F` or `Cmd/Ctrl + 0` | Fit entire mind map to viewport |
 | `Cmd/Ctrl + K` | Toggle Outline & live search drawer |
 | `F5` | Start Presentation fly-over mode |

@@ -1,17 +1,32 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
-import { createChildNode, createEmptyMapDocument, createId } from '../../core/model/document';
-import { sproutProjectedMap } from '../../core/model/horizon';
+import {
+  createChildNode,
+  createEmptyMapDocument,
+  createFreeNode,
+  createId,
+} from '../../core/model/document';
+import { escapePlainTextToNoteParagraph, computeSeedLeafletOrbitPositions, sproutProjectedMap } from '../../core/model/horizon';
 import { MAP_THEME_PRESETS, tintForTheme } from '../../core/model/palettes';
+import {
+  createSoilSeed,
+  graftSoilSeedIntoDocument,
+} from '../../core/model/soilAndValences';
 import { createSubmapFromNode } from '../../core/model/submap';
 import {
   DEFAULT_WORKSPACE_ID,
   type HorizonPossibility,
   type MapDocument,
   type SeedPlantingMode,
+  type SoilSeed,
+  type SoilValenceReactionKind,
   type Workspace,
   type WorkspaceViewMode,
 } from '../../core/model/types';
-import { findMapImporterFor, findRegisteredTemplate } from '../../core/plugins/registry';
+import {
+  findMapImporterFor,
+  findRegisteredTemplate,
+  resolveActiveUiLexicon,
+} from '../../core/plugins/registry';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
 import { type ImportedMapBundle, importImxArchive } from '../imx/imxImporter';
 import { decodeOmxArchive } from '../omx/omxCodec';
@@ -27,6 +42,17 @@ export const workspaceQueryKeys = {
   all: ['workspaces'] as const,
   list: () => [...workspaceQueryKeys.all, 'list'] as const,
 };
+
+export const soilQueryKeys = {
+  all: ['soilSeeds'] as const,
+  list: () => [...soilQueryKeys.all, 'list'] as const,
+};
+
+export const soilSeedsListQueryOptions = () =>
+  queryOptions({
+    queryKey: soilQueryKeys.list(),
+    queryFn: () => mapRepository.listSoilSeeds(),
+  });
 
 export const workspacesListQueryOptions = () =>
   queryOptions({
@@ -147,6 +173,11 @@ export function useCreateMapMutation() {
   return useMutation({
     mutationFn: async (params?: {
       title?: string;
+      intention?: string;
+      initialStreamLines?: string[];
+      fromPortal?: boolean;
+      projectionText?: string;
+      initialBranches?: { name: string; color: string; caption: string; observation: string }[];
       withStarterBranches?: boolean;
       template?: MapTemplateKind;
       initialViewMode?: WorkspaceViewMode;
@@ -171,6 +202,12 @@ export function useCreateMapMutation() {
       doc.meta.workspaceId = params?.workspaceId ?? DEFAULT_WORKSPACE_ID;
       if (params?.parentMapId) doc.meta.parentMapId = params.parentMapId;
       if (params?.parentNodeId) doc.meta.parentNodeId = params.parentNodeId;
+      if (params?.intention?.trim()) {
+        doc.meta.horizon = {
+          ...(doc.meta.horizon ?? { possibilities: [] }),
+          intention: params.intention.trim(),
+        };
+      }
 
       const appSettings = appSettingsStore.state;
       doc.settings.gridVisible = appSettings.gridStyle !== 'none';
@@ -179,11 +216,89 @@ export function useCreateMapMutation() {
         pluginTemplate?.initialViewMode ??
         appSettings.defaultViewMode;
 
+      // A Home association and its sources are saved as a single editable tree.
+      if (params?.initialBranches?.length && doc.rootIds[0]) {
+        const root = doc.nodes[doc.rootIds[0]];
+        if (params.projectionText)
+          root.attachments.notesHtml = escapePlainTextToNoteParagraph(params.projectionText);
+        const branches = params.initialBranches;
+        branches.forEach(({ name, color, caption, observation }, i) => {
+          const side = i % 2 ? -1 : 1;
+          const y =
+            branches.length === 2 ? (i ? 85 : -85) : branches.length > 2 ? (i - 1) * 135 : 0;
+          const topic = createChildNode({
+            doc,
+            parentId: root.id,
+            kind: 'organic',
+            text: name,
+            branchColor: color,
+            x: root.geometry.x + side * 270,
+            y: root.geometry.y + y,
+          });
+          doc.nodes[topic.id] = topic;
+          root.childrenIds.push(topic.id);
+          const detail = createChildNode({
+            doc,
+            parentId: topic.id,
+            kind: 'organic',
+            text: caption,
+            x: topic.geometry.x + side * 235,
+            y: topic.geometry.y + y * 0.3,
+          });
+          detail.attachments.notesHtml = escapePlainTextToNoteParagraph(observation);
+          doc.nodes[detail.id] = detail;
+          topic.childrenIds.push(detail.id);
+        });
+      }
+
+      // Если пользователь засеял многострочный поток из Устья зарождения на домашнем экране
+      const streamLines = (params?.initialStreamLines ?? [])
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (streamLines.length > 0 && doc.rootIds[0]) {
+        const rootId = doc.rootIds[0];
+        const rootNode = doc.nodes[rootId];
+        const orbit = computeSeedLeafletOrbitPositions(streamLines.length, 0, 0);
+        if (doc.settings.viewMode === 'capture' && rootNode) {
+          streamLines.forEach((line, idx) => {
+            const pos = orbit[idx] ?? { x: 240, y: idx * 58 };
+            const child = createChildNode({
+              doc,
+              parentId: rootId,
+              kind: 'organic',
+              text: line,
+              x: pos.x,
+              y: pos.y,
+            });
+            doc.nodes[child.id] = child;
+            rootNode.childrenIds.push(child.id);
+          });
+        } else {
+          streamLines.forEach((line, idx) => {
+            const pos = orbit[idx] ?? { x: 290, y: idx * 64 };
+            const seedNode = createFreeNode({
+              doc,
+              text: line,
+              presentation: 'sticky-note',
+              x: pos.x,
+              y: pos.y,
+              projection: {
+                anchorNodeId: rootId,
+                offsetX: pos.x,
+                offsetY: pos.y,
+              },
+            });
+            doc.nodes[seedNode.id] = seedNode;
+          });
+        }
+      }
+
       if (!pluginTemplate?.preserveTemplateTheme) {
-        const preset = MAP_THEME_PRESETS.find((t) => t.id === appSettings.defaultThemeId);
+        const themeId = params?.fromPortal ? 'midnight-dark' : appSettings.defaultThemeId;
+        const preset = MAP_THEME_PRESETS.find((t) => t.id === themeId);
         if (preset) {
           doc.settings.themeId = preset.id;
-          doc.settings.backgroundColor = preset.backgroundColor;
+          doc.settings.backgroundColor = params?.fromPortal ? '#080e1c' : preset.backgroundColor;
           doc.settings.palette = [...preset.palette];
           for (const node of Object.values(doc.nodes)) {
             node.style.fontFamily = appSettings.defaultFontFamily;
@@ -256,10 +371,10 @@ export function useCreateWorkspaceMutation() {
     mutationFn: async (params: { name: string; color?: string; icon?: string }) => {
       const now = new Date().toISOString();
       const ws: Workspace = {
-        id: createId(),
+        id: createId({ entity: 'workspace', origin: 'manual' }),
         name: params.name.trim() || 'Новое пространство',
         color: params.color ?? '#0284c7',
-        icon: params.icon ?? '📁',
+        icon: params.icon ?? '🧭',
         createdAt: now,
         updatedAt: now,
       };
@@ -340,6 +455,109 @@ export function useSproutProjectedMapMutation() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+    },
+  });
+}
+
+export function useDropSoilSeedMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      text: string;
+      workspaceId?: string;
+      originMapId?: string;
+      originMapTitle?: string;
+      sourceKind?: SoilSeed['sourceKind'];
+    }) => {
+      const seed = createSoilSeed(params);
+      return mapRepository.saveSoilSeed(seed);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: soilQueryKeys.list() });
+    },
+  });
+}
+
+export function useUpdateSoilSeedMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (seed: SoilSeed) => {
+      return mapRepository.saveSoilSeed({
+        ...seed,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: soilQueryKeys.list() });
+    },
+  });
+}
+
+export function useDeleteSoilSeedMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (seedId: string) => {
+      await mapRepository.deleteSoilSeed(seedId);
+      return seedId;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: soilQueryKeys.list() });
+    },
+  });
+}
+
+export function useGraftSoilSeedToMapMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      seed: SoilSeed;
+      targetMapId: string;
+      targetNodeId?: string;
+      reaction?: SoilValenceReactionKind;
+    }) => {
+      const targetLoaded = await mapRepository.loadMapWithAssets(params.targetMapId);
+      if (!targetLoaded) {
+        throw new Error('Целевая карта для прививки семени не найдена');
+      }
+      const sourceLoaded =
+        params.seed.originMapId && params.seed.originMapId !== params.targetMapId
+          ? await mapRepository.loadMapWithAssets(params.seed.originMapId)
+          : null;
+
+      const activeLex = resolveActiveUiLexicon(appSettingsStore.state.uiLexiconId);
+      const grafted = graftSoilSeedIntoDocument({
+        doc: targetLoaded.document,
+        seed: params.seed,
+        targetNodeId: params.targetNodeId,
+        reaction: params.reaction,
+        sourceDocForRootBridge: sourceLoaded?.document ?? null,
+        contextSurfaceLabel: activeLex.defaultSourceContextSurface,
+      });
+
+      await mapRepository.saveMap(grafted.document, targetLoaded.assetBlobs);
+      queryClient.setQueryData(mapQueryKeys.detail(grafted.document.id), {
+        document: grafted.document,
+        assetBlobs: targetLoaded.assetBlobs,
+      });
+
+      const updatedSeed: SoilSeed = {
+        ...params.seed,
+        state: 'grafted',
+        graftedToMapId: grafted.document.id,
+        graftedNodeId: grafted.graftedNode.id,
+        updatedAt: new Date().toISOString(),
+      };
+      await mapRepository.saveSoilSeed(updatedSeed);
+
+      return {
+        mapId: grafted.document.id,
+        graftedNodeId: grafted.graftedNode.id,
+        addedRootOrigin: grafted.addedRootOrigin,
+      };
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+      void queryClient.invalidateQueries({ queryKey: soilQueryKeys.list() });
     },
   });
 }

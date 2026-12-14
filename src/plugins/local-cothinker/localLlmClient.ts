@@ -298,17 +298,31 @@ async function runLocalChatCompletionJson<T>(params: {
     { role: 'user', content: JSON.stringify(params.userPayload) },
   ];
 
-  const openAiRes = await fetchFn(`${safeBase}/v1/chat/completions`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    signal: params.signal,
-    body: JSON.stringify({
+  const sendOpenAiChat = async (includeResponseFormat: boolean) => {
+    const payload: Record<string, unknown> = {
       model: effectiveModel,
       temperature: 0.35,
-      response_format: { type: 'json_object' },
       messages,
-    }),
-  });
+    };
+    if (includeResponseFormat) {
+      payload.response_format = { type: 'json_object' };
+    }
+    return fetchFn(`${safeBase}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      signal: params.signal,
+      body: JSON.stringify(payload),
+    });
+  };
+
+  // LM Studio отклоняет response_format: { type: 'json_object' } с HTTP 400 (требует json_schema или plain prompt).
+  const initialUseResponseFormat = params.config.preset !== 'lm-studio';
+  let openAiRes = await sendOpenAiChat(initialUseResponseFormat);
+
+  if (openAiRes.status === 400 && initialUseResponseFormat) {
+    // Повторяем запрос без response_format (совместимость с LM Studio, llama.cpp и кастомными серверами)
+    openAiRes = await sendOpenAiChat(false);
+  }
 
   if (openAiRes.status === 404) {
     // Fallback на нативный `/api/chat` старых сборок Ollama

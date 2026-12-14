@@ -1,0 +1,958 @@
+/* SPDX-License-Identifier: MIT */
+.dashboard-shell.is-instream .dashboard-layout.is-instream-layout,
+.dashboard-shell.is-instream .dashboard-layout .dashboard-main {
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+}
+.dashboard-shell.is-instream .dashboard-layout .dashboard-main {
+  overflow: auto;
+  display: block;
+}
+/* Keep the backdrop in the viewport as Home scrolls into the library. */
+.dashboard-shell.is-instream .dashboard-main,
+.thought-flight {
+  background:
+    radial-gradient(ellipse at 69% 21%, #37265d55, transparent 40%),
+    radial-gradient(ellipse at 78% 67%, #07566355, transparent 42%),
+    radial-gradient(ellipse at 17% 44%, #17385154, transparent 54%), #080e1c;
+}
+.is-classic .thought-library {
+  display: contents;
+}
+.is-instream .thought-library .instream-home-island {
+  background: #101d2dde;
+  border-color: var(--border-subtle);
+  box-shadow: none;
+}
+.is-instream .thought-library :is(.maps-list-table, .map-card) {
+  background: #101d2d99;
+}
+.is-instream .thought-library .maps-list-row:hover {
+  background: #a7e7eb0d;
+}
+.is-instream .thought-library {
+  --bg-app: #080e1c;
+  --surface-solid: #101b2b;
+  --surface-muted: #1b3043;
+  --surface-input: #0c1828;
+  --border-subtle: #b2daff20;
+  --text-secondary: #c2d3e6;
+  --text-muted: #9aaec5;
+  --accent: #acecda;
+  --accent-soft: #aae7df1a;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 100%;
+  padding: 14px clamp(14px, 3vw, 40px) 64px;
+  outline: none;
+}
+.thought-portal {
+  --tint: #acecda;
+  --soft: #b5c6d6;
+  --line: #d6ebff29;
+  --surface-muted: #ffffff14;
+  --text-primary: #f4f8ff;
+  --text-secondary: #cee1ea;
+  --text-muted: #b3c3d5;
+  --accent: #abead9;
+  --accent-soft: #aae7df1a;
+  position: relative;
+  min-height: 100%;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  isolation: isolate;
+  overflow: clip;
+  color: #f4f7fc;
+  color-scheme: dark;
+  padding: clamp(20px, 3.4vh, 42px) clamp(24px, 4.5vw, 92px);
+}
+.thought-portal button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  min-height: 40px;
+  padding: 0 11px;
+  gap: 9px;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    color 0.2s;
+}
+.thought-portal button:hover {
+  background: #acddff14;
+  color: white;
+}
+.thought-portal button:focus-visible {
+  outline: 2px solid var(--tint);
+  outline-offset: 3px;
+}
+.thought-portal button svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke-width: 1.65;
+}
+.thought-header,
+.thought-footer,
+.thought-logo,
+.thought-actions,
+.thought-audio,
+.thought-lenses {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.thought-header,
+.thought-footer {
+  position: relative;
+  z-index: 2;
+  color: #d4e0ef;
+}
+.thought-logo {
+  margin-right: auto;
+  color: white;
+  letter-spacing: -0.75px;
+  font-weight: 650;
+  font-size: 21px;
+  gap: 10px;
+}
+.thought-footer {
+  justify-content: space-between;
+  gap: 18px;
+}
+.thought-body {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(100%, 1600px);
+  margin: auto;
+  padding: 64px 0;
+}
+.thought-intro,
+.thought-example {
+  position: relative;
+  z-index: 1;
+  width: 50%;
+  margin-left: 4%;
+  max-width: 680px;
+}
+.thought-intro h1,
+.thought-example h2 {
+  font:
+    400 clamp(48px, 5.8vw, 100px) / 1.07 Georgia,
+    'Times New Roman',
+    serif;
+  letter-spacing: -0.045em;
+  margin: 0 0 0.53em;
+}
+.thought-intro em {
+  color: var(--tint);
+  font-weight: 400;
+}
+.thought-intro .thought-workspace {
+  color: var(--soft);
+  margin: 0 0 12px -10px;
+  overflow-wrap: anywhere;
+}
+.thought-actions {
+  margin: 18px 0 0 -10px;
+  flex-wrap: wrap;
+  gap: 2px;
+  color: #c7d7e7;
+}
+.thought-actions button:first-child {
+  color: var(--tint);
+}
+.thought-field {
+  width: 55%;
+  aspect-ratio: 1;
+  position: absolute;
+  right: -3%;
+  top: 50%;
+  transform: translateY(-50%);
+  transition: opacity 0.5s;
+}
+.thought-threads {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  mask-image: radial-gradient(ellipse 68% 68%, black 48%, transparent 92%);
+}
+.thought-threads g:not(.thought-vortex) {
+  animation: thought-breathe 11s ease-in-out infinite alternate;
+  transform-origin: 300px 300px;
+}
+.thought-threads g:nth-of-type(2) {
+  animation-delay: -6s;
+}
+.thought-threads g:nth-of-type(3) {
+  animation-delay: -3s;
+}
+@keyframes thought-breathe {
+  from {
+    opacity: 0.74;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.thought-field .thought-point {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  padding: 0;
+}
+.thought-point::before,
+.thought-point::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+}
+.thought-point::before {
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  box-shadow:
+    0 0 9px,
+    0 0 27px,
+    0 0 56px;
+}
+.thought-point::after {
+  inset: 6px;
+  border: 1px solid currentColor;
+  opacity: 0.48;
+  transition: transform 0.25s;
+}
+.thought-point:is(:hover, [aria-pressed='true'])::after {
+  transform: scale(1.38);
+  opacity: 1;
+}
+.thought-point span {
+  position: absolute;
+  top: 100%;
+  color: #d9e5f5;
+  font-size: 14px;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 8px #000;
+}
+.thought-point[aria-pressed='true'] span {
+  color: white;
+  font-weight: 700;
+}
+
+.thought-portal .thought-intro .instream-emergence-mouth {
+  position: relative;
+  margin: 0;
+  padding: 10px 12px 10px 20px;
+  background: linear-gradient(105deg, #b9ddf014, #9da4df0d), #111f32e8;
+  border: 1px solid #bddcf24a;
+  border-radius: 24px;
+  box-shadow: 0 16px 55px #0409163d;
+}
+.thought-portal .thought-intro .instream-emergence-mouth:focus-within {
+  border-color: #9aded3b3;
+}
+.thought-intro .emergence-mouth-main {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.thought-intro .emergence-mouth-glyph {
+  display: none;
+}
+.thought-intro .emergence-mouth-input {
+  font-size: 17px;
+  line-height: 1.5;
+  padding: 7px 0;
+}
+.thought-intro .emergence-mouth-actions {
+  gap: 6px;
+}
+.thought-intro .emergence-create-btn {
+  width: 46px;
+  min-height: 46px;
+  border-radius: 16px;
+  background: var(--tint);
+  color: #0a2230;
+  padding: 0;
+}
+.thought-intro .emergence-create-btn:hover {
+  background: #ceffef;
+  color: #07182a;
+}
+.thought-intro .emergence-create-btn svg {
+  width: 23px;
+  height: 23px;
+}
+.thought-intro .emergence-create-btn span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.thought-intro .emergence-seed-btn {
+  color: var(--tint);
+  background: #acecda12;
+  font-size: 13px;
+}
+.thought-intro .emergence-voice-btn {
+  color: #afc6de;
+  padding: 0;
+  width: 38px;
+}
+.thought-intro .emergence-mouth-subbar {
+  border-color: var(--line);
+}
+.thought-intro
+  .instream-emergence-mouth:not(:focus-within):not(.has-content)
+  .emergence-mouth-subbar:not(:has(.emergence-seed-whisper)) {
+  display: none;
+}
+.thought-intro .emergence-surface-chip {
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+  gap: 5px;
+}
+.thought-intro .emergence-surfaces-caption {
+  display: none;
+}
+.thought-intro .emergence-mouth-hint {
+  color: var(--soft);
+}
+.thought-intro .emergence-seed-whisper {
+  color: var(--tint);
+}
+.thought-recent {
+  min-width: 0;
+  text-align: left;
+}
+.thought-recent span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  max-width: 38vw;
+}
+.thought-recent small {
+  display: block;
+  color: var(--soft);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.thought-audio {
+  position: relative;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: 3px;
+  gap: 0;
+  background: #09152699;
+}
+.thought-audio button:first-child {
+  border-radius: 50%;
+  width: 38px;
+  min-height: 38px;
+  background: #d6e6ff10;
+}
+.thought-audio .thought-mix {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  right: 0;
+  width: min(285px, 86vw);
+  display: grid;
+  gap: 4px;
+  background: #132237;
+  border-radius: 20px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  box-shadow: 0 20px 38px #04091666;
+}
+.thought-audio .thought-mix button {
+  justify-content: start;
+  width: 100%;
+  border-radius: 11px;
+  background: transparent;
+}
+.thought-audio .thought-mix button:is(:hover, [aria-pressed='true']),
+.thought-lenses button[aria-pressed='true'] {
+  color: var(--tint);
+  background: #a0ffe815;
+}
+.thought-mix label {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px;
+}
+.thought-mix input {
+  width: 100%;
+  accent-color: var(--tint);
+}
+.thought-example h2 {
+  font-size: clamp(38px, 4.6vw, 78px);
+  max-width: 12em;
+}
+.thought-example p {
+  color: var(--soft);
+  line-height: 1.6;
+}
+.thought-example .thought-back {
+  margin-left: -12px;
+}
+.thought-example .thought-use {
+  color: var(--tint);
+  margin-left: -12px;
+}
+.thought-lenses button {
+  border: 1px solid var(--line);
+  padding: 0 20px;
+  border-radius: 25px;
+}
+@media (max-width: 900px) {
+  .thought-intro,
+  .thought-example {
+    width: 56%;
+    margin: 0;
+  }
+  .thought-field {
+    right: -7%;
+  }
+  .thought-actions button {
+    font-size: 13px;
+    padding: 0 7px;
+    gap: 6px;
+  }
+}
+@media (max-width: 720px) {
+  .thought-portal {
+    padding: 14px 20px 18px;
+    gap: 16px;
+  }
+  .thought-logo {
+    font-size: 17px;
+    gap: 6px;
+  }
+  .thought-logo svg {
+    width: 25px;
+  }
+  .thought-header {
+    gap: 0;
+  }
+  .thought-header button {
+    padding: 0 7px;
+    font-size: 13px;
+    gap: 5px;
+  }
+  .thought-header button span,
+  .thought-header button:first-of-type svg {
+    display: none;
+  }
+  .thought-body {
+    flex-direction: column-reverse;
+    padding: 0;
+  }
+  .thought-field {
+    position: relative;
+    width: min(72vw, 34vh);
+    right: auto;
+    top: auto;
+    transform: none;
+  }
+  .thought-point span {
+    font-size: 12px;
+  }
+  .thought-intro,
+  .thought-example {
+    width: 100%;
+    max-width: 500px;
+  }
+  .thought-intro h1 {
+    font-size: clamp(39px, 10.5vw, 56px);
+    margin-bottom: 22px;
+  }
+  .thought-intro .emergence-mouth-input {
+    font-size: 16px;
+  }
+  .thought-portal .thought-intro .instream-emergence-mouth {
+    padding: 6px 8px 6px 14px;
+    border-radius: 19px;
+  }
+  .thought-intro .emergence-mouth-main {
+    flex-wrap: wrap;
+  }
+  .thought-intro .emergence-mouth-input {
+    flex-basis: 50%;
+  }
+  .thought-intro .has-content .emergence-mouth-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .thought-actions {
+    gap: 1px;
+    margin: 10px -7px 0;
+  }
+  .thought-actions button {
+    font-size: 12px;
+    gap: 4px;
+    padding: 0 6px;
+  }
+  .thought-actions button svg {
+    width: 15px;
+  }
+  .thought-footer {
+    gap: 5px;
+  }
+  .thought-footer button {
+    font-size: 12px;
+    padding: 0 5px;
+    gap: 5px;
+  }
+  .thought-footer .thought-recent span {
+    max-width: 31vw;
+  }
+  .thought-example h2 {
+    font-size: 34px;
+  }
+}
+@media (max-width: 380px) {
+  .thought-portal {
+    padding-inline: 12px;
+  }
+  .thought-header button {
+    padding: 0 5px;
+  }
+  .thought-logo {
+    font-size: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thought-portal *,
+  .thought-portal *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.thought-field .thought-core {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 54px;
+  height: 54px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+.thought-field .thought-core:hover {
+  box-shadow: 0 0 50px #78dbff73;
+}
+.thought-intro .emergence-surfaces-row[hidden] {
+  display: none;
+}
+.thought-intro .thought-surface {
+  min-height: 28px;
+  padding: 0 5px;
+  font-size: 12px;
+  color: var(--soft);
+}
+.thought-intro .thought-surface svg {
+  width: 14px;
+}
+.thought-intro .emergence-surfaces-row {
+  width: 100%;
+  order: 3;
+}
+.thought-intro .emergence-mouth-subbar.expanded {
+  display: flex !important;
+}
+.thought-intro .emergence-mouth-subbar .emergence-mouth-hint {
+  white-space: normal;
+}
+.thought-portal .thought-intro .dash-alert {
+  margin-top: 10px;
+  color: white;
+  background: #3d2940;
+}
+.thought-field .thought-threads path {
+  transition: d 0.6s ease;
+}
+@media (min-width: 721px) and (min-aspect-ratio: 2/1) {
+  .thought-field {
+    width: min(55%, 108vh);
+    right: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thought-field .thought-threads path {
+    transition: none;
+  }
+}
+.thought-field[data-perspective='2'] .thought-threads g:not(.thought-vortex) {
+  animation: none;
+  opacity: 1;
+}
+.thought-lenses {
+  flex-wrap: wrap;
+}
+@media (max-width: 720px) {
+  .thought-lenses button {
+    padding: 0 12px;
+  }
+}
+
+/* Keep the entire working phrase visible when the save action appears. */
+.thought-intro .emergence-mouth-input {
+  field-sizing: content;
+  min-height: 40px;
+  max-height: 9em;
+  overflow-y: auto;
+}
+@media (min-width: 721px) and (max-width: 1160px) {
+  .thought-actions button {
+    padding-inline: 6px;
+    font-size: 13px;
+    gap: 5px;
+  }
+  .thought-intro .has-content .emergence-mouth-main {
+    flex-wrap: wrap;
+  }
+  .thought-intro .has-content .emergence-mouth-input {
+    flex-basis: 75%;
+  }
+  .thought-intro .has-content .emergence-mouth-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+@supports not (field-sizing: content) {
+  .thought-intro .has-content .emergence-mouth-input {
+    min-height: 5.6em;
+  }
+}
+
+.thought-links {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 5;
+  pointer-events: none;
+  filter: drop-shadow(0 0 6px #8de7ff88);
+}
+.thought-threads .thought-vortex {
+  transform-origin: 300px 300px;
+  animation:
+    thought-swirl 38s linear infinite,
+    thought-pulse 7s ease-in-out infinite alternate;
+}
+.thought-vortex:nth-last-child(2) {
+  animation-duration: 55s, 8s;
+  animation-delay:
+    -15s,
+    -4s;
+}
+.thought-vortex:last-child {
+  animation-duration: 74s, 10s;
+  animation-delay:
+    -30s,
+    -8s;
+}
+.thought-field[data-perspective='1'] .thought-vortex {
+  animation-play-state: paused, running;
+}
+@keyframes thought-swirl {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes thought-pulse {
+  from {
+    opacity: 0.54;
+    scale: 0.92;
+  }
+  to {
+    opacity: 1;
+    scale: 1.045;
+  }
+}
+.thought-links [data-incoming] {
+  stroke-width: 1.65;
+  stroke-dasharray: 1;
+  animation: thought-reach 0.64s ease-out both;
+}
+@keyframes thought-reach {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.thought-field .thought-sprout {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 12%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  color: white;
+  background: transparent;
+}
+.thought-sprout::before {
+  content: '';
+  position: absolute;
+  inset: -100%;
+  pointer-events: none;
+  background: radial-gradient(#84deffab, #378ceb40 34%, transparent 70%);
+}
+.thought-field .thought-sprout .thought-star {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  filter: drop-shadow(0 0 9px #9be5ff);
+  animation: thought-bloom 0.55s cubic-bezier(0.22, 0.77, 0.28, 1) both;
+}
+@keyframes thought-bloom {
+  from {
+    opacity: 0;
+    transform: scale(0.08) rotate(-32deg);
+  }
+}
+.thought-sprout span {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #ecfbff;
+  font-size: clamp(13px, 1.2vw, 19px);
+  line-height: 1.3;
+  background: #0b192bea;
+  border: 1px solid #b6f1ff42;
+  padding: 5px 12px;
+  border-radius: 16px;
+  width: max-content;
+  max-width: min(42cqw, 18em);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.thought-field {
+  container-type: inline-size;
+}
+.thought-flight {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  overflow: hidden;
+}
+.thought-flight .thought-portal {
+  position: absolute;
+  min-height: 0;
+}
+.thought-flight .thought-links {
+  overflow: visible;
+}
+.thought-flight .thought-sprout .thought-star,
+.thought-flight .thought-links [data-incoming] {
+  animation: none;
+}
+.thought-flight .thought-links [data-incoming] {
+  stroke-dasharray: none;
+}
+.thought-portal.exploring .thought-body {
+  padding: 16px 0;
+}
+.thought-portal.exploring .thought-example h2 {
+  font-size: clamp(34px, 3.7vw, 64px);
+  text-wrap: balance;
+}
+.thought-example .thought-context {
+  color: var(--tint);
+  white-space: nowrap;
+}
+.thought-connect,
+.thought-grow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+}
+.thought-connect {
+  color: var(--tint);
+  margin: 12px 0 15px;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.thought-connect .thought-context {
+  font-size: 16px;
+  margin-right: 3px;
+}
+.thought-connect button {
+  padding: 0 5px;
+  min-height: 34px;
+  gap: 4px;
+}
+.thought-connect button svg {
+  width: 15px;
+}
+.thought-connect > button {
+  background: var(--accent-soft);
+  padding-right: 8px;
+}
+.thought-choices {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 5px;
+  white-space: nowrap;
+  color: var(--soft);
+}
+.thought-choices[data-muted='true']:not(:hover, :focus-within) {
+  color: #8898ae;
+}
+.thought-field .thought-point[data-muted='true']:not(:hover, :focus-visible) {
+  opacity: 0.45;
+}
+.thought-field .thought-threads g[data-muted='true'] {
+  filter: opacity(0.25);
+}
+.thought-example .thought-lenses {
+  margin-bottom: 20px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .thought-field .thought-point,
+  .thought-choices {
+    transition:
+      opacity 0.25s,
+      color 0.25s,
+      background 0.2s;
+  }
+}
+.thought-grow {
+  padding: 6px 6px 6px 15px;
+  border-radius: 17px;
+  border: 1px solid #bddcf24a;
+  background: #142338;
+}
+.thought-grow:focus-within {
+  border-color: #9aded3b3;
+}
+.thought-grow input {
+  min-width: 0;
+  flex: 1;
+  color: white;
+  border: 0;
+  background: transparent;
+  outline: 0;
+  font-size: 16px;
+  height: 40px;
+}
+.thought-grow input::placeholder {
+  color: var(--soft);
+}
+.thought-grow button {
+  background: var(--tint);
+  color: #102139;
+}
+.thought-grow button:hover {
+  background: white;
+  color: #102139;
+}
+.thought-example .thought-use {
+  margin-top: 5px;
+  font-size: 13px;
+}
+.thought-audio button[aria-label='Послушать море'] {
+  color: var(--tint);
+  background: #9aded326;
+}
+.thought-audio button:first-child:not([aria-label]) {
+  width: auto;
+  border-radius: 16px;
+}
+.thought-audio .thought-mix {
+  max-height: 65vh;
+  overflow: auto;
+}
+.thought-field .thought-point {
+  cursor: grab;
+}
+.thought-field .thought-point:active {
+  cursor: grabbing;
+}
+@media (max-width: 720px) {
+  .thought-portal.exploring .thought-body {
+    padding: 0;
+  }
+  .thought-portal.exploring .thought-field {
+    width: min(62vw, 26vh);
+    margin-bottom: 8px;
+  }
+  .thought-portal.exploring .thought-example h2 {
+    font-size: clamp(26px, 7vw, 34px);
+  }
+  .thought-links {
+    stroke-width: 2.8;
+  }
+  .thought-connect .thought-context {
+    font-size: 14px;
+  }
+  .thought-connect {
+    gap: 2px;
+    font-size: 13px;
+    margin: 9px 0;
+  }
+  .thought-connect button {
+    font-size: 13px;
+    padding-inline: 6px;
+  }
+  .thought-sprout span {
+    max-width: 62cqw;
+    font-size: 12px;
+    padding: 3px 7px;
+  }
+  .thought-links [data-incoming] {
+    stroke-width: 2.4;
+  }
+  .thought-footer {
+    flex-wrap: wrap;
+  }
+  .thought-audio {
+    margin-left: auto;
+  }
+  .thought-portal.exploring .thought-recent {
+    display: none;
+  }
+}
+.thought-audio button[aria-label='Послушать море'] {
+  width: auto;
+  border-radius: 20px;
+  padding-inline: 12px;
+}
+
+.thought-reserve {
+  height: 40px;
+}
+.thought-flight .thought-sprout .thought-star {
+  opacity: var(--star-opacity, 1);
+}
+.thought-flight .thought-sprout span {
+  z-index: 1;
+}

@@ -1676,7 +1676,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   )}
               </div>
 
-              {hasBox && (
+              {(hasBox || hasCentral) && (
                 <div style={{ marginTop: 10 }}>
                   <div
                     style={{

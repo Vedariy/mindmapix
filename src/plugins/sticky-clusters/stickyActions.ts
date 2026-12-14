@@ -103,7 +103,7 @@ export function createStickyLeaflet(
   const presentation = isFreeNode
     ? inferFreeNodePresentation(payload, params.fallbackRepresentation, false)
     : 'sticky-note';
-  const tone: StickyTone = params.colorTone ?? (isFreeNode ? 'auto' : 'amber');
+  const explicitTone = params.colorTone;
   const shouldEdit = (params.startEdit ?? !isRich) && !isRich;
   const label = isFreeNode ? 'Добавление свободного узла' : 'Добавление заметки-листка';
 
@@ -119,7 +119,7 @@ export function createStickyLeaflet(
       content: payload,
       fallbackRepresentation: params.fallbackRepresentation,
       presentation,
-      colorTone: tone,
+      colorTone: explicitTone ?? (isFreeNode ? 'auto' : undefined),
       assetMetas: params.assetMetas,
       idHint: {
         pluginId: STICKY_CLUSTERS_NAMESPACE,
@@ -146,7 +146,7 @@ export function createStickyLeaflet(
             ...(node.pluginData ?? {}),
             [STICKY_CLUSTERS_NAMESPACE]: {
               ...prevMeta,
-              colorTone: tone,
+              ...(explicitTone !== undefined ? { colorTone: explicitTone } : {}),
               createdAt: new Date().toISOString(),
             },
           };

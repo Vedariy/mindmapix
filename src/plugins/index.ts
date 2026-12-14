@@ -14,6 +14,7 @@ import { mediaContentPlugin } from './media-content';
 import { p2pCollabPlugin } from './p2p-collab';
 import { scenarioGuidesPlugin } from './scenario-guides';
 import { stickyClustersPlugin } from './sticky-clusters';
+import { thoughtSpacePlugin } from './thought-space';
 
 export const BUILTIN_PLUGINS: MindMapixPlugin[] = [
   p2pCollabPlugin,
@@ -23,6 +24,7 @@ export const BUILTIN_PLUGINS: MindMapixPlugin[] = [
   cognitivePhysicsPlugin,
   attentionSoundscapesPlugin,
   stickyClustersPlugin,
+  thoughtSpacePlugin,
   branchRotationPlugin,
   mediaContentPlugin,
   markdownExportPlugin,

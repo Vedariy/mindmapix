@@ -10,6 +10,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CanvasMultiFingerCallbacks,
+  type CanvasMultiFingerController,
+  attachCanvasMultiFingerGestures,
+  computeWheelZoomFactor,
+  zoomPanAroundLocalPoint,
+} from '../../core/geometry/canvasGesturePhysics';
 import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoomGuard';
 import { blurActiveExternalTextControl } from '../common/blurActiveTextControl';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
@@ -25,7 +32,7 @@ import {
 } from '../../core/model/palettes';
 import type { MapSummary, MindNode } from '../../core/model/types';
 import { useResolvedCanvasAttentionMask } from '../../core/plugins/registry';
-import { useResolvedUiDark } from '../../core/store/appSettingsStore';
+import { appSettingsStore, useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 
 interface RadialSector {
@@ -90,10 +97,16 @@ function annularSectorPath(
 interface RadialMapViewProps {
   editor: EditorController;
   availableMaps?: MapSummary[];
+  spacePressed?: boolean;
 }
 
-export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor, availableMaps = [] }) => {
+export const RadialMapView: React.FC<RadialMapViewProps> = ({
+  editor,
+  availableMaps = [],
+  spacePressed = false,
+}) => {
   const doc = useStore(editor.store, (s) => s.doc);
+  const forceCapturePanMode = spacePressed;
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
   const storeEditingNodeId = useStore(editor.store, (s) => s.editingNodeId);
@@ -121,7 +134,23 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor, availableM
   const [focusRootId, setFocusRootId] = useState<string>(doc.rootIds[0] ?? '');
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const [radialZoom, setRadialZoom] = useState(1);
-  const [panning, setPanning] = useState<{ lastX: number; lastY: number } | null>(null);
+  const [panning, setPanning] = useState(false);
+  const panningRef = useRef<{
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    moved: boolean;
+    clearOnStationaryClick: boolean;
+  } | null>(null);
+  const [threeFingerPanning, setThreeFingerPanning] = useState(false);
+  const panZoomRef = useRef({ pan: panOffset, zoom: radialZoom });
+  panZoomRef.current = { pan: panOffset, zoom: radialZoom };
+  const multiFingerControllerRef = useRef<CanvasMultiFingerController | null>(null);
+  const multiFingerCallbacksRef = useRef<CanvasMultiFingerCallbacks>({
+    onZoomAtLocalPoint: () => {},
+    onPanBy: () => {},
+  });
   const [editingText, setEditingText] = useState<{ nodeId: string; value: string } | null>(null);
   const radialEditWrapRef = useRef<HTMLDivElement | null>(null);
   const radialInputRef = useRef<HTMLInputElement | null>(null);
@@ -217,6 +246,30 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor, availableM
     }
   }, [doc.nodes, doc.rootIds, focusRootId]);
 
+  const applyRadialZoomAtLocalPoint = useCallback(
+    (factor: number, localX: number, localY: number) => {
+      if (factor === 1) return;
+      const originX = (typeof window !== 'undefined' ? window.innerWidth : 1280) / 2;
+      const originY = (typeof window !== 'undefined' ? window.innerHeight : 800) / 2;
+      const cur = panZoomRef.current;
+      const nextZoom = Math.max(0.3, Math.min(3, cur.zoom * factor));
+      if (nextZoom === cur.zoom) return;
+      const nextPan = zoomPanAroundLocalPoint({
+        pan: cur.pan,
+        zoom: cur.zoom,
+        nextZoom,
+        localX,
+        localY,
+        originX,
+        originY,
+      });
+      panZoomRef.current = { pan: nextPan, zoom: nextZoom };
+      setRadialZoom(nextZoom);
+      setPanOffset(nextPan);
+    },
+    [],
+  );
+
   useEffect(() => {
     const el = svgRef.current;
     if (!el) return;
@@ -225,33 +278,94 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor, availableM
         return;
       }
       e.preventDefault();
-      if (e.ctrlKey || e.metaKey) {
-        const factor = Math.exp(-e.deltaY * 0.004);
-        setRadialZoom((z) => Math.max(0.3, Math.min(3, z * factor)));
-      } else {
-        setPanOffset((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
+      const factor = computeWheelZoomFactor(e, appSettingsStore.state.zoomSensitivity);
+      if (factor !== 1) {
+        const rect = el.getBoundingClientRect();
+        applyRadialZoomAtLocalPoint(factor, e.clientX - rect.left, e.clientY - rect.top);
       }
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
+  }, [applyRadialZoomAtLocalPoint]);
+
+  multiFingerCallbacksRef.current = {
+    onGestureInterrupt: () => {
+      panningRef.current = null;
+      setPanning(false);
+    },
+    onZoomAtLocalPoint: (factor, localX, localY) => {
+      applyRadialZoomAtLocalPoint(factor, localX, localY);
+    },
+    onPanBy: (dx, dy) => {
+      setPanOffset((p) => {
+        const next = { x: p.x + dx, y: p.y + dy };
+        panZoomRef.current = { ...panZoomRef.current, pan: next };
+        return next;
+      });
+    },
+    onThreeFingerPanStateChange: (active) => {
+      setThreeFingerPanning(active);
+    },
+  };
+
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const ctrl = attachCanvasMultiFingerGestures(el, multiFingerCallbacksRef);
+    multiFingerControllerRef.current = ctrl;
+    return () => {
+      ctrl.detach();
+      if (multiFingerControllerRef.current === ctrl) {
+        multiFingerControllerRef.current = null;
+      }
+    };
   }, []);
 
   useEffect(() => {
-    if (!panning) return;
     const onMove = (e: PointerEvent) => {
-      const dx = e.clientX - panning.lastX;
-      const dy = e.clientY - panning.lastY;
-      setPanOffset((p) => ({ x: p.x + dx, y: p.y + dy }));
-      setPanning({ lastX: e.clientX, lastY: e.clientY });
+      const cur = panningRef.current;
+      if (!cur) return;
+      if (!cur.moved && Math.hypot(e.clientX - cur.startX, e.clientY - cur.startY) < 3) {
+        return;
+      }
+      const refX = cur.moved ? cur.lastX : cur.startX;
+      const refY = cur.moved ? cur.lastY : cur.startY;
+      const dx = e.clientX - refX;
+      const dy = e.clientY - refY;
+      cur.lastX = e.clientX;
+      cur.lastY = e.clientY;
+      if (!cur.moved) {
+        cur.moved = true;
+        setPanning(true);
+      }
+      if (dx !== 0 || dy !== 0) {
+        setPanOffset((p) => {
+          const next = { x: p.x + dx, y: p.y + dy };
+          panZoomRef.current = { ...panZoomRef.current, pan: next };
+          return next;
+        });
+      }
     };
-    const onUp = () => setPanning(null);
+    const onUp = () => {
+      const cur = panningRef.current;
+      if (cur) {
+        const shouldClear = cur.clearOnStationaryClick && !cur.moved;
+        panningRef.current = null;
+        setPanning(false);
+        if (shouldClear) {
+          editor.selectNode(null);
+        }
+      }
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-  }, [panning]);
+  }, [editor]);
 
   const uiIsDark = useResolvedUiDark();
   const effectiveBg = resolveCanvasBackground(
@@ -362,17 +476,46 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({ editor, availableM
 
       <svg
         ref={svgRef}
-        className={`canvas-stage pan-ready ${panning ? 'panning' : ''}`}
+        className={`canvas-stage ${
+          panning || threeFingerPanning ? 'panning' : forceCapturePanMode ? 'pan-ready' : ''
+        }`}
         style={{ backgroundColor: effectiveBg }}
         onAuxClick={(e) => {
           if (e.button === 1) e.preventDefault();
         }}
+        onPointerDownCapture={(e) => {
+          if (multiFingerControllerRef.current?.isMultiFingerActive()) {
+            return;
+          }
+          if (e.button === 1 || (e.button === 0 && forceCapturePanMode)) {
+            e.preventDefault();
+            e.stopPropagation();
+            blurActiveExternalTextControl(e.target);
+            panningRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              lastX: e.clientX,
+              lastY: e.clientY,
+              moved: true,
+              clearOnStationaryClick: false,
+            };
+            setPanning(true);
+          }
+        }}
         onPointerDown={(e) => {
+          if (multiFingerControllerRef.current?.isMultiFingerActive()) {
+            return;
+          }
           blurActiveExternalTextControl(e.target);
-          if (e.button === 1 || e.target === svgRef.current) {
-            if (e.button === 1) e.preventDefault();
-            else editor.selectNode(null);
-            setPanning({ lastX: e.clientX, lastY: e.clientY });
+          if (e.button === 0 && e.target === svgRef.current) {
+            panningRef.current = {
+              startX: e.clientX,
+              startY: e.clientY,
+              lastX: e.clientX,
+              lastY: e.clientY,
+              moved: false,
+              clearOnStationaryClick: true,
+            };
           }
         }}
       >

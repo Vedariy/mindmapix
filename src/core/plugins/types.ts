@@ -14,6 +14,7 @@ import type {
 } from '../gizmo/types';
 import type { GraftedProposalOutcome } from '../model/horizon';
 import type { IdGeneratorFn } from '../model/idGenerator';
+import type { UiLexiconDictionary } from '../model/uiLexicon';
 import type {
   AgentInitiativeMode,
   AtomicVoiceSeedDraft,
@@ -253,6 +254,8 @@ export interface FieldParticipantPresence {
 }
 
 export interface CollabSessionSnapshot {
+  /** All peers support independent thought-space records and local user can write. */
+  canEditThoughtSpace?: boolean;
   status: CollabConnectionStatus;
   syncedInitialDoc: boolean;
   /** Локальный профиль субъекта (доступен даже в одиночном режиме до открытия комнаты) */
@@ -361,7 +364,18 @@ export interface MapImporterContribution {
 /**
  * Контекст редактора, передаваемый UI-расширениям плагинов (Toolbar, Canvas, Inspector).
  */
+export interface CanvasFoldView {
+  /** Maps hidden members to the visible representative on this canvas. */
+  hidden: ReadonlyMap<string, string>;
+  expanded: ReadonlySet<string>;
+  toggle: (id: string) => void;
+  visible: ReadonlySet<string>;
+}
+
 export interface PluginEditorContext {
+  canvasFolds?: CanvasFoldView;
+  collabSession?: CollabSessionPort | null;
+  onOpenLinkedMap?: (mapId: string, focusNodeId?: string) => void | Promise<void>;
   doc: MapDocument;
   editor: EditorController;
   isDark: boolean;
@@ -511,6 +525,7 @@ export interface CanvasCreateItemContribution {
  * - `'creation-dock'` — инструмент создания сущностей на холсте в основном доке созидания.
  */
 export interface ToolbarControlContribution {
+  renderHome?: (context: { shorePhase: 'rhythm' | 'rest' | 'score' | null }) => React.ReactNode;
   id: string;
   placement?: ToolbarControlPlacement;
   /** Декларативное описание методологической оптики для мультиплексора центрального острова */
@@ -535,6 +550,7 @@ export interface StandaloneSvgOverlayLayer {
  */
 export interface CanvasOverlayContribution {
   id: string;
+  nodeCompositions?: (doc: MapDocument) => ReadonlyMap<string, readonly string[]>;
   renderWorldUnderlay?: (
     ctx: PluginEditorContext & { zoom: number; spacePressed?: boolean },
   ) => React.ReactNode;
@@ -1244,6 +1260,31 @@ export interface SystemOneContribution {
 }
 
 /**
+ * 25-й порт сменных терминологических профилей интерфейса (Clean Architecture Port).
+ * Позволяет внешним модулям регистрировать альтернативные нарративные или предметные словари UI
+ * поверх базового культурно-нейтрального когнитивного словаря ядра.
+ */
+export interface UiLexiconContribution {
+  id: string;
+  label: string;
+  hint?: string;
+  dictionary: Partial<UiLexiconDictionary>;
+}
+
+/**
+ * 26-й порт вкладок и панелей калибровки Лаборатории Admin (Clean Architecture Port).
+ * Позволяет внешним модулям встраивать собственные инструменты тонкой настройки, диагностики и калибровки
+ * внутрь авторской панели `Admin Workbench` без модификации ядра.
+ */
+export interface AdminWorkbenchPanelContribution {
+  id: string;
+  label: string;
+  badge?: string;
+  order?: number;
+  render: () => React.ReactNode;
+}
+
+/**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
  */
@@ -1293,4 +1334,8 @@ export interface MindMapixPlugin {
   settingsSections?: SettingsSectionContribution[];
   /** Перцептивно-языковые провайдеры контура `System 1` (седиментация речи, эмбеддинги, физика смысла) */
   systemOne?: SystemOneContribution[];
+  /** Опциональные терминологические профили интерфейса (нарративные или отраслевые словари) */
+  uiLexicons?: UiLexiconContribution[];
+  /** Дополнительные панели тонкой настройки и диагностики в Лаборатории Admin */
+  adminPanels?: AdminWorkbenchPanelContribution[];
 }

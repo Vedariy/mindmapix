@@ -190,12 +190,16 @@ function clearCountdownInterval(): void {
   }
 }
 
-function syncAudioEngine(state: AttentionSoundscapeState): void {
+function syncAudioEngine(
+  state: AttentionSoundscapeState,
+  options?: { suspendDelayMs?: number },
+): void {
   activeEngine.applyState({
     isPlaying: state.isPlaying,
     masterVolume: state.masterVolume,
     deliveryMode: state.deliveryMode,
     mix: state.mix,
+    suspendDelayMs: options?.suspendDelayMs,
   });
 }
 
@@ -224,7 +228,8 @@ function ensureCountdownInterval(): void {
           timerEndsAtMs: null,
           timerRemainingSeconds: null,
         };
-        syncAudioEngine(next);
+        // Даём колокольчику (2.44с) полностью дозвучать до suspend() AudioContext
+        syncAudioEngine(next, { suspendDelayMs: 2650 });
         return next;
       });
     } else if (remaining !== nowState.timerRemainingSeconds) {

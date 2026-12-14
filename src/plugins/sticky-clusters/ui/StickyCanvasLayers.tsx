@@ -1,16 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useStore } from '@tanstack/react-store';
-import { CopyPlus, GitBranchPlus, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
+import {
+  Bold,
+  ChevronDown,
+  CopyPlus,
+  GitBranchPlus,
+  Italic,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ContentUnitWorldSvg } from '../../../components/canvas/FallbackRepresentationSvg';
+import {
+  BOX_SHAPES,
+  buildBoxShapeGeometry,
+  getBoxShapeMeta,
+  resolveBoxShape,
+} from '../../../core/geometry/boxShapes';
 import {
   computeBoxDimensions,
   computeCentralDimensions,
   estimateTextWidth,
 } from '../../../core/geometry/textLayout';
 import { isNonTextContent } from '../../../core/model/content';
-import { isFreeRootNode } from '../../../core/model/document';
+import { isFramelessPresentationNode, isFreeRootNode } from '../../../core/model/document';
 import {
   adaptBranchColorForDark,
   lightenHex,
@@ -248,7 +264,8 @@ export const StickyClustersUnderlay: React.FC<{
   isDark: boolean;
   zoom: number;
   spacePressed?: boolean;
-}> = ({ doc, editor, isDark, zoom, spacePressed }) => {
+  hidden?: ReadonlyMap<string, string>;
+}> = ({ doc, editor, isDark, zoom, spacePressed, hidden }) => {
   const dragPreview = useLiveClusterDragPreview();
   const activeDrag = useStore(stickyUiStore, (s) => s.activeDrag);
   const hoveredClusterId = useStore(stickyUiStore, (s) => s.hoveredClusterId);
@@ -273,7 +290,10 @@ export const StickyClustersUnderlay: React.FC<{
   const activeFreeSelectId =
     mapSelectedNodeId && isFreeRootNode(doc, mapSelectedNodeId) ? mapSelectedNodeId : null;
 
-  const scene = useMemo(() => resolveStickyScene(doc, dragPreview), [doc, dragPreview]);
+  const scene = useMemo(
+    () => resolveStickyScene(doc, dragPreview, hidden),
+    [doc, dragPreview, hidden],
+  );
   const invZoom = 1 / Math.max(0.25, zoom);
 
   if (
@@ -705,6 +725,7 @@ export const StickyHudOverlay: React.FC<{
   const hostRef = useRef<HTMLDivElement | null>(null);
   const clusterOverlayRef = useRef<HTMLDivElement | null>(null);
   const clusterInputRef = useRef<HTMLInputElement | null>(null);
+  const shapeDropdownRef = useRef<HTMLDivElement | null>(null);
   const draftClusterTitleRef = useRef('');
   const clusterEditHandledRef = useRef(false);
   const clusterTxRef = useRef<{ active: boolean; lastWorld: Point } | null>(null);
@@ -716,6 +737,7 @@ export const StickyHudOverlay: React.FC<{
   const mapEditingNodeId = useStore(editor.store, (s) => s.editingNodeId);
 
   const [draftClusterTitle, setDraftClusterTitle] = useState('');
+  const [shapeDropdownOpen, setShapeDropdownOpen] = useState(false);
 
   const scene = useMemo(() => resolveStickyScene(doc, null), [doc]);
 
@@ -926,6 +948,33 @@ export const StickyHudOverlay: React.FC<{
       ? mapSelectedNodeId
       : null;
 
+  useEffect(() => {
+    setShapeDropdownOpen(false);
+  }, [singleSelectedFreeId]);
+
+  useEffect(() => {
+    if (!shapeDropdownOpen) return;
+    const onPointerDownCapture = (ev: PointerEvent) => {
+      if (ev.target instanceof Node && shapeDropdownRef.current?.contains(ev.target)) {
+        return;
+      }
+      setShapeDropdownOpen(false);
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setShapeDropdownOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDownCapture, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDownCapture, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [shapeDropdownOpen]);
+
   const selectedLeaflet = singleSelectedFreeId
     ? scene.leaflets.find((l) => l.note.id === singleSelectedFreeId)
     : undefined;
@@ -940,144 +989,338 @@ export const StickyHudOverlay: React.FC<{
     >
       {selectedLeaflet &&
         (() => {
+          const selectedNode = doc.nodes[selectedLeaflet.note.id];
+          if (!selectedNode) return null;
           const isFreeNode = isFreeCanvasNode(selectedLeaflet.note);
+          const isFrameless = isFramelessPresentationNode(selectedNode);
+          const isLocked = Boolean(selectedNode.locked);
+          const fontSize = selectedNode.style.fontSize ?? 13;
+          const isBold = Boolean(selectedNode.style.bold);
+          const isItalic = Boolean(selectedNode.style.italic);
+          const currentBoxShape = resolveBoxShape(selectedNode.style.boxShape);
+          const currentShapeMeta = getBoxShapeMeta(currentBoxShape);
+          const triggerGeom = buildBoxShapeGeometry(currentBoxShape, 2.5, 2, 23, 14, 0);
+          const barLeft = selectedLeaflet.x * zoom + doc.viewport.x;
+          const barTop = (selectedLeaflet.y - selectedLeaflet.height / 2) * zoom + doc.viewport.y - 42;
+          const openShapeUpward =
+            typeof window !== 'undefined' && barTop > window.innerHeight - 250 && barTop > 290;
+
           return (
             <div
               className="floating-panel sticky-leaflet-mini-bar"
               style={{
                 position: 'absolute',
-                left: selectedLeaflet.x * zoom + doc.viewport.x,
-                top: (selectedLeaflet.y - selectedLeaflet.height / 2) * zoom + doc.viewport.y - 42,
+                left: barLeft,
+                top: barTop,
                 transform: 'translate(-50%, -100%)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5,
-                padding: '5px 8px',
-                borderRadius: 12,
                 pointerEvents: 'auto',
-                zIndex: 34,
+                zIndex: shapeDropdownOpen ? 50 : 34,
               }}
               onPointerDown={(e) => e.stopPropagation()}
             >
-              {isFreeNode ? (
-                <>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 650,
-                      padding: '0 4px',
-                      color: isDark ? '#cbd5e1' : '#334155',
-                      whiteSpace: 'nowrap',
+              <div className="sticky-leaflet-mini-bar-row">
+                {isFreeNode ? (
+                  <>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 650,
+                        padding: '0 4px',
+                        color: isDark ? '#cbd5e1' : '#334155',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      Свободный узел
+                    </span>
+                    <div className="toolbar-divider" style={{ height: 15, margin: '0 2px' }} />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ width: 24, height: 24, padding: 0 }}
+                      title="Добавить или изменить подпись (F2)"
+                      onClick={() => editor.startEditing(selectedLeaflet.note.id)}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {STICKY_TONES_ORDER.map((tone) => {
+                      const active = (selectedLeaflet.note.colorTone ?? 'amber') === tone;
+                      const swatchColor =
+                        tone === 'auto'
+                          ? (doc.nodes[selectedLeaflet.effectiveAnchorId]?.style.branchColor ??
+                            '#0284c7')
+                          : STICKY_TONE_SWATCHES[tone].strokeLight;
+                      return (
+                        <button
+                          key={tone}
+                          type="button"
+                          aria-label={`Оттенок листка: ${tone}`}
+                          title={tone === 'auto' ? 'В цвет ближайшей ветки' : `Стикер: ${tone}`}
+                          onClick={() =>
+                            setStickyLeafletTone(editor, [selectedLeaflet.note.id], tone)
+                          }
+                          style={{
+                            width: 15,
+                            height: 15,
+                            borderRadius: '50%',
+                            border: active
+                              ? `2px solid ${isDark ? '#ffffff' : '#0f172a'}`
+                              : '1px solid rgba(148,163,184,0.45)',
+                            background: swatchColor,
+                            cursor: 'pointer',
+                            padding: 0,
+                          }}
+                        />
+                      );
+                    })}
+                    <div className="toolbar-divider" style={{ height: 15, margin: '0 2px' }} />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ width: 24, height: 24, padding: 0 }}
+                      title="Следующий листок рядом в кластер (Tab)"
+                      onClick={() => spawnAdjacentClusterLeaflet(editor, selectedLeaflet.note.id)}
+                    >
+                      <Plus size={13} />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 24, height: 24, padding: 0 }}
+                  title="Сделать новой центральной идеей карты"
+                  onClick={() => editor.promoteFreeNodeToCentralIdea(selectedLeaflet.note.id)}
+                >
+                  <Sparkles size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 24, height: 24, padding: 0 }}
+                  title={
+                    isFreeNode
+                      ? 'Клонировать свободный узел (или перетащите с Shift)'
+                      : 'Клонировать листок рядом (или перетащите с Shift)'
+                  }
+                  onClick={() =>
+                    moveOrCloneStickyLeaflets(editor, {
+                      noteIds: [selectedLeaflet.note.id],
+                      deltaX: 28,
+                      deltaY: 28,
+                      clone: true,
+                    })
+                  }
+                >
+                  <CopyPlus size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 24, height: 24, padding: 0 }}
+                  title="Присоединить к ближайшему узлу (Shift+клик — оставить оригинал)"
+                  onClick={(e) =>
+                    crystallizeStickyLeafletsToBranch(editor, {
+                      noteIds: [selectedLeaflet.note.id],
+                      targetNodeId: selectedLeaflet.effectiveAnchorId,
+                      clone: e.shiftKey,
+                    })
+                  }
+                >
+                  <GitBranchPlus size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 24, height: 24, padding: 0, color: '#ef4444' }}
+                  title={isFreeNode ? 'Удалить свободный узел (Delete)' : 'Удалить листок (Delete)'}
+                  onClick={() => deleteStickyLeaflets(editor, [selectedLeaflet.note.id])}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+
+              <div className="sticky-leaflet-mini-bar-divider" />
+
+              <div
+                className="sticky-leaflet-mini-bar-row sticky-leaflet-mini-bar-format-row"
+                data-testid="sticky-mini-bar-format-row"
+              >
+                <div className="sticky-mini-font-group">
+                  <button
+                    type="button"
+                    className="btn sticky-mini-step-btn"
+                    aria-label="Уменьшить шрифт"
+                    title="Уменьшить шрифт"
+                    disabled={isLocked || fontSize <= 10}
+                    onClick={() =>
+                      editor.updateNodeStyle(selectedNode.id, { fontSize: fontSize - 2 })
+                    }
+                  >
+                    −
+                  </button>
+                  <span className="sticky-mini-font-size" data-testid="sticky-mini-font-size">
+                    {fontSize} px
+                  </span>
+                  <button
+                    type="button"
+                    className="btn sticky-mini-step-btn"
+                    aria-label="Увеличить шрифт"
+                    title="Увеличить шрифт"
+                    disabled={isLocked || fontSize >= 64}
+                    onClick={() =>
+                      editor.updateNodeStyle(selectedNode.id, { fontSize: fontSize + 2 })
+                    }
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    className={`icon-btn sticky-mini-icon-btn ${isBold ? 'active' : ''}`}
+                    aria-label="Жирный"
+                    aria-pressed={isBold}
+                    title="Жирный (Cmd/Ctrl + B)"
+                    disabled={isLocked}
+                    onClick={() => editor.updateNodeStyle(selectedNode.id, { bold: !isBold })}
+                  >
+                    <Bold size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`icon-btn sticky-mini-icon-btn ${isItalic ? 'active' : ''}`}
+                    aria-label="Курсив"
+                    aria-pressed={isItalic}
+                    title="Курсив (Cmd/Ctrl + I)"
+                    disabled={isLocked}
+                    onClick={() => editor.updateNodeStyle(selectedNode.id, { italic: !isItalic })}
+                  >
+                    <Italic size={14} />
+                  </button>
+                </div>
+
+                <div className="toolbar-divider" style={{ height: 15, margin: '0 2px' }} />
+
+                <div className="sticky-shape-dropdown-wrap" ref={shapeDropdownRef}>
+                  <button
+                    type="button"
+                    className={`btn sticky-shape-trigger ${shapeDropdownOpen ? 'active' : ''}`}
+                    aria-label="Фигура блока"
+                    aria-haspopup="true"
+                    aria-expanded={shapeDropdownOpen}
+                    title={`Фигура блока: ${isFrameless ? 'Без рамки' : currentShapeMeta.label}`}
+                    disabled={isLocked}
+                    data-testid="sticky-mini-shape-trigger"
+                    onClick={() => {
+                      if (isLocked) return;
+                      setShapeDropdownOpen((prev) => !prev);
                     }}
                   >
-                    Свободный узел
-                  </span>
-                  <div className="toolbar-divider" style={{ height: 15, margin: '0 2px' }} />
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 24, height: 24, padding: 0 }}
-                    title="Добавить или изменить подпись (F2)"
-                    onClick={() => editor.startEditing(selectedLeaflet.note.id)}
-                  >
-                    <Pencil size={13} />
-                  </button>
-                </>
-              ) : (
-                <>
-                  {STICKY_TONES_ORDER.map((tone) => {
-                    const active = (selectedLeaflet.note.colorTone ?? 'amber') === tone;
-                    const swatchColor =
-                      tone === 'auto'
-                        ? (doc.nodes[selectedLeaflet.effectiveAnchorId]?.style.branchColor ??
-                          '#0284c7')
-                        : STICKY_TONE_SWATCHES[tone].strokeLight;
-                    return (
-                      <button
-                        key={tone}
-                        type="button"
-                        aria-label={`Оттенок листка: ${tone}`}
-                        title={tone === 'auto' ? 'В цвет ближайшей ветки' : `Стикер: ${tone}`}
-                        onClick={() => setStickyLeafletTone(editor, [selectedLeaflet.note.id], tone)}
-                        style={{
-                          width: 15,
-                          height: 15,
-                          borderRadius: '50%',
-                          border: active
-                            ? `2px solid ${isDark ? '#ffffff' : '#0f172a'}`
-                            : '1px solid rgba(148,163,184,0.45)',
-                          background: swatchColor,
-                          cursor: 'pointer',
-                          padding: 0,
-                        }}
+                    <svg
+                      width="22"
+                      height="14"
+                      viewBox="0 0 28 18"
+                      fill="none"
+                      aria-hidden="true"
+                      style={{ flexShrink: 0 }}
+                    >
+                      <path
+                        d={triggerGeom.pathD}
+                        fill={
+                          !isFrameless
+                            ? lightenHex(selectedNode.style.branchColor, 0.84)
+                            : 'rgba(148, 163, 184, 0.14)'
+                        }
+                        stroke={!isFrameless ? selectedNode.style.branchColor : 'currentColor'}
+                        strokeWidth="1.7"
+                        strokeLinejoin={triggerGeom.strokeLinejoin}
                       />
-                    );
-                  })}
-                  <div className="toolbar-divider" style={{ height: 15, margin: '0 2px' }} />
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 24, height: 24, padding: 0 }}
-                    title="Следующий листок рядом в кластер (Tab)"
-                    onClick={() => spawnAdjacentClusterLeaflet(editor, selectedLeaflet.note.id)}
-                  >
-                    <Plus size={13} />
+                      {triggerGeom.detailPathD && (
+                        <path
+                          d={triggerGeom.detailPathD}
+                          fill="none"
+                          stroke={!isFrameless ? selectedNode.style.branchColor : 'currentColor'}
+                          strokeWidth="1.2"
+                          strokeLinejoin="round"
+                          opacity="0.85"
+                        />
+                      )}
+                    </svg>
+                    <span>{isFrameless ? 'Фигура' : currentShapeMeta.label}</span>
+                    <ChevronDown size={13} className="sticky-shape-chevron" />
                   </button>
-                </>
-              )}
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ width: 24, height: 24, padding: 0 }}
-                title="Сделать новой центральной идеей карты"
-                onClick={() => editor.promoteFreeNodeToCentralIdea(selectedLeaflet.note.id)}
-              >
-                <Sparkles size={13} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ width: 24, height: 24, padding: 0 }}
-                title={
-                  isFreeNode
-                    ? 'Клонировать свободный узел (или перетащите с Shift)'
-                    : 'Клонировать листок рядом (или перетащите с Shift)'
-                }
-                onClick={() =>
-                  moveOrCloneStickyLeaflets(editor, {
-                    noteIds: [selectedLeaflet.note.id],
-                    deltaX: 28,
-                    deltaY: 28,
-                    clone: true,
-                  })
-                }
-              >
-                <CopyPlus size={13} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ width: 24, height: 24, padding: 0 }}
-                title="Присоединить к ближайшему узлу (Shift+клик — оставить оригинал)"
-                onClick={(e) =>
-                  crystallizeStickyLeafletsToBranch(editor, {
-                    noteIds: [selectedLeaflet.note.id],
-                    targetNodeId: selectedLeaflet.effectiveAnchorId,
-                    clone: e.shiftKey,
-                  })
-                }
-              >
-                <GitBranchPlus size={13} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ width: 24, height: 24, padding: 0, color: '#ef4444' }}
-                title={isFreeNode ? 'Удалить свободный узел (Delete)' : 'Удалить листок (Delete)'}
-                onClick={() => deleteStickyLeaflets(editor, [selectedLeaflet.note.id])}
-              >
-                <Trash2 size={13} />
-              </button>
+
+                  {shapeDropdownOpen && !isLocked && (
+                    <div
+                      className={`floating-panel sticky-shape-popover ${
+                        openShapeUpward ? 'dropdown-upward' : ''
+                      }`}
+                      role="group"
+                      aria-label="Фигура блока"
+                      data-testid="sticky-mini-shape-popover"
+                    >
+                      <div className="popover-section-caption" style={{ padding: '2px 2px 6px' }}>
+                        Фигура блока
+                      </div>
+                      <div className="box-shape-grid">
+                        {BOX_SHAPES.map((meta) => {
+                          const isActive = !isFrameless && currentBoxShape === meta.id;
+                          const previewGeom = buildBoxShapeGeometry(meta.id, 3, 2.5, 30, 17, 0);
+                          return (
+                            <button
+                              key={meta.id}
+                              type="button"
+                              className={`box-shape-btn ${isActive ? 'active' : ''}`}
+                              aria-pressed={isActive}
+                              title={`${meta.label} — ${meta.purpose}`}
+                              onClick={() => {
+                                editor.setBoxShape(selectedNode.id, meta.id);
+                                setShapeDropdownOpen(false);
+                              }}
+                            >
+                              <svg
+                                width="36"
+                                height="22"
+                                viewBox="0 0 36 22"
+                                fill="none"
+                                aria-hidden="true"
+                              >
+                                <path
+                                  d={previewGeom.pathD}
+                                  fill={
+                                    isActive
+                                      ? lightenHex(selectedNode.style.branchColor, 0.84)
+                                      : 'rgba(148, 163, 184, 0.14)'
+                                  }
+                                  stroke={
+                                    isActive ? selectedNode.style.branchColor : 'currentColor'
+                                  }
+                                  strokeWidth="1.7"
+                                  strokeLinejoin={previewGeom.strokeLinejoin}
+                                />
+                                {previewGeom.detailPathD && (
+                                  <path
+                                    d={previewGeom.detailPathD}
+                                    fill="none"
+                                    stroke={
+                                      isActive ? selectedNode.style.branchColor : 'currentColor'
+                                    }
+                                    strokeWidth="1.3"
+                                    strokeLinejoin="round"
+                                    opacity="0.8"
+                                  />
+                                )}
+                              </svg>
+                              <span>{meta.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           );
         })()}

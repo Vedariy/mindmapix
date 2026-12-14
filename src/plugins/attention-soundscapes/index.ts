@@ -85,6 +85,7 @@ import {
   SpotlightLensGlyph,
 } from './ui/AttentionCanvasLayers';
 import {
+  AttentionHomeControl,
   AttentionFastCaptureDockChip,
   AttentionToolbarControl,
   AttentionWaveGlyph,
@@ -201,6 +202,7 @@ export const attentionSoundscapesPlugin: MindMapixPlugin = {
   toolbarControls: [
     {
       id: 'attention-soundscapes-header',
+      renderHome: ({ shorePhase }) => React.createElement(AttentionHomeControl, { shorePhase }),
       placement: 'header-lens',
       render: ({ doc, editor, isDark }) =>
         React.createElement(AttentionToolbarControl, { doc, editor, isDark }),

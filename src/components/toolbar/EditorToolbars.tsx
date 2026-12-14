@@ -45,8 +45,15 @@ import {
   isDarkThemeId,
 } from '../../core/model/palettes';
 import type { WorkspaceViewMode } from '../../core/model/types';
-import { useRegisteredToolbarControls } from '../../core/plugins/registry';
+import {
+  useActiveUiLexicon,
+  useRegisteredToolbarControls,
+} from '../../core/plugins/registry';
 import type { ExporterContribution } from '../../core/plugins/types';
+import {
+  openAdminWorkbench,
+  useAdminTuningState,
+} from '../../core/store/adminTuningStore';
 import {
   type UiAppearanceMode,
   applyDocumentUiThemeAttribute,
@@ -215,7 +222,25 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   const hudStackRef = useRef<HTMLDivElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const appSettings = useAppSettings();
+  const lex = useActiveUiLexicon();
+  const adminTuning = useAdminTuningState();
   const isInStream = appSettings.headerUxParadigm === 'instream';
+
+  const resolveInstreamSurfaceLabel = useCallback(
+    (modeId: WorkspaceViewMode, fallback: string) => {
+      if (modeId === 'organic') return lex.surfaceOrganicLabel;
+      if (modeId === 'speed') return lex.surfaceSpeedLabel;
+      if (modeId === 'radial') return lex.surfaceRadialLabel;
+      if (modeId === 'capture') return lex.surfaceCaptureLabel;
+      return fallback;
+    },
+    [
+      lex.surfaceOrganicLabel,
+      lex.surfaceSpeedLabel,
+      lex.surfaceRadialLabel,
+      lex.surfaceCaptureLabel,
+    ],
+  );
 
   useEffect(() => {
     if (outlineOpen) {
@@ -1001,7 +1026,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     />
                     {appSettings.intentionGlyphLabelMode !== 'glyph-only' && (
                       <span className="intention-menu-label">
-                        {appSettings.intentionGlyphLabelMode === 'narrative' ? 'Исток' : 'Карта'}
+                        {appSettings.intentionGlyphLabelMode === 'narrative'
+                          ? lex.editorEmergenceNarrativeLabel
+                          : lex.editorEmergenceFunctionalLabel}
                       </span>
                     )}
                     <ChevronDown size={11} className="intention-chevron-svg" />
@@ -1100,8 +1127,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     {appSettings.intentionGlyphLabelMode !== 'glyph-only' && (
                       <span className="intention-menu-label">
                         {appSettings.intentionGlyphLabelMode === 'narrative'
-                          ? 'Проекция'
-                          : 'Экспорт'}
+                          ? lex.editorProjectionNarrativeLabel
+                          : lex.editorProjectionFunctionalLabel}
                       </span>
                     )}
                     <ChevronDown size={11} className="intention-chevron-svg" />
@@ -1148,7 +1175,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             onExportWorkspaceBackup();
                           }}
                         >
-                          <span>Бэкап пространства + подкарты (.zip)</span>
+                          <span>Резервные копии</span>
                         </button>
                       )}
 
@@ -1245,7 +1272,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   onClick={() => editor.setViewMode(item.id)}
                   title={item.desc}
                 >
-                  {isInStream ? item.instreamLabel : item.label}
+                  {isInStream
+                    ? resolveInstreamSurfaceLabel(item.id, item.instreamLabel)
+                    : item.label}
                 </button>
               ))}
             </div>
@@ -1257,12 +1286,18 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 className={`icon-btn view-switcher-compact-btn ${viewModeMenuOpen ? 'active' : ''}`}
                 onClick={() => setViewModeMenuOpen((v) => !v)}
                 title={`Режим отображения: ${
-                  isInStream ? activeViewMeta.instreamLabel : activeViewMeta.label
+                  isInStream
+                    ? resolveInstreamSurfaceLabel(activeViewMeta.id, activeViewMeta.instreamLabel)
+                    : activeViewMeta.label
                 }`}
                 aria-label="Выбрать режим отображения"
               >
                 {activeViewMeta.renderIcon()}
-                <span>{isInStream ? activeViewMeta.instreamLabel : activeViewMeta.label}</span>
+                <span>
+                  {isInStream
+                    ? resolveInstreamSurfaceLabel(activeViewMeta.id, activeViewMeta.instreamLabel)
+                    : activeViewMeta.label}
+                </span>
                 <ChevronDown size={13} style={{ opacity: 0.7 }} />
               </button>
 
@@ -1292,7 +1327,11 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           }}
                         >
                           {item.renderIcon()}
-                          <span>{isInStream ? item.instreamLabel : item.label}</span>
+                          <span>
+                            {isInStream
+                              ? resolveInstreamSurfaceLabel(item.id, item.instreamLabel)
+                              : item.label}
+                          </span>
                         </span>
                         {isCurrent && <span className="badge">✓</span>}
                       </button>
@@ -1302,7 +1341,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               )}
             </div>
 
-            {isInStream && epistemicOpticControls.length > 0 && (
+            {epistemicOpticControls.length > 0 && (
               <>
                 <div className="toolbar-divider" />
                 <div ref={opticsMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
@@ -1337,12 +1376,14 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     />
                     <span className="toolbar-plugin-label">
                       {activeEpistemicOptics.length === 0
-                        ? 'Оптика'
+                        ? lex.editorOpticsLabel
                         : activeEpistemicOptics.length === 1
-                          ? activeEpistemicOptics[0]!.opticMeta?.shortLabel ?? 'Оптика'
-                          : `${activeEpistemicOptics[0]!.opticMeta?.shortLabel ?? 'Оптика'} +${
-                              activeEpistemicOptics.length - 1
-                            }`}
+                          ? activeEpistemicOptics[0]!.opticMeta?.shortLabel ??
+                            lex.editorOpticsLabel
+                          : `${
+                              activeEpistemicOptics[0]!.opticMeta?.shortLabel ??
+                              lex.editorOpticsLabel
+                            } +${activeEpistemicOptics.length - 1}`}
                     </span>
                     <ChevronDown size={11} style={{ opacity: 0.6 }} />
                   </button>
@@ -1497,27 +1538,47 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
               {!isInStream && collabToolbarSlot && (
                 <>
-                  {collabToolbarSlot}
+                  <span
+                    data-testid="topbar-presence-orbit"
+                    style={{ display: 'inline-flex', alignItems: 'center' }}
+                  >
+                    {collabToolbarSlot}
+                  </span>
                   <div className="toolbar-divider" />
                 </>
               )}
 
               {!isInStream && (
-                <button
-                  type="button"
-                  className="icon-btn hide-on-ultra-narrow"
-                  onClick={() => {
-                    if (viewMode === 'radial' || viewMode === 'capture') {
-                      editor.setViewMode('organic');
-                    }
-                    onStartPresentation();
-                  }}
-                  title="Запустить режим Презентации с облётом веток (F5)"
-                  aria-label="Слайд-шоу"
-                >
-                  <Play size={15} />
-                  <span className="toolbar-label-wide">Слайд-шоу</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="icon-btn hide-on-ultra-narrow"
+                    onClick={() => {
+                      if (viewMode === 'radial' || viewMode === 'capture') {
+                        editor.setViewMode('organic');
+                      }
+                      onStartPresentation();
+                    }}
+                    title="Запустить режим Презентации с облётом веток (F5)"
+                    aria-label="Слайд-шоу"
+                  >
+                    <Play size={15} />
+                    <span className="toolbar-label-wide">Слайд-шоу</span>
+                  </button>
+                  {onToggleNarrativeSplit && (
+                    <button
+                      type="button"
+                      data-testid="open-narrative-split-btn"
+                      className={`icon-btn hide-on-narrow-pane ${narrativeSplitOpen ? 'active' : ''}`}
+                      onClick={onToggleNarrativeSplit}
+                      title="Открыть Маршрут рассказа (линейная нить в Split-Screen)"
+                      aria-label="Маршрут рассказа"
+                    >
+                      <FileText size={15} />
+                      <span className="toolbar-label-wide">Маршрут</span>
+                    </button>
+                  )}
+                </>
               )}
 
               {/* Единое меню «Вид и оформление»: Тема UI + Палитра карты + Сетка + Точки Безье + Дзен */}
@@ -1712,6 +1773,18 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 )}
               </div>
 
+              {adminTuning.adminModeEnabled && (
+                <button
+                  type="button"
+                  data-testid="editor-open-admin-workbench-btn"
+                  className="admin-pill-trigger"
+                  onClick={() => openAdminWorkbench()}
+                  title="Открыть Лабораторию Admin: онтология и fine-tuning (⌘⌥⇧A)"
+                >
+                  Admin
+                </button>
+              )}
+
               {!isInStream && onOpenSettings && (
                 <button
                   type="button"
@@ -1771,7 +1844,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         className="intention-glyph-svg"
                       />
                       {appSettings.intentionGlyphLabelMode !== 'glyph-only' && (
-                        <span className="intention-menu-label">Проекция</span>
+                        <span className="intention-menu-label">
+                          {lex.editorProjectionNarrativeLabel}
+                        </span>
                       )}
                       <ChevronDown size={11} className="intention-chevron-svg" />
                     </button>
@@ -1856,7 +1931,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                               onExportWorkspaceBackup();
                             }}
                           >
-                            <span>Бэкап пространства + подкарты (.zip)</span>
+                            <span>Резервные копии</span>
                           </button>
                         )}
 

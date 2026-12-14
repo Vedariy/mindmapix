@@ -3,7 +3,7 @@
 import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
 import { Film, FolderOpen, ImageIcon, Link2, Type, Volume2, X } from 'lucide-react';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BUILTIN_FALLBACK_ICON_SPECS } from '../../core/geometry/fallbackVisuals';
 import {
   computeBoxDimensions,
@@ -34,7 +34,8 @@ import {
 } from '../../io/storage/mapRepository';
 
 export const MEDIA_CONTENT_PLUGIN_ID = 'media-content';
-const MAX_MEDIA_ASSET_BYTES = 25 * 1024 * 1024; // 25 МБ
+const MAX_MEDIA_ASSET_BYTES = 25 * 1024 * 1024; // 25 МБ локально
+const P2P_MEDIA_ASSET_LIMIT_BYTES = 10 * 1024 * 1024; // 10 МБ для WebRTC P2P-стриминга
 
 interface MediaPlaybackState {
   playingAudioOwnerId: string | null;
@@ -43,11 +44,13 @@ interface MediaPlaybackState {
     assetId: string;
     title?: string;
   } | null;
+  notice: string | null;
 }
 
 const mediaPlaybackStore = new Store<MediaPlaybackState>({
   playingAudioOwnerId: null,
   activeVideoModal: null,
+  notice: null,
 });
 
 let sharedAudioEl: HTMLAudioElement | null = null;
@@ -283,8 +286,23 @@ export async function ingestFileToContentUnit(
   file: File,
   options?: { forFreeNode?: boolean },
 ): Promise<IngestedContentUnit | null> {
-  if (file.size <= 0 || file.size > MAX_MEDIA_ASSET_BYTES) {
+  if (file.size <= 0) {
     return null;
+  }
+  if (file.size > MAX_MEDIA_ASSET_BYTES) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    mediaPlaybackStore.setState((prev) => ({
+      ...prev,
+      notice: `Файл «${file.name}» (${sizeMb} МБ) превышает лимит 25 МБ и не был добавлен.`,
+    }));
+    return null;
+  }
+  if (file.size > P2P_MEDIA_ASSET_LIMIT_BYTES) {
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    mediaPlaybackStore.setState((prev) => ({
+      ...prev,
+      notice: `Файл «${file.name}» (${sizeMb} МБ) сохранён локально, но файлы > 10 МБ не передаются по P2P.`,
+    }));
   }
 
   const forFreeNode = Boolean(options?.forFreeNode);
@@ -1006,62 +1024,123 @@ const VideoWidgetWorldSvg: React.FC<{
 
 const MediaVideoModalHud: React.FC<{ doc: MapDocument; isDark: boolean }> = ({ doc, isDark }) => {
   const modal = useStore(mediaPlaybackStore, (s) => s.activeVideoModal);
-  if (!modal) return null;
-  const url = getCachedAssetObjectUrl(doc.id, modal.assetId);
-  if (!url) return null;
+  const notice = useStore(mediaPlaybackStore, (s) => s.notice);
+
+  useEffect(() => {
+    if (!modal && !notice) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (modal) {
+          e.preventDefault();
+          mediaPlaybackStore.setState((prev) => ({ ...prev, activeVideoModal: null }));
+        } else if (notice) {
+          mediaPlaybackStore.setState((prev) => ({ ...prev, notice: null }));
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modal, notice]);
+
+  const url = modal ? getCachedAssetObjectUrl(doc.id, modal.assetId) : null;
+  if (!url && !notice) return null;
 
   return (
-    <div
-      className="floating-panel media-video-popover"
-      style={{
-        position: 'absolute',
-        right: 20,
-        bottom: 20,
-        width: 340,
-        padding: 10,
-        borderRadius: 14,
-        zIndex: 55,
-        background: isDark ? '#141c2b' : '#ffffff',
-        boxShadow: '0 18px 42px rgba(15, 23, 42, 0.34)',
-      }}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: 8,
-        }}
-      >
-        <span style={{ fontSize: 12.5, fontWeight: 700 }}>
-          🎬 {modal.title || 'Видеозаметка'}
-        </span>
-        <button
-          type="button"
-          className="icon-btn"
-          style={{ width: 24, height: 24, padding: 0 }}
-          onClick={() =>
-            mediaPlaybackStore.setState((prev) => ({ ...prev, activeVideoModal: null }))
-          }
-          aria-label="Закрыть видеоплеер"
+    <>
+      {notice && (
+        <div
+          data-testid="media-limit-notice"
+          role="status"
+          className="floating-panel"
+          style={{
+            position: 'absolute',
+            left: '50%',
+            bottom: 84,
+            transform: 'translateX(-50%)',
+            zIndex: 54,
+            maxWidth: 'min(460px, calc(100vw - 32px))',
+            padding: '8px 12px',
+            borderRadius: 12,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            fontSize: 12,
+            background: isDark ? 'rgba(30, 41, 59, 0.96)' : 'rgba(255, 251, 235, 0.98)',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
+            color: isDark ? '#fde68a' : '#92400e',
+            pointerEvents: 'auto',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
         >
-          <X size={14} />
-        </button>
-      </div>
-      <video
-        src={url}
-        controls
-        autoPlay
-        style={{
-          width: '100%',
-          maxHeight: 220,
-          borderRadius: 9,
-          background: '#000000',
-          display: 'block',
-        }}
-      />
-    </div>
+          <span>⚠ {notice}</span>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 22, height: 22, padding: 0 }}
+            onClick={() => mediaPlaybackStore.setState((prev) => ({ ...prev, notice: null }))}
+            aria-label="Закрыть уведомление"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+      {modal && url && (
+        <div
+          className="floating-panel media-video-popover"
+          role="dialog"
+          aria-label={modal.title || 'Видеозаметка'}
+          style={{
+            position: 'absolute',
+            right: 20,
+            bottom: 20,
+            width: 340,
+            padding: 10,
+            borderRadius: 14,
+            zIndex: 55,
+            background: isDark ? '#141c2b' : '#ffffff',
+            boxShadow: '0 18px 42px rgba(15, 23, 42, 0.34)',
+            pointerEvents: 'auto',
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: 8,
+            }}
+          >
+            <span style={{ fontSize: 12.5, fontWeight: 700 }}>
+              🎬 {modal.title || 'Видеозаметка'}
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 24, height: 24, padding: 0 }}
+              onClick={() =>
+                mediaPlaybackStore.setState((prev) => ({ ...prev, activeVideoModal: null }))
+              }
+              aria-label="Закрыть видеоплеер"
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <video
+            src={url}
+            controls
+            autoPlay
+            style={{
+              width: '100%',
+              maxHeight: 220,
+              borderRadius: 9,
+              background: '#000000',
+              display: 'block',
+            }}
+          />
+        </div>
+      )}
+    </>
   );
 };
 

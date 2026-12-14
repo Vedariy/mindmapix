@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Compass, Flame, Sparkles } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type {
   AttachedFile,
   MapDocument,
@@ -546,27 +546,30 @@ export const AqalFastCaptureDockAddon: React.FC<{
     }
   };
 
+  const selectOrCreateQuadrantAnchorRef = useRef(selectOrCreateQuadrantAnchor);
+  selectOrCreateQuadrantAnchorRef.current = selectOrCreateQuadrantAnchor;
+
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.altKey) return;
       if (e.code === 'Digit1') {
         e.preventDefault();
-        selectOrCreateQuadrantAnchor('ul');
+        selectOrCreateQuadrantAnchorRef.current('ul');
       } else if (e.code === 'Digit2') {
         e.preventDefault();
-        selectOrCreateQuadrantAnchor('ur');
+        selectOrCreateQuadrantAnchorRef.current('ur');
       } else if (e.code === 'Digit3') {
         e.preventDefault();
-        selectOrCreateQuadrantAnchor('lr');
+        selectOrCreateQuadrantAnchorRef.current('lr');
       } else if (e.code === 'Digit4') {
         e.preventDefault();
-        selectOrCreateQuadrantAnchor('ll');
+        selectOrCreateQuadrantAnchorRef.current('ll');
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, [enabled]);
 
   if (!enabled) return null;
 

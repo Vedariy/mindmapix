@@ -210,6 +210,17 @@ Select a node and open **Мысли → Погрузиться**. The circular l
 - **Другое раскрытие** adds an alternative grouping of existing nodes. **Добавить ветвь** creates an actual child in the document.
 - **Мысли → Вставить карту как узел** links a local map. Open **Погрузиться → Войти в карту** to explore it read-only. Private map navigation is unavailable in shared sessions. A standalone OMX import keeps only the caption. Include both maps in the same backup to retain the link.
 
+### Private thoughts and links · experimental
+
+Select a node and click **the lock next to Мысли → Создать passkey**. The same passkey must support ML-DSA-65 signatures and WebAuthn PRF. Private input stays locked if either check fails. Use sample data while compatibility with physical authenticators is being tested.
+
+1. Store the recovery code separately from the archive, enter it again and confirm access twice. Return to the same site and browser profile.
+2. Under **Только я**, choose **Добавить личное раскрытие** for one node, **Добавить личную связь** for several nodes or **Создать личный мем** for an independent note. Wait for the saved status. The private title and text stay outside the map.
+3. **Создать личную копию текста** copies the node text and plain notes. The original, files, history and older copies retain their previous permissions. **Поделиться выводом** adds only the text you type and confirm as a new ordinary branch.
+4. Choose **Все записи → Скачать личный архив**. OMX and ZIP backups exclude private entries. After clearing browser data, restore with the encrypted archive, its code and a compatible new passkey. Save a fresh code and archive after recovery. Anyone with both the archive and its code can read the contents without the original passkey.
+
+Close with Esc or the close button. Hiding the tab, starting a presentation or leaving the panel idle for three minutes locks it. Anyone who can see the screen or access the running page can potentially read open content.
+
 ### Central & Box Semantic Shapes
 - **6 Central Idea Shapes:** Ellipse, Rounded Card, Rectangle, Cloud, Hexagon, Diamond.
 - **9 Semantic Box Shapes:** Rounded, Rectangle, Pill, Diamond (decision/fork), Hexagon (synthesis/module), Parallelogram (input/output), Note Sheet, Cloud, and Callout — plus 1-click semantic role presets in the Inspector.

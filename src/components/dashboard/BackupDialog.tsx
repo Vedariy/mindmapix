@@ -232,6 +232,7 @@ export function BackupDialog({
               <HardDrive size={18} />
               <div>
                 Карты хранятся в этом браузере<small>{location.origin} · IndexedDB</small>
+                <small>Личные раскрытия сохраняются отдельно в разделе «Только я».</small>
               </div>
             </div>
             <label>

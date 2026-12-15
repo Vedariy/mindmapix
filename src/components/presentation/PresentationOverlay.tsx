@@ -88,6 +88,7 @@ export const PresentationOverlay: React.FC<PresentationOverlayProps> = ({ editor
   }, [currentNodeId, editor, doc.nodes]);
 
   useEffect(() => {
+    window.dispatchEvent(new Event('mindmapix:present'));
     return () => {
       setHorizonSpotlightNodeIds(null);
     };

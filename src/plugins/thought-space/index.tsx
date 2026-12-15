@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useStore } from '@tanstack/react-store';
 import {
   ArrowLeft,
@@ -8,6 +8,7 @@ import {
   Map as MapIcon,
   ArrowUpRight,
   Layers,
+  LockKeyhole,
   Orbit,
   X,
   Combine,
@@ -62,6 +63,8 @@ import {
 } from '../../core/model/thoughtDepth';
 import { stage, forMap, clearTransfer, makeDestination } from './transfer';
 import './thought.css';
+
+const PrivateDialog = lazy(() => import('./private/PrivateDialog'));
 
 const idle: CollabSessionSnapshot = { status: 'idle', syncedInitialDoc: false };
 const noop = () => () => {};
@@ -156,6 +159,7 @@ export function ThoughtPanel({
   const { contours, placements, revisions, origins } = space;
   const [incoming] = useState(() => forMap(doc.id));
   const [show, setShow] = useState(!!incoming);
+  const [privateTargets, setPrivateTargets] = useState<string[] | null>(null);
   const [mode, setMode] = useState<Mode>(incoming ? 'incoming' : 'list');
   const [depth, setDepth] = useState('');
   const preferredView = useRef<string | undefined>(undefined);
@@ -197,7 +201,7 @@ export function ThoughtPanel({
   const defaultSteepness = useStore(appSettingsStore, (s) => s.branchSteepness);
   const steepness = doc.settings.branchSteepness ?? defaultSteepness;
   const visibleRects = useMemo(
-    () => hidden ? new Map([...rects].filter(([id]) => !hidden.has(id))) : rects,
+    () => (hidden ? new Map([...rects].filter(([id]) => !hidden.has(id))) : rects),
     [rects, hidden],
   );
   const view = useMemo(
@@ -683,6 +687,10 @@ export function ThoughtPanel({
     setText(doc.nodes[focus]?.text ?? '');
     setFlag(true);
   };
+  const privateParent = privateTargets?.length === 1 ? privateTargets[0] : '';
+  const openPrivate = () => {
+    if (!document.querySelector('[data-presentation-mode]')) setPrivateTargets(displayed);
+  };
 
   return (
     <div
@@ -702,6 +710,54 @@ export function ThoughtPanel({
           e.stopPropagation();
       }}
     >
+      {privateTargets && (
+        <Suspense fallback={null}>
+          <PrivateDialog
+            key={doc.id}
+            dark={isDark}
+            close={() => setPrivateTargets(null)}
+            mapId={doc.id}
+            selection={privateTargets}
+            label={(id) => (doc.nodes[id] ? name(id) : undefined)}
+            copyText={
+              privateParent && doc.nodes[privateParent] && writable
+                ? () => {
+                    const node = doc.nodes[privateParent];
+                    const template = document.createElement('template');
+                    template.innerHTML = node.attachments.notesHtml ?? '';
+                    template.content
+                      .querySelectorAll('br,p,li,div')
+                      .forEach((el) => el.after('\n'));
+                    return [node.text, template.content.textContent?.trim()]
+                      .filter(Boolean)
+                      .join('\n\n');
+                  }
+                : undefined
+            }
+            publish={
+              writable && doc.nodes[privateParent] && !doc.nodes[privateParent].locked
+                ? (conclusion) => {
+                    const live = editor.store.state.doc;
+                    const status = collabSession?.getSnapshot() ?? idle;
+                    if (
+                      live.id !== doc.id ||
+                      !canWrite(status) ||
+                      shared !== (status.status !== 'idle') ||
+                      !live.nodes[privateParent] ||
+                      live.nodes[privateParent].locked
+                    )
+                      return false;
+                    return !!editor.addChildNode(privateParent, 'box', {
+                      text: conclusion,
+                      startEdit: false,
+                      keepCanvasFocus: true,
+                    });
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
+      )}
       {depth && !alternate && (
         <DepthLens
           initialView={preferredView.current}
@@ -798,6 +854,13 @@ export function ThoughtPanel({
             <Layers />
             {displayed.length > 1 ? 'Вместе · ' + displayed.length : 'Мысли'}
             {known > 0 && <span>{known}</span>}
+          </button>
+          <button
+            aria-label="Личное хранилище"
+            title="Только я · Личное хранилище"
+            onClick={openPrivate}
+          >
+            <LockKeyhole />
           </button>
           {displayed.length === 1 && !alternate && (
             <button
@@ -898,6 +961,14 @@ export function ThoughtPanel({
 
                 {mode === 'list' && (
                   <>
+                    <button onClick={openPrivate}>
+                      <LockKeyhole />
+                      {displayed.length === 1
+                        ? 'Личное раскрытие'
+                        : displayed.length > 1
+                          ? 'Личная связь'
+                          : 'Личные мысли'}
+                    </button>
                     {pick.length > 0 && (
                       <>
                         <h3>Выбрано · {pick.length}</h3>

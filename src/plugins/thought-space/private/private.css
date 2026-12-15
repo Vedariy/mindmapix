@@ -1,0 +1,179 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.mm-private {
+  --ink: #17353c;
+  --muted: #526a70;
+  --paper: #fff;
+  --tint: #edf6f4;
+  --line: #cee0df;
+  --accent: #08665d;
+  --danger: #a43732;
+  width: min(430px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  overflow: auto;
+  padding: 0;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: 0 22px 68px #092c3c38;
+  font:
+    14px/1.5 Inter,
+    system-ui,
+    sans-serif;
+  overflow-wrap: anywhere;
+}
+.mm-private::backdrop {
+  background: #13293369;
+  backdrop-filter: blur(4px);
+}
+.mm-private.dark {
+  color-scheme: dark;
+  --ink: #e7f4f4;
+  --muted: #a8c4c6;
+  --paper: #14252f;
+  --tint: #213943;
+  --line: #38525d;
+  --accent: #83e6ce;
+  --danger: #ffaba9;
+}
+.mm-private header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--accent);
+  background: var(--paper);
+  padding: 12px 18px 12px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.mm-private fieldset,
+.mm-private label {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mm-private fieldset {
+  padding: 20px 22px;
+  margin: 0;
+  border: none;
+}
+.mm-private label {
+  font-size: 13px;
+  gap: 5px;
+  font-weight: 600;
+}
+.mm-private h2,
+.mm-private p {
+  margin: 0;
+}
+.mm-private h2 {
+  font-size: 21px;
+  line-height: 1.3;
+}
+.mm-private p,
+.mm-private small,
+.mm-private footer {
+  color: var(--muted);
+}
+.mm-private small,
+.mm-private footer {
+  font-size: 12px;
+}
+.mm-private footer {
+  padding: 12px 22px;
+  background: var(--tint);
+}
+.mm-private button,
+.mm-private input,
+.mm-private textarea,
+.mm-private code,
+.mm-private output {
+  font: inherit;
+  min-width: 0;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+.mm-private code,
+.mm-private output {
+  user-select: all;
+  background: var(--tint);
+  white-space: pre-wrap;
+}
+.mm-private code {
+  font: 15px/1.6 monospace;
+}
+.mm-private input,
+.mm-private textarea {
+  user-select: text;
+  font-weight: 400;
+  font-size: 16px;
+  resize: vertical;
+}
+.mm-private button,
+.mm-private summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.mm-private button {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+}
+.mm-private button.entry {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+}
+.mm-private button.entry strong {
+  max-width: 100%;
+}
+.mm-private button.primary {
+  background: var(--accent);
+  color: var(--paper);
+  border-color: var(--accent);
+}
+.mm-private button:hover {
+  border-color: var(--accent);
+}
+.mm-private button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.mm-private :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.mm-private button.back,
+.mm-private header button {
+  border: none;
+  justify-self: start;
+  padding: 5px;
+}
+.mm-private header button {
+  margin-left: auto;
+}
+.mm-private details > * {
+  margin-top: 9px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.mm-private [role='alert'],
+.mm-private .danger {
+  color: var(--danger);
+}
+@media print {
+  .mm-private,
+  .mm-private::backdrop {
+    display: none !important;
+  }
+}

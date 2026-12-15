@@ -145,6 +145,7 @@ class P2PCollabSessionAdapter implements CollabSessionPort {
   private readonly manager: CollabSessionManager;
   private readonly editor: EditorController;
   private snapshot: CollabSessionSnapshot;
+  private startingRoom = false;
 
   constructor(params: { mapId: string; editor: EditorController }) {
     this.editor = params.editor;
@@ -175,7 +176,7 @@ class P2PCollabSessionAdapter implements CollabSessionPort {
     if (!creds) return false;
 
     const current = this.manager.store.state;
-    if (current.status !== 'idle' && current.creds?.roomId === creds.roomId) {
+    if (this.startingRoom || (current.status !== 'idle' && current.creds?.roomId === creds.roomId)) {
       return true;
     }
 
@@ -187,23 +188,20 @@ class P2PCollabSessionAdapter implements CollabSessionPort {
     return true;
   }
 
-  private async startHosting(net: CustomNetworkSettings): Promise<void> {
-    const creds = await this.manager.startSession({
-      hasLocalMap: true,
-      role: 'owner',
-      networkSettings: net,
-    });
-    if (typeof window !== 'undefined') {
-      const nextUrl = `${window.location.pathname}${window.location.search}${buildCollabHash(creds)}`;
-      window.history.replaceState(null, '', nextUrl);
-    }
-  }
-
-  private async regenerateLink(): Promise<void> {
-    const creds = await this.manager.regenerateRoomCredentials();
-    if (typeof window !== 'undefined') {
-      const nextUrl = `${window.location.pathname}${window.location.search}${buildCollabHash(creds)}`;
-      window.history.replaceState(null, '', nextUrl);
+  private async startHosting(net?: CustomNetworkSettings): Promise<void> {
+    if (this.startingRoom) return;
+    this.startingRoom = true;
+    try {
+      const creds = net
+        ? await this.manager.startSession({ hasLocalMap: true, role: 'owner', networkSettings: net })
+        : await this.manager.regenerateRoomCredentials();
+      const { creds: active, shareUrl } = this.manager.store.state;
+      if (active !== creds) return;
+      // The owner keeps the local editor and IndexedDB. Only the copied invite changes origin.
+      const hash = shareUrl ? buildCollabHash(creds) : '';
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + hash);
+    } finally {
+      this.startingRoom = false;
     }
   }
 
@@ -278,7 +276,7 @@ class P2PCollabSessionAdapter implements CollabSessionPort {
       <CollabPopover
         collab={this.manager}
         onStartHosting={(net) => void this.startHosting(net)}
-        onRegenerateLink={() => void this.regenerateLink()}
+        onRegenerateLink={() => void this.startHosting()}
         onStopSession={() => this.stopAndClearUrlHash()}
       />
     );
@@ -312,7 +310,7 @@ class P2PCollabSessionAdapter implements CollabSessionPort {
         </div>
         <div style={{ fontSize: 18, fontWeight: 700 }}>
           {isTimeout
-            ? 'Сейчас в P2P-комнате никого нет онлайн'
+            ? 'Пока не удалось получить карту'
             : 'Подключение к зашифрованной P2P-комнате…'}
         </div>
         <div
@@ -324,7 +322,7 @@ class P2PCollabSessionAdapter implements CollabSessionPort {
           }}
         >
           {isTimeout
-            ? 'В Local-First режиме без облака хотя бы у одного участника карта должна быть открыта в браузере для первичной передачи. Попросите автора открыть ссылку и нажмите «Повторить».'
+            ? 'Попросите автора оставить карту открытой в активной сессии. Проверьте сеть и повторите подключение.'
             : 'Устанавливаем прямой зашифрованный канал WebRTC и синхронизируем граф Yjs…'}
         </div>
         <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
@@ -332,7 +330,17 @@ class P2PCollabSessionAdapter implements CollabSessionPort {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={params.onRetryJoin}
+              onClick={() => {
+                // This screen is only shown before the guest has a map. A fresh page also
+                // resets Trystero's shared relay sockets while preserving the invitation.
+                if (this.manager.store.state.creds?.via === 'nostr' ||
+                    this.manager.store.state.transportKind === 'serverless-nostr') {
+                  window.location.reload();
+                  return;
+                }
+                this.manager.stopSession();
+                params.onRetryJoin();
+              }}
             >
               <RefreshCw size={15} />
               <span>Повторить подключение</span>

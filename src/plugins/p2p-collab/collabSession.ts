@@ -58,6 +58,7 @@ import {
   type CustomNetworkSettings,
   type LocalCollabProfile,
   loadCustomNetworkSettings,
+  resolveInviteMode,
   loadLocalCollabProfile,
   saveLocalCollabProfile,
 } from './iceConfig';
@@ -294,7 +295,8 @@ export class CollabSessionManager {
     this.stopSession();
     const myEpoch = ++this.sessionEpoch;
 
-    const creds = options.creds ?? generateRoomCredentials();
+    const net = options.networkSettings ?? loadCustomNetworkSettings();
+    const creds = options.creds ?? generateRoomCredentials(resolveInviteMode(net));
     const role: CollabRole = options.role ?? (options.creds ? 'editor' : 'owner');
     const shareUrl = buildCollabShareUrl(this.mapId, creds);
 
@@ -322,7 +324,7 @@ export class CollabSessionManager {
       ...prev,
       status: 'connecting',
       creds,
-      shareUrl,
+      shareUrl: '',
       localRole: role,
       syncedInitialDoc: options.hasLocalMap,
     }));
@@ -416,13 +418,13 @@ export class CollabSessionManager {
       }, 14_000);
     }
 
-    const net = options.networkSettings ?? loadCustomNetworkSettings();
     const transport = await this.transportFactory({
       localPeerId: `${this.store.state.localProfile.userId}-${ydoc.clientID}`,
       creds,
       networkSettings: net,
       handlers: {
         onTransportReady: (kind) => {
+          if (myEpoch !== this.sessionEpoch) return;
           this.store.setState((p) => ({
             ...p,
             transportKind: kind,
@@ -430,22 +432,30 @@ export class CollabSessionManager {
           }));
         },
         onPeerConnected: (peerId) => {
+          if (myEpoch !== this.sessionEpoch) return;
           this.handlePeerConnected(peerId);
         },
         onPeerDisconnected: (peerId) => {
+          if (myEpoch !== this.sessionEpoch) return;
           this.handlePeerDisconnected(peerId);
         },
         onPacket: (peerId, packet) => {
+          if (myEpoch !== this.sessionEpoch) return;
           this.handleIncomingPacket(peerId, packet);
         },
       },
-    });
+    }).catch(() => null);
 
-    this.transport = transport;
     if (myEpoch !== this.sessionEpoch) {
-      transport.destroy();
+      transport?.destroy();
       return creds;
     }
+    if (!transport) {
+      this.store.setState((p) => ({ ...p, status: 'timeout' }));
+      return creds;
+    }
+    this.transport = transport;
+    this.store.setState((p) => ({ ...p, shareUrl }));
     for (const pid of transport.getConnectedPeerIds()) {
       this.handlePeerConnected(pid);
     }
@@ -809,7 +819,9 @@ export class CollabSessionManager {
   }
 
   async regenerateRoomCredentials(): Promise<RoomCredentials> {
-    const fresh = generateRoomCredentials();
+    const fresh = generateRoomCredentials(
+      this.store.state.creds?.via ?? resolveInviteMode(loadCustomNetworkSettings()),
+    );
     await this.startSession({
       creds: fresh,
       hasLocalMap: true,

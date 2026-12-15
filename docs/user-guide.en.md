@@ -2,7 +2,7 @@
 
 > 🇷🇺 **[Читать на русском (`docs/user-guide.md`)](./user-guide.md)** · 🇬🇧 **English**
 
-Welcome to **`mindmapix`** — a private, **Local-First** organic mind map editor with native client-side import for iMindMap (`.imx` v7–v11), MindManager (`.mmap`), and ThinkIt / MyThoughts (`.mytx`), four synchronized thinking views, freeform sticky leaflets with organic clusters, nested sub-maps, Split-Screen document preview, the **AQAL Workspace 2.0** integral thinking engine, and zero-backend **Live P2P Collaboration (WebRTC + Yjs + AES-256-GCM E2EE)**.
+Welcome to **`mindmapix`** — a private, **Local-First** organic mind map editor with native client-side import for iMindMap (`.imx` v7–v11), MindManager (`.mmap`), and ThinkIt / MyThoughts (`.mytx`), four synchronized thinking views, freeform sticky leaflets with organic clusters, nested sub-maps, Split-Screen document preview, the **AQAL Workspace 2.0** integral thinking engine, and zero-backend **Live P2P Collaboration (WebRTC + Yjs E2EE)**.
 
 ---
 
@@ -346,17 +346,20 @@ Select any branch and click **`⚡ Practice / Centaur…`** in the Inspector (or
 
 ## 10. Real-Time Multiplayer (`Live P2P` · End-to-End Encrypted)
 
-Collaborate live across browsers over **WebRTC + Yjs CRDT** with zero database servers and **AES-256-GCM** end-to-end encryption:
+**Invite someone over the internet from a local editor.** Keep the map open on `localhost` or `127.0.0.1` (CLI, Docker or development server). The guest loads the editor from GitHub Pages and receives the map from an online peer over WebRTC. You do not need to upload the map or expose a local port.
 
-1. **Start a Room:** Click **`Live P2P`** in the top-right toolbar, pick your display name and cursor color, and click **`Start Collaborative Session`**.
-2. **Invite Peers:** Share the generated URL (`/map/<id>#room=<id>&key=<secret>`).
-   - The `AES-256-GCM` key lives strictly in the URL `#hash` fragment (never sent in HTTP requests), and room topics are `SHA-256` hashed.
+1. Open the map → **Live P2P** → **Где откроется приглашение**. Choose a mode and click **Начать совместную сессию** (Start session).
+   - **Через интернет · MindMapix** (Internet, default) uses public Nostr relays for discovery. Both browsers need relay access. The link looks like `https://vedariy.github.io/mindmapix/map/<id>#room=<room>&key=<secret>&via=nostr`.
+   - **На этом сервере · LAN / VPN** (This server) uses the current server and `via=ws`. Open the editor at an HTTPS address reachable by both devices. Each device's `localhost` points to itself. An existing custom WebSocket setting selects this mode until you choose otherwise.
+2. Use **Скопировать ссылку** (Copy link) next to the secret invitation field. Send the entire link including the fragment after `#`. Your address bar keeps the local URL. Keep the tab open until the guest joins.
+   - The site sees the path and map ID. The HTTP request excludes the fragment containing the key. **Anyone with the link can edit and save the shared map**, including notes and attachments. The **Только я** private vault stays out of the session.
+   - **Новый ключ** (New key) starts a new room in the same mode. **Завершить** (End) disconnects your browser. Peers keep their copies.
 3. **Multiplayer Superpowers:**
    - Live peer cursors, active view-mode badges, and soft edit-locking on the node a teammate is currently typing into.
    - **Presenter Follow Mode:** Click a teammate's avatar pill in the top bar to lock your camera onto their viewport in real time (panning manually detaches smoothly).
    - **Per-User Isolated `Undo / Redo`:** Pressing `Cmd/Ctrl + Z` reverts **only your own edits**, leaving teammates' work intact.
    - **32 KB Chunked Binary Streaming:** Newly attached images and `.md`/`.docx`/`.pdf` files (up to 10 MB) stream automatically peer-to-peer over `RTCDataChannel`.
-4. **LAN & Air-Gapped Networks:** Run `npx mindmapix --lan` (or `PORT=8787 node scripts/signaling-server.mjs`) and optionally configure custom WebSocket signaling / corporate `TURN` credentials right inside the `Live P2P` network settings accordion.
+4. **Self-hosting.** LAN / VPN mode uses `/ws-signaling` without switching to Nostr. `npx mindmapix --lan` enables network access. Set up HTTPS and WSS for other devices on your LAN. To use a separate WebSocket relay, configure the same URL in both browsers before joining. The invite omits that URL and TURN credentials.
 
 ---
 
@@ -444,6 +447,6 @@ Press **`Cmd/Ctrl + ,`** (or click the gear icon in the top-right toolbar):
 - **Why doesn't a specific branch move when I click `Clean Up`?**
   Check if the branch is **`📌 Pinned`** (`Alt + P`) or **`🔒 Locked`** (`Alt + L`). Unpinning returns it to automatic layout control.
 - **A colleague on a corporate VPN cannot join my `Live P2P` link. What should we check?**
-  1. Ensure the **entire URL including the `#room=...&key=...` hash** was copied (some messengers strip URL fragments if pasted unformatted).
-  2. On isolated LANs without internet access to public relays, launch with `npx mindmapix --lan` (or enter your self-hosted `ws://<host>:8787` signaling URL in the `Live P2P` network settings).
+  1. Copy the **entire URL including the fragment after `#`**. After a timeout, click **Повторить подключение** (Retry). In Internet mode the guest tab reloads the same invitation.
+  2. Check that the host kept the session open. If Nostr is blocked, open an HTTPS server both peers can reach and create a new invitation in **На этом сервере · LAN / VPN** mode.
   3. Behind strict symmetric NAT firewalls, add your corporate `TURN` server credentials in the `Live P2P` network settings section.

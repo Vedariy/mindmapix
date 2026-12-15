@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createId } from '../../core/model/document';
+import type { InviteMode } from './crypto';
 
 export type CollabRole = 'owner' | 'editor' | 'viewer';
 
@@ -11,11 +12,17 @@ export interface LocalCollabProfile {
 }
 
 export interface CustomNetworkSettings {
+  inviteMode?: InviteMode;
   turnEnabled: boolean;
   turnUrl: string;
   turnUsername: string;
   turnCredential: string;
   customSignalingUrl: string;
+}
+
+export function resolveInviteMode(net: CustomNetworkSettings): InviteMode {
+  // Preserve an existing custom deployment until its owner explicitly chooses the Internet option.
+  return net.inviteMode ?? (net.customSignalingUrl.trim() ? 'ws' : 'nostr');
 }
 
 const PROFILE_STORAGE_KEY = 'mindmapix-collab-user-profile-v1';

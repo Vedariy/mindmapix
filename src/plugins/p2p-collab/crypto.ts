@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+export type InviteMode = 'nostr' | 'ws';
+export const publicEditor = 'https://vedariy.github.io/mindmapix/';
+
 export interface RoomCredentials {
   roomId: string;
   secretKey: string;
+  /** Absent on older invitations that negotiate WS first. Never accept a relay URL here. */
+  via?: InviteMode;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -33,7 +38,7 @@ function base64UrlToBytes(b64url: string): Uint8Array {
   return new Uint8Array(Buffer.from(padded, 'base64'));
 }
 
-export function generateRoomCredentials(): RoomCredentials {
+export function generateRoomCredentials(via: InviteMode = 'nostr'): RoomCredentials {
   const roomBytes = new Uint8Array(12);
   const keyBytes = new Uint8Array(16);
   crypto.getRandomValues(roomBytes);
@@ -41,6 +46,7 @@ export function generateRoomCredentials(): RoomCredentials {
   return {
     roomId: bytesToBase64Url(roomBytes),
     secretKey: bytesToBase64Url(keyBytes),
+    via,
   };
 }
 
@@ -51,19 +57,27 @@ export function parseCollabHash(hash: string): RoomCredentials | null {
   const roomId = params.get('room')?.trim();
   const secretKey = params.get('key')?.trim();
   if (!roomId || !secretKey) return null;
-  return { roomId, secretKey };
+  const via = params.get('via');
+  if (via === null) return { roomId, secretKey };
+  if (via !== 'nostr' && via !== 'ws') return null;
+  return { roomId, secretKey, via };
 }
 
 export function buildCollabHash(creds: RoomCredentials): string {
-  return `#room=${encodeURIComponent(creds.roomId)}&key=${encodeURIComponent(creds.secretKey)}`;
+  const via = creds.via ? `&via=${creds.via}` : '';
+  return `#room=${encodeURIComponent(creds.roomId)}&key=${encodeURIComponent(creds.secretKey)}${via}`;
 }
 
-export function buildCollabShareUrl(mapId: string, creds: RoomCredentials): string {
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'http://127.0.0.1:5173';
-  return `${origin}/map/${encodeURIComponent(mapId)}${buildCollabHash(creds)}`;
+export function buildCollabShareUrl(
+  mapId: string,
+  creds: RoomCredentials,
+  basePath = import.meta.env.BASE_URL,
+): string {
+  const origin = typeof window === 'undefined' ? 'http://127.0.0.1:5173' : window.location.origin;
+  const base = creds.via === 'nostr'
+    ? publicEditor
+    : `${origin}/${basePath.split('/').filter(Boolean).join('/')}`;
+  return `${base.replace(/\/$/, '')}/map/${encodeURIComponent(mapId)}${buildCollabHash(creds)}`;
 }
 
 export async function deriveRoomTopic(roomId: string): Promise<string> {

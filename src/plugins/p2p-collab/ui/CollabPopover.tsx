@@ -34,8 +34,10 @@ import {
   COLLAB_USER_COLORS,
   type CustomNetworkSettings,
   loadCustomNetworkSettings,
+  resolveInviteMode,
   saveCustomNetworkSettings,
 } from '../iceConfig';
+import { publicEditor } from '../crypto';
 
 interface CollabPopoverProps {
   collab: CollabSessionManager;
@@ -90,6 +92,7 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
   const isInStream = headerUxParadigm === 'instream';
 
   const isNetworkActive = state.status !== 'idle';
+  const inviteMode = resolveInviteMode(netSettings);
   const isCircleEngaged = isNetworkActive || state.activeAgents.length > 0;
   const totalCircleCount = 1 + state.peers.length + state.activeAgents.length;
   const localGlade = state.fieldState.glades[state.localProfile.userId];
@@ -298,7 +301,8 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
       </button>
 
       {open && (
-        <div className="floating-panel collab-popover-card">
+        <div className="floating-panel collab-popover-card"
+          style={{ maxHeight: 'calc(100dvh - 100px)', overflowY: 'auto', overscrollBehavior: 'contain' }}>
           <div className="collab-popover-header">
             <div
               style={{
@@ -733,9 +737,19 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
 
           {!isNetworkActive ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <label className="field-group">
+                <span className="field-label">Где откроется приглашение</span>
+                <select className="input-control" value={inviteMode}
+                  onChange={e => updateNet({ inviteMode: e.target.value === 'ws' ? 'ws' : 'nostr' })}>
+                  <option value="nostr">Через интернет · MindMapix</option>
+                  <option value="ws">На этом сервере · LAN / VPN</option>
+                </select>
+              </label>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                Карта синхронизируется напрямую между браузерами через <b>Yjs CRDT + WebRTC</b>.
-                Ключ шифрования передаётся в <code>#hash</code> и не покидает браузер.
+                {inviteMode === 'nostr'
+                  ? <>Гость откроет {new URL(publicEditor).host}. Браузеры найдут друг друга через публичные реле Nostr. Оставьте карту открытой.</>
+                  : <>Гостю нужен доступ к этому же серверу и WebSocket. Адрес localhost работает только на вашем устройстве.</>}
+                {' '}Ссылка даёт доступ к редактированию карты.
               </div>
 
               {!isSecureCryptoAvailable && (
@@ -779,7 +793,9 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                   {state.status === 'waiting-for-peers' && 'Комната открыта · ожидание участников'}
                   {state.status === 'connected' &&
                     `Прямой P2P-канал активен (${state.peers.length + 1} уч.)`}
-                  {state.status === 'timeout' && 'В комнате пока нет других пиров онлайн'}
+                  {state.status === 'timeout' && (state.transportKind
+                    ? 'Пока не удалось получить карту'
+                    : 'Не удалось запустить соединение. Завершите сессию и проверьте сеть.')}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
                   Транспорт:{' '}
@@ -798,12 +814,13 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
               </div>
 
               {/* Ссылка приглашения */}
-              <div className="field-group">
+              {state.shareUrl && <div className="field-group">
                 <span className="field-label">Секретная ссылка для приглашения</span>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <input
                     type="text"
                     className="input-control"
+                    aria-label="Секретная ссылка для приглашения"
                     readOnly
                     value={state.shareUrl}
                     onFocus={(e) => e.currentTarget.select()}
@@ -818,7 +835,8 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                     {copied ? <Check size={15} /> : <Copy size={15} />}
                   </button>
                 </div>
-              </div>
+                <small>Передайте эту ссылку только соавторам. Оставьте карту открытой до подключения.</small>
+              </div>}
 
               {/* Список подключённых участников */}
               <div className="field-group">
@@ -899,7 +917,7 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                   className="btn"
                   style={{ flex: 1, height: 34, fontSize: 12 }}
                   onClick={onRegenerateLink}
-                  title="Сгенерировать новую комнату и ключ, отозвав старую ссылку"
+                  title="Создать другую комнату с новым ключом. Участники сохранят свои копии."
                 >
                   <KeyRound size={14} />
                   <span>Новый ключ</span>
@@ -994,8 +1012,10 @@ export const CollabPopover: React.FC<CollabPopoverProps> = ({
                   className="input-control"
                   placeholder="Кастомный WS сигналинг (по умолч. /ws-signaling)"
                   value={netSettings.customSignalingUrl}
-                  onChange={(e) => updateNet({ customSignalingUrl: e.target.value })}
+                  disabled={isNetworkActive}
+                  onChange={(e) => updateNet({ customSignalingUrl: e.target.value, inviteMode: 'ws' })}
                 />
+                <small>Адрес WS нужен только для режима «На этом сервере». Задайте его на обоих устройствах до подключения.</small>
               </div>
             )}
           </div>

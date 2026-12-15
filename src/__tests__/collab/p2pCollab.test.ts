@@ -273,11 +273,17 @@ describe('P2P WebRTC + Yjs CRDT Collaboration (E2EE, Per-User Undo, Awareness & 
       hostCollab.stopSession();
       await firstPromise;
 
-      const liveCreds = await hostCollab.startSession({
+      const hostCreds = await hostCollab.startSession({
         hasLocalMap: true,
         role: 'owner',
         networkSettings: netSettings,
       });
+      const invite = new URL(hostCollab.store.state.shareUrl);
+      expect(invite.origin).toBe(window.location.origin);
+      expect(invite.href).not.toContain(netSettings.customSignalingUrl);
+      const liveCreds = parseCollabHash(invite.hash)!;
+      expect(liveCreds).toEqual(hostCreds);
+      expect(liveCreds.via).toBe('ws');
 
       // Имитируем Гостя в другом браузере (также с двойным маунтом StrictMode!)
       const guestEditor = createEditorStore(createEmptyMapDocument('Пустой гость'));

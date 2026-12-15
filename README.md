@@ -59,7 +59,7 @@
 | **🧠 4 Synchronized Thinking Modes** | Switch the same graph instantaneously between **Organic**, **Speed Map**, **360° Radial Sunburst**, and **Fast Capture (Idea Bubbles)** with hierarchical cluster packing. |
 | **🧭 InStream Home, Workspaces, Impulses (`⌥⇧S`) & Topology** | Spatial **InStream Home** with floating islands, **Quick-Start & Stream Prompt** (start in any of 4 surfaces or capture an idea into the zero-guilt **Impulses** buffer in 2s, plus `⌥⇧S` inside any map with semantic resonances), **Continue Flow** focal card, color-coded **Workspaces**, **Nested Sub-maps** (`🗺️`), and interactive **Topology** cross-map lineage graph. |
 | **📄 Split-Screen Document Preview** | Click any `📎` attachment (`.md`, `.docx`/`.docs`, `.txt`, `.pdf`) to auto-hide the formatting panel and split the screen — **mind map on the left, live document reader on the right** (resizable divider, plugin-extensible). |
-| **🔐 Zero-Backend E2EE P2P Collab** | Real-time multiplayer over **Yjs CRDT + WebRTC** (`#room=...&key=...`): AES-256-GCM key never leaves your browser URL fragment, per-user isolated `Undo/Redo`, live cursors, camera follow, and 32 KB chunked binary asset streaming. |
+| **🔐 E2EE P2P Collaboration** | WebRTC + Yjs, live cursors, per-user undo, camera follow and 32 KB attachment chunks. [Invite a guest from localhost](./docs/user-guide.en.md#10-real-time-multiplayer-live-p2p--end-to-end-encrypted) or use your own server. |
 | **🔢 Power-User Editing** | Free-canvas panning on empty space (3-finger trackpad / `LMB` on background, `MMB` / `Space+Drag` anywhere), `Shift+Drag` or dock `Marquee` (`V`) box selection, 2-finger / wheel cursor-anchored zoom, **context-aware `Cmd/Ctrl+V` paste** (into selected branch, sticky cluster, or cursor position), fused contextual dock shelves & `+` creation menu, `1. 2. 3.` numbering, `Alt+H` History timeline & version snapshots, `Alt+L` node locking, presentation (`F5`), and **Obsidian Velvet** Dark Theme. |
 
 <details>
@@ -100,7 +100,7 @@ flowchart LR
     end
 
     subgraph PLUGINS["Apache-2.0 Official Plugins (src/plugins/*)"]
-        P1["p2p-collab\nWebRTC + Yjs + AES-256-GCM"]
+        P1["p2p-collab\nWebRTC + Yjs"]
         P2["map-importers\nMindManager .mmap · ThinkIt .mytx"]
         P3["file-viewers\n.md · .docx/.docs · .txt · .pdf"]
         P4["aqal-methodology\nAQAL 2.0 + 64 Playbooks"]
@@ -115,7 +115,7 @@ flowchart LR
 
 | Plugin (`src/plugins/*`) | License | Capabilities |
 | :--- | :---: | :--- |
-| `p2p-collab` | `Apache-2.0` | Serverless WebRTC + Yjs CRDT real-time collaboration, AES-256-GCM E2EE, peer cursors, per-user Undo, 32 KB asset streaming |
+| `p2p-collab` | `Apache-2.0` | Serverless WebRTC + Yjs CRDT real-time collaboration, E2EE, peer cursors, per-user Undo, 32 KB asset streaming |
 | `branch-rotation` | `Apache-2.0` | 2D subtree canopy rotation (`↺` gizmo orb, live SVG Protractor Compass HUD, magnetic 45°/90° & `Shift` 15° snapping, `•••` orientation presets) |
 | `sticky-clusters` | `Apache-2.0` | Freeform sticky leaflets with automatic organic cluster hulls, branch tethering, adaptive `+🗒` cluster gizmo orb, `Shift+Drag` cloning, and `Alt+Drag` leaf-to-note conversion |
 | `media-content` | `Apache-2.0` | Polymorphic canvas content handlers (frameless images, inline audio/video players, file cards) and smart clipboard/drop ingestion |
@@ -136,7 +136,9 @@ Every plugin can be toggled on/off at runtime via **App Settings → Modular Plu
 npx mindmapix
 ```
 
-Starts a zero-dependency local server with the built-in zero-knowledge `/ws-signaling` relay and opens `mindmapix` in your browser (`--port 4173`, `--lan` for local network P2P collaboration, `--no-open`).
+Starts the editor with a built-in `/ws-signaling` relay (`--port 4173`, `--lan`, `--no-open`).
+
+**Sharing from localhost, Docker or Vite.** Open **Live P2P**, start an Internet session and use **Copy link**. The guest opens [MindMapix on GitHub Pages](https://vedariy.github.io/mindmapix/). Nostr handles discovery and WebRTC carries the map. Keep your local tab open and share the secret link only with trusted editors. For LAN / VPN select **На этом сервере** on a shared HTTPS address with WebSocket signaling.
 
 ### 2. One-Command Self-Hosting with Docker (GHCR, Port `8080`)
 
@@ -164,7 +166,7 @@ pnpm install
 pnpm dev
 ```
 
-Open `http://127.0.0.1:5173`. The Vite dev server automatically attaches the zero-knowledge `/ws-signaling` relay for instant local cross-browser WebRTC testing.
+Open `http://127.0.0.1:5173`. The Vite dev server provides `/ws-signaling` for same-server sessions.
 
 ```bash
 pnpm typecheck       # TypeScript strict check
@@ -179,7 +181,7 @@ pnpm generate:demos  # Regenerate public synthetic fixtures/imx/*.imx
 PORT=8787 node scripts/signaling-server.mjs
 ```
 
-Room topics are `SHA-256` hashed and all SDP/ICE/Yjs payloads are `AES-256-GCM` encrypted end-to-end by clients before transmission.
+In same-server mode, configure the relay URL on both devices. Clients hash room topics with SHA-256 and encrypt WebSocket signaling and fallback data with AES-GCM.
 
 ---
 

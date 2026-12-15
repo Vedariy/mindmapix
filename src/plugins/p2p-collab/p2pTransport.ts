@@ -536,12 +536,13 @@ export async function createHybridP2PTransport(params: {
   handlers: P2PTransportHandlers;
   networkSettings?: CustomNetworkSettings;
 }): Promise<P2PBinaryTransport> {
-  const wsTransport = new WebSocketWebRTCTransport(params);
-  const wsOk = await wsTransport.connectWithTimeout(2200);
-  if (wsOk) {
-    return wsTransport;
+  // Both peers must rendezvous on the same network, even if the host has a working local WS.
+  if (params.creds.via !== 'nostr') {
+    const wsTransport = new WebSocketWebRTCTransport(params);
+    if (await wsTransport.connectWithTimeout(2200)) return wsTransport;
+    wsTransport.destroy();
+    if (params.creds.via === 'ws') throw new Error('WebSocket-сигналинг недоступен');
   }
-  wsTransport.destroy();
 
   const nostrTransport = new TrysteroNostrTransport(params.localPeerId);
   await nostrTransport.connect({

@@ -61,6 +61,35 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     container.remove();
   });
 
+  it('в Потоке держит ввод на виду и сохраняет черновик и фильтры при закрытии инструментов', async () => {
+    const editor = createEditorStore(createEmptyMapDocument('Мастерская'));
+    await act(async () => { root.render(<FastCaptureView editor={editor} />); });
+    const field = container.querySelector<HTMLInputElement>('.fast-capture-input-row input')!;
+    const trigger = container.querySelector<HTMLButtonElement>('.capture-tools-trigger')!;
+    const panel = container.querySelector<HTMLElement>('#capture-tools-panel')!;
+    const filter = panel.querySelector<HTMLButtonElement>('[data-testid="fast-capture-cores-filter-btn"]')!;
+    expect(panel.hidden).toBe(true);
+    expect(field.placeholder).not.toContain('Мастерская');
+    expect(container.querySelector('.capture-target-pill')?.textContent).toContain('Мастерская');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'Материалы');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { trigger.click(); });
+    expect(panel.hidden).toBe(false);
+    await act(async () => { filter.click(); });
+    await act(async () => {
+      filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+    await act(async () => { trigger.click(); });
+    expect(filter.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => { field.focus(); });
+    expect(panel.hidden).toBe(true);
+    expect(field.value).toBe('Материалы');
+  });
+
   it('рендерит System_Architecture_MultiMap_v10.imx, 4-кнопочный пульт узла и все инструменты меню «•••»', async () => {
     const bytes = new Uint8Array(
       readFileSync(resolve(FIXTURES_DIR, 'System_Architecture_MultiMap_v10.imx')),

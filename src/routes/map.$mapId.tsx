@@ -210,6 +210,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const [guidesOpen, setGuidesOpen] = useState(false);
   const [quickSeedDropOpen, setQuickSeedDropOpen] = useState(false);
   const [hasOpenedSplitPreview, setHasOpenedSplitPreview] = useState(false);
+  const [onboardingNodeId, setOnboardingNodeId] = useState<string | null>(null);
   const [activeOnboardingBeacon, setActiveOnboardingBeacon] =
     useState<OnboardingBeaconTarget | null>(null);
   const [pulsedWhisperBeacon, setPulsedWhisperBeacon] =
@@ -1242,7 +1243,9 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         return;
       }
 
-      if (e.key === 'Enter' && !mod) {
+      const siblingShortcut = mod && !e.shiftKey && !e.altKey && e.code === 'KeyD' &&
+        selectedNode.parentId && activeIds.length === 1;
+      if ((e.key === 'Enter' && !mod) || siblingShortcut) {
         e.preventDefault();
         editor.addSiblingNode(selectedId, e.shiftKey);
         return;
@@ -1667,6 +1670,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
             />
           ) : (
             <MindMapCanvas
+              onboardingNodeId={onboardingNodeId}
               editor={editor}
               collabSession={collabSession}
               spacePressed={spacePressed}
@@ -1748,6 +1752,10 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
                 hasOpenedSplitPreview={hasOpenedSplitPreview}
                 collabSnapshot={collabSnapshot}
                 onActiveBeaconChange={setActiveOnboardingBeacon}
+                onTargetNodeChange={setOnboardingNodeId}
+                splitPreviewFile={filePreview?.files[filePreview.activeIndex]}
+                onOpenHorizon={() => setHorizonOpen(true)}
+                onOpenGuides={() => setGuidesOpen(true)}
               />
               <ContextualWhisperToast
                 editor={editor}
@@ -1987,6 +1995,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
 
       <ScenarioGuidesModal
         open={guidesOpen}
+        highlightSplitGuide={activeOnboardingBeacon === 'guides-menu'}
         currentDocId={editor.store.state.doc.id}
         creatingMap={createMapMutation.isPending}
         onClose={() => setGuidesOpen(false)}

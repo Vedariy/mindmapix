@@ -50,7 +50,11 @@ function sanitizeOnboardingState(raw: Partial<OnboardingState> | null | undefine
   if (s.completedStepIdsByTrack && typeof s.completedStepIdsByTrack === 'object') {
     for (const [trackId, arr] of Object.entries(s.completedStepIdsByTrack)) {
       if (trackId.trim()) {
-        completedStepIdsByTrack[trackId] = sanitizeStringArray(arr);
+        const ids = sanitizeStringArray(arr);
+        // Older versions recorded both branch gestures as a single step.
+        completedStepIdsByTrack[trackId] = trackId === 'core-basics-60s' && ids.includes('expand-branches')
+          ? [...ids.filter((id) => id !== 'expand-branches'), 'add-sibling', 'add-child']
+          : ids;
       }
     }
   }
@@ -260,6 +264,7 @@ export function captureOnboardingBaseline(
   doc: MapDocument,
   cleanUpTick = 0,
   collabSnapshot?: CollabSessionSnapshot | null,
+  selectedNodeId: string | null = null,
 ): OnboardingBaselineSnapshot {
   const rootId = doc.rootIds[0] ?? null;
   const rootNode = rootId ? doc.nodes[rootId] : undefined;
@@ -267,6 +272,8 @@ export function captureOnboardingBaseline(
     rootId,
     rootInitialText: rootNode?.text?.trim() ?? '',
     initialNodeCount: Object.keys(doc.nodes).length,
+    initialNodes: doc.nodes,
+    initialSelectedNodeId: selectedNodeId,
     initialCollapsedCount: countCollapsedNodes(doc),
     initialRelationshipCount: doc.relationships?.length ?? 0,
     initialFreeNodeCount: getFreeRootIds(doc).length,
@@ -296,7 +303,7 @@ export const CORE_ONBOARDING_TRACKS: OnboardingTrackContribution[] = [
   {
     id: CORE_BASICS_TRACK_ID,
     title: 'Первые 60 секунд: Вырасти свою мысль',
-    subtitle: '5 базовых движений руками прямо на вашей живой карте',
+    subtitle: '6 шагов на вашей карте — от первой мысли до сворачивания веток',
     emoji: '🌱',
     estimatedDurationLabel: '60 сек',
     order: 10,
@@ -325,27 +332,37 @@ export const CORE_ONBOARDING_TRACKS: OnboardingTrackContribution[] = [
         comfortInstruction:
           'Нажмите на яркий оранжевый кружок «+» рядом с центром (или клавишу Tab), напишите короткое слово и нажмите Enter.',
         beacon: 'gizmo-add-organic',
+        isCompleted: ({ doc, baseline, editingNodeId }) =>
+          !editingNodeId && Boolean(baseline.rootId && doc.nodes[baseline.rootId]?.childrenIds.some(
+            (id) => !baseline.initialNodes[id],
+          )),
+      },
+      {
+        id: 'add-sibling',
+        title: '3. Добавьте ветку рядом',
+        instruction:
+          'Выберите первую ветку и нажмите Enter или Ctrl+D (на Mac — Cmd+D). Введите название и нажмите Enter. Обе ветки выйдут из центра.',
+        beacon: 'branch-sibling',
         isCompleted: ({ doc, baseline, editingNodeId }) => {
-          if (editingNodeId !== null) return false;
-          return Object.keys(doc.nodes).length >= baseline.initialNodeCount + 1;
+          const root = baseline.rootId && doc.nodes[baseline.rootId];
+          return !editingNodeId && Boolean(root && root.childrenIds.length > 1 &&
+            root.childrenIds.some((id) => !baseline.initialNodes[id]));
         },
       },
       {
-        id: 'expand-branches',
-        title: '3. Разветвите рядом и вглубь',
+        id: 'add-child',
+        title: '4. Добавьте ветку вглубь',
         instruction:
-          'Нажмите Enter для соседней ветки на том же уровне или Tab — чтобы пойти глубже (добавьте ещё 2 ветки).',
-        comfortInstruction:
-          'Добавьте ещё две веточки через кружок «+» или клавиши Enter / Tab. Если ошиблись — не страшно, Ctrl + Z всё отменит!',
+          'Выберите одну из двух веток и нажмите Tab. Введите подпункт и нажмите Enter. На пульте красно-оранжевый «+» добавляет ветку вглубь, жёлтый «+» — блок.',
         beacon: 'gizmo-add-organic',
-        isCompleted: ({ doc, baseline, editingNodeId }) => {
-          if (editingNodeId !== null) return false;
-          return Object.keys(doc.nodes).length >= baseline.initialNodeCount + 3;
-        },
+        isCompleted: ({ doc, baseline, editingNodeId }) =>
+          !editingNodeId && Boolean(baseline.rootId && doc.nodes[baseline.rootId]?.childrenIds.some(
+            (id) => doc.nodes[id]?.childrenIds.some((childId) => !baseline.initialNodes[childId]),
+          )),
       },
       {
         id: 'switch-projection',
-        title: '4. Почувствуйте живые проекции',
+        title: '5. Почувствуйте живые проекции',
         instruction:
           'В верхнем центральном переключателе попробуйте режим «Капсулы», «Радиус» или «Пузыри» — это тот же самый живой граф!',
         comfortInstruction:
@@ -357,11 +374,9 @@ export const CORE_ONBOARDING_TRACKS: OnboardingTrackContribution[] = [
       },
       {
         id: 'focus-or-cleanup',
-        title: '5. Фокус памяти или авто-красота',
+        title: '6. Сверните подпункты',
         instruction:
-          'Сверните любую ветку с подпунктами кружком «−» (Alt + 1) либо нажмите волшебную палочку выравнивания.',
-        comfortInstruction:
-          'Нажмите маленький кружок «−» на ветке с подпунктами, чтобы аккуратно спрятать детали (или нажмите иконку волшебной палочки для красивого выравнивания).',
+          'Нажмите «−» на пульте родительской ветки. Или удерживайте Alt (⌥) и нажмите «−», который появится вместо точек на развилке. Для выравнивания карты можно нажать волшебную палочку внизу.',
         beacon: 'gizmo-fold',
         isCompleted: ({ doc, baseline, cleanUpTick }) =>
           countCollapsedNodes(doc) > baseline.initialCollapsedCount ||
@@ -372,41 +387,65 @@ export const CORE_ONBOARDING_TRACKS: OnboardingTrackContribution[] = [
   {
     id: SPATIAL_SUPERPOWERS_TRACK_ID,
     title: 'Суперсилы живого сада',
-    subtitle: 'Листки-кластеры, 2D-вращение крон ↺, связи, Split-Screen и Горизонт',
+    subtitle: 'Оформление заметки, поворот веток, связи, шпаргалка и фокус',
     emoji: '✨',
     estimatedDurationLabel: '90 сек',
     order: 20,
     steps: [
       {
         id: 'free-leaflet',
-        title: '1. Свободная мысль на почве',
+        title: '1. Создайте заметку',
         instruction:
-          'Сделайте Alt + двойной клик на пустом фоне холста (или удерживайте кнопку мыши на фоне → «Заметка») и напишите короткую мысль.',
-        comfortInstruction:
-          'Зажмите левую кнопку мыши на пустом месте холста на полсекунды, выберите «Заметка» и запишите свободную мысль рядом с картой.',
-        isCompleted: ({ doc, baseline, editingNodeId }) => {
-          if (editingNodeId !== null) return false;
-          return getFreeRootIds(doc).length > baseline.initialFreeNodeCount;
-        },
+          'Удерживайте кнопку мыши на пустом месте карты и выберите «Заметка». Введите мысль и нажмите Enter. Можно также дважды щёлкнуть по фону с зажатой Alt (⌥).',
+        isCompleted: ({ doc, baseline, editingNodeId }) =>
+          !editingNodeId && getFreeRootIds(doc).some((id) =>
+            !baseline.initialNodes[id] && doc.nodes[id]?.presentation === 'sticky-note',
+          ),
+      },
+      {
+        id: 'format-leaflet',
+        title: '2. Оформите заметку',
+        instruction:
+          'На панели над заметкой выберите другой цветной кружок. Если панель скрыта, щёлкните по заметке.',
+        requiredPluginId: 'sticky-clusters',
+        beacon: 'note-format',
+        isCompleted: ({ doc, baseline }) => getFreeRootIds(doc).some((id) => {
+          const before = baseline.initialNodes[id];
+          const note = doc.nodes[id];
+          return before?.presentation === 'sticky-note' && note?.presentation === 'sticky-note' &&
+            (before.style.branchColor !== note.style.branchColor ||
+              before.style.fillColor !== note.style.fillColor);
+        }),
+      },
+      {
+        id: 'parallel-branch',
+        title: '3. Добавьте параллельную ветку',
+        instruction:
+          'Выберите подсвеченный подпункт и нажмите Enter или Ctrl+D (на Mac — Cmd+D). Назовите соседний подпункт и нажмите Enter.',
+        beacon: 'parallel-branch',
+        requiredPluginId: 'branch-rotation',
+        isCompleted: ({ doc, baseline, editingNodeId }) =>
+          !editingNodeId && Object.values(doc.nodes).some((parent) =>
+            parent.parentId && !parent.collapsed && !parent.locked && parent.childrenIds.length >= 2 &&
+            parent.childrenIds.some((id) => !baseline.initialNodes[id]),
+          ),
       },
       {
         id: 'rotate-canopy',
-        title: '2. 2D-вращение дочерней кроны (↺)',
+        title: '4. Поверните ветки вместе',
         instruction:
-          'Выделите ветку, у которой есть дочерние узлы, и кликните или потяните бирюзовую сферу «↺» на её пульте.',
-        comfortInstruction:
-          'Выберите ветку с подпунктами и нажмите на бирюзовый кружок со стрелочкой «↺», чтобы красиво повернуть веер веток.',
+          'Нажмите на подсвеченную родительскую ветку, из которой выходят оба подпункта. На её пульте нажмите или потяните бирюзовую стрелку «↺».',
         beacon: 'gizmo-rotate',
         requiredPluginId: 'branch-rotation',
-        isCompleted: ({ doc, baseline }) =>
-          countCustomRotatedNodes(doc) > baseline.initialRotatedNodeCount,
+        isCompleted: ({ doc, baseline }) => Object.values(doc.nodes).some((node) =>
+          node.parentId && node.childrenIds.length > 0 && baseline.initialNodes[node.id] &&
+          node.geometry.growthAngle !== baseline.initialNodes[node.id]!.geometry.growthAngle,
+        ),
       },
       {
         id: 'draw-relationship',
-        title: '3. Смысловой мост между ветками',
+        title: '5. Смысловой мост между ветками',
         instruction:
-          'На пульте узла откройте серый кружок «•••», выберите лаймовую плитку связи и кликните по другому узлу.',
-        comfortInstruction:
           'Нажмите серый кружок с тремя точками «•••» на ветке, выберите зелёную кнопку со стрелкой и щёлкните по другой ветке.',
         beacon: 'gizmo-menu',
         isCompleted: ({ doc, baseline }) =>
@@ -414,20 +453,19 @@ export const CORE_ONBOARDING_TRACKS: OnboardingTrackContribution[] = [
       },
       {
         id: 'open-split-screen',
-        title: '4. Шпаргалка или документ сбоку',
+        title: '6. Откройте шпаргалку сбоку',
         instruction:
-          'Нажмите Alt + G → «Шпаргалка сбоку» (или кликните по фиолетовому бейджу «📎» прикреплённого файла на ветке).',
-        comfortInstruction:
-          'Откройте сверху меню карты → «Гайды и жизненные рецепты» и нажмите «Шпаргалка сбоку», чтобы читать подсказки рядом с картой.',
+          'Нажмите подсвеченную кнопку слева вверху → «Гайды и жизненные рецепты» (Alt+G). В карточке сценария выберите «Шпаргалка сбоку».',
+        beacon: 'guides-menu',
         isCompleted: ({ hasOpenedSplitPreview }) => hasOpenedSplitPreview,
       },
       {
         id: 'horizon-or-spotlight',
-        title: '5. Намерение на Горизонте или Луч фокуса',
+        title: '7. Намерение на Горизонте или Луч фокуса',
         instruction:
-          'Откройте компас «✧ Горизонт» у названия карты и запишите намерение, либо включите луч фокуса Alt + F в меню «👁 · 🎧».',
+          'Откройте «Намерение и Горизонт» подсвеченной кнопкой справа от названия карты. Запишите намерение и нажмите Enter или включите луч фокуса через Alt+F.',
         comfortInstruction:
-          'Нажмите на значок компаса «✧» рядом с названием карты сверху и запишите одной фразой, для чего вы растите эту карту.',
+          'Нажмите «Показать где» или подсвеченную кнопку справа от названия карты. Запишите цель карты в первом поле и нажмите Enter.',
         beacon: 'horizon-compass',
         isCompleted: ({ doc, activeAttentionSpotlight }) =>
           Boolean(doc.meta.horizon?.intention?.trim()) || activeAttentionSpotlight,
@@ -549,9 +587,9 @@ export const CONTEXTUAL_WHISPERS: ContextualWhisperDescriptor[] = [
   },
   {
     id: 'whisper-voice-and-constellations',
-    title: 'Голосовой посев и Эфирные созвездия',
+    title: 'Как собрать и сгруппировать мысли',
     message:
-      'В нижней панели Пузырей кнопка «🎙 Голос» нарезает устную речь на отдельные мысли без слов-паразитов, а «✦ Созвездия» мягко намечают группы без сдвига пузырей.',
+      'Нажмите на микрофон, чтобы надиктовать мысли. Если подключён ИИ, в «Инструментах» можно выбрать «Созвездия» и увидеть, какие мысли связаны.',
     shouldTrigger: ({ doc, enabledPluginIds }) => {
       if (!enabledPluginIds.has('p2p-collab')) return false;
       if (doc.settings.viewMode !== 'capture') return false;

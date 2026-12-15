@@ -176,6 +176,13 @@ describe('AQAL Workspace Mode (Compass, Balance Radar, 63 Practices, Polarity Sy
       reactRoot.render(<FastCaptureView editor={editor} />);
     });
     expect(container.querySelector('.aqal-fast-capture-quadrants')?.textContent).toContain('UL');
+    expect(container.querySelector<HTMLElement>('.capture-tools-panel')?.hidden).toBe(true);
+    await act(async () => {
+      container.querySelector('.fast-capture-input')!.dispatchEvent(
+        new KeyboardEvent('keydown', { code: 'Digit2', altKey: true, bubbles: true }),
+      );
+    });
+    expect(editor.store.state.selectedNodeId).toBe(urId);
 
     // 3. Проверяем Yjs CRDT round-trip для pluginData документа, узлов, quadrantSlot и связей
     const ydocA = new Y.Doc();

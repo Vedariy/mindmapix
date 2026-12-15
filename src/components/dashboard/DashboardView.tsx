@@ -2053,7 +2053,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                 <div className="dash-welcome-copy">
                   <div className="dash-welcome-title">{lex.welcomeBannerTitle}</div>
                   <div className="dash-welcome-desc">
-                    Выберите комфортный масштаб или пройдите 5 базовых движений руками на своей
+                    Выберите комфортный масштаб или пройдите 6 шагов на своей
                     первой карте за одну минуту.
                   </div>
                 </div>

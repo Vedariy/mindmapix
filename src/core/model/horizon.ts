@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-import { applySmartLayoutInPlace } from '../layout/smartLayout';
+import { evalCubic } from '../geometry/bezier';
+import { computeDisplayBranchCurve } from '../geometry/textLayout';
+import { applySmartLayoutInPlace, computeNodeWorldBounds2D } from '../layout/smartLayout';
 import { getNodeContent, resolveContentDisplaySummary } from './content';
 import {
   type FreeNoteTone,
@@ -9,6 +11,7 @@ import {
   createFreeNode,
   createId,
   getSubtreeIds,
+  getVisibleNodeIds,
   resolveEffectiveMapTitle,
 } from './document';
 import {
@@ -482,6 +485,55 @@ export function toggleHorizonPossibilityOrbitResonance(
   };
 }
 
+// Find the closest clear position along either axis without moving existing branches.
+function placeProposalNote(doc: MapDocument, note: MapDocument['nodes'][string]): void {
+  const box = computeNodeWorldBounds2D(doc, note);
+  const { x, y } = note.geometry;
+  const horizontal: [number, number][] = [];
+  const vertical: [number, number][] = [];
+  const halfW = box.width / 2 + 12;
+  const halfH = box.height / 2 + 12;
+  function avoid(left: number, right: number, top: number, bottom: number) {
+    if (y > top - halfH && y < bottom + halfH) horizontal.push([left - halfW, right + halfW]);
+    if (x > left - halfW && x < right + halfW) vertical.push([top - halfH, bottom + halfH]);
+  }
+  for (const id of getVisibleNodeIds(doc)) {
+    const node = doc.nodes[id]!;
+    const b = computeNodeWorldBounds2D(doc, node);
+    avoid(b.minX, b.maxX, b.minY, b.maxY);
+    const parent = node.parentId && doc.nodes[node.parentId];
+    if (!parent) continue;
+    const curve = computeDisplayBranchCurve(doc, node, parent);
+    const pad = node.kind === 'organic' ? Math.max(18, node.style.fontSize * 1.5) : 12;
+    let prev = curve.p0;
+    for (let i = 1; i <= 16; i++) {
+      const pt = evalCubic(curve, i / 16);
+      avoid(Math.min(prev.x, pt.x) - pad, Math.max(prev.x, pt.x) + pad,
+        Math.min(prev.y, pt.y) - pad, Math.max(prev.y, pt.y) + pad);
+      prev = pt;
+    }
+  }
+
+  function nearest(value: number, intervals: [number, number][]) {
+    intervals.sort((a, b) => a[0] - b[0]);
+    let start = Infinity;
+    let end = -Infinity;
+    for (const [lo, hi] of intervals) {
+      if (lo > end) {
+        if (end >= value) break;
+        start = lo;
+      }
+      end = Math.max(end, hi);
+    }
+    if (value <= start || value >= end) return value;
+    return value - start < end - value ? start : end;
+  }
+  const nx = nearest(x, horizontal);
+  const ny = nearest(y, vertical);
+  if (Math.abs(nx - x) < Math.abs(ny - y)) note.geometry.x = nx;
+  else note.geometry.y = ny;
+}
+
 export interface GraftedProposalOutcome {
   graftedEntityId: string;
   graftedKind: 'node' | 'relationship' | 'possibility' | 'intention';
@@ -553,6 +605,11 @@ export function graftGhostProposalIntoDocument(
         ...leaflet.pluginData,
         sourceAnchor: structuredClone(proposal.sourceAnchor),
       };
+    }
+    placeProposalNote(doc, leaflet);
+    if (leaflet.projection) {
+      leaflet.projection.offsetX = leaflet.geometry.x - baseX;
+      leaflet.projection.offsetY = leaflet.geometry.y - baseY;
     }
     doc.nodes[leaflet.id] = leaflet;
     return { graftedEntityId: leaflet.id, graftedKind: 'node' };

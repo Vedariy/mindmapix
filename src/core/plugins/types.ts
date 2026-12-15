@@ -126,10 +126,16 @@ export interface GuideBookContribution {
 export type OnboardingBeaconTarget =
   | 'central-node'
   | 'gizmo-add-organic'
+  | 'branch-sibling'
+  | 'note-format'
+  | 'parallel-branch'
+  | 'guides-menu'
   | 'gizmo-fold'
   | 'gizmo-rotate'
   | 'gizmo-menu'
   | 'view-switcher'
+  | 'capture-mode'
+  | 'capture-voice'
   | 'clean-up'
   | 'optics-trigger'
   | 'attention-cocoon'
@@ -140,6 +146,9 @@ export interface OnboardingBaselineSnapshot {
   rootId: string | null;
   rootInitialText: string;
   initialNodeCount: number;
+  /** Immutable editor snapshot at the start of this step. */
+  initialNodes: MapDocument['nodes'];
+  initialSelectedNodeId: string | null;
   initialCollapsedCount: number;
   initialRelationshipCount: number;
   initialFreeNodeCount: number;
@@ -164,6 +173,7 @@ export interface OnboardingStepCheckContext {
   editingNodeId: string | null;
   selectedNodeId: string | null;
   hasOpenedSplitPreview: boolean;
+  splitPreviewFile?: { assetId: string; name: string };
   visitedViewModes: ReadonlySet<WorkspaceViewMode>;
   cleanUpTick: number;
   activeAttentionSpotlight: boolean;
@@ -178,6 +188,7 @@ export interface OnboardingStepDescriptor {
   instruction: string;
   /** Адаптированная тёплая инструкция при активном «👓 Крупном спокойном режиме» (детям и 60+) */
   comfortInstruction?: string;
+  contextualInstruction?: (doc: MapDocument) => string | undefined;
   /** Целевой элемент для мягкого биоморфного маяка на холсте или в шапке (без затемнения экрана) */
   beacon?: OnboardingBeaconTarget;
   /** Опциональный ID плагина: если плагин выключен, шаг автоматически пропускается */
@@ -191,6 +202,7 @@ export interface OnboardingStepDescriptor {
  * Позволяет плагинам подключать обучающие мини-квесты с реактивным авто-зачётом живых действий.
  */
 export interface OnboardingTrackContribution {
+  guideTemplateId?: string;
   id: string;
   title: string;
   subtitle: string;
@@ -739,7 +751,10 @@ export interface FastCaptureStageOverlayContext extends FastCaptureAddonContext 
 export interface FastCaptureAddonContribution {
   id: string;
   renderDockControl: (ctx: FastCaptureAddonContext) => React.ReactNode;
+  /** Действие рядом с полем ввода, доступное и при закрытых инструментах. */
+  renderInputControl?: (ctx: FastCaptureAddonContext) => React.ReactNode;
   renderStageSvgOverlay?: (ctx: FastCaptureStageOverlayContext) => React.ReactNode;
+  renderDockPanel?: (ctx: FastCaptureAddonContext) => React.ReactNode;
   renderFloatingHud?: (ctx: FastCaptureAddonContext) => React.ReactNode;
 }
 

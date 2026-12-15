@@ -1,15 +1,13 @@
 import { useStore } from '@tanstack/react-store';
 import {
   ArrowRight,
+  ArrowUp,
   ArrowUpLeft,
   Check,
-  CornerDownLeft,
   Eye,
   Filter,
   RefreshCw,
-  Send,
-  Sparkles,
-  Target,
+  SlidersHorizontal,
   Waves,
   X,
 } from 'lucide-react';
@@ -697,6 +695,25 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
   const [lastCreatedId, setLastCreatedId] = useState<string | null>(null);
   const [recentPopId, setRecentPopId] = useState<string | null>(null);
   const [draftIdea, setDraftIdea] = useState('');
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const toolsTrigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Node && !toolsRef.current?.contains(event.target)) {
+        setToolsOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [toolsOpen]);
+
   const [focusFlowMode, setFocusFlowMode] = useState(false);
   const [coresAndTensionsOnly, setCoresAndTensionsOnly] = useState(false);
   const [sedimentDraft, setSedimentDraft] = useState<StreamSedimentationDraft | null>(null);
@@ -2041,134 +2058,42 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
         className="floating-panel fast-capture-dock"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <div className="fast-capture-top-meta">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span
-              style={{
-                fontSize: 11.5,
-                fontWeight: 700,
-                color: 'var(--text-secondary)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-              }}
-            >
-              <Target size={13} color="var(--accent)" /> Куда добавляем:
-            </span>
-
-            {targetNode && (
-              <span className="capture-target-pill">
-                <span
-                  className="outline-dot"
-                  style={{ backgroundColor: targetNode.style.branchColor }}
-                />
-                <span>{targetNode.text || 'Центр'}</span>
-                {targetNode.parentId && (
-                  <button
-                    type="button"
-                    className="capture-up-btn"
-                    title="Подняться к родительской группе (Shift + Tab)"
-                    onClick={() => {
-                      setCaptureTargetId(targetNode.parentId!);
-                      captureInputRef.current?.focus();
-                    }}
-                  >
-                    <ArrowUpLeft size={13} />
-                  </button>
-                )}
-              </span>
-            )}
-
-            <span className="capture-hotkeys-hint">
-              <code>Enter</code> — выстрелить пузырь · <code>Tab</code> — уйти вглубь ·{' '}
-              <code>Shift+Tab</code> — выше
-            </span>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            {fastCaptureAddons.map((addon) => (
-              <React.Fragment key={addon.id}>
-                {addon.renderDockControl(addonCtx)}
-              </React.Fragment>
-            ))}
-
-            <button
-              type="button"
-              data-testid="fast-capture-cores-filter-btn"
-              className={`popup-chip ${coresAndTensionsOnly ? 'active' : ''}`}
-              onClick={() => setCoresAndTensionsOnly((v) => !v)}
-              title="Высветить только набравшие массу ядра (×2+), вопросы и струны трений (⚡ но)"
-            >
-              <Filter size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              Ядра и трения
-            </button>
-
-            <button
-              type="button"
-              className={`popup-chip ${focusFlowMode ? 'active' : ''}`}
-              onClick={() => setFocusFlowMode((v) => !v)}
-              title="Приглушить соседние ветки для фокуса на текущем потоке мыслей"
-            >
-              <Eye size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              Фокус потока
-            </button>
-
-            <button
-              type="button"
-              className="popup-chip"
-              onClick={() => {
-                editor.resetCapturePositions();
-                window.setTimeout(() => fitBubbleConstellation(), 0);
-              }}
-              title="Автоматически разложить облако пузырей"
-            >
-              <RefreshCw size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              Упорядочить
-            </button>
-
-            <button
-              type="button"
-              className="popup-chip active"
-              onClick={() => {
-                editor.cleanUpLayout();
-                editor.setViewMode('organic');
-              }}
-              title="Разложить все собранные пузыри в органическую интеллект-карту"
-            >
-              <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-              В карту <ArrowRight size={12} style={{ verticalAlign: 'middle' }} />
-            </button>
-          </div>
-        </div>
-
+        {fastCaptureAddons.map((addon) => addon.renderDockPanel && (
+          <React.Fragment key={addon.id}>{addon.renderDockPanel(addonCtx)}</React.Fragment>
+        ))}
         <div className="fast-capture-input-row">
           <input
             ref={captureInputRef}
             type="text"
             className="fast-capture-input"
-            placeholder={`Быстрая мысль в «${targetNode?.text || 'Центр'}»…`}
+            placeholder="Быстрая мысль…"
+            aria-label="Быстрая мысль"
+            aria-describedby="capture-destination"
             value={draftIdea}
             onChange={(e) => setDraftIdea(e.target.value)}
             onKeyDown={(e) => {
+              if (e.altKey) return;
               e.stopPropagation();
+              if (e.nativeEvent.isComposing) return;
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 submitCapturedIdea(false);
                 return;
               }
               if (e.key === 'Tab' && !e.shiftKey) {
-                e.preventDefault();
                 if (draftIdea.trim()) {
+                  e.preventDefault();
                   submitCapturedIdea(true);
-                } else if (lastCreatedId && doc.nodes[lastCreatedId]) {
+                } else if (lastCreatedId && lastCreatedId !== captureTargetId && doc.nodes[lastCreatedId]) {
+                  e.preventDefault();
                   setCaptureTargetId(lastCreatedId);
                   editor.selectNode(lastCreatedId);
                 }
                 return;
               }
               if (e.key === 'Tab' && e.shiftKey) {
-                e.preventDefault();
                 if (targetNode?.parentId && doc.nodes[targetNode.parentId]) {
+                  e.preventDefault();
                   setCaptureTargetId(targetNode.parentId);
                   editor.selectNode(targetNode.parentId);
                 }
@@ -2184,29 +2109,140 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
             }}
           />
 
-          {draftIdea.trim().length > 0 && (
+          {draftIdea.trim() && (
             <button
               type="button"
               data-testid="fast-capture-sediment-btn"
-              className="btn"
-              style={{ height: 38, fontSize: 12.5, padding: '0 10px', whiteSpace: 'nowrap' }}
-              title="Разобрать связную фразу на ядра, полевые связки (⚡ но / ⇒ вывод) и почву"
+              className="capture-action capture-split"
+              aria-label="Разобрать мысль на части"
+              title="Разобрать текст на отдельные мысли перед добавлением"
               onClick={() => openStreamSedimentation(draftIdea)}
             >
-              <Waves size={14} />
-              <span>Осадить</span>
+              <Waves size={17} />
+              <span>Разобрать</span>
             </button>
           )}
-
+          {fastCaptureAddons.map((addon) => addon.renderInputControl && (
+            <React.Fragment key={addon.id}>{addon.renderInputControl(addonCtx)}</React.Fragment>
+          ))}
           <button
             type="button"
-            className="btn btn-primary fast-capture-send-btn"
+            className="fast-capture-send-btn"
+            aria-label="Добавить мысль"
+            title="Добавить мысль (Enter)"
             disabled={!draftIdea.trim()}
             onClick={() => submitCapturedIdea(false)}
           >
-            <Send size={15} />
-            <span>Добавить</span>
-            <CornerDownLeft size={13} opacity={0.8} />
+            <ArrowUp size={22} />
+          </button>
+        </div>
+
+        <div className="capture-context">
+          <div className="capture-target-pill" id="capture-destination" aria-live="polite">
+            <span className="outline-dot" style={{ backgroundColor: targetNode?.style.branchColor }} />
+            <span className="capture-destination-name" title={targetNode?.text || 'Центр'}>
+              <span className="capture-destination-prefix">В ветку </span>«{targetNode?.text || 'Центр'}»
+            </span>
+            {targetNode?.parentId && (
+              <button
+                type="button"
+                className="capture-action capture-up-btn"
+                title="На уровень выше (Shift + Tab)"
+                aria-label="На уровень выше"
+                onClick={() => {
+                  setCaptureTargetId(targetNode.parentId!);
+                  editor.selectNode(targetNode.parentId!);
+                  captureInputRef.current?.focus();
+                }}
+              >
+                <ArrowUpLeft size={16} />
+              </button>
+            )}
+          </div>
+          <div
+            ref={toolsRef}
+            className="capture-tools"
+            onKeyDown={(event) => {
+              if (event.altKey) return;
+              event.stopPropagation();
+              if (event.key === 'Escape' && toolsOpen) {
+                event.preventDefault();
+                setToolsOpen(false);
+                toolsTrigger.current?.focus();
+              }
+            }}
+          >
+            <button
+              ref={toolsTrigger}
+              type="button"
+              className="capture-action capture-tools-trigger"
+              aria-expanded={toolsOpen}
+              aria-controls="capture-tools-panel"
+              aria-label="Инструменты потока"
+              title="Инструменты потока и горячие клавиши"
+              onClick={() => setToolsOpen((open) => !open)}
+            >
+              <SlidersHorizontal size={16} />
+              <span>Инструменты</span>
+              {(focusFlowMode || coresAndTensionsOnly) && (
+                <strong>{Number(focusFlowMode) + Number(coresAndTensionsOnly)}</strong>
+              )}
+            </button>
+            {/* Скрываем без размонтирования, чтобы работали горячие клавиши расширений. */}
+            <div className="floating-panel capture-tools-panel" id="capture-tools-panel" hidden={!toolsOpen}>
+              <div className="capture-tools-list">
+                <button
+                  type="button"
+                  data-testid="fast-capture-cores-filter-btn"
+                  className="popup-chip"
+                  aria-pressed={coresAndTensionsOnly}
+                  onClick={() => setCoresAndTensionsOnly((v) => !v)}
+                  title="Показать только повторяющиеся мысли, вопросы и противоречия"
+                >
+                  <Filter size={16} /> Ядра и трения
+                </button>
+                <button
+                  type="button"
+                  className="popup-chip"
+                  aria-pressed={focusFlowMode}
+                  onClick={() => setFocusFlowMode((v) => !v)}
+                  title="Приглушить соседние ветки"
+                >
+                  <Eye size={16} /> Фокус потока
+                </button>
+                <button
+                  type="button"
+                  className="popup-chip"
+                  onClick={() => {
+                    editor.resetCapturePositions();
+                    window.setTimeout(() => fitBubbleConstellation(), 0);
+                    captureInputRef.current?.focus();
+                  }}
+                  title="Автоматически расположить мысли на холсте"
+                >
+                  <RefreshCw size={16} /> Упорядочить
+                </button>
+                {fastCaptureAddons.map((addon) => (
+                  <React.Fragment key={addon.id}>{addon.renderDockControl(addonCtx)}</React.Fragment>
+                ))}
+              </div>
+              <div className="capture-shortcuts">
+                <span>Добавить мысль</span><kbd>Enter</kbd>
+                <span>Перейти внутрь</span><kbd>Tab</kbd>
+                <span>На уровень выше</span><kbd>Shift + Tab</kbd>
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="capture-action capture-to-map"
+            onClick={() => {
+              editor.cleanUpLayout();
+              editor.setViewMode('organic');
+            }}
+            title="Разложить мысли в органическую карту"
+          >
+            В карту <ArrowRight size={15} />
           </button>
         </div>
       </div>

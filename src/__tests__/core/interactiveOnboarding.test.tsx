@@ -38,6 +38,8 @@ import {
   closeContextualDialogue,
   compileBranchArtifactToSplitScreen,
   openBranchArtifactComposer,
+  plantPendingVoiceSeeds,
+  setVoicePanelOpen,
   setVoiceTranscriptDraft,
   sliceVoiceTranscriptDraftOffline,
 } from '../../plugins/p2p-collab';
@@ -60,7 +62,7 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
     }
   });
 
-  it('реактивно проходит все 5 шагов Трека 1 («Первые 60 секунд») от живых действий на холсте без кнопки «Далее»', () => {
+  it('реактивно проходит все 6 шагов Трека 1 («Первые 60 секунд») от живых действий на холсте без кнопки «Далее»', () => {
     const editor = createEditorStore();
     const doc = createEmptyMapDocument('Новая карта');
     editor.loadDocument(doc);
@@ -109,22 +111,27 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
         })!;
       });
 
-      // Авто-переход к Шагу 3: Разветвите рядом и вглубь (+2 новых узла от момента старта шага 3)
-      expect(host.querySelector('[data-testid="onboarding-current-step-title"]')?.textContent).toContain(
-        '3. Разветвите рядом и вглубь',
-      );
+      const title = () => host.querySelector('[data-testid="onboarding-current-step-title"]')?.textContent;
+      expect(title()).toContain('3. Добавьте ветку рядом');
+      expect(latestBeacon).toBe('branch-sibling');
+      expect(host.textContent).toContain('Ctrl+D');
 
-      // В Треке 1 Шаг 3 ждёт >= baseline.initialNodeCount + 3 (т.е. добавим 3 подветки)
+      let branch2Id = '';
       act(() => {
-        editor.addChildNode(branch1Id, 'organic', { text: 'Томаты', startEdit: false });
-        editor.addChildNode(branch1Id, 'organic', { text: 'Базилик', startEdit: false });
-        editor.addChildNode(rootId, 'organic', { text: 'Ягодник', startEdit: false });
+        branch2Id = editor.addSiblingNode(branch1Id)!;
       });
-
-      // Авто-переход к Шагу 4: Живые проекции
-      expect(host.querySelector('[data-testid="onboarding-current-step-title"]')?.textContent).toContain(
-        '4. Почувствуйте живые проекции',
-      );
+      expect(title()).toContain('рядом');
+      act(() => {
+        editor.updateNodeText(branch2Id, 'Ягодник');
+        editor.stopEditing();
+      });
+      expect(title()).toContain('4. Добавьте ветку вглубь');
+      expect(latestBeacon).toBe('gizmo-add-organic');
+      act(() => {
+        editor.addChildNode(branch2Id, 'organic', { text: 'Малина', startEdit: false });
+      });
+      expect(Object.keys(editor.store.state.doc.nodes)).toHaveLength(4);
+      expect(title()).toContain('5. Почувствуйте живые проекции');
       expect(latestBeacon).toBe('view-switcher');
 
       act(() => {
@@ -132,14 +139,15 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
         editor.setViewMode('organic');
       });
 
-      // Авто-переход к Шагу 5: Фокус памяти или авто-красота
-      expect(host.querySelector('[data-testid="onboarding-current-step-title"]')?.textContent).toContain(
-        '5. Фокус памяти или авто-красота',
-      );
+      expect(title()).toContain('6. Сверните подпункты');
       expect(latestBeacon).toBe('gizmo-fold');
-
+      expect(host.textContent).toContain('Alt');
       act(() => {
-        editor.toggleCollapse(branch1Id);
+        host.querySelector<HTMLButtonElement>('[data-testid="onboarding-show-where-btn"]')!.click();
+      });
+      expect(editor.store.state.selectedNodeId).toBe(branch2Id);
+      act(() => {
+        editor.toggleCollapse(branch2Id);
       });
 
       // Трек полностью завершён!
@@ -161,6 +169,104 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
         root.unmount();
       });
       host.remove();
+    }
+  });
+
+  it('различает соседнюю ветку, подпункт и свободную заметку на заполненной карте', () => {
+    const editor = createEditorStore();
+    const doc = createEmptyMapDocument('Планы');
+    editor.loadDocument(doc);
+    const rootId = doc.rootIds[0]!;
+    editor.addChildNode(rootId, 'organic', { text: 'Есть', startEdit: false });
+    const host = document.createElement('div');
+    const root = ReactDOM.createRoot(host);
+    const skip = () => act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="onboarding-skip-step-btn"]')!.click();
+    });
+    const title = () => host.querySelector('.onboarding-step-title')?.textContent;
+    try {
+      act(() => {
+        toggleComfortErgonomicMode();
+        startOnboardingTrack(CORE_BASICS_TRACK_ID);
+        root.render(<InteractiveOnboardingHud editor={editor} hasOpenedSplitPreview={false} />);
+      });
+      skip();
+      let branch = '';
+      act(() => {
+        branch = editor.addChildNode(rootId, 'organic', { text: 'План', startEdit: false })!;
+      });
+      act(() => {
+        editor.addChildNode(branch, 'organic', { text: 'Подпункт', startEdit: false });
+        editor.addFreeNode({ position: { x: 40, y: 80 }, presentation: 'sticky-note', startEdit: false });
+      });
+      expect(title()).toContain('рядом');
+      act(() => {
+        editor.addChildNode(rootId, 'organic', { text: 'Сосед', startEdit: false });
+      });
+      // The child already exists. No extra node is needed if the gestures came in reverse order.
+      expect(title()).toContain('проекции');
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
+  it('ведёт от оформления заметки к общему родителю новых веток и кнопке гайдов', () => {
+    const editor = createEditorStore();
+    const doc = createEmptyMapDocument('Сад');
+    editor.loadDocument(doc);
+    const add = (id: string, text: string) =>
+      editor.addChildNode(id, 'organic', { text, startEdit: false })!;
+    const other = add(doc.rootIds[0]!, 'Цветы');
+    add(other, 'Розы');
+    const parent = add(doc.rootIds[0]!, 'Деревья');
+    add(parent, 'Груша');
+    const host = document.createElement('div');
+    const root = ReactDOM.createRoot(host);
+    let target: string | null = null;
+    let opened = false;
+    const title = () => host.querySelector('.onboarding-step-title')?.textContent;
+    const show = () => act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="onboarding-show-where-btn"]')!.click();
+    });
+    try {
+      act(() => {
+        startOnboardingTrack(SPATIAL_SUPERPOWERS_TRACK_ID);
+        root.render(<InteractiveOnboardingHud
+          editor={editor}
+          hasOpenedSplitPreview={false}
+          onTargetNodeChange={(id) => { target = id; }}
+          onOpenGuides={() => { opened = true; }}
+        />);
+      });
+      let note = '';
+      act(() => {
+        note = editor.addFreeNode({
+          position: { x: 30, y: 40 }, presentation: 'sticky-note', text: 'Купить', startEdit: false,
+        })!;
+      });
+      expect(title()).toContain('Оформите заметку');
+      expect(target).toBe(note);
+      act(() => { editor.selectNode(parent); });
+      expect(title()).toContain('Оформите заметку');
+      act(() => { editor.setFreeNodesTone([note], 'mint'); });
+      expect(title()).toContain('параллельную');
+      act(() => { add(doc.rootIds[0]!, 'Кусты'); });
+      expect(title()).toContain('параллельную');
+      act(() => { add(parent, 'Яблоня'); });
+      expect(title()).toContain('Поверните');
+      expect(target).toBe(parent);
+      show();
+      expect(editor.store.state.selectedNodeId).toBe(parent);
+      act(() => { editor.rotateSubtreeCanopy(parent, Math.PI / 4); });
+      expect(title()).toContain('мост');
+      act(() => { editor.addRelationship(other, parent); });
+      expect(title()).toContain('шпаргалку');
+      show();
+      expect(opened).toBe(true);
+      act(() => { root.render(<InteractiveOnboardingHud editor={editor} hasOpenedSplitPreview />); });
+      expect(title()).toContain('Намерение');
+    } finally {
+      act(() => root.unmount());
     }
   });
 
@@ -294,9 +400,9 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
         root.render(<InteractiveOnboardingHud editor={editor} hasOpenedSplitPreview={false} />);
       });
 
-      // Из 5 шагов Трека 2 остаётся 4 активных сегмента прогресса (без шага вращения кроны)
+      // Вращение и подготовка к нему выключаются вместе.
       const segments = host.querySelectorAll('.onboarding-progress-segment');
-      expect(segments.length).toBe(4);
+      expect(segments.length).toBe(5);
     } finally {
       act(() => {
         root.unmount();
@@ -333,7 +439,7 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
 
       // Шаг 1: Грань Мы-Намерения на Горизонте
       expect(host.querySelector('[data-testid="onboarding-current-step-title"]')?.textContent).toContain(
-        '1. Соберите грань Мы-Намерения',
+        '1. Задайте общее намерение карты',
       );
       expect(latestBeacon).toBe('horizon-compass');
 
@@ -375,7 +481,7 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
 
       // Шаг 4: Огранка и прививка Эфирного побега в карту
       expect(host.querySelector('[data-testid="onboarding-current-step-title"]')?.textContent).toContain(
-        '4. Ограните побег своими руками и привейте',
+        '4. Сохраните побег веткой или заметкой',
       );
 
       act(() => {
@@ -431,10 +537,16 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
 
       // Шаг 1: Поток и голосовой посев в Пузырях (0-токен нарезка без слов-паразитов)
       expect(host.querySelector('[data-testid="onboarding-current-step-title"]')?.textContent).toContain(
-        '1. Поток и голосовой посев в Пузырях',
+        '1. Добавьте мысли голосом или с клавиатуры',
       );
+      expect(host.textContent).toContain('переключателе режимов');
       act(() => {
-        editor.setViewMode('capture');
+        host.querySelector<HTMLButtonElement>('[data-testid="onboarding-show-where-btn"]')!.click();
+      });
+      expect(editor.store.state.doc.settings.viewMode).toBe('capture');
+      expect(host.textContent).toContain('«Голос» с микрофоном');
+      act(() => {
+        setVoicePanelOpen(editor.store.state.doc.id, true);
         setVoiceTranscriptDraft(
           editor.store.state.doc.id,
           'Короче говоря, проверить граничные условия. Значит, собрать чистый RFC.',
@@ -442,6 +554,11 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
         sliceVoiceTranscriptDraftOffline(editor.store.state.doc.id);
       });
 
+      expect(host.textContent).toContain('Добавить на карту');
+      act(() => {
+        plantPendingVoiceSeeds({ editor, targetParentId: branchId });
+        setVoicePanelOpen(editor.store.state.doc.id, false);
+      });
       // Шаг 2: Сборка чистого документа из ветви (0-токен детерминированный компилятор)
       expect(host.querySelector('[data-testid="onboarding-current-step-title"]')?.textContent).toContain(
         '2. Соберите чистый документ из ветви',

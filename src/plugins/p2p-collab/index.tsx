@@ -45,7 +45,8 @@ import { SplitDocumentAiBar } from './ui/SplitDocumentAiBar';
 import {
   FastCaptureConstellationsSvgOverlay,
   FastCaptureWave3DockControls,
-  FastCaptureWave3FloatingHud,
+  FastCaptureVoiceButton,
+  FastCaptureWave3DockPanel,
 } from './ui/FastCaptureWave3Controls';
 import {
   LensArchetypeStudioModal,
@@ -713,8 +714,9 @@ export const p2pCollabPlugin: MindMapixPlugin = {
     {
       id: 'cothinking-fast-capture-wave3',
       renderDockControl: (ctx) => <FastCaptureWave3DockControls {...ctx} />,
+      renderInputControl: (ctx) => <FastCaptureVoiceButton {...ctx} />,
       renderStageSvgOverlay: (ctx) => <FastCaptureConstellationsSvgOverlay {...ctx} />,
-      renderFloatingHud: (ctx) => <FastCaptureWave3FloatingHud {...ctx} />,
+      renderDockPanel: (ctx) => <FastCaptureWave3DockPanel {...ctx} />,
     },
   ],
   settingsSections: [

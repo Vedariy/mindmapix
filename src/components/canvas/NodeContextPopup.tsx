@@ -64,19 +64,38 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
   const hasBoundary = Boolean(doc.boundaries?.some((b) => b.nodeId === node.id));
   const palette = doc.settings.palette.length > 0 ? doc.settings.palette : CLEAN_V4_PALETTE;
 
-  // Размещаем баббл над кружком «•••», а если близко к верхнему краю окна — под ним
-  const flipBelow = dotsScreenPos.y < 235;
-  const clampedX = Math.max(125, Math.min(window.innerWidth - 125, dotsScreenPos.x));
+  // The plugin controls and comfort mode can make the menu taller than the tile grid.
+  const popupRef = React.useRef<HTMLDivElement>(null);
+  const flipBelow = dotsScreenPos.y < window.innerHeight / 2;
+  React.useLayoutEffect(() => {
+    const popup = popupRef.current;
+    if (!popup) return;
+    const container = popup.offsetParent as HTMLElement | null;
+    const width = container?.clientWidth || window.innerWidth;
+    const height = container?.clientHeight || window.innerHeight;
+    const half = popup.offsetWidth / 2 + 8;
+    const left = Math.max(half, Math.min(width - half, dotsScreenPos.x));
+    popup.style.left = `${left}px`;
+    popup.style.setProperty('--popup-tip-x', `${popup.offsetWidth / 2 + dotsScreenPos.x - left}px`);
+    const available = flipBelow ? height - dotsScreenPos.y - 30 : dotsScreenPos.y - 26;
+    const clipped = popup.scrollHeight > available;
+    popup.style.maxHeight = clipped ? `${available}px` : '';
+    popup.style.overflowY = clipped ? 'auto' : '';
+  });
 
   return (
     <div
+      ref={popupRef}
       className={`node-context-popup ${flipBelow ? 'flipped-below' : ''}`}
       style={{
-        left: `${clampedX}px`,
         top: `${flipBelow ? dotsScreenPos.y + 22 : dotsScreenPos.y - 18}px`,
       }}
       onPointerDown={(e) => e.stopPropagation()}
     >
+      <div className="popup-node-caption" title={node.text}>
+        <span style={{ backgroundColor: node.style.branchColor }} aria-hidden="true" />
+        <strong>{node.text.trim() || (isCentral ? 'Центральная идея' : 'Узел без названия')}</strong>
+      </div>
       <div className="popup-grid-3x3">
         {/* (1,1) Жёлтая: Конвертация Органическая ветка <-> Блок Box (для центра/свободного узла — дочерний блок или рамка) */}
         <button

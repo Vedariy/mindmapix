@@ -20,6 +20,7 @@ import {
 } from '../../core/store/appSettingsStore';
 import {
   onboardingStore,
+  startOnboardingTrack,
   resetAllOnboardingProgress,
 } from '../../core/store/onboardingStore';
 import { getCachedAssetBytes } from '../../io/storage/mapRepository';
@@ -86,6 +87,29 @@ describe('Scenario Guides System & Comfort Ergonomic Mode (Ages 6–85+)', () =>
         600,
       );
       expect(book.title.length).toBeGreaterThan(5);
+    }
+  });
+
+  it('на шаге AQAL первой показывает шпаргалку «Кентавр» и оставляет текущую карту открытой', () => {
+    const host = document.createElement('div');
+    const root = ReactDOM.createRoot(host);
+    const create = vi.fn();
+    const split = vi.fn();
+    try {
+      startOnboardingTrack('aqal-2min');
+      act(() => {
+        root.render(<ScenarioGuidesModal open highlightSplitGuide currentDocId="existing"
+          onCreateMapFromGuide={create} onOpenFilesInSplit={split} onClose={() => {}} />);
+      });
+      const button = host.querySelector<HTMLButtonElement>('.scenario-guide-card:first-child [data-onboarding-split]');
+      expect(button?.dataset.testid).toBe('open-split-guide-aqal-canvas');
+      act(() => button!.click());
+      expect(create).not.toHaveBeenCalled();
+      const [file] = split.mock.calls[0]![0] as AttachedFile[];
+      expect(new TextDecoder().decode(getCachedAssetBytes('existing', file!.assetId)!.bytes)).toContain('Кентавр');
+    } finally {
+      act(() => root.unmount());
+      resetAllOnboardingProgress();
     }
   });
 

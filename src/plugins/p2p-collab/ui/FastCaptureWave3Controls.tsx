@@ -49,6 +49,7 @@ export const FastCaptureWave3DockControls: React.FC<FastCaptureAddonContext> = (
   doc,
   editor,
   captureTargetId,
+  focusInput,
 }) => {
   const settings = useAppSettings();
   const allowedProviders = useAllowedCoThinkingProviders(
@@ -65,11 +66,6 @@ export const FastCaptureWave3DockControls: React.FC<FastCaptureAddonContext> = (
     fastCaptureWave3Store,
     (s) => s.constellationsByMapId[doc.id] ?? [],
   );
-  const voiceState = useStore(
-    fastCaptureWave3Store,
-    (s) => s.voiceByMapId[doc.id] ?? DEFAULT_VOICE_CAPTURE_MAP_STATE,
-  );
-
   const isAirGapped = (doc.settings.aiAccessPolicy ?? 'enabled') === 'air-gapped';
   const hasAiProvider = !isAirGapped && allowedProviders.length > 0 && Boolean(manager);
   const { bubbleIds } = collectUngroupedCaptureBubbleIds(doc, captureTargetId);
@@ -77,76 +73,80 @@ export const FastCaptureWave3DockControls: React.FC<FastCaptureAddonContext> = (
     ? captureTargetId
     : (doc.rootIds[0] ?? '');
 
+  if (!hasAiProvider) return null;
   return (
-    <>
-      {hasAiProvider && (
-        <button
-          type="button"
-          data-testid="fast-capture-constellations-btn"
-          className={`popup-chip ${constellations.length > 0 ? 'active' : ''}`}
-          disabled={busyConstellations || bubbleIds.length < 2}
-          onClick={() => {
-            void proposeFastCaptureConstellations({
-              editor,
-              targetParentId: effectiveTargetId,
-            });
-          }}
-          title={
-            bubbleIds.length < 2
-              ? 'Выстрелите хотя бы 2 сырых пузыря, чтобы наметить смысловые созвездия'
-              : 'Наметить эфирные созвездия поверх сырых пузырей без их авто-перемещения'
-          }
-        >
-          <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-          {busyConstellations
-            ? 'Созвездия…'
-            : constellations.length > 0
-              ? `Созвездия · ${constellations.length}`
-              : 'Созвездия'}
-        </button>
-      )}
+    <button
+      type="button"
+      data-testid="fast-capture-constellations-btn"
+      className={`popup-chip ${constellations.length > 0 ? 'active' : ''}`}
+      disabled={busyConstellations || bubbleIds.length < 2}
+      onClick={() => {
+        focusInput();
+        void proposeFastCaptureConstellations({
+          editor,
+          targetParentId: effectiveTargetId,
+        });
+      }}
+      title={
+        bubbleIds.length < 2
+          ? 'Выстрелите хотя бы 2 сырых пузыря, чтобы наметить смысловые созвездия'
+          : 'Наметить эфирные созвездия поверх сырых пузырей без их авто-перемещения'
+      }
+    >
+      <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+      {busyConstellations
+        ? 'Созвездия…'
+        : constellations.length > 0
+          ? `Созвездия · ${constellations.length}`
+          : 'Созвездия'}
+    </button>
+  );
+};
 
-      <button
-        type="button"
-        data-testid="fast-capture-voice-btn"
-        className={`popup-chip ${voiceState.recording || voiceState.panelOpen ? 'active' : ''}`}
-        style={
-          voiceState.recording
-            ? {
-                borderColor: '#ef4444',
-                background: 'rgba(239, 68, 68, 0.14)',
-                color: '#ef4444',
-              }
-            : undefined
+export const FastCaptureVoiceButton: React.FC<FastCaptureAddonContext> = ({
+  doc, editor, captureTargetId,
+}) => {
+  const voiceState = useStore(
+    fastCaptureWave3Store,
+    (s) => s.voiceByMapId[doc.id] ?? DEFAULT_VOICE_CAPTURE_MAP_STATE,
+  );
+
+  const effectiveTargetId = doc.nodes[captureTargetId] ? captureTargetId : (doc.rootIds[0] ?? '');
+  return (
+    <button
+      type="button"
+      data-testid="fast-capture-voice-btn"
+      className="capture-action capture-mic"
+      aria-label={voiceState.recording ? 'Остановить запись' : 'Голосовой ввод'}
+      style={
+        voiceState.recording
+          ? {
+              borderColor: '#ef4444',
+              background: 'rgba(239, 68, 68, 0.14)',
+              color: '#ef4444',
+            }
+          : undefined
+      }
+      onClick={() => {
+        if (voiceState.recording) {
+          stopVoiceFastCapture(doc.id);
+        } else if (voiceState.panelOpen) {
+          setVoicePanelOpen(doc.id, false);
+        } else if (voiceState.pendingSeeds.length || voiceState.rawTranscriptDraft.trim()) {
+          setVoicePanelOpen(doc.id, true);
+        } else {
+          void startVoiceFastCapture({
+            editor,
+            targetParentId: effectiveTargetId,
+          });
         }
-        onClick={() => {
-          if (voiceState.recording) {
-            stopVoiceFastCapture(doc.id);
-          } else if (voiceState.panelOpen) {
-            setVoicePanelOpen(doc.id, false);
-          } else {
-            void startVoiceFastCapture({
-              editor,
-              targetParentId: effectiveTargetId,
-            });
-          }
-        }}
-        title="Голосовой посев и нарезка устного потока на атомарные пузыри"
-      >
-        {voiceState.recording ? (
-          <>
-            <Square size={11} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-            Стоп голос
-          </>
-        ) : (
-          <>
-            <Mic size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-            Голос
-            {voiceState.pendingSeeds.length > 0 ? ` · ${voiceState.pendingSeeds.length}` : ''}
-          </>
-        )}
-      </button>
-    </>
+      }}
+      title="Голосовой ввод или вставка текста"
+    >
+      {voiceState.recording ? <Square size={16} /> : <Mic size={18} />}
+      <span>{voiceState.recording ? 'Стоп' : 'Голос'}</span>
+      {voiceState.pendingSeeds.length > 0 && <strong>{voiceState.pendingSeeds.length}</strong>}
+    </button>
   );
 };
 
@@ -258,7 +258,7 @@ export const FastCaptureConstellationsSvgOverlay: React.FC<
   );
 };
 
-export const FastCaptureWave3FloatingHud: React.FC<FastCaptureAddonContext> = ({
+export const FastCaptureWave3DockPanel: React.FC<FastCaptureAddonContext> = ({
   doc,
   editor,
   isDark,
@@ -296,6 +296,16 @@ export const FastCaptureWave3FloatingHud: React.FC<FastCaptureAddonContext> = ({
 
   const showConstellationTray = constellations.length > 0 || Boolean(constellationError);
   const showVoiceHud = voiceState.panelOpen;
+  const hasPreview = voiceState.pendingSeeds.length > 0;
+  const closeVoice = () => {
+    setVoicePanelOpen(doc.id, false);
+    requestAnimationFrame(focusInput);
+  };
+  React.useEffect(() => () => {
+    if (fastCaptureWave3Store.state.voiceByMapId[doc.id]?.panelOpen) {
+      setVoicePanelOpen(doc.id, false);
+    }
+  }, [doc.id]);
 
   if (!showConstellationTray && !showVoiceHud) {
     return null;
@@ -306,25 +316,10 @@ export const FastCaptureWave3FloatingHud: React.FC<FastCaptureAddonContext> = ({
   ).length;
 
   return (
-    <div
-      style={{
-        position: 'absolute',
-        left: '50%',
-        bottom: 118,
-        transform: 'translateX(-50%)',
-        width: 'min(760px, calc(100vw - 32px))',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-        zIndex: 26,
-        pointerEvents: 'none',
-      }}
-    >
-      {/* 1. Плавающий лоток предпросмотра и прививки Эфирных созвездий */}
-      {showConstellationTray && (
+    <>
+      {showConstellationTray && !showVoiceHud && (
         <div
           data-testid="fast-capture-constellations-tray"
-          className="floating-panel"
           onPointerDown={(e) => e.stopPropagation()}
           style={{
             pointerEvents: 'auto',
@@ -484,55 +479,21 @@ export const FastCaptureWave3FloatingHud: React.FC<FastCaptureAddonContext> = ({
       {showVoiceHud && (
         <div
           data-testid="fast-capture-voice-hud"
-          className="floating-panel"
-          onPointerDown={(e) => e.stopPropagation()}
-          style={{
-            pointerEvents: 'auto',
-            padding: '10px 12px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
+          className="capture-voice"
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === 'Escape') closeVoice();
           }}
         >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 650 }}>
-              <Mic size={14} color={voiceState.recording ? '#ef4444' : '#10b981'} />
-              <span>
-                {voiceState.recording
-                  ? 'Слушаю поток речи… (паузы нарезают фразы на атомарные пузыри)'
-                  : 'Голосовой посев и нарезка потока речи'}
-              </span>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <button
-                type="button"
-                data-testid="voice-mode-basket-btn"
-                className={`popup-chip ${voiceState.flowMode === 'basket' ? 'active' : ''}`}
-                style={{ fontSize: 11 }}
-                onClick={() => setVoicePlantingFlowMode(doc.id, 'basket')}
-                title="Сначала собирать атомарные семена в корзину предпросмотра перед посевом"
-              >
-                В корзину
-              </button>
-              <button
-                type="button"
-                data-testid="voice-mode-live-btn"
-                className={`popup-chip ${voiceState.flowMode === 'live-pop' ? 'active' : ''}`}
-                style={{ fontSize: 11 }}
-                onClick={() => setVoicePlantingFlowMode(doc.id, 'live-pop')}
-                title="Мгновенно выстреливать каждую распознанную фразу отдельным пузырём на холст"
-              >
-                <Zap size={11} /> Сразу в пузыри
-              </button>
+          <div className="capture-voice-header">
+            <Mic size={16} color={voiceState.recording ? '#ef4444' : 'var(--accent)'} />
+            <strong role="status">
+              {voiceState.busyAtomizing ? 'Обработка…' : voiceState.recording ? 'Слушаю…' : 'Голос'}
+            </strong>
+            <span className="capture-voice-target" title={doc.nodes[effectiveTargetId]?.text}>
+              → {doc.nodes[effectiveTargetId]?.text || 'Центр'}
+            </span>
+            <div className="capture-voice-actions">
               <button
                 type="button"
                 data-testid="voice-record-toggle-btn"
@@ -553,17 +514,16 @@ export const FastCaptureWave3FloatingHud: React.FC<FastCaptureAddonContext> = ({
                   }
                 }}
               >
-                {voiceState.recording ? '⏹ Пауза' : '🎙 Слушать'}
+                {voiceState.recording ? 'Пауза' : 'Слушать'}
               </button>
               <button
                 type="button"
                 data-testid="voice-hud-close-btn"
-                className="icon-btn"
-                style={{ width: 26, height: 26 }}
-                onClick={() => setVoicePanelOpen(doc.id, false)}
-                title="Закрыть панель голосового посева"
+                className="popup-chip"
+                onClick={closeVoice}
+                title="Остановить запись и вернуться к вводу с клавиатуры (Esc)"
               >
-                <X size={14} />
+                К клавиатуре
               </button>
             </div>
           </div>
@@ -584,37 +544,54 @@ export const FastCaptureWave3FloatingHud: React.FC<FastCaptureAddonContext> = ({
             </div>
           )}
 
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              type="text"
-              data-testid="fast-capture-voice-transcript-input"
-              aria-label="Устный поток или заметка для нарезки на пузыри"
-              className="input-control"
-              style={{ flex: 1, minWidth: 220, height: 30, fontSize: 12 }}
-              placeholder="Надиктуйте (Fn Fn / Win+H) или вставьте монолог — точки и союзы нарежут его на пузыри…"
-              value={voiceState.rawTranscriptDraft}
-              onChange={(e) => setVoiceTranscriptDraft(doc.id, e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && voiceState.rawTranscriptDraft.trim()) {
-                  e.preventDefault();
-                  sliceVoiceTranscriptDraftOffline(doc.id);
-                }
-              }}
-            />
+          {!hasPreview && (
+            <div className="capture-voice-row">
+              <input
+                type="text"
+                data-testid="fast-capture-voice-transcript-input"
+                autoFocus
+                aria-label="Текст для разделения на мысли"
+                className="fast-capture-input"
+                placeholder={voiceState.recording ? 'Говорите с паузами или вставьте текст…' : 'Введите или вставьте текст…'}
+                value={voiceState.rawTranscriptDraft}
+                onChange={(e) => {
+                  if (voiceState.recording) stopVoiceFastCapture(doc.id);
+                  setVoiceTranscriptDraft(doc.id, e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && voiceState.rawTranscriptDraft.trim()) {
+                    e.preventDefault();
+                    sliceVoiceTranscriptDraftOffline(doc.id);
+                  }
+                }}
+              />
+              {voiceState.rawTranscriptDraft.trim() && (
+                <button
+                  type="button"
+                  data-testid="fast-capture-voice-slice-btn"
+                  className="btn btn-primary"
+                  onClick={() => sliceVoiceTranscriptDraftOffline(doc.id)}
+                >
+                  <Scissors size={14} /> Нарезать
+                </button>
+              )}
+            </div>
+          )}
 
-            <button
-              type="button"
-              data-testid="fast-capture-voice-slice-btn"
-              className="popup-chip"
-              style={{ fontSize: 11.5, height: 30 }}
-              disabled={!voiceState.rawTranscriptDraft.trim()}
-              onClick={() => sliceVoiceTranscriptDraftOffline(doc.id)}
-              title="Мгновенно нарезать поток на атомарные пузыри офлайн (0 токенов)"
-            >
-              <Scissors size={12} /> Нарезать
+          <div className="capture-voice-options">
+            <button type="button" data-testid="voice-mode-basket-btn"
+              className={`popup-chip ${voiceState.flowMode === 'basket' ? 'active' : ''}`}
+              aria-pressed={voiceState.flowMode === 'basket'}
+              onClick={() => setVoicePlantingFlowMode(doc.id, 'basket')}>
+              Сначала проверить
             </button>
-
-            {hasAiForVoice && (
+            <button type="button" data-testid="voice-mode-live-btn"
+              className={`popup-chip ${voiceState.flowMode === 'live-pop' ? 'active' : ''}`}
+              aria-pressed={voiceState.flowMode === 'live-pop'}
+              onClick={() => setVoicePlantingFlowMode(doc.id, 'live-pop')}>
+              <Zap size={11} /> Сразу в пузыри
+            </button>
+            {hasAiForVoice && (hasPreview || Boolean(voiceState.rawTranscriptDraft.trim())) && (
               <button
                 type="button"
                 data-testid="fast-capture-voice-ai-atomize-btn"
@@ -639,9 +616,9 @@ export const FastCaptureWave3FloatingHud: React.FC<FastCaptureAddonContext> = ({
             )}
           </div>
 
-          {voiceState.pendingSeeds.length > 0 && (
+          {hasPreview && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              <div className="capture-voice-preview">
                 {voiceState.pendingSeeds.map((seed, idx) => (
                   <span
                     key={`${seed.id ?? 'seed'}-${idx}`}
@@ -682,22 +659,32 @@ export const FastCaptureWave3FloatingHud: React.FC<FastCaptureAddonContext> = ({
                 ))}
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <div className="capture-voice-actions">
+                {voiceState.rawTranscriptDraft && (
+                  <button type="button" className="popup-chip"
+                    onClick={() => {
+                      if (voiceState.recording) stopVoiceFastCapture(doc.id);
+                      setVoiceTranscriptDraft(doc.id, voiceState.pendingSeeds.map((seed) => seed.text).join('. '));
+                    }}>
+                    Изменить текст
+                  </button>
+                )}
                 <button
                   type="button"
+                  disabled={voiceState.busyAtomizing}
                   data-testid="fast-capture-voice-plant-btn"
                   className="btn btn-primary"
                   style={{ height: 30, fontSize: 12, padding: '0 12px' }}
                   onClick={() => {
-                    plantPendingVoiceSeeds({
+                    const created = plantPendingVoiceSeeds({
                       editor,
                       targetParentId: effectiveTargetId,
                     });
-                    focusInput();
+                    if (created.length) closeVoice();
                   }}
                 >
                   <Check size={13} />
-                  <span>Засеять пузыри ({voiceState.pendingSeeds.length})</span>
+                  <span>Добавить на карту ({voiceState.pendingSeeds.length})</span>
                 </button>
               </div>
             </div>
@@ -708,6 +695,6 @@ export const FastCaptureWave3FloatingHud: React.FC<FastCaptureAddonContext> = ({
           )}
         </div>
       )}
-    </div>
+    </>
   );
 };

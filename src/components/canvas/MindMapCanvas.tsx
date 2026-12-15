@@ -237,6 +237,7 @@ interface MindMapCanvasProps {
   editor: EditorController;
   collabSession?: CollabSessionPort | null;
   spacePressed: boolean;
+  onboardingNodeId?: string | null;
   onOpenInspectorTab: (tab: 'style' | 'content') => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
   onOpenLinkedMap?: (linkedMapId: string) => void;
@@ -336,6 +337,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   editor,
   collabSession,
   spacePressed,
+  onboardingNodeId,
   onOpenInspectorTab,
   onOpenAttachedFiles,
   onOpenLinkedMap,
@@ -2552,6 +2554,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 onPointerEnter={() => enterNodeHover(id)}
                 onPointerLeave={() => scheduleLeaveNodeHover(id)}
               >
+                {onboardingNodeId === id && (
+                  <path
+                    data-onboarding-branch={id}
+                    d={strokePathD}
+                    fill="none"
+                    stroke="#0284c7"
+                    strokeWidth={startWidth + 12 * invZoom}
+                    strokeLinecap="round"
+                    opacity={0.32}
+                    pointerEvents="none"
+                  />
+                )}
                 {isSelected && !isDetaching && (
                   <path
                     d={strokePathD}
@@ -3360,6 +3374,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       <g
                         className="speed-pill-node"
                         data-speed-pill-node={id}
+                        data-onboarding-pill={onboardingNodeId === id || undefined}
                         style={{ cursor: 'pointer' }}
                         onPointerEnter={() => enterNodeHover(id)}
                         onPointerLeave={() => scheduleLeaveNodeHover(id)}

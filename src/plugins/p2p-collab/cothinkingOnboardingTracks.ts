@@ -9,7 +9,7 @@ import { coThinkingStudioStore } from '../../core/store/coThinkingStudioStore';
 import { countDocAttachedFiles } from '../../core/store/onboardingStore';
 import { getCollabSessionForDocId } from './collabSession';
 import { contextualDialogueStore } from './contextualDialogueStore';
-import { fastCaptureWave3Store, getVoiceStateForMap } from './fastCaptureWave3Store';
+import { getVoiceStateForMap } from './fastCaptureWave3Store';
 
 export const COTHINKING_CIRCLE_TRACK_ID = 'cothinking-circle-quest';
 export const CENTAUR_DOCUMENTS_VOICE_TRACK_ID = 'centaur-documents-voice-artifacts';
@@ -63,11 +63,11 @@ export const COTHINKING_ONBOARDING_TRACKS: OnboardingTrackContribution[] = [
     steps: [
       {
         id: 'cothink-we-intention',
-        title: '1. Соберите грань Мы-Намерения на Горизонте',
+        title: '1. Задайте общее намерение карты',
         instruction:
-          'Откройте компас «✧ Горизонт» у названия карты, добавьте грань участника в призму «Мы-Намерения» (или обновите общее Намерение / нажмите «✦ Кристаллизовать»).',
+          'Откройте «Намерение и Горизонт» подсвеченной кнопкой справа от названия карты или через «Показать где». Запишите общую цель и нажмите Enter. Можно также добавить свою грань.',
         comfortInstruction:
-          'Нажмите на значок компаса «✧» рядом с названием карты сверху и запишите свой главный вопрос или общую цель карты.',
+          'Нажмите «Показать где» или подсвеченную кнопку справа от названия карты. В первом поле «Намерение» запишите общий вопрос и нажмите Enter.',
         beacon: 'horizon-compass',
         isCompleted: ({ doc, baseline }) => {
           const facetCount = doc.meta.horizon?.facets?.length ?? 0;
@@ -107,11 +107,9 @@ export const COTHINKING_ONBOARDING_TRACKS: OnboardingTrackContribution[] = [
       },
       {
         id: 'cothink-edit-and-graft',
-        title: '4. Ограните побег своими руками и привейте в карту',
+        title: '4. Сохраните побег веткой или заметкой',
         instruction:
-          'На карточке Эфирного побега при желании отредактируйте формулировку карандашом («Edit-before-Graft») и нажмите «Привить» — побег станет полноправной веткой карты!',
-        comfortInstruction:
-          'На появившейся карточке побега нажмите зелёную кнопку «Привить», чтобы превратить предложенную мысль в настоящую ветку.',
+          'На карточке побега нажмите «Привить», чтобы добавить дочернюю ветку, или «В почву», чтобы оставить рядом свободную заметку. Перед сохранением можно изменить текст карандашом.',
         isCompleted: (ctx) => {
           if (ctx.editingNodeId !== null) return false;
           const { proposals } = resolveLiveFieldMetrics(ctx);
@@ -135,27 +133,29 @@ export const COTHINKING_ONBOARDING_TRACKS: OnboardingTrackContribution[] = [
     steps: [
       {
         id: 'centaur-voice-or-capture',
-        title: '1. Поток и голосовой посев в Пузырях',
+        title: '1. Добавьте мысли голосом или с клавиатуры',
         instruction:
-          'Переключитесь сверху в режим «Пузыри», откройте «🎙 Голос» (наговорите или вставьте текст → «Нарезать» без слов-паразитов) либо выстрелите 2+ быстрых пузыря через Enter.',
-        comfortInstruction:
-          'Нажмите сверху по центру кнопку «Пузыри», затем нажмите «🎙 Голос» внизу (или просто введите пару коротких мыслей через Enter).',
-        beacon: 'view-switcher',
-        isCompleted: ({ doc, baseline, editingNodeId, visitedViewModes }) => {
-          const inOrVisitedCapture =
-            doc.settings.viewMode === 'capture' || visitedViewModes.has('capture');
-          if (!inOrVisitedCapture) return false;
+          'Нажмите «Голос» с микрофоном внизу, чтобы начать запись. Или введите две мысли в поле «Быстрая мысль», нажимая Enter после каждой.',
+        beacon: 'capture-mode',
+        contextualInstruction: (doc) => {
           const voice = getVoiceStateForMap(doc.id);
-          const constellations =
-            fastCaptureWave3Store.state.constellationsByMapId[doc.id] ?? [];
-          if (voice.pendingSeeds.length > 0 || constellations.length > 0) {
-            return true;
-          }
-          return (
-            doc.settings.viewMode === 'capture' &&
-            editingNodeId === null &&
-            Object.keys(doc.nodes).length >= baseline.initialNodeCount + 2
-          );
+          if (!voice.panelOpen) return;
+          if (voice.busyAtomizing) return 'Обрабатываем запись. Дождитесь результата.';
+          if (voice.pendingSeeds.length) return 'Проверьте мысли, удалите лишние крестиком и нажмите «Добавить на карту».';
+          if (voice.rawTranscriptDraft.trim()) return 'Нажмите «Нарезать», чтобы проверить мысли перед добавлением.';
+          if (!voice.recording) return 'Вставьте текст в поле или нажмите «Слушать» для записи. «К клавиатуре» вернёт обычный ввод.';
+          if (voice.flowMode === 'live-pop') return 'Говорите с паузами. Мысли сразу появятся на карте. Для завершения нажмите «К клавиатуре».';
+          return voice.recordingEngine === 'media-recorder'
+            ? 'Продиктуйте мысли и нажмите «Пауза», чтобы получить текст.'
+            : 'Произнесите мысль и сделайте паузу. Здесь появятся фразы для проверки.';
+        },
+        isCompleted: ({ doc, baseline, editingNodeId, visitedViewModes }) => {
+          const voice = getVoiceStateForMap(doc.id);
+          if (voice.panelOpen || editingNodeId !== null) return false;
+          const id = voice.lastPlantedId;
+          if (id && doc.nodes[id] && !baseline.initialNodes[id] && visitedViewModes.has('capture')) return true;
+          return doc.settings.viewMode === 'capture' &&
+            Object.keys(doc.nodes).length >= baseline.initialNodeCount + 2;
         },
       },
       {

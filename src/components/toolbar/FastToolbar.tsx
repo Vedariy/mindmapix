@@ -1373,7 +1373,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
         (settings.fastToolbarVisible && renderedFastItems.length > 0) ||
         customizerOpen;
 
-  const bottomOffset = viewMode === 'capture' ? 116 : 14;
+  const bottomOffset = viewMode === 'capture'
+    ? 'calc(max(16px, env(safe-area-inset-bottom)) + 118px)'
+    : '14px';
 
   return (
     <div ref={rootRef} className="canvas-dock-system">
@@ -1429,7 +1431,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
         <div
           className={`fast-toolbar-anchor dock-${dock} ${isLeftDetached ? 'vertical' : 'horizontal'}`}
           style={{
-            bottom: !isLeftDetached ? `${bottomOffset}px` : undefined,
+            bottom: !isLeftDetached ? bottomOffset : undefined,
           }}
           onPointerDown={(e) => e.stopPropagation()}
         >

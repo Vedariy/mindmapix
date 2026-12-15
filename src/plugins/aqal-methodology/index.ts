@@ -67,7 +67,10 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
     {
       id: 'aqal-canvas',
       label: 'Разобрать задачу',
-      badge: 'AQAL Canvas · 4 квадранта и радар',
+      badge: 'AQAL · «Кентавр» и 4 квадранта',
+      guideTitle: 'AQAL · Пять шагов «Кентавра»',
+      guideMarkdown: getPracticeById('center-centaur-protocol')?.markdownContent,
+      recommendedTrackId: 'aqal-2min',
       accentColor: '#7c3aed',
       icon: 'sparkles',
       emoji: '🧭',
@@ -111,6 +114,7 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
   onboardingTracks: [
     {
       id: 'aqal-2min',
+      guideTemplateId: 'aqal-canvas',
       title: 'Разбор без слепых пятен (AQAL за 2 минуты)',
       subtitle: '4 квадранта (Я · Мы · Оно · Они), радар баланса и 63 практики',
       emoji: '🧭',
@@ -121,7 +125,7 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
           id: 'enable-aqal-optic',
           title: '1. Включите интегральную оптику AQAL',
           instruction:
-            'Откройте центральное меню «🧭 Оптика ▾» (или кнопку AQAL) и включите 4-квадрантный компас на текущей карте.',
+            'В меню «Оптика» сверху выберите AQAL. На вашей карте появятся четыре сектора и радар. Загружать шаблон не нужно.',
           beacon: 'optics-trigger',
           isCompleted: ({ doc }) => Boolean(getAqalDocMeta(doc).enabled),
         },
@@ -141,10 +145,13 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
         },
         {
           id: 'open-practice-or-guide',
-          title: '3. Откройте практикум или шпаргалку сбоку',
+          title: '3. Откройте шпаргалку AQAL',
           instruction:
-            'Выделите ветку → «⚡ Практика / Кентавр…» → «📖 Открыть практикум сбоку» (или нажмите Alt + G → «Шпаргалка сбоку»).',
-          isCompleted: ({ hasOpenedSplitPreview }) => hasOpenedSplitPreview,
+            'Нажмите Alt+G или «Показать где». В карточке «Разобрать задачу» нажмите «Шпаргалка сбоку». Пять шагов «Кентавра» откроются рядом с вашей картой. Создавать новую карту не нужно.',
+          beacon: 'guides-menu',
+          isCompleted: ({ splitPreviewFile }) =>
+            splitPreviewFile?.assetId === 'virtual-guide-aqal-canvas' ||
+            AQAL_PRACTICE_CATALOG.some((practice) => practice.fileName === splitPreviewFile?.name),
         },
       ],
     },

@@ -41,6 +41,7 @@ export interface EtherealConstellationItem {
 export type VoicePlantingFlowMode = 'basket' | 'live-pop';
 
 export interface VoiceCaptureMapState {
+  lastPlantedId?: string;
   panelOpen: boolean;
   recording: boolean;
   recordingEngine: 'web-speech' | 'media-recorder' | null;
@@ -439,6 +440,7 @@ export function setVoiceTranscriptDraft(mapId: string, rawTranscriptDraft: strin
   patchVoiceState(mapId, (prev) => ({
     ...prev,
     rawTranscriptDraft,
+    pendingSeeds: [],
   }));
 }
 
@@ -491,6 +493,7 @@ export function plantPendingVoiceSeeds(params: {
 
   patchVoiceState(mapId, (prev) => ({
     ...prev,
+    lastPlantedId: created[0] ?? prev.lastPlantedId,
     rawTranscriptDraft: '',
     interimText: '',
     pendingSeeds: [],
@@ -620,7 +623,19 @@ export async function startVoiceFastCapture(params: {
               ? navigator.language
               : 'ru-RU';
 
+      // A delayed end event from a previous recording must not stop a new one.
+      const handle: ActiveVoiceSessionHandle = {
+        stop: () => {
+          try {
+            recognition.stop();
+          } catch {
+            // Already stopped.
+          }
+        },
+      };
       recognition.onresult = (event) => {
+        const active = activeVoiceHandlesByMapId.get(mapId);
+        if (active && active !== handle) return;
         let interim = '';
         const finalChunks: string[] = [];
         for (let i = event.resultIndex; i < event.results.length; i += 1) {
@@ -641,12 +656,13 @@ export async function startVoiceFastCapture(params: {
           }));
           const currentVoice = getVoiceStateForMap(mapId);
           if (currentVoice.flowMode === 'live-pop' && newSeeds.length > 0) {
-            editor.seedAtomicCaptureBubbles({
+            const created = editor.seedAtomicCaptureBubbles({
               targetParentId,
               seeds: newSeeds,
             });
             patchVoiceState(mapId, (prev) => ({
               ...prev,
+              lastPlantedId: created[0] ?? prev.lastPlantedId,
               interimText: interim,
             }));
             return;
@@ -669,6 +685,7 @@ export async function startVoiceFastCapture(params: {
       };
 
       recognition.onerror = (ev) => {
+        if (activeVoiceHandlesByMapId.get(mapId) !== handle) return;
         patchVoiceState(mapId, (prev) => ({
           ...prev,
           recording: false,
@@ -679,6 +696,7 @@ export async function startVoiceFastCapture(params: {
       };
 
       recognition.onend = () => {
+        if (activeVoiceHandlesByMapId.get(mapId) !== handle) return;
         activeVoiceHandlesByMapId.delete(mapId);
         patchVoiceState(mapId, (prev) => ({
           ...prev,
@@ -688,15 +706,7 @@ export async function startVoiceFastCapture(params: {
         }));
       };
 
-      activeVoiceHandlesByMapId.set(mapId, {
-        stop: () => {
-          try {
-            recognition.stop();
-          } catch {
-            // ignore already-stopped errors
-          }
-        },
-      });
+      activeVoiceHandlesByMapId.set(mapId, handle);
       patchVoiceState(mapId, (prev) => ({
         ...prev,
         recording: true,
@@ -721,6 +731,10 @@ export async function startVoiceFastCapture(params: {
   ) {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!getVoiceStateForMap(mapId).panelOpen) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       const recorder = new MediaRecorder(stream);
       const chunks: Blob[] = [];
 
@@ -757,12 +771,13 @@ export async function startVoiceFastCapture(params: {
           });
           const latestFlow = getVoiceStateForMap(mapId).flowMode;
           if (latestFlow === 'live-pop' && result.seeds.length > 0) {
-            editor.seedAtomicCaptureBubbles({
+            const created = editor.seedAtomicCaptureBubbles({
               targetParentId,
               seeds: result.seeds,
             });
             patchVoiceState(mapId, (prev) => ({
               ...prev,
+              lastPlantedId: created[0] ?? prev.lastPlantedId,
               busyAtomizing: false,
               rawTranscriptDraft: '',
               pendingSeeds: [],

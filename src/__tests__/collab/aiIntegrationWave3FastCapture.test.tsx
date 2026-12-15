@@ -191,10 +191,13 @@ describe('Wave 3 AI Integration: FastCaptureView Ethereal Constellations & Voice
       root.render(<TestHarness />);
     });
 
+    const tools = container.querySelector<HTMLButtonElement>('.capture-tools-trigger')!;
+    await act(async () => { tools.click(); });
     const constellationsBtn = container.querySelector(
       '[data-testid="fast-capture-constellations-btn"]',
     ) as HTMLButtonElement;
     expect(constellationsBtn).not.toBeNull();
+    expect(constellationsBtn.closest('.capture-tools-panel')?.hasAttribute('hidden')).toBe(false);
     expect(constellationsBtn.disabled).toBe(false);
 
     await act(async () => {
@@ -360,14 +363,15 @@ describe('Wave 3 AI Integration: FastCaptureView Ethereal Constellations & Voice
 
     // 1. Кликаем «🎙 Голос» -> стартует браузерное распознавание речи
     const voiceBtn = container.querySelector(
-      '[data-testid="fast-capture-voice-btn"]',
+      '.fast-capture-input-row [data-testid="fast-capture-voice-btn"]',
     ) as HTMLButtonElement;
     expect(voiceBtn).not.toBeNull();
     await act(async () => {
       voiceBtn.click();
     });
     expect(activeRecognition).not.toBeNull();
-    expect(container.querySelector('[data-testid="fast-capture-voice-hud"]')).not.toBeNull();
+    expect(container.querySelector('.fast-capture-dock .capture-voice')).not.toBeNull();
+    expect(container.querySelector('[data-testid="fast-capture-voice-slice-btn"]')).toBeNull();
 
     // 2. Промежуточная фраза отображается в живой бегущей строке
     await act(async () => {
@@ -420,6 +424,10 @@ describe('Wave 3 AI Integration: FastCaptureView Ethereal Constellations & Voice
     );
     expect(editor.store.state.doc.nodes['voice-minted-seed-2']?.parentId).toBe(rootId);
 
+    expect(container.querySelector('.capture-voice')).toBeNull();
+    await act(async () => {
+      voiceBtn.click();
+    });
     // 5. Режим «⚡ Сразу в пузыри» (live-pop) мгновенно выстреливает распознанную фразу на холст
     const liveModeBtn = container.querySelector(
       '[data-testid="voice-mode-live-btn"]',

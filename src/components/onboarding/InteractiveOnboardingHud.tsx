@@ -27,6 +27,8 @@ import type {
 } from '../../core/plugins/types';
 import { isComfortErgonomicMode, useAppSettings } from '../../core/store/appSettingsStore';
 import { useCoThinkingStudioState } from '../../core/store/coThinkingStudioStore';
+import { getFreeRootIds, getTreeVisibleNodeIds } from '../../core/model/document';
+import type { MapDocument } from '../../core/model/types';
 import type { EditorController } from '../../core/store/editorStore';
 import {
   ARCHIVE_MIGRATION_TRACK_ID,
@@ -44,10 +46,52 @@ import {
   useOnboardingState,
 } from '../../core/store/onboardingStore';
 
+function resolvePracticeNode(
+  doc: MapDocument,
+  stepId: string,
+  beacon: OnboardingBeaconTarget | undefined,
+  initialSelection: string | null,
+) {
+  const root = doc.nodes[doc.rootIds[0] ?? ''];
+  const start = initialSelection ? doc.nodes[initialSelection] : undefined;
+  if (beacon === 'note-format') {
+    const notes = getFreeRootIds(doc).filter((id) => doc.nodes[id]?.presentation === 'sticky-note');
+    return doc.nodes[start && notes.includes(start.id) ? start.id : notes.at(-1) ?? ''];
+  }
+  if (beacon === 'branch-sibling' || stepId === 'add-child') {
+    if (start && start.parentId === root?.id) return start;
+    return doc.nodes[root?.childrenIds.at(-1) ?? ''];
+  }
+  if (beacon === 'central-node' || beacon === 'gizmo-add-organic') return root;
+  if (beacon !== 'parallel-branch' && beacon !== 'gizmo-rotate' &&
+      beacon !== 'gizmo-fold' && beacon !== 'gizmo-menu') return undefined;
+
+  const branches = getTreeVisibleNodeIds(doc).map((id) => doc.nodes[id]!)
+    .filter((node) => node.parentId && !node.locked);
+  const parents = branches.filter((node) => !node.collapsed && node.childrenIds.length);
+  if (beacon === 'parallel-branch') {
+    // A collapsed branch opens automatically when Tab adds the second child.
+    return branches.find((node) => {
+      const parent = doc.nodes[node.parentId!];
+      return parent?.parentId && !parent.locked;
+    }) ??
+      branches.find((node) => node.childrenIds.length) ?? branches[0] ?? root;
+  }
+  if (beacon === 'gizmo-rotate' || beacon === 'gizmo-fold') {
+    return parents.find((node) => node.id === start?.parentId) ??
+      parents.find((node) => node.childrenIds.length >= 2) ?? parents[0];
+  }
+  return branches[0] ?? root;
+}
+
 export interface InteractiveOnboardingHudProps {
   editor: EditorController;
   hasOpenedSplitPreview: boolean;
   collabSnapshot?: CollabSessionSnapshot | null;
+  onTargetNodeChange?: (id: string | null) => void;
+  onOpenGuides?: () => void;
+  onOpenHorizon?: () => void;
+  splitPreviewFile?: { assetId: string; name: string };
   onActiveBeaconChange?: (beacon: OnboardingBeaconTarget | null) => void;
 }
 
@@ -55,6 +99,10 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
   editor,
   hasOpenedSplitPreview,
   collabSnapshot,
+  onTargetNodeChange,
+  onOpenGuides,
+  onOpenHorizon,
+  splitPreviewFile,
   onActiveBeaconChange,
 }) => {
   const onboarding = useOnboardingState();
@@ -102,9 +150,12 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
 
   const effectiveSteps = useMemo(() => {
     if (!activeTrack) return [];
-    return activeTrack.steps.filter(
+    const steps = activeTrack.steps.filter(
       (step) => !step.requiredPluginId || enabledPluginIds.has(step.requiredPluginId),
     );
+    return activeTrack.id === SPATIAL_SUPERPOWERS_TRACK_ID
+      ? steps.map((step, i) => ({ ...step, title: step.title.replace(/^\d+\./, `${i + 1}.`) }))
+      : steps;
   }, [activeTrack, enabledPluginIds]);
 
   const completedIds = useMemo(
@@ -143,7 +194,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
   if (!baselineRef.current || baselineRef.current.key !== sessionKey) {
     baselineRef.current = {
       key: sessionKey,
-      snapshot: captureOnboardingBaseline(doc, cleanUpTick, collabSnapshot),
+      snapshot: captureOnboardingBaseline(doc, cleanUpTick, collabSnapshot, selectedNodeId),
     };
     visitedViewsRef.current = {
       key: sessionKey,
@@ -160,6 +211,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
   }, [editor]);
 
   const [celebratingTitle, setCelebratingTitle] = useState<string | null>(null);
+  useEffect(() => setCelebratingTitle(null), [activeTrack?.id]);
   const [trackPickerOpen, setTrackPickerOpen] = useState(false);
 
   // Реактивная проверка завершения текущего шага от живого действия пользователя на холсте
@@ -172,6 +224,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
       editingNodeId,
       selectedNodeId,
       hasOpenedSplitPreview,
+      splitPreviewFile,
       visitedViewModes: visitedViewsRef.current.modes,
       cleanUpTick,
       activeAttentionSpotlight,
@@ -187,16 +240,12 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
     setCelebratingTitle(currentStep.title);
     completeOnboardingStep(activeTrack.id, currentStep.id, allStepIds);
 
-    // Обновляем базовый снимок под следующий шаг, чтобы приращения считались честно и последовательно
-    baselineRef.current = {
-      key: sessionKey,
-      snapshot: captureOnboardingBaseline(doc, cleanUpTick, collabSnapshot),
-    };
-
-    const timer = window.setTimeout(() => {
-      setCelebratingTitle(null);
-    }, 620);
-    return () => window.clearTimeout(timer);
+    const snapshot = captureOnboardingBaseline(doc, cleanUpTick, collabSnapshot, selectedNodeId);
+    // Tab can commit the sibling and open its child before React checks either step.
+    if (activeTrack.id === CORE_BASICS_TRACK_ID && currentStep.id === 'add-sibling') {
+      snapshot.initialNodes = baselineRef.current.snapshot.initialNodes;
+    }
+    baselineRef.current = { key: sessionKey, snapshot };
   }, [
     activeAttentionSpotlight,
     activeTrack,
@@ -207,6 +256,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
     editingNodeId,
     effectiveSteps,
     hasOpenedSplitPreview,
+    splitPreviewFile,
     onboarding.soundChimeEnabled,
     selectedNodeId,
     sessionKey,
@@ -214,8 +264,15 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
     studioState,
   ]);
 
+  useEffect(() => {
+    if (!celebratingTitle) return;
+    const timer = window.setTimeout(() => setCelebratingTitle(null), 1200);
+    return () => window.clearTimeout(timer);
+  }, [celebratingTitle]);
+
+  const beacon = activeTrack && !onboarding.hudMinimized ? currentStep?.beacon : null;
   const activeBeacon: OnboardingBeaconTarget | null =
-    activeTrack && !onboarding.hudMinimized && currentStep?.beacon ? currentStep.beacon : null;
+    beacon === 'capture-mode' && viewMode === 'capture' ? 'capture-voice' : beacon ?? null;
 
   useEffect(() => {
     onActiveBeaconChange?.(activeBeacon);
@@ -224,6 +281,23 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
     };
   }, [activeBeacon, onActiveBeaconChange]);
 
+  const initialSelection = baselineRef.current.snapshot.initialSelectedNodeId;
+  const target = useMemo(() => currentStep && activeBeacon
+    ? resolvePracticeNode(doc, currentStep.id, activeBeacon, initialSelection)
+    : undefined, [doc, currentStep, activeBeacon, initialSelection]);
+
+  useEffect(() => {
+    onTargetNodeChange?.(target?.id ?? null);
+    return () => onTargetNodeChange?.(null);
+  }, [target?.id, onTargetNodeChange]);
+
+  useEffect(() => {
+    if (!target || editingNodeId || activeTrack?.id !== SPATIAL_SUPERPOWERS_TRACK_ID) return;
+    if (activeBeacon === 'parallel-branch' || activeBeacon === 'gizmo-rotate') {
+      editor.ensureNodeVisible(target.id, { requireMountedCanvas: true, animate: false });
+    }
+  }, [editor, activeTrack?.id, activeBeacon, target?.id, editingNodeId]);
+
   if (!activeTrack) return null;
 
   const doneCount = effectiveSteps.filter((s) => completedIds.has(s.id)).length;
@@ -231,43 +305,45 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
   const isTrackFinished = totalCount > 0 && doneCount >= totalCount;
 
   const handleFocusStepTarget = () => {
-    if (!currentStep) return;
-    const beacon = currentStep.beacon;
-    let focusNodeId: string | null = null;
-
-    if (beacon === 'central-node' || beacon === 'gizmo-add-organic') {
-      focusNodeId = doc.rootIds[0] ?? null;
-    } else if (beacon === 'gizmo-fold' || beacon === 'gizmo-rotate') {
-      const parentCandidate =
-        Object.values(doc.nodes).find(
-          (n) => n.kind !== 'central' && !n.collapsed && n.childrenIds.length > 0,
-        ) ??
-        Object.values(doc.nodes).find((n) => n.childrenIds.length > 0) ??
-        null;
-      focusNodeId = parentCandidate?.id ?? doc.rootIds[0] ?? null;
-    } else if (beacon === 'gizmo-menu') {
-      const branchCandidate =
-        Object.values(doc.nodes).find((n) => n.kind !== 'central') ??
-        (doc.rootIds[0] ? doc.nodes[doc.rootIds[0]] : undefined);
-      focusNodeId = branchCandidate?.id ?? null;
+    if (activeBeacon === 'capture-mode') {
+      editor.setViewMode('capture');
+      return;
     }
-
-    if (focusNodeId && doc.nodes[focusNodeId]) {
-      if ((doc.settings.viewMode ?? 'organic') === 'radial' || doc.settings.viewMode === 'capture') {
-        editor.setViewMode('organic');
-      }
-      editor.selectNode(focusNodeId);
-      const target = doc.nodes[focusNodeId]!;
-      const z = doc.viewport.zoom || 1;
-      if (typeof window !== 'undefined' && window.innerWidth > 0) {
-        editor.setViewport({
-          x: Math.round(window.innerWidth / 2 - target.geometry.x * z),
-          y: Math.round(window.innerHeight / 2 - target.geometry.y * z),
-          zoom: z,
-        });
-      }
+    if (activeBeacon === 'horizon-compass') {
+      onOpenHorizon?.();
+      return;
     }
+    if (activeBeacon === 'guides-menu') {
+      onOpenGuides?.();
+      return;
+    }
+    if (!target) return;
+    if (viewMode === 'radial' || viewMode === 'capture') editor.setViewMode('organic');
+    editor.focusNodeInViewport(target.id, window.innerWidth, window.innerHeight, doc.viewport.zoom);
   };
+
+  let instruction = comfortMode && currentStep?.comfortInstruction
+    ? currentStep.comfortInstruction : currentStep?.instruction;
+  instruction = currentStep?.contextualInstruction?.(doc) ?? instruction;
+  if (activeBeacon === 'capture-mode') {
+    const label = appSettings.headerUxParadigm === 'instream' ? 'Поток' : 'Пузыри';
+    instruction = `Сверху по центру выберите «${label}» в переключателе режимов. Мысли появятся в виде пузырей, а внизу откроется панель с кнопкой «Голос».`;
+  }
+  if (activeBeacon === 'parallel-branch' && target) {
+    if (!target.parentId) {
+      instruction = 'Выберите центр, нажмите Tab, назовите ветку и нажмите Enter. Затем добавим к ней два подпункта.';
+    } else if (target.collapsed && target.childrenIds.length) {
+      instruction = 'Выберите подсвеченную ветку и нажмите Tab. Она раскроется. Назовите новый подпункт рядом с прежним и нажмите Enter.';
+    } else if (target.parentId === doc.rootIds[0]) {
+      instruction = 'Нажмите на подсвеченную ветку, затем Tab. Введите первый подпункт и нажмите Enter. Теперь можно добавить соседний.';
+    }
+  }
+  if (currentStep?.id === 'open-split-screen' && appSettings.headerUxParadigm === 'instream') {
+    instruction = 'Слева вверху нажмите название пространства со стрелкой ▾ → «Гайды и жизненные рецепты» (Alt+G). В карточке сценария нажмите «Шпаргалка сбоку».';
+  }
+  if (target && (viewMode === 'radial' || viewMode === 'capture')) {
+    instruction = `Вернитесь в «Органику» кнопкой «Показать где». ${instruction}`;
+  }
 
   if (onboarding.hudMinimized) {
     return (
@@ -476,13 +552,11 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
               {currentStep.title}
             </div>
             <div className="onboarding-step-desc" data-testid="onboarding-current-step-desc">
-              {comfortMode && currentStep.comfortInstruction
-                ? currentStep.comfortInstruction
-                : currentStep.instruction}
+              {instruction}
             </div>
 
             <div className="onboarding-hud-footer">
-              {currentStep.beacon ? (
+              {target || activeBeacon === 'capture-mode' || (activeBeacon === 'guides-menu' && onOpenGuides) || (activeBeacon === 'horizon-compass' && onOpenHorizon) ? (
                 <button
                   type="button"
                   data-testid="onboarding-show-where-btn"
@@ -507,7 +581,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
                   completeOnboardingStep(activeTrack.id, currentStep.id, allStepIds);
                   baselineRef.current = {
                     key: sessionKey,
-                    snapshot: captureOnboardingBaseline(doc, cleanUpTick, collabSnapshot),
+                    snapshot: captureOnboardingBaseline(doc, cleanUpTick, collabSnapshot, selectedNodeId),
                   };
                 }}
                 title="Пропустить этот жест и перейти к следующему"

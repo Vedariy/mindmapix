@@ -43,6 +43,7 @@ import {
 
 export interface ScenarioGuidesModalProps {
   open: boolean;
+  highlightSplitGuide?: boolean;
   currentDocId: string;
   creatingMap?: boolean;
   onClose: () => void;
@@ -54,6 +55,7 @@ type ModalTabId = 'interactive' | 'books' | 'onboarding';
 
 export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
   open,
+  highlightSplitGuide,
   currentDocId,
   creatingMap = false,
   onClose,
@@ -89,6 +91,14 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose]);
+
+  useEffect(() => {
+    if (open && highlightSplitGuide) {
+      setActiveTab('interactive');
+      setCategoryFilter('all');
+      setQuery('');
+    }
+  }, [open, highlightSplitGuide]);
 
   const filteredTemplates = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -132,6 +142,13 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
   }, [allTracks, query]);
 
   if (!open) return null;
+  const guideTemplateId = allTracks.find((track) => track.id === onboardingState.activeTrackId)?.guideTemplateId;
+  const highlightedTemplate = highlightSplitGuide
+    ? filteredTemplates.find((tpl) => tpl.guideMarkdown && (!guideTemplateId || tpl.id === guideTemplateId))
+    : undefined;
+  const displayedTemplates = highlightedTemplate
+    ? [highlightedTemplate, ...filteredTemplates.filter((tpl) => tpl !== highlightedTemplate)]
+    : filteredTemplates;
 
   const openMarkdownInSplit = (params: {
     assetKeySlug: string;
@@ -187,7 +204,8 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
       (tpl.companionBookFile
         ? guideBooks.find((b) => b.fileName === tpl.companionBookFile)
         : undefined) ??
-      guideBooks.find((b) => b.category === tpl.category && b.category !== 'quickstart');
+      (tpl.id === guideTemplateId ? undefined :
+        guideBooks.find((b) => b.category === tpl.category && b.category !== 'quickstart'));
     openMarkdownInSplit({
       assetKeySlug: tpl.id,
       fileName: `${tpl.id}.md`,
@@ -349,7 +367,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
               </div>
             ) : (
               <div className="scenario-guides-grid">
-                {filteredTemplates.map((tpl) => {
+                {displayedTemplates.map((tpl) => {
                   const IconComponent =
                     tpl.icon === 'disc' ? Disc3 : tpl.icon === 'sparkles' ? Sparkles : Compass;
                   const accent = tpl.accentColor ?? '#0284c7';
@@ -413,6 +431,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                           <button
                             type="button"
                             data-testid={`open-split-guide-${tpl.id}`}
+                            data-onboarding-split={tpl === highlightedTemplate || undefined}
                             className="btn"
                             style={{ height: 30, fontSize: 12, padding: '0 10px', flex: 1 }}
                             onClick={() => handleReadTemplateGuideInSplit(tpl)}

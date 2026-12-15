@@ -179,6 +179,7 @@ function MapEditorRoutePage(): React.ReactElement {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [guidesOpen, setGuidesOpen] = useState(false);
   const [hasOpenedSplitPreview, setHasOpenedSplitPreview] = useState(false);
+  const [onboardingNodeId, setOnboardingNodeId] = useState<string | null>(null);
   const [activeOnboardingBeacon, setActiveOnboardingBeacon] =
     useState<OnboardingBeaconTarget | null>(null);
   const [pulsedWhisperBeacon, setPulsedWhisperBeacon] =
@@ -1146,7 +1147,9 @@ function MapEditorRoutePage(): React.ReactElement {
         return;
       }
 
-      if (e.key === 'Enter' && !mod) {
+      const siblingShortcut = mod && !e.shiftKey && !e.altKey && e.code === 'KeyD' &&
+        selectedNode.parentId && activeIds.length === 1;
+      if ((e.key === 'Enter' && !mod) || siblingShortcut) {
         e.preventDefault();
         editor.addSiblingNode(selectedId, e.shiftKey);
         return;
@@ -1560,6 +1563,7 @@ function MapEditorRoutePage(): React.ReactElement {
               editor={editor}
               collabSession={collabSession}
               spacePressed={spacePressed}
+              onboardingNodeId={onboardingNodeId}
               onOpenInspectorTab={(tab) => {
                 setFilePreview(null);
                 setReferenceSplit(null);
@@ -1605,6 +1609,10 @@ function MapEditorRoutePage(): React.ReactElement {
                 hasOpenedSplitPreview={hasOpenedSplitPreview}
                 collabSnapshot={collabSnapshot}
                 onActiveBeaconChange={setActiveOnboardingBeacon}
+                onTargetNodeChange={setOnboardingNodeId}
+                splitPreviewFile={filePreview?.files[filePreview.activeIndex]}
+                onOpenHorizon={() => setHorizonOpen(true)}
+                onOpenGuides={() => setGuidesOpen(true)}
               />
               <ContextualWhisperToast
                 editor={editor}
@@ -1786,6 +1794,7 @@ function MapEditorRoutePage(): React.ReactElement {
 
       <ScenarioGuidesModal
         open={guidesOpen}
+        highlightSplitGuide={activeOnboardingBeacon === 'guides-menu'}
         currentDocId={editor.store.state.doc.id}
         creatingMap={createMapMutation.isPending}
         onClose={() => setGuidesOpen(false)}

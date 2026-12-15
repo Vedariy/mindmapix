@@ -710,7 +710,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         {onOpenGuides && (
                           <button
                             type="button"
-                            className="dropdown-item"
+                            className="dropdown-item onboarding-guides-item"
                             onClick={() => {
                               setWsMenuOpen(false);
                               onOpenGuides();
@@ -1024,7 +1024,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       {onOpenGuides && (
                         <button
                           type="button"
-                          className="dropdown-item"
+                          className="dropdown-item onboarding-guides-item"
                           onClick={() => {
                             setEmergenceMenuOpen(false);
                             onOpenGuides();
@@ -1276,6 +1276,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     return (
                       <button
                         key={item.id}
+                        data-view-mode={item.id}
                         type="button"
                         className="dropdown-item"
                         onClick={() => {

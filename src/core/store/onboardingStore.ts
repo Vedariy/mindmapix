@@ -157,6 +157,14 @@ export function enterGuideCanvas(doc: MapDocument): void {
     return;
   }
   if (state.firstBlankMapQuestOffered || state.activeTrackId) return;
+  openProductGuide(doc);
+}
+
+export function openProductGuide(doc: MapDocument): void {
+  if (onboardingStore.state.activeTrackId) {
+    setOnboardingHudMinimized(false);
+    return;
+  }
   const root = doc.nodes[doc.rootIds[0]];
   if (!root) return;
   const steps: string[] = [];
@@ -171,6 +179,7 @@ export function enterGuideCanvas(doc: MapDocument): void {
   updateOnboardingState(prev => ({
     ...prev,
     firstBlankMapQuestOffered: true,
+    firstGuideMapId: doc.id,
     activeTrackId: CORE_BASICS_TRACK_ID,
     hudMinimized: false,
     completedStepIdsByTrack: { ...prev.completedStepIdsByTrack, [CORE_BASICS_TRACK_ID]: steps },

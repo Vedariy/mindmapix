@@ -21,6 +21,7 @@ import {
   getDescendantCount,
   getFreeRootIds,
   isFreeRootNode,
+  relationshipEndpointsLabel,
 } from '../../core/model/document';
 import type { MapDocument, MindNode } from '../../core/model/types';
 import { useRegisteredOutlineFilters } from '../../core/plugins/registry';
@@ -469,12 +470,11 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
               Соединительные линии ({filteredRelationships.length})
             </div>
             {filteredRelationships.map((rel) => {
-              const srcText = doc.nodes[rel.sourceNodeId]?.text || 'Узел';
-              const tgtText = doc.nodes[rel.targetNodeId]?.text || 'Узел';
+              const endpoints = relationshipEndpointsLabel(doc, rel);
               const isRelSelected = selectedRelSet.has(rel.id);
               const titleText = rel.label
                 ? `${rel.attachments?.icons?.join('') ?? ''} ${rel.label}`.trim()
-                : `${srcText} → ${tgtText}`;
+                : endpoints;
               return (
                 <div
                   key={`outline-rel-${rel.id}`}
@@ -496,7 +496,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
                     className="outline-dot"
                     style={{ backgroundColor: rel.color || '#65a30d' }}
                   />
-                  <span className="outline-label" title={`${srcText} → ${tgtText}`}>
+                  <span className="outline-label" title={endpoints}>
                     {titleText}
                   </span>
                   {rel.attachments?.notesHtml && <span title="Заметка связи">📝</span>}

@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: MIT
 
-import type { TemplateCategory, TemplateComplexityTier } from '../../core/plugins/types';
+import type { TemplateCategory, TemplateComplexityTier, TemplateContribution } from '../../core/plugins/types';
 
 export type GuideFilterCategoryId = 'all' | TemplateCategory;
+
+export function templatesInCategory(templates: TemplateContribution[], category: GuideFilterCategoryId) {
+  if (category === 'all') return templates;
+  return templates
+    .filter(t => t.category === category)
+    .sort((a, b) => Number(!!b.featuredInCategory) - Number(!!a.featuredInCategory));
+}
 
 export interface GuideCategoryChipMeta {
   id: GuideFilterCategoryId;
@@ -12,6 +19,7 @@ export interface GuideCategoryChipMeta {
 
 export const GUIDE_CATEGORY_CHIPS: GuideCategoryChipMeta[] = [
   { id: 'all', label: 'Все сценарии', shortLabel: 'Все' },
+  { id: 'integrations', label: '🔗 Интеграции', shortLabel: 'Интеграции' },
   { id: 'learning', label: '🎒 Школа и учёба', shortLabel: 'Школа и учёба' },
   { id: 'life-and-family', label: '🏡 Дом, семья и 60+', shortLabel: 'Дом и 60+' },
   { id: 'creativity-and-crafts', label: '🌱 Сад, ремёсла и творчество', shortLabel: 'Сад и творчество' },

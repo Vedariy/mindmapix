@@ -4,6 +4,7 @@ import { Store } from '@tanstack/store';
 import { type Patch, applyPatches, enablePatches, produceWithPatches } from 'immer';
 import { computeRelationshipCurve } from '../geometry/annotations';
 import { readSpace, removeOrigins } from '../model/thoughtSpace';
+import { remapClonedProjections } from '../model/projections';
 import {
   absControlPointToRel,
   evalCubic,
@@ -813,6 +814,7 @@ function cloneSubtreeInDraft(params: {
     draft.nodes[clonedId] = clonedNode;
   }
 
+  remapClonedProjections(draft, idMap);
   return idMap.get(sourceRootId) ?? null;
 }
 
@@ -896,7 +898,12 @@ export function createEditorStore(
         draft.meta.updatedAt = new Date().toISOString();
       });
 
-      if (patches.length === 0) {
+      // A repeated import (or another no-op) must not consume an undo step.
+      if (
+        patches.every(
+          ({ path }) => path.length === 2 && path[0] === 'meta' && path[1] === 'updatedAt',
+        )
+      ) {
         return prev;
       }
 
@@ -2969,7 +2976,8 @@ export function createEditorStore(
         return;
       }
       if (store.state.freshlyCreatedNodeId === nodeId) {
-        store.setState((prev) => ({ ...prev, freshlyCreatedNodeId: null }));
+        // После подтверждения показываем пульт у созданного узла, даже если мышь осталась над родителем.
+        store.setState((prev) => ({ ...prev, freshlyCreatedNodeId: null, hoveredNodeId: null }));
       }
       applyDocRecipe('Изменение текста узла', (draft) => {
         const node = draft.nodes[nodeId];
@@ -3022,6 +3030,12 @@ export function createEditorStore(
         if (!node || node.locked) return;
         for (const meta of options?.assetMetas ?? []) {
           draft.assets[meta.id] = meta;
+        }
+        // A pasted URL can also have a matching WEB attachment. Keep this mirror in the same undo step.
+        if (content.type === 'link' && node.content?.type === 'link') {
+          const previous = node.content.url;
+          const mirror = node.attachments.links.find(link => link.kind === 'WEB' && link.url === previous);
+          if (mirror) mirror.url = content.url;
         }
         node.content = clonePlainValue(content);
         node.fallbackRepresentation = options?.fallbackRepresentation
@@ -3588,7 +3602,8 @@ export function createEditorStore(
       );
     },
 
-    reverseRelationshipDirection(relId: string) {
+    reverseRelationshipDirection(relId: string, options?: { makeOneWay: boolean }) {
+      if (!store.state.doc.relationships?.some((rel) => rel.id === relId)) return;
       applyDocRecipe('Разворот направления связи', (draft) => {
         const rel = draft.relationships?.find((r) => r.id === relId);
         if (!rel) return;
@@ -3597,7 +3612,9 @@ export function createEditorStore(
         rel.targetNodeId = prevSource;
         // Инвертируем знак смещения нормали, чтобы дуга осталась на том же месте визуально
         rel.curvatureOffset = -(rel.curvatureOffset ?? -60);
+        if (options?.makeOneWay) ensureRelationshipStyle(rel).arrowEnds = 'end';
       });
+      if (options?.makeOneWay) rememberRelationshipVisualDefaults({ arrowEnds: 'end' });
     },
 
     setRelationshipNotesHtml(relId: string, notesHtml: string) {

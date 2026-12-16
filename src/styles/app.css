@@ -725,6 +725,32 @@ textarea {
   opacity: 1;
 }
 
+.dash-starter-grid[data-category='integrations'] {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 322px), 1fr));
+}
+
+.dash-starter-card[data-template-category='integrations'] {
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.dash-starter-card[data-template-category='integrations'] :is(.dash-starter-title, .dash-starter-desc, .dash-starter-subpill) {
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.dash-starter-card[data-template-category='integrations'] .dash-starter-subpill {
+  padding-right: 66px;
+  margin-top: 9px;
+}
+
+.dash-starter-card[data-template-category='integrations'] .dash-starter-verb {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+}
+
 /* ======================== LIBRARY SUB-BAR, CARDS & LIST ======================== */
 .dash-library-bar {
   max-width: 1180px;
@@ -1997,7 +2023,7 @@ textarea {
 }
 
 @container map-pane (max-width: 1080px) {
-  .view-switcher-pills {
+  .topbar-center .view-switcher-pills {
     display: none;
   }
   .view-switcher-compact-wrap {
@@ -2685,6 +2711,55 @@ textarea {
 }
 
 /* ======================== INLINE NODE EDITOR ======================== */
+.node-creation-toolbar {
+  position: absolute;
+  z-index: 31;
+  width: 190px;
+  padding: 8px 10px 6px;
+  border-radius: 12px;
+}
+
+.node-creation-colors,
+.node-creation-type {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.node-creation-colors {
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.node-creation-colors .color-swatch {
+  width: 15px;
+  height: 15px;
+}
+
+.node-creation-type {
+  padding-top: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.node-creation-type button {
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  box-shadow: none;
+}
+
+.node-creation-type button > svg {
+  width: 14px;
+  height: 14px;
+}
+
 .inline-editor-overlay {
   position: absolute;
   z-index: 30;
@@ -8446,4 +8521,10 @@ textarea {
   border: 1px solid var(--border-subtle);
   background: var(--surface-muted);
   cursor: pointer;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .organic-branch-badges > g {
+    transition: transform 140ms ease-out;
+  }
 }

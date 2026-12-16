@@ -1,15 +1,24 @@
 {
   "name": "mindmapix",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Local-first organic mind map editor with legacy .imx (v7–v11) archive support, bubble Fast Capture, 360° Radial view, and E2EE P2P collaboration over WebRTC + Yjs.",
   "license": "MIT AND Apache-2.0",
   "type": "module",
   "bin": {
-    "mindmapix": "bin/mindmapix.mjs"
+    "mindmapix": "bin/mindmapix.mjs",
+    "mindmapix-mcp": "bin/mindmapix-mcp.mjs"
   },
   "files": [
     "bin",
     "dist",
+    "docs/assets/hero-banner.svg",
+    "docs/assets/preview-organic-*.svg",
+    "docs/work-tools.md",
+    "docs/examples/garden.omx",
+    "docs/examples/autonomous.omx",
+    "docs/examples/business.omx",
+    "docs/guides/08-business-map.md",
+    "docs/guides/09-new-revenue.md",
     "LICENSE",
     "LICENSES",
     "NOTICE",
@@ -54,6 +63,7 @@
     "test:watch": "vitest"
   },
   "devDependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
     "@noble/post-quantum": "0.8.0",
     "@tanstack/react-query": "^5.66.0",
     "@tanstack/react-router": "^1.114.0",
@@ -69,6 +79,7 @@
     "dompurify": "^3.2.4",
     "fake-indexeddb": "6.2.9",
     "fflate": "^0.8.2",
+    "ical.js": "2.2.1",
     "idb": "^8.0.2",
     "immer": "^10.1.1",
     "jsdom": "^26.0.0",

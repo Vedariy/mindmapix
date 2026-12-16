@@ -23,6 +23,17 @@ import {
   type Relationship,
 } from './types';
 
+function remapContentLinks(doc: MapDocument, ids: Map<string, string>) {
+  for (const { content } of Object.values(doc.nodes)) {
+    if (!content || !('nodeRefs' in content) || !content.nodeRefs) continue;
+    content.nodeRefs = Object.fromEntries(
+      Object.entries(content.nodeRefs).flatMap(([slot, id]) =>
+        ids.has(id) ? [[slot, ids.get(id)!]] : [],
+      ),
+    );
+  }
+}
+
 /**
  * Создаёт самодостаточную вложенную карту (Sub-map) из выбранного узла и его поддерева.
  * Все дочерние ветки, заметки, ссылки, картинки, файлы и внутренние связи переносятся в новую карту.
@@ -274,6 +285,7 @@ export function createSubmapFromNode(params: {
 
   // Перемапливаем внутренние ID развилок `⑂ [ А | Б ]` по oldToNewId (сохраняя grounding и sourceAnchor)
   remapForkMetadataInDocument(subDoc, oldToNewId);
+  remapContentLinks(subDoc, oldToNewId);
   copyThoughtSubset(sourceDoc, subDoc, oldToNewId, { x: originX, y: originY }, relationshipIds);
 
   // Раскладываем подкарту симметрично вокруг нового центра, если есть дочерние ветки
@@ -403,6 +415,7 @@ export function createForkSproutMap(params: {
   }
 
   remapForkMetadataInDocument(sprouted, oldToNewId);
+  remapContentLinks(sprouted, oldToNewId);
   copyThoughtSubset(sourceDoc, sprouted, oldToNewId, { x: 0, y: 0 }, relationshipIds);
   if (central.childrenIds.length > 0) {
     applySmartLayoutInPlace(sprouted);

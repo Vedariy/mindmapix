@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { MapStorage } from './MapStorage';
 import {
   ArrowLeft,
   ArrowRight,
@@ -543,7 +544,7 @@ export function ThoughtPortal({
         {recent ? (
           <button className="thought-recent" onClick={() => openMap(recent.id)}>
             <span>
-              <small>Продолжить</small>
+              <small>Продолжить <MapStorage map={recent} /></small>
               {recent.activeFocusLabel || recent.intentionLabel || recent.title}
             </span>
             <ArrowRight />

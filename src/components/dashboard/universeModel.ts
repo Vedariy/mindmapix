@@ -111,3 +111,24 @@ export function returning(): ReturnView | null {
     return null;
   }
 }
+
+// Keep a folder together in the normal six-map Home sectors. Existing
+// positions and links, including hand-placed stars, are left untouched.
+export function placeDiscoveries(layout: Layout, added: Map<string, string>) {
+  const places = { ...layout.places };
+  for (const id of added.keys()) delete places[id];
+  const first = Object.values(places).reduce((n, p) => Math.max(n, p.sector + 1), 0);
+  let sector = first,
+    slot = 0,
+    folder = '';
+  for (const [id, path] of [...added].sort((a, b) => a[1].localeCompare(b[1]))) {
+    if (slot && (slot === capacity || path !== folder)) {
+      sector++;
+      slot = 0;
+    }
+    folder = path;
+    const [x, y] = slots[slot++];
+    places[id] = { x, y, sector };
+  }
+  return { layout: { ...layout, places }, first };
+}

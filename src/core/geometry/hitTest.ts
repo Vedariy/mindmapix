@@ -6,7 +6,7 @@ import {
   isInFreeSubtree,
 } from '../model/document';
 import type { MapDocument, MindNode, Point } from '../model/types';
-import { computeRelationshipCurve } from './annotations';
+import { computeVisibleRelationshipCurve } from './annotations';
 import { type CubicBezier, evalCubic } from './bezier';
 import { measureNonTextContentUnit } from './fallbackVisuals';
 import {
@@ -541,7 +541,7 @@ export function findCanvasObjectsInRect(
     const src = doc.nodes[rel.sourceNodeId];
     const tgt = doc.nodes[rel.targetNodeId];
     if (!src || !tgt) continue;
-    const { curve, midPoint } = computeRelationshipCurve(src, tgt, rel.curvatureOffset ?? -60);
+    const { curve, midPoint } = computeVisibleRelationshipCurve(doc, src, tgt, rel.curvatureOffset ?? -60);
     if (curveIntersectsRect(curve, rect, 0.08, 0.92, 12)) {
       relIds.push(rel.id);
       continue;

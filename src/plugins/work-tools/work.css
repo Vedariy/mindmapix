@@ -1,0 +1,448 @@
+.wt-entry,
+.wt-pane,
+.wt-loading {
+  --work-fg: #20374a;
+  --work-muted: #53697b;
+  --work-bg: #fcfdfd;
+  --work-tint: #eef5f5;
+  --work-brand: #146b62;
+  --work-rule: #dae3e6;
+  color: var(--work-fg);
+  font:
+    14px/1.45 Inter,
+    system-ui,
+    sans-serif;
+  box-sizing: border-box;
+}
+.editor-shell[data-theme='dark'] .wt-entry,
+.wt-pane.dark {
+  --work-bg: #17232d;
+  --work-fg: #e1eaed;
+  --work-muted: #acbeca;
+  --work-rule: #394c59;
+  --work-tint: #24343f;
+  --work-brand: #197d73;
+  color-scheme: dark;
+}
+.wt-pane,
+.wt-loading {
+  position: fixed;
+  top: 66px;
+  bottom: 78px;
+  right: 14px;
+  width: min(450px, calc(100vw - 28px));
+  border: 1px solid var(--work-rule);
+  background: var(--work-bg);
+  border-radius: 20px;
+  padding: 18px;
+  box-shadow: 0 18px 54px #142e4229;
+  z-index: 6200;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.wt-pane.wide {
+  width: min(860px, 68vw);
+}
+.wt-pane > * {
+  flex-shrink: 0;
+}
+.wt-pane :where(p, pre, figure, h3, fieldset) {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.wt-pane pre {
+  white-space: pre-wrap;
+}
+.wt-pane h3 {
+  font-size: 15px;
+  font-weight: 650;
+}
+.wt-pane :where(p, small, summary, figcaption),
+.wt-subtitle {
+  font-size: 12.5px;
+  color: var(--work-muted);
+}
+.wt-pane small {
+  display: block;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.wt-pane :where(summary, a) {
+  cursor: pointer;
+}
+.wt-pane a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.wt-row,
+.wt-entry,
+.wt-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wt-header {
+  gap: 12px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid var(--work-rule);
+}
+.wt-header > div {
+  flex: 1;
+  min-width: 0;
+}
+.wt-subtitle {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.wt-row {
+  flex-wrap: wrap;
+}
+.wt-row > :is(input:not([type='checkbox']), progress, select) {
+  flex: 1;
+  min-width: 100px;
+  max-width: 100%;
+}
+.wt-pane :where(input, textarea, select, button):not(.excalidraw *),
+.wt-entry {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--work-rule);
+  border-radius: 10px;
+  background: var(--work-bg);
+  padding: 9px;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+.wt-pane :where(input:not([type='checkbox']), select, textarea):not(.excalidraw *) {
+  width: 100%;
+}
+.wt-pane :where(button):not(.excalidraw *),
+.wt-entry {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.wt-pane button:not(.excalidraw *):disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+.wt-pane button:not(.excalidraw *):enabled:hover,
+.wt-entry:hover {
+  background: var(--work-tint);
+}
+.wt-pane button.primary,
+.wt-pane button.primary:enabled:hover {
+  color: white;
+  border-color: transparent;
+  background: var(--work-brand);
+}
+.wt-pane .wt-save {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  padding: 12px;
+}
+.wt-pane .wt-actions {
+  display: grid;
+  gap: 8px;
+}
+.wt-incoming {
+  width: min(420px, 90vw);
+  border-radius: 18px;
+  border: 1px solid #819d9e;
+  padding: 20px;
+}
+.wt-incoming::backdrop {
+  background: #11253578;
+}
+.wt-incoming textarea {
+  font: inherit;
+  line-height: 1.5;
+  width: 100%;
+  margin-bottom: 14px;
+}
+.wt-incoming button {
+  padding: 9px 14px;
+  border-radius: 9px;
+  background: #146b62;
+  color: white;
+  cursor: pointer;
+}
+.wt-conn pre {
+  max-height: 220px;
+  overflow: auto;
+  font-size: 12px;
+}
+.wt-conn fieldset {
+  min-width: 0;
+}
+.wt-pane .wt-message {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.wt-pane .wt-actions button {
+  justify-content: flex-start;
+  text-align: left;
+  padding: 13px;
+  gap: 12px;
+  font-size: 14px;
+}
+.wt-actions span {
+  flex: 1;
+}
+.wt-actions svg {
+  flex: none;
+}
+.wt-message,
+.wt-conn,
+.wt-pane .wt-note {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--work-tint);
+}
+.wt-conn > * + *,
+.wt-conn fieldset > * + * {
+  margin-top: 10px;
+}
+.wt-pane .wt-conn > summary {
+  font-size: 14px;
+  font-weight: 600;
+  color: inherit;
+}
+.wt-grid,
+.wt-previews {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.wt-grid button {
+  min-height: 54px;
+}
+.wt-previews figure:only-child {
+  grid-column: 1/-1;
+}
+.wt-previews img {
+  width: 100%;
+  object-fit: contain;
+  max-height: 50vh;
+}
+.wt-checks > div {
+  border-bottom: 1px solid var(--work-rule);
+  padding: 8px 0;
+}
+.wt-checks details {
+  padding: 5px 0 0 30px;
+}
+.wt-done {
+  text-decoration: line-through;
+}
+.wt-pane input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--work-brand);
+}
+.wt-pane progress {
+  accent-color: var(--work-brand);
+}
+.wt-sketch {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 440px;
+  gap: 8px;
+}
+.wt-sketch.expanded {
+  position: fixed;
+  inset: 0;
+  background: var(--work-bg);
+  padding: 15px;
+  z-index: 2;
+  min-height: 0;
+}
+.wt-editor {
+  flex: 1;
+  min-height: 290px;
+  overflow: hidden;
+  border: 1px solid var(--work-rule);
+  border-radius: 12px;
+}
+.wt-pane:has(.expanded) .wt-message {
+  position: fixed;
+  z-index: 4;
+  right: 15px;
+  top: 76px;
+  max-width: 70vw;
+}
+@media (max-width: 760px) {
+  .wt-pane,
+  .wt-pane.wide {
+    inset: auto 0 0;
+    width: 100%;
+    height: 84dvh;
+    padding: 12px 14px;
+    border-radius: 18px 18px 0 0;
+  }
+  .wt-pane.wide {
+    height: 94dvh;
+  }
+  .wt-header {
+    padding-bottom: 7px;
+  }
+  .wt-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .wt-sketch.expanded {
+    padding: 6px;
+    overflow: auto;
+  }
+}
+.wx-section,
+.wx-conflict {
+  padding: 12px;
+  border-radius: 13px;
+  background: var(--work-tint);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.wx-section .wx-conflict {
+  border-left: 3px solid #ce9240;
+  background: var(--work-bg);
+}
+.wx-list > div {
+  padding: 5px 0 8px;
+  border-bottom: 1px solid var(--work-rule);
+}
+.wx-list textarea,
+.wx-table textarea {
+  font-size: 13px;
+  display: block;
+  resize: vertical;
+  min-height: 38px;
+}
+.wx-content {
+  flex: 1;
+  min-width: 0;
+}
+.wx-table {
+  overflow: auto;
+  max-height: 48vh;
+  max-width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--work-rule);
+}
+.wx-table table {
+  border-collapse: collapse;
+  text-align: left;
+  min-width: 100%;
+}
+.wx-table td,
+.wx-table th {
+  padding: 4px;
+  border-bottom: 1px solid var(--work-rule);
+}
+.wx-table th {
+  background: var(--work-tint);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-size: 12px;
+}
+.wx-table th:first-child {
+  white-space: nowrap;
+  min-width: 50px;
+  text-align: center;
+}
+.wx-table td:first-child {
+  text-align: center;
+}
+.wt-pane .wt-header {
+  position: sticky;
+  top: -18px;
+  z-index: 3;
+  background: var(--work-bg);
+  padding-top: 10px;
+}
+.wt-pane .wt-message {
+  z-index: 4;
+}
+.wx-table td:not(:first-child) {
+  min-width: 132px;
+}
+.wx-table td:nth-child(2) {
+  min-width: 190px;
+}
+.wx-table tbody tr:has(:checked) {
+  background: var(--work-tint);
+}
+.wx-table tr:last-child td {
+  border: 0;
+}
+.wx-table textarea {
+  background: transparent;
+  border-color: transparent;
+}
+.wx-table textarea:hover,
+.wx-table textarea:focus {
+  background: var(--work-bg);
+  border-color: var(--work-brand);
+}
+.wx-assembly svg {
+  width: 100%;
+  max-height: 320px;
+  background: #fff;
+  border-radius: 10px;
+}
+.wx-assembly figcaption {
+  margin-top: 4px;
+}
+.wx-section details[open] summary {
+  margin-bottom: 8px;
+}
+.wx-time {
+  margin: 4px 8px;
+  border-left: 2px solid var(--work-brand);
+  padding-left: 18px;
+}
+.wx-time button {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between !important;
+  position: relative;
+  width: 100%;
+  text-align: left;
+  margin-bottom: 10px;
+}
+.wx-time button::before {
+  content: '';
+  position: absolute;
+  left: -25px;
+  width: 10px;
+  height: 10px;
+  top: 18px;
+  border-radius: 50%;
+  background: var(--work-brand);
+  box-shadow: 0 0 0 3px var(--work-bg);
+}
+.wx-time time {
+  display: block;
+  color: var(--work-muted);
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.wx-time strong {
+  font-size: 14px;
+}

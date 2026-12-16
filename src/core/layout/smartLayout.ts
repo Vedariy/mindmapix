@@ -2918,6 +2918,7 @@ export function computeNewChildPlacement(
 
   if (parent.kind === 'central') {
     const rootGap = 22;
+    const quadrantOffset = 125;
     if (quadrantSlot) {
       const direction: 1 | -1 = quadrantSlot === 'ne' || quadrantSlot === 'se' ? 1 : -1;
       const isTop = quadrantSlot === 'ne' || quadrantSlot === 'nw';
@@ -2934,7 +2935,7 @@ export function computeNewChildPlacement(
       if (sameQuadrantSiblings.length === 0) {
         return {
           x: parent.geometry.x + direction * dist,
-          y: parent.geometry.y + (isTop ? -125 : 125),
+          y: parent.geometry.y + (isTop ? -quadrantOffset : quadrantOffset),
         };
       }
       const bounds = sameQuadrantSiblings.map((s) => measureVisibleSubtreeBoundsY(doc, s.id));
@@ -2978,12 +2979,19 @@ export function computeNewChildPlacement(
     const maxBottomY = Math.max(...bounds.map((b) => b.maxY));
     const candAboveY = Math.round(minTopY - rootGap - newBottomPad);
     const candBelowY = Math.round(maxBottomY + rootGap + newTopPad);
+    // Если все ветви на этой стороне уходят вверх или вниз, занимаем свободную
+    // четверть. Одного зазора между кончиками недостаточно для разведения дуг у центра.
+    const rootY = parent.geometry.y;
+    const x = parent.geometry.x + direction * dist;
+    if (sameSideSiblings.every((s) => s.geometry.y <= rootY)) {
+      return { x, y: Math.max(rootY + quadrantOffset, candBelowY) };
+    }
+    if (sameSideSiblings.every((s) => s.geometry.y >= rootY)) {
+      return { x, y: Math.min(rootY - quadrantOffset, candAboveY) };
+    }
     const distAbove = Math.abs(candAboveY - parent.geometry.y);
     const distBelow = Math.abs(candBelowY - parent.geometry.y);
-    return {
-      x: parent.geometry.x + direction * dist,
-      y: distBelow <= distAbove ? candBelowY : candAboveY,
-    };
+    return { x, y: distBelow <= distAbove ? candBelowY : candAboveY };
   }
 
   const dist = kind === 'box' ? 195 : 148;

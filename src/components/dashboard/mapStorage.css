@@ -1,0 +1,59 @@
+.map-storage[data-storage] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  vertical-align: middle;
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.4;
+  color: inherit;
+}
+.map-storage[data-storage] > svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  stroke-width: 1.8;
+}
+.map-storage[data-storage='browser'] > svg {
+  color: #91b1da;
+}
+.map-storage[data-storage='saved'] > svg {
+  color: #69daba;
+}
+.map-storage:is([data-storage='changed'], [data-storage='linked']) > svg {
+  color: #ffc788;
+}
+.map-storage[data-storage='download'] > svg {
+  color: #ccafff;
+}
+.uni-star .map-storage[data-storage] {
+  margin: 0 5px 2px 0;
+}
+.uni-detail .map-storage[data-storage] {
+  display: block;
+  color: #c4d6e6;
+}
+.uni-detail .map-storage[data-storage] svg {
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.uni-context .storage-legend {
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  color: #bfd0e5;
+}
+.uni-context:has(.storage-legend) {
+  flex-wrap: wrap;
+}
+.thought-recent .map-storage[data-storage] {
+  margin-left: 8px;
+}
+@media (max-width: 720px) {
+  .uni-context .storage-legend {
+    order: 3;
+    width: 100%;
+  }
+  .thought-recent .map-storage[data-storage] {
+    margin-left: 3px;
+  }
+}

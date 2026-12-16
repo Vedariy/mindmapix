@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import ReactDOM from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +25,7 @@ import {
   resetAllOnboardingProgress,
 } from '../../core/store/onboardingStore';
 import { getCachedAssetBytes } from '../../io/storage/mapRepository';
+import { decodeOmxArchive } from '../../io/omx/omxCodec';
 import { BUILTIN_PLUGINS, registerBuiltinPlugins } from '../../plugins';
 import { SCENARIO_GUIDE_SPECS } from '../../plugins/scenario-guides';
 
@@ -79,7 +81,8 @@ describe('Scenario Guides System & Comfort Ergonomic Mode (Ages 6–85+)', () =>
 
   it('загружает все книги docs/guides/*.md без пустых файлов через порт GuideBookContribution (включая Книгу 07 по Со-мышлению)', () => {
     const books = getRegisteredGuideBooks();
-    expect(books.length).toBe(8);
+    expect(books.length).toBe(11);
+    expect(books.some((b) => b.category === 'integrations')).toBe(true);
     expect(books.some((b) => b.fileName === '07-cothinking-and-ai-centaur.md')).toBe(true);
 
     for (const book of books) {
@@ -113,8 +116,8 @@ describe('Scenario Guides System & Comfort Ergonomic Mode (Ages 6–85+)', () =>
     }
   });
 
-  it('генерирует валидные стартовые карты и Split-Screen .md шпаргалки для всех 15 жизненных и когнитивных сценариев', () => {
-    expect(SCENARIO_GUIDE_SPECS).toHaveLength(15);
+  it('генерирует валидные стартовые карты и Split-Screen .md шпаргалки для всех 16 жизненных и когнитивных сценариев', () => {
+    expect(SCENARIO_GUIDE_SPECS).toHaveLength(16);
     const allTemplates = getRegisteredTemplates();
     const decoder = new TextDecoder();
 
@@ -168,6 +171,29 @@ describe('Scenario Guides System & Comfort Ergonomic Mode (Ages 6–85+)', () =>
     const seniorsTpl = allTemplates.find((t) => t.id === 'guide-seniors-family-health')!;
     expect(kidsTpl.recommendsComfortMode).toBe(true);
     expect(seniorsTpl.recommendsComfortMode).toBe(true);
+  });
+
+  it('открывает один и тот же бизнес-сценарий из шаблона и переносимой карты с обоими гайдами', () => {
+    const template = getRegisteredTemplates().find(t => t.id === 'guide-business-map')!;
+    const archive = decodeOmxArchive(readFileSync('docs/examples/business.omx'), true);
+    for (const { document: doc, assetBlobs } of [template.createBundle(), archive]) {
+      const root = doc.nodes[doc.rootIds[0]!]!;
+      const branches = root.childrenIds.map(id => doc.nodes[id]!);
+      expect(branches).toHaveLength(11);
+      expect(branches.filter(n => !n.collapsed).map(n => n.text).sort())
+        .toEqual(['Возможности', 'Клиенты', 'Ресурсы']);
+      expect(branches.find(n => n.text === 'Пять вопросов')?.childrenIds).toHaveLength(5);
+      const roles = branches.find(n => n.text === 'Роли ИИ')!.childrenIds;
+      expect(roles).toHaveLength(7);
+      for (const id of roles) expect(doc.nodes[id]!.attachments.notesHtml).toBeTruthy();
+      expect(doc.relationships).toHaveLength(4);
+      const files = root.attachments.attachedFiles!;
+      expect(files.map(f => f.name)).toEqual(['09-new-revenue.md', '08-business-map.md']);
+      for (const file of files) {
+        const guide = getRegisteredGuideBooks().find(b => b.fileName === file.name)!;
+        expect(new TextDecoder().decode(assetBlobs[file.assetId])).toBe(guide.markdown);
+      }
+    }
   });
 
   it('открывает шпаргалку сценария в Split-Screen из ScenarioGuidesModal без мутации узлов текущей карты', () => {

@@ -2,12 +2,14 @@
 import React from 'react';
 import type { MapDocument, Point } from '../../core/model/types';
 import { clip, type Box, type scene } from './scene';
+import { FieldHalo, FieldCard } from './FieldPreview';
 
 export type Ghost = {
   at: Point;
   label: string;
   topics: string[];
   hints: { id: string; distance: number }[];
+  field?: { question: string; parts: string[] };
 };
 export function Layer({
   doc,
@@ -60,21 +62,49 @@ export function Layer({
   const at = ghost?.at ?? p?.position;
   const topics = ghost?.topics ?? p?.contextRefs ?? [];
   const hints = ghost?.hints ?? [];
+  const drag = React.useRef<{ id: number; from: Point; offset: Point } | null>(null);
+  function interrupt(e: React.PointerEvent<SVGSVGElement>) {
+    if (drag.current?.id !== e.pointerId) return;
+    if (ghost) move(drag.current.from);
+    drag.current = null;
+  }
+  React.useEffect(() => {
+    if (!ghost) drag.current = null;
+  }, [!!ghost]);
   return (
     <svg
       className={'ts-layer' + (ghost ? ' is-preview' : '')}
       width="100%"
       height="100%"
       onPointerDown={(e) => {
-        if (ghost && e.button === 0) {
-          e.currentTarget.setPointerCapture?.(e.pointerId);
-          move(point(e));
+        if (!ghost || e.button !== 0 || drag.current) return;
+        const start = point(e);
+        const onCard = (e.target as Element).closest('[data-field-card]');
+        const offset = onCard
+          ? { x: ghost.at.x - start.x, y: ghost.at.y - start.y }
+          : { x: 0, y: 0 };
+        drag.current = { id: e.pointerId, from: ghost.at, offset };
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        if (!onCard) move(start);
+        // Keep canvas shortcuts and Escape in the panel after a pointer gesture.
+        if (ghost.field) {
+          e.preventDefault();
+          e.currentTarget.parentElement
+            ?.querySelector<HTMLElement>('.ts-head h2')
+            ?.focus({ preventScroll: true });
         }
       }}
       onPointerMove={(e) => {
-        if (ghost && e.buttons === 1 && e.currentTarget.hasPointerCapture(e.pointerId))
-          move(point(e));
+        const capture = drag.current;
+        if (!ghost || capture?.id !== e.pointerId || !(e.buttons & 1)) return;
+        const p = point(e);
+        move({ x: p.x + capture.offset.x, y: p.y + capture.offset.y });
       }}
+      onPointerUp={(e) => {
+        if (drag.current?.id === e.pointerId) drag.current = null;
+      }}
+      onPointerCancel={interrupt}
+      onLostPointerCapture={interrupt}
     >
       <g transform={`translate(${x} ${y}) scale(${zoom})`}>
         {model.contours.map(({ id, pathD, at, color, label }) => (
@@ -108,9 +138,21 @@ export function Layer({
             const cx = Math.max(b.minX, Math.min(b.maxX, at.x));
             const cy = Math.max(b.minY, Math.min(b.maxY, at.y));
             const chosen = topics.includes(id);
-            const opacity = chosen
-              ? 1
-              : Math.max(0, 1 - (hints.find((h) => h.id === id)?.distance ?? 0) / 160);
+            const hint = hints.find((h) => h.id === id);
+            if (ghost?.field) {
+              return (
+                <FieldHalo
+                  key={id}
+                  box={b}
+                  at={at}
+                  zoom={zoom}
+                  selected={chosen}
+                  question={ghost.field.question}
+                  intensity={hint ? Math.max(0, 1 - hint.distance / 160) : 0}
+                />
+              );
+            }
+            const opacity = chosen ? 1 : Math.max(0, 1 - (hint?.distance ?? 0) / 160);
             return (
               <g key={id} opacity={opacity}>
                 <path
@@ -165,27 +207,33 @@ export function Layer({
             </text>
           </g>
         ))}
-        {ghost && (
+        {ghost?.field ? (
           <g transform={`translate(${ghost.at.x} ${ghost.at.y})`}>
-            <rect
-              x="-100"
-              y="-30"
-              width="200"
-              height="60"
-              rx="15"
-              fill={paper}
-              fillOpacity=".88"
-              stroke={accent}
-              strokeWidth="2"
-              strokeDasharray="5 4"
-            />
-            <text textAnchor="middle" fill={accent} fontSize="11" y="-6">
-              ПРЕДПРОСМОТР
-            </text>
-            <text textAnchor="middle" fill={ink} fontSize="13" y="16">
-              {clip(ghost.label, 21)}
-            </text>
+            <FieldCard {...ghost.field} label={ghost.label} zoom={zoom} />
           </g>
+        ) : (
+          ghost && (
+            <g transform={`translate(${ghost.at.x} ${ghost.at.y})`}>
+              <rect
+                x="-100"
+                y="-30"
+                width="200"
+                height="60"
+                rx="15"
+                fill={paper}
+                fillOpacity=".88"
+                stroke={accent}
+                strokeWidth="2"
+                strokeDasharray="5 4"
+              />
+              <text textAnchor="middle" fill={accent} fontSize="11" y="-6">
+                ПРЕДПРОСМОТР
+              </text>
+              <text textAnchor="middle" fill={ink} fontSize="13" y="16">
+                {clip(ghost.label, 21)}
+              </text>
+            </g>
+          )
         )}
       </g>
     </svg>

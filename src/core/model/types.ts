@@ -768,6 +768,12 @@ export interface MapDocument {
 }
 
 export interface MapSummary {
+  /** Local evidence of an OMX write. Never serialized into the map document. */
+  localFile?: {
+    state: 'saved' | 'changed' | 'linked' | 'download' | 'unknown' | 'found';
+    name?: string;
+    savedAt?: string;
+  };
   id: string;
   title: string;
   updatedAt: string;

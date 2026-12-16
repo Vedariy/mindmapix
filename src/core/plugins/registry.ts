@@ -450,6 +450,10 @@ export function getRegisteredFastCaptureAddons(
   return out;
 }
 
+export function getRegisteredIntegrations(state = pluginRegistryStore.state) {
+  return getEnabledPlugins(state).flatMap((p) => p.integrations ?? []);
+}
+
 export function useRegisteredToolbarControls(): ToolbarControlContribution[] {
   const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);

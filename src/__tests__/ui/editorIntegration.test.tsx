@@ -61,6 +61,107 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     container.remove();
   });
 
+  it.each([-1, 1])('скрепка остаётся на месте при переходе с соседней ветки, сторона %i', async (dir) => {
+    const doc = createEmptyMapDocument('Карта');
+    const editor = createEditorStore(doc);
+    const add = (y: number) => editor.addChildNode(doc.rootIds[0]!, 'organic', {
+      text: 'Ветка', position: { x: dir * 450, y }, startEdit: false,
+    })!;
+    const leaf = add(-42);
+    const neighbor = add(-109);
+    const file = { id: 'file', originalName: 'file.md', mimeType: 'text/markdown', byteSize: 42 };
+    editor.attachFileToNode(leaf, file);
+    editor.setHoveredNode(neighbor);
+    const open = vi.fn();
+    await act(async () => {
+      root.render(<MindMapCanvas editor={editor} spacePressed={false}
+        onOpenInspectorTab={() => {}} onOpenAttachedFiles={open} />);
+    });
+    const row = () => container.querySelector(`[data-node-badges="${leaf}"]`)!;
+    const position = () => row().querySelector('g')!.getAttribute('transform');
+    const initial = position();
+    expect(row().getAttribute('data-badge-stack-dir')).toBe(String(-dir));
+    await act(async () => {
+      row().dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    });
+    expect(container.querySelector('.branch-target-gizmo')).toBeNull();
+    expect(position()).toBe(initial);
+    await act(async () => {
+      row().querySelector('rect')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(open).toHaveBeenCalledWith([expect.objectContaining({ assetId: file.id })], 0, 'Ветка');
+    await act(async () => {
+      row().dispatchEvent(new MouseEvent('pointerout', { bubbles: true }));
+      editor.setHoveredNode(leaf);
+    });
+    expect(container.querySelector('.branch-target-gizmo')?.getAttribute('data-gizmo-node-id')).toBe(leaf);
+    const shifted = position();
+    expect(shifted).not.toBe(initial);
+    await act(async () => {
+      row().dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    });
+    expect(position()).toBe(shifted);
+  });
+
+  it('показывает пульт новой ветки или блока после подтверждения текста, скрывает при вводе и отмене', async () => {
+    const doc = createEmptyMapDocument('Trexwallet');
+    const editor = createEditorStore(doc);
+    const rootId = doc.rootIds[0]!;
+    editor.startEditing(rootId);
+    editor.setHoveredNode(rootId);
+    await act(async () => {
+      root.render(
+        <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />,
+      );
+    });
+    const input = () => container.querySelector<HTMLTextAreaElement>('.inline-editor-textarea')!;
+    const gizmo = () => container.querySelector('.branch-target-gizmo');
+    const toolbar = () => container.querySelector('.node-creation-toolbar');
+    const press = (key: string) => act(async () => {
+      input().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+    const typeDraft = async (text: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), text);
+        input().dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(document.activeElement).toBe(input());
+      expect(toolbar()).toBeNull();
+      expect(gizmo()).toBeNull();
+    };
+
+    await press('Tab');
+    const branchId = editor.store.state.editingNodeId!;
+    expect(branchId).not.toBe(rootId);
+    expect(toolbar()).toBeNull();
+    expect(gizmo()).toBeNull();
+    await typeDraft('Мой текст');
+    await press('Enter');
+    expect(editor.store.state.doc.nodes[branchId]!.text).toBe('Мой текст');
+    expect(gizmo()?.getAttribute('data-gizmo-node-id')).toBe(branchId);
+    const color = toolbar()!.querySelector<HTMLButtonElement>('.color-swatch:not(.selected)')!;
+    await act(async () => { color.click(); });
+    expect(editor.store.state.doc.nodes[branchId]!.style.branchColor).toBe(color.title);
+
+    await act(async () => { editor.addChildNode(branchId, 'box'); });
+    const boxId = editor.store.state.editingNodeId!;
+    await typeDraft('Мой блок');
+    await press('Enter');
+    expect(editor.store.state.doc.nodes[boxId]!.text).toBe('Мой блок');
+    expect(gizmo()?.getAttribute('data-gizmo-node-id')).toBe(boxId);
+    expect(toolbar()).not.toBeNull();
+
+    await act(async () => { editor.addChildNode(boxId, 'organic'); });
+    await typeDraft('Продолжение');
+    await press('Tab');
+    const cancelledId = editor.store.state.editingNodeId!;
+    expect(toolbar()).toBeNull();
+    expect(gizmo()).toBeNull();
+    await press('Escape');
+    expect(editor.store.state.doc.nodes[cancelledId]).toBeUndefined();
+    expect(toolbar()).toBeNull();
+  });
+
   it('в Потоке держит ввод на виду и сохраняет черновик и фильтры при закрытии инструментов', async () => {
     const editor = createEditorStore(createEmptyMapDocument('Мастерская'));
     await act(async () => { root.render(<FastCaptureView editor={editor} />); });
@@ -397,6 +498,43 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(container.querySelector('.relationship-curvature-handle')).not.toBeNull();
     expect(container.querySelector('.relationship-quick-bar')).not.toBeNull();
 
+    const chooseDirection = async (mode: string) => {
+      const button = container.querySelector(`[data-rel-direction="${mode}"]`)!;
+      await act(async () => {
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(button.getAttribute('aria-pressed')).toBe('true');
+    };
+    const edgeMarker = (end: string) =>
+      container.querySelector(`.relationship-edge path[marker-${end}]`);
+    await chooseDirection('both');
+    expect(edgeMarker('start')).not.toBeNull();
+    expect(edgeMarker('end')).not.toBeNull();
+    expect(container.querySelector('.inspector-drawer')?.textContent).toContain(
+      'Источник А ↔ Приёмник Б',
+    );
+    await chooseDirection('none');
+    expect(edgeMarker('start')).toBeNull();
+    expect(edgeMarker('end')).toBeNull();
+    expect(container.querySelector('.inspector-drawer')?.textContent).toContain(
+      'Источник А — Приёмник Б',
+    );
+    expect(renderStandaloneSvg(editor.store.state.doc, {})).not.toContain('marker-end=');
+    const weak = editor.store.state.doc.relationships![0]!;
+    // Первый узел справа. Из слабой связи делаем обратную одним действием.
+    await chooseDirection('positive');
+    expect(edgeMarker('start')).toBeNull();
+    expect(edgeMarker('end')).not.toBeNull();
+    expect(editor.store.state.doc.relationships![0]).toMatchObject({
+      sourceNodeId: branchB, targetNodeId: branchA, label: weak.label,
+      curvatureOffset: -weak.curvatureOffset!, style: { arrowEnds: 'end' },
+    });
+    await act(async () => {
+      editor.undo();
+    });
+    expect(editor.store.state.doc.relationships![0]).toEqual(weak);
+    await chooseDirection('negative');
+
     // Инлайн-редактирование подписи прямо на холсте без window.prompt
     await act(async () => {
       editor.startEditingRelationship(relId);
@@ -503,6 +641,12 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
 
     // SVG-экспорт корректно рендерит цветные двусторонние стрелки, пунктир точками, подпись с иконкой и встроенную картинку
     const svgOut = renderStandaloneSvg(editor.store.state.doc, { 'rel-img-asset': fakePng });
+    const edge = container.querySelector('.relationship-edge path[marker-start][marker-end]')!;
+    const path = edge.getAttribute('d')!;
+    const sourceBox = editor.store.state.doc.nodes[branchB]!;
+    expect(path.startsWith(`M ${sourceBox.geometry.x.toFixed(2)} ${sourceBox.geometry.y.toFixed(2)} `)).toBe(false);
+    expect(svgOut).toContain(`d="${path}"`);
+    expect(container.querySelector(`[id="rel-arrow-end-${relId}"]`)?.getAttribute('refX')).toBe('8');
     expect(svgOut).toContain('stroke="#e11d48"');
     expect(svgOut).toContain('stroke-dasharray="2.5 5"');
     expect(svgOut).toContain('marker-start="url(#exp-rel-start-');

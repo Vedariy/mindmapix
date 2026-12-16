@@ -1,5 +1,5 @@
 import {
-  computeRelationshipCurve,
+  computeVisibleRelationshipCurve,
   computeSubtreeCloudPath,
 } from '../../core/geometry/annotations';
 import {
@@ -78,7 +78,7 @@ export function renderStandaloneSvg(
   };
 
   const defs: string[] = [
-    `<marker id="exp-rel-arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M 1 1 L 8 4.5 L 1 8 Z" fill="#65a30d" /></marker>`,
+    `<marker id="exp-rel-arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M 1 1 L 8 4.5 L 1 8 Z" fill="#65a30d" /></marker>`,
   ];
   const boundariesSvg: string[] = [];
   const branchesSvg: string[] = [];
@@ -102,13 +102,13 @@ export function renderStandaloneSvg(
     const src = doc.nodes[rel.sourceNodeId];
     const tgt = doc.nodes[rel.targetNodeId];
     if (!src || !tgt) continue;
-    const { curve, midPoint } = computeRelationshipCurve(src, tgt, rel.curvatureOffset ?? -60);
+    const { curve, midPoint } = computeVisibleRelationshipCurve(doc, src, tgt, rel.curvatureOffset ?? -60);
     const relColor = rel.color || '#65a30d';
     const safeRelId = escapeXml(rel.id);
     const endMarkerId = `exp-rel-end-${safeRelId}`;
     const startMarkerId = `exp-rel-start-${safeRelId}`;
     defs.push(
-      `<marker id="${endMarkerId}" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M 1 1 L 8 4.5 L 1 8 Z" fill="${escapeXml(relColor)}" /></marker>`,
+      `<marker id="${endMarkerId}" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M 1 1 L 8 4.5 L 1 8 Z" fill="${escapeXml(relColor)}" /></marker>`,
     );
 
     const lineStyle = rel.style?.lineStyle ?? 'dashed';
@@ -125,7 +125,7 @@ export function renderStandaloneSvg(
     let markerStartAttr = '';
     if (arrowEnds === 'both') {
       defs.push(
-        `<marker id="${startMarkerId}" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto-start-reverse"><path d="M 1 1 L 8 4.5 L 1 8 Z" fill="${escapeXml(relColor)}" /></marker>`,
+        `<marker id="${startMarkerId}" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto-start-reverse"><path d="M 1 1 L 8 4.5 L 1 8 Z" fill="${escapeXml(relColor)}" /></marker>`,
       );
       markerStartAttr = ` marker-start="url(#${startMarkerId})"`;
     }

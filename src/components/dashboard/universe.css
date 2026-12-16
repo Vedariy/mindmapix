@@ -50,23 +50,40 @@
   color: var(--glow);
   background: none;
 }
+/* The emitting surface and its halo share a centre. The button remains
+   the hit target and the inner element carries only the selection rings. */
+.uni-field .uni-star {
+  --core-size: var(--size);
+  --light-size: calc(5 * var(--core-size));
+  box-shadow: none;
+}
+.uni-field .uni-star::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  width: var(--light-size);
+  height: var(--light-size);
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(circle closest-side, white 0% 3%, #ffffffcf 6%, transparent 15%),
+    radial-gradient(ellipse 46% 1.4%, #ffffff85, transparent),
+    radial-gradient(ellipse 1.4% 38%, #ffffff75, transparent),
+    radial-gradient(
+      circle closest-side,
+      currentColor 0% 6%,
+      color-mix(in srgb, currentColor 82%, transparent) 11%,
+      color-mix(in srgb, currentColor 40%, transparent) 20%,
+      color-mix(in srgb, currentColor 15%, transparent) 37%,
+      color-mix(in srgb, currentColor 5%, transparent) 63%,
+      transparent 100%
+    );
+}
 .uni-star i {
   position: absolute;
+  pointer-events: none;
   display: block;
-  width: var(--size);
-  height: var(--size);
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at 44% 38%,
-    white 1%,
-    currentColor 22%,
-    color-mix(in srgb, currentColor 48%, #0c1930) 58%,
-    #08142b 75%
-  );
-  box-shadow:
-    0 0 6px currentColor,
-    0 0 32px color-mix(in srgb, currentColor 55%, transparent),
-    0 0 86px 15px color-mix(in srgb, currentColor 22%, transparent);
+  width: var(--core-size);
+  height: var(--core-size);
 }
 .uni-star i:before,
 .uni-star i:after {
@@ -379,9 +396,8 @@
     top: calc(100% + 3px);
     max-width: 26cqw;
   }
-  .uni-star i {
-    width: 17px;
-    height: 17px;
+  .uni-field .uni-star:not(.found-star) {
+    --core-size: 17px;
   }
   .uni-mini .uni-expand {
     min-height: 34px;
@@ -425,9 +441,7 @@
   .uni-star i,
   .uni-star i:before,
   .uni-star i:after {
-    transition:
-      opacity 0.2s,
-      box-shadow 0.2s;
+    transition: opacity 0.2s;
   }
   .universe {
     animation: uni-open 0.32s ease-out;

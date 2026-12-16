@@ -202,6 +202,7 @@ export function TrustArt({
   return (
     <svg
       className="entry-art trust-art"
+      data-complete={t === duration}
       viewBox="0 0 440 280"
       aria-hidden={!expanded}
       role="img"

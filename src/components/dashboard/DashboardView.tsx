@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+import { MapStorage } from './MapStorage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUp,
@@ -77,9 +78,11 @@ import {
   useOnboardingState,
 } from '../../core/store/onboardingStore';
 import { importImxArchive } from '../../io/imx/imxImporter';
+import { DiscoveryDialog } from './DiscoveryDialog';
 import { BackupDialog, type BackupRequest } from './BackupDialog';
 import { isWorkspaceBackupArchive } from '../../io/omx/workspaceBackupCodec';
 import {
+  parseAnyMapFile,
   mapQueryKeys,
   mapsListQueryOptions,
   soilSeedsListQueryOptions,
@@ -101,7 +104,8 @@ import {
   SoilSeedGlyph,
 } from '../common/IntentionGlyphs';
 import { Universe } from './Universe';
-import { remember, returning } from './universeModel';
+import { createId } from '../../core/model/document';
+import { placeDiscoveries, readLayout, layoutKey, remember, returning } from './universeModel';
 import { useEntryStudy } from './EntryStudy';
 import { ThoughtPortal } from './ThoughtPortal';
 import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
@@ -109,6 +113,7 @@ import {
   GUIDE_CATEGORY_CHIPS,
   type GuideFilterCategoryId,
   formatComplexityBadge,
+  templatesInCategory,
 } from '../guides/guideCategories';
 import { AdminWorkbenchModal } from '../settings/AdminWorkbenchModal';
 import { AppSettingsModal } from '../settings/AppSettingsModal';
@@ -263,7 +268,13 @@ export interface DashboardViewProps {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const queryClient = useQueryClient();
-  const { data: maps = [], isLoading } = useQuery(mapsListQueryOptions());
+  const { data: summaries = [], isLoading } = useQuery(mapsListQueryOptions());
+  const [foundFiles, setFoundFiles] = useState(new Map<string, string>());
+  const maps = useMemo(() => summaries.map((map): MapSummary => {
+    const name = foundFiles.get(map.id);
+    if (!name || (map.localFile && map.localFile.state !== 'download')) return map;
+    return { ...map, localFile: { state: 'found', name } };
+  }), [summaries, foundFiles]);
   const { data: workspaces = [] } = useQuery(workspacesListQueryOptions());
   const { data: soilSeeds = [] } = useQuery(soilSeedsListQueryOptions());
 
@@ -332,6 +343,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
 
   // Панели и меню верхней среды
   const [soilOpen, setSoilOpen] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
   const [backupQueue, setBackupQueue] = useState<BackupRequest[]>([]);
   const backup = backupQueue[0];
   const [highlight, setHighlight] = useState<Set<string> | null>(null);
@@ -371,6 +383,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const [exampleIndex, setExampleIndex] = useState<number | null>(null);
   const [showSurfaces, setShowSurfaces] = useState(false);
   const libraryRef = useRef<HTMLDivElement>(null);
+  const [discoveryVersion, setDiscoveryVersion] = useState(0);
   const lastSector = useRef<number | null>(null);
   const focusLibrary = (search: boolean) => {
     const target = search ? searchInputRef.current : libraryRef.current;
@@ -398,10 +411,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const starterOpen = starterManualOpen ?? (!isInStream && !isLoading && maps.length === 0);
 
   const filteredPluginTemplates = useMemo(
-    () =>
-      guideCategory === 'all'
-        ? pluginTemplates
-        : pluginTemplates.filter((tpl) => tpl.category === guideCategory),
+    () => templatesInCategory(pluginTemplates, guideCategory),
     [pluginTemplates, guideCategory],
   );
 
@@ -450,7 +460,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   // Глобальные клавиши домашнего экрана: `/` — поиск, `⌥⇧S` — фокус на Устье/Почву, `Esc` — закрытие поповеров
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (settingsOpen || soilOpen || backup) return;
+      if (settingsOpen || soilOpen || backup || discovering) return;
 
       if (e.altKey && e.shiftKey && e.code === 'KeyS') {
         e.preventDefault();
@@ -507,7 +517,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointerdown', onPointerDown);
     };
-  }, [surface, exampleIndex, isInStream, settingsOpen, soilOpen, openMenuMapId, backup, wsOverflowOpen, expandedSubmapParentId]);
+  }, [surface, exampleIndex, isInStream, settingsOpen, soilOpen, openMenuMapId, backup, discovering, wsOverflowOpen, expandedSubmapParentId]);
 
   const changeLibraryLayout = (next: LibraryLayout) => {
     setLibraryLayout(next);
@@ -1173,10 +1183,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
 
   const universe = (expanded: boolean) => (
     <Universe
+      key={discoveryVersion}
       maps={backup && expanded ? maps : workspaceScopedMaps}
       backupIds={highlight}
       backupFocus={backupFocus}
       backups={openBackup}
+      discover={() => setDiscovering(true)}
       all={maps}
       expanded={expanded}
       lastSector={lastSector}
@@ -1592,6 +1604,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                 <span>Импорт файла…</span>
               </button>
 
+              <button type="button" className="dash-footer-action" onClick={() => setDiscovering(true)}>
+                <Search size={15} /> Найти карты на диске
+              </button>
               <button
                 type="button"
                 className="dash-footer-action"
@@ -2193,7 +2208,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     </div>
                   )}
 
-                  <div className="dash-starter-grid">
+                  <div className="dash-starter-grid" data-category={guideCategory}>
                     {guideCategory === 'all' && (
                       <>
                         <button
@@ -2246,6 +2261,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                           key={tpl.id}
                           type="button"
                           data-template-card={tpl.id}
+                          data-template-category={tpl.category}
                           className="dash-starter-card"
                           disabled={createMapMutation.isPending}
                           onClick={async () => {
@@ -2865,6 +2881,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <h3 className="map-card-title">{m.title}</h3>
                           <div className="map-card-subline">
+                            <MapStorage map={m} />
                             <span className="map-card-date">
                               {new Date(m.updatedAt).toLocaleString('ru-RU', {
                                 day: '2-digit',
@@ -3050,6 +3067,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                   />
                   <div className="maps-list-main">
                     <div className="maps-list-title">{m.title}</div>
+                    <MapStorage map={m} />
                     {(m.parentMapId ||
                       m.activeFocusLabel ||
                       m.intentionLabel ||
@@ -3114,6 +3132,39 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       />
 
       <AppSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} onBackups={openBackup} />
+      {discovering && (
+        <DiscoveryDialog
+          maps={maps}
+          accept={importAccept}
+          matches={files => {
+            const matches = new Map<string, string>();
+            for (const file of files) if (file.id) matches.set(file.id, file.name);
+            setFoundFiles(matches);
+          }}
+          close={() => setDiscovering(false)}
+          open={id => { setDiscovering(false); onOpenMap(id); }}
+          saveCopy={async file => {
+            const bundle = await parseAnyMapFile(file);
+            bundle.document.id = createId({ entity: 'map', origin: 'import' });
+            bundle.document.meta.workspaceId = targetWorkspaceId;
+            await mapRepository.insertBackup([], [bundle], []);
+            return bundle.document.id;
+          }}
+          showCopies={async added => {
+            await queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+            const { layout, first } = placeDiscoveries(readLayout(), added);
+            localStorage.setItem(layoutKey, JSON.stringify(layout));
+            lastSector.current = first;
+            setDiscoveryVersion(v => v + 1);
+          }}
+          add={async file => {
+            const { document } = await importFileMutation.mutateAsync({ file, workspaceId: targetWorkspaceId });
+            setDiscovering(false);
+            if (isInStream) remember({ id: document.id, expanded: true });
+            onOpenMap(document.id);
+          }}
+        />
+      )}
       {backup && (
         <BackupDialog
           key={backupQueue.length}

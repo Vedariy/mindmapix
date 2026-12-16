@@ -64,7 +64,7 @@ export const workspacesListQueryOptions = () =>
 export const mapsListQueryOptions = () =>
   queryOptions({
     queryKey: mapQueryKeys.list(),
-    queryFn: () => mapRepository.listSummaries(),
+    queryFn: () => mapRepository.listSummariesWithStorage(),
   });
 
 export const mapDetailQueryOptions = (mapId: string) =>

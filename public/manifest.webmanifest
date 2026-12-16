@@ -5,6 +5,12 @@
   "description": "Local-First organic mind mapping suite with .imx/.mmap/.mytx import, Workspaces, Nested Sub-maps, Split-Screen reader, and E2EE P2P collaboration.",
   "start_url": "./",
   "scope": "./",
+  "share_target": {
+    "action": "./share-incoming",
+    "method": "POST",
+    "enctype": "application/x-www-form-urlencoded",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
   "display": "standalone",
   "orientation": "any",
   "background_color": "#0f172a",

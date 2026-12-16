@@ -29,6 +29,7 @@ import type {
   NodeKind,
   NodePresentation,
   NodeProjection,
+  Relationship,
 } from './types';
 
 export {
@@ -42,6 +43,13 @@ export {
 
 export function createId(hint?: EntityIdHint): string {
   return generateEntityId(hint);
+}
+
+export function relationshipEndpointsLabel(doc: MapDocument, rel: Relationship): string {
+  const source = doc.nodes[rel.sourceNodeId]?.text || 'Узел';
+  const target = doc.nodes[rel.targetNodeId]?.text || 'Узел';
+  const symbol = { end: '→', both: '↔', none: '—' }[rel.style?.arrowEnds ?? 'end'];
+  return `${source} ${symbol} ${target}`;
 }
 
 export function getNodeDepth(doc: MapDocument, nodeId: string): number {

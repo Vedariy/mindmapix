@@ -65,6 +65,8 @@ export type CoreContentPayload =
 export interface PluginContentPayload {
   type: `plugin:${string}`;
   assetIds?: string[];
+  /** Local node links indexed by the plugin's stable item / figure IDs. */
+  nodeRefs?: Record<string, string>;
   data: Record<string, unknown>;
 }
 

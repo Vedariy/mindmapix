@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+import { MapStorage } from './MapStorage';
 import React, { useMemo, useState } from 'react';
 import { rollupSubmapPulse } from '../../core/model/gardenPulseAndLod';
 import {
@@ -526,6 +527,7 @@ export const MycorrhizaConstellationView: React.FC<MycorrhizaConstellationViewPr
           <div className="mycorrhiza-hover-inspector">
             <div className="mycorrhiza-hover-main">
               <strong>{hoveredSummary.title}</strong>
+              <MapStorage map={hoveredSummary} />
               <span className="dash-quiet-tag">{hoveredSummary.nodeCount} узлов</span>
               {hoveredSummary.activeFocusLabel && (
                 <span className="dash-quiet-tag is-horizon">

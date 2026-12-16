@@ -45,7 +45,7 @@
 }
 .entry-title {
   font:
-    clamp(24px, 2.55vw, 42px)/1.2 Georgia,
+    clamp(20px, 2.55vw, 42px)/1.2 Georgia,
     serif;
   color: #f2f7ff;
   text-align: center;
@@ -54,7 +54,17 @@
   display: flex;
   gap: 6px;
   align-items: center;
-  animation: entry-arrive 0.45s 0.8s both;
+}
+.entry-scene :is(.entry-title, .entry-begin) {
+  opacity: 0;
+  transition: opacity .45s;
+}
+.entry-scene[data-playing="true"]:first-child :is(.entry-title, .entry-begin) {
+  opacity: 1;
+  transition-delay: 6.8s;
+}
+.entry-scene[data-playing="true"]:has([data-complete="true"]) :is(.entry-title, .entry-begin) {
+  opacity: 1;
 }
 @keyframes entry-arrive {
   from {
@@ -79,32 +89,15 @@
   transform-box: view-box;
   transform-origin: center;
 }
-.entry-scene:is(:hover, :focus-visible) .entry-seed,
+.entry-scene[data-playing="true"] .entry-seed,
 .seed-handle .entry-seed {
   animation: entry-breathe 6.8s ease-in-out infinite;
 }
 @keyframes entry-breathe {
   50% {
-    transform: scale(1.095) rotate(5deg);
-    filter: brightness(1.24);
+    transform: scale(1.55);
+    filter: drop-shadow(0 0 7px #71ffd6);
   }
-}
-.entry-contour {
-  opacity: 0;
-  transition: opacity 1s;
-}
-.entry-threads {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  transition: stroke-dashoffset 1.6s ease;
-}
-.entry-scene:is(:hover, :focus-visible) .entry-threads {
-  stroke-dashoffset: 0;
-  transition-duration: 3.8s;
-}
-.entry-scene:is(:hover, :focus-visible) .entry-contour {
-  opacity: 0.7;
-  transition: opacity 1.7s 1.85s;
 }
 .trust-idle {
   animation: trust-breath 7s ease-in-out infinite;
@@ -277,9 +270,6 @@
   .thought-portal .entry-scene svg.entry-art {
     height: 25vw;
   }
-  .entry-orb text {
-    font-size: 20px;
-  }
   .entry-body .thought-actions {
     gap: 0;
   }
@@ -324,7 +314,7 @@
   }
   .entry-scenes .entry-title {
     min-height: 0;
-    font-size: 20px;
+    font-size: clamp(16px, 4.7vw, 20px);
   }
   .thought-portal .entry-scenes button.entry-scene {
     gap: 4px;
@@ -332,10 +322,14 @@
   .thought-portal .entry-scenes button.entry-scene:is(:hover, :focus-visible) {
     transform: none;
   }
-  .entry-scenes .entry-orb text {
-    font-size: 18px;
-  }
   .entry-body {
     padding: 16px 0;
   }
+}
+.entry-scene[data-playing="false"] .entry-orb {
+  transition: transform .65s ease-in-out;
+}
+.entry-scene[data-playing="false"] .entry-clusters {
+  opacity: 0;
+  transition: opacity .28s ease-out;
 }

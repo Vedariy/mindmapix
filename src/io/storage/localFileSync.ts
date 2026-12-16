@@ -64,6 +64,7 @@ export async function saveOmxToLocalFile(params: {
   mapId: string;
   omxBytes: Uint8Array;
   suggestedFileName: string;
+  documentUpdatedAt?: string;
   forcePicker?: boolean;
 }): Promise<LocalSaveOutcome> {
   const { mapId, omxBytes, suggestedFileName, forcePicker = false } = params;
@@ -71,9 +72,21 @@ export async function saveOmxToLocalFile(params: {
   copy.set(omxBytes);
   const blob = new Blob([copy], { type: 'application/octet-stream' });
 
-  if (!isFileSystemAccessSupported()) {
+  async function download(): Promise<LocalSaveOutcome> {
     triggerFileDownload(blob, suggestedFileName);
+    try {
+      // A download gives no completion signal. Preserve any verified linked file.
+      if (!(await mapRepository.loadFileHandle(mapId))) {
+        await mapRepository.saveFileHandle(mapId, null, suggestedFileName);
+      }
+    } catch {
+      // Browser downloads also work when metadata storage is unavailable.
+    }
     return { mode: 'download', fileName: suggestedFileName };
+  }
+
+  if (!isFileSystemAccessSupported()) {
+    return download();
   }
 
   let handle: WritableFileHandleLike | null = null;
@@ -112,8 +125,7 @@ export async function saveOmxToLocalFile(params: {
         return { mode: 'cancelled', fileName: suggestedFileName };
       }
       // Если браузер заблокировал пикер (например, iframe/sandbox), выполняем обычное скачивание
-      triggerFileDownload(blob, suggestedFileName);
-      return { mode: 'download', fileName: suggestedFileName };
+      return download();
     }
   }
 
@@ -121,7 +133,7 @@ export async function saveOmxToLocalFile(params: {
     const writable = await handle.createWritable();
     await writable.write(blob);
     await writable.close();
-    await mapRepository.saveFileHandle(mapId, handle, handle.name || suggestedFileName);
+    await mapRepository.saveFileHandle(mapId, handle, handle.name || suggestedFileName, params.documentUpdatedAt);
     return {
       mode: 'disk-handle',
       fileName: handle.name || suggestedFileName,
@@ -129,7 +141,6 @@ export async function saveOmxToLocalFile(params: {
   } catch {
     // Если файл был перемещён/удалён на диске — сбрасываем устаревший handle и отдаём скачивание
     await mapRepository.clearFileHandle(mapId);
-    triggerFileDownload(blob, suggestedFileName);
-    return { mode: 'download', fileName: suggestedFileName };
+    return download();
   }
 }

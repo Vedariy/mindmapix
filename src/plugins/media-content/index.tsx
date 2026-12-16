@@ -2,7 +2,8 @@
 
 import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
-import { Film, FolderOpen, ImageIcon, Link2, Type, Volume2, X } from 'lucide-react';
+import { Film, FolderOpen, Globe, ImageIcon, Type, Volume2, X } from 'lucide-react';
+import { requestWebResource, resourceAddress, webAddress } from '../../core/plugins/webResource';
 import React, { useEffect, useRef, useState } from 'react';
 import { BUILTIN_FALLBACK_ICON_SPECS } from '../../core/geometry/fallbackVisuals';
 import {
@@ -1151,14 +1152,17 @@ const MediaNodeInspectorSection: React.FC<{
   isDark: boolean;
 }> = ({ doc, editor, node, isDark }) => {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const linkRowRef = useRef<HTMLDivElement | null>(null);
-  const linkEscapedRef = useRef(false);
   const [linkDraft, setLinkDraft] = useState('');
   const [showLinkInput, setShowLinkInput] = useState(false);
+  const [linkError, setLinkError] = useState(false);
 
   const commitLinkDraft = (rawValue: string) => {
-    const cleaned = rawValue.trim();
-    if (!cleaned) return;
+    const raw = rawValue.trim();
+    const cleaned = webAddress(/^[^\s/:?#]+\.[^\s/:?#]+(?:[/?#]|$)/.test(raw) ? 'https://' + raw : raw);
+    if (!cleaned) {
+      setLinkError(true);
+      return;
+    }
     editor.setNodeContent(
       node.id,
       { type: 'link', url: cleaned, previewTitle: node.text.trim() || undefined },
@@ -1199,7 +1203,7 @@ const MediaNodeInspectorSection: React.FC<{
           className="badge"
           style={{ fontSize: 10.5, padding: '2px 7px', textTransform: 'uppercase' }}
         >
-          {content.type}
+          {content.type === 'link' ? 'Веб-ресурс' : content.type}
         </span>
       </div>
 
@@ -1257,37 +1261,38 @@ const MediaNodeInspectorSection: React.FC<{
           type="button"
           className="btn"
           style={{ height: 28, padding: '0 9px', fontSize: 11.5 }}
-          onClick={() => setShowLinkInput((v) => !v)}
-          title="Сделать узел карточкой веб-ссылки"
+          onClick={() => {
+            setLinkDraft(resourceAddress(node) ?? '');
+            setLinkError(false);
+            setShowLinkInput((v) => !v);
+          }}
+          title="Задать адрес веб-ресурса"
+          aria-expanded={showLinkInput}
         >
-          <Link2 size={13} />
-          <span>Ссылка</span>
+          <Globe size={13} />
+          <span>{content.type === 'link' ? 'Изменить адрес' : 'Веб-ресурс'}</span>
         </button>
       </div>
 
+      {content.type === 'link' && !showLinkInput && (
+        <div style={{display: 'grid', gap: 6, marginTop: 8}}>
+          <span dir="ltr" style={{fontSize:12, overflowWrap:'anywhere'}}>{content.url}</span>
+          <button type="button" className="btn" onClick={() => requestWebResource(editor, node.id)}>
+            <Globe size={14}/> Открыть справа
+          </button>
+        </div>
+      )}
       {showLinkInput && (
-        <div
-          ref={linkRowRef}
-          style={{ display: 'flex', gap: 6, marginTop: 8 }}
-          onBlur={(e) => {
-            if (linkEscapedRef.current) {
-              linkEscapedRef.current = false;
-              return;
-            }
-            if (e.relatedTarget instanceof Node && linkRowRef.current?.contains(e.relatedTarget)) {
-              return;
-            }
-            if (linkDraft.trim()) {
-              commitLinkDraft(linkDraft);
-            }
-          }}
-        >
+        <div style={{ display: 'flex', flexWrap:'wrap', gap: 6, marginTop: 8 }}>
           <input
             type="url"
+            autoFocus
+            aria-label="Адрес веб-ресурса"
+            aria-invalid={linkError}
             className="input"
             placeholder="https://..."
             value={linkDraft}
-            onChange={(e) => setLinkDraft(e.target.value)}
+            onChange={(e) => { setLinkError(false); setLinkDraft(e.target.value); }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && linkDraft.trim()) {
                 e.preventDefault();
@@ -1295,12 +1300,11 @@ const MediaNodeInspectorSection: React.FC<{
               } else if (e.key === 'Escape') {
                 e.preventDefault();
                 e.stopPropagation();
-                linkEscapedRef.current = true;
                 setLinkDraft('');
                 setShowLinkInput(false);
               }
             }}
-            style={{ flex: 1, height: 28, fontSize: 12 }}
+            style={{ flex: 1, minWidth: 110, height: 28, fontSize: 12 }}
           />
           <button
             type="button"
@@ -1308,8 +1312,10 @@ const MediaNodeInspectorSection: React.FC<{
             style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
             onClick={() => commitLinkDraft(linkDraft)}
           >
-            OK
+            Сохранить
           </button>
+          {linkError && <small role="alert">Укажите HTTPS-адрес или локальный HTTP без логина и пароля.</small>}
+          <small style={{flexBasis:'100%'}}>Двойной клик по узлу или нажатие на 🔗 откроет сайт справа.</small>
         </div>
       )}
     </div>
@@ -1663,6 +1669,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
       },
       renderWorldSvg: ({
         doc,
+        editor,
         ownerId,
         content,
         fallback,
@@ -1972,11 +1979,13 @@ export const mediaContentPlugin: MindMapixPlugin = {
               data-media-widget="link"
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                if (typeof window !== 'undefined') {
-                  window.open(content.url, '_blank', 'noopener,noreferrer');
-                }
+                requestWebResource(editor, ownerId);
               }}
             >
+              <title>{content.url} · Двойной клик для открытия справа</title>
+              {!isFreeSurface && (
+                <rect x={-width / 2} y={-15} width={width} height={30} rx={12} fill="transparent" />
+              )}
               {isFreeSurface && (
                 <rect
                   x={-width / 2}
@@ -1993,6 +2002,20 @@ export const mediaContentPlugin: MindMapixPlugin = {
                 cx={iconCx}
                 cy={0}
                 r={12.5}
+                role="button"
+                tabIndex={0}
+                aria-label="Открыть веб-ресурс справа"
+                style={{ cursor:'pointer' }}
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => { e.stopPropagation(); if (e.detail < 2) requestWebResource(editor, ownerId); }}
+                onDoubleClick={e => e.stopPropagation()}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    requestWebResource(editor, ownerId);
+                  }
+                }}
                 fill={isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)'}
                 stroke={accentColor}
                 strokeWidth={1.4}
@@ -2009,7 +2032,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
                 fontWeight={600}
                 fill={accentColor}
                 textDecoration="underline"
-                pointerEvents="none"
+                pointerEvents="all"
               >
                 {clipped}
               </text>
@@ -2211,7 +2234,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
     {
       id: 'media-content-node-inspector',
       renderNodeSection: ({ doc, editor, node, isDark }) =>
-        React.createElement(MediaNodeInspectorSection, { doc, editor, node, isDark }),
+        React.createElement(MediaNodeInspectorSection, { key: node.id, doc, editor, node, isDark }),
     },
   ],
 };

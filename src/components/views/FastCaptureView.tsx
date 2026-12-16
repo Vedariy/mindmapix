@@ -1,4 +1,5 @@
 import { useStore } from '@tanstack/react-store';
+import { requestWebResource } from '../../core/plugins/webResource';
 import {
   ArrowRight,
   ArrowUp,
@@ -1562,6 +1563,10 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                 }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
+                  if (b.node.content?.type === 'link') {
+                    requestWebResource(editor, b.id);
+                    return;
+                  }
                   if (b.node.locked) return;
                   setEditingBubble({ nodeId: b.id, text: b.node.text });
                 }}

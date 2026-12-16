@@ -5,6 +5,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { registerBuiltinPlugins } from './plugins';
+import { Incoming } from './plugins/work-tools/Incoming';
 import { queryClient, router } from './router';
 import './styles/app.css';
 
@@ -15,6 +16,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
+      <Incoming />
     </QueryClientProvider>
   </React.StrictMode>,
 );

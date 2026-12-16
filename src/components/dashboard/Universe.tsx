@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
+import { MapStorage, StorageLegend, storageHint } from './MapStorage';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  Radar,
   ArrowLeft,
   ArrowRight,
   ChevronLeft,
@@ -37,7 +39,7 @@ function tone(id: string) {
   for (const c of id) n = (31 * n + c.charCodeAt(0)) >>> 0;
   return tones[n % tones.length];
 }
-const Dust = React.memo(function Dust() {
+export const Dust = React.memo(function Dust() {
   return (
     <svg
       className="uni-dust"
@@ -94,6 +96,7 @@ type Props = {
   expand: () => void;
   home: () => void;
   library: () => void;
+  discover?: () => void;
   backups?: () => void;
   backupIds?: Set<string> | null;
   backupFocus?: string | null;
@@ -111,6 +114,7 @@ export function Universe({
   home,
   library,
   backups,
+  discover,
   backupIds,
   backupFocus,
   open,
@@ -469,7 +473,8 @@ export function Universe({
               } as React.CSSProperties
             }
             aria-label={(expanded ? 'Выбрать карту «' : 'Открыть карту «') + m.title + '»'}
-            title={m.title}
+            aria-description={storageHint(m)}
+            title={m.title + ' · ' + storageHint(m)}
             aria-pressed={expanded ? current === m.id : undefined}
             data-lit={showing === m.id}
             onMouseEnter={() => setHover(m.id)}
@@ -486,7 +491,7 @@ export function Universe({
             }}
           >
             <i />
-            <span>{m.title}</span>
+            <span><MapStorage map={m} view="icon" />{m.title}</span>
           </button>
         );
       })}
@@ -551,7 +556,7 @@ export function Universe({
               {results.length
                 ? results.map((m) => (
                     <button key={m.id} onClick={() => pick(m.id)}>
-                      {m.title}
+                      {m.title} <MapStorage map={m} />
                     </button>
                   ))
                 : 'Совпадений нет'}
@@ -559,6 +564,7 @@ export function Universe({
           )}
         </div>
         <div className="uni-tools">
+          {discover && <button onClick={discover} aria-haspopup="dialog" aria-label="Найти карты на диске"><Radar /> На диске</button>}
           <button data-testid="universe-library" onClick={library}><List /> Библиотека</button>
           {backups && (
             <button onClick={backups} aria-haspopup="dialog"><Archive /> Резервные копии</button>
@@ -570,6 +576,7 @@ export function Universe({
           {workspace || 'Все пространства'} · {maps.length}
           {backupIds && <> · В архиве {inScope.length} из {maps.length}</>}
         </span>
+        {!backupIds && maps.length > 0 && <StorageLegend maps={maps} />}
         {backupIds && sectors.length > 1 && <span>Область {sectors.indexOf(sector)+1} из {sectors.length}</span>}
         {!backupIds && sectors.length > 1 && mode !== 'create' && (
           <div>
@@ -645,6 +652,7 @@ export function Universe({
           <div className="uni-panel">
             <div className="uni-detail">
               <strong>{selected.title}</strong>
+              <MapStorage map={selected} view="detail" />
               <small>
                 {selected.activeFocusLabel ||
                   selected.intentionLabel ||

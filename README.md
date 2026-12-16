@@ -28,12 +28,33 @@
 </h3>
 
 <p>
-  <strong>Local-First Organic Mind Mapping Suite</strong> with native <code>.imx</code> (v7–v11), <strong>MindManager (<code>.mmap</code>)</strong> &amp; <strong>ThinkIt (<code>.mytx</code>)</strong> import, <strong>Workspaces + Nested Sub-maps</strong>, <strong>Split-Screen Document Preview</strong>, and <strong>End-to-End Encrypted P2P Collaboration</strong> — zero backend, zero accounts, 100% private.
+  Start with a question, map out ideas and pick up where you left off. MindMapix saves maps in your browser without an account. Save a file to keep a separate copy or invite someone to work with you.
 </p>
 
 </div>
 
 ---
+
+## Your first five minutes with MindMapix 0.6
+
+1. **Start with a question.** Type “Can my garden go a month without watering?” on Home and press Enter. Add two branches, “What I know” and “What to test”. Or open the [sample garden map](./docs/examples/garden.omx).
+2. **Plan a test.** Select a branch and open **Инструменты** (Tools) (⌥⇧W on Mac, Alt+Shift+W on Windows and Linux). Add a checklist or sketch. The [work tools guide](./docs/work-tools.md) includes exercises and optional local MCP setup in Russian.
+3. **Pick up where you left off.** Each saved map has a star on Home. Check **My maps** to see whether a file is linked. Save browser-only maps to disk before clearing site data.
+
+### Sort through an archive
+
+Open **Мои карты → Найти карты на диске** (My maps → Find maps on disk) and choose a folder. Files from the same folder cluster together. Larger stars represent maps with more nodes. Select a star to outline its folder and trace lines to identical copies.
+
+For home directory or drive searches, [run MindMapix locally](#quick-start) on your computer. Once the search finishes or you stop it, select a file by its path.
+
+| Control | Effect |
+| --- | --- |
+| Star | Mark one copy as primary. A gold glow identifies it. You can choose a different primary later. |
+| Link | Available on other copies once a primary is set. Moves the duplicate to the system trash and puts a symbolic link in its place. Editing through that link changes the primary file. |
+| Trash | Moves a duplicate to the system trash. A unique file stays on disk and is hidden from future searches until restored from the app’s Trash list. |
+
+Check both paths before confirming a disk change. Moving or renaming the primary can break links. Primary choices and hidden files are remembered in this browser. The browser folder picker supports read-only searches.
+
 
 <div align="center">
   <picture>
@@ -130,10 +151,10 @@ Every plugin can be toggled on/off at runtime via **App Settings → Modular Plu
 
 ## Quick Start
 
-### 1. Instant Local Launch via `npx` (Zero Dependencies, ~850 KB)
+### 1. Run locally with Node.js 22
 
 ```bash
-npx mindmapix
+npx --yes --package=https://github.com/Vedariy/mindmapix/releases/download/v0.6.0/mindmapix-0.6.0.tgz mindmapix
 ```
 
 Starts the editor with a built-in `/ws-signaling` relay (`--port 4173`, `--lan`, `--no-open`).

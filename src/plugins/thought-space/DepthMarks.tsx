@@ -6,6 +6,7 @@ import { edgesOf, nodeCaption } from '../../core/model/thoughtDepth';
 import type { MapDocument } from '../../core/model/types';
 import type { ThoughtSpace } from '../../core/model/thoughtSpace';
 import { bounds } from './scene';
+import { PROJECTION } from '../../core/model/projections';
 
 export function DepthConnections({ doc, canvasFolds, isDark }: PluginEditorContext) {
   if (!canvasFolds?.hidden.size) return null;
@@ -61,7 +62,9 @@ export function DepthMarks({
   const marks = useMemo(() => {
     const ids = new Set(Object.keys(space.origins));
     for (const c of Object.values(space.contours)) if (c.revealsNodeId) ids.add(c.revealsNodeId);
-    for (const n of Object.values(doc.nodes)) if (n.attachments.linkedMapId) ids.add(n.id);
+    for (const n of Object.values(doc.nodes)) {
+      if (n.attachments.linkedMapId || n.pluginData?.[PROJECTION]) ids.add(n.id);
+    }
     return [...bounds(doc, [...ids].filter((id) => doc.nodes[id]))];
   }, [space, doc.nodes, doc.settings]);
   const { x, y, zoom } = doc.viewport;

@@ -1,7 +1,13 @@
-import { getVisibleNodeIds } from '../model/document';
+import { getVisibleNodeIds, isFramelessPresentationNode } from '../model/document';
 import type { MapDocument, MindNode, Point } from '../model/types';
-import { type CubicBezier, computeBranchCurve, evalCubic } from './bezier';
-import { computeBoxDimensions, estimateTextWidth } from './textLayout';
+import { type CubicBezier, computeBranchCurve, evalCubic, sliceCubic } from './bezier';
+import { resolveBoxShape, resolveCentralShape } from './boxShapes';
+import {
+  computeBoxDimensions,
+  computeCentralDimensions,
+  computeSpeedPillMetrics,
+  estimateTextWidth,
+} from './textLayout';
 
 export function computeSubtreeCloudPath(
   doc: MapDocument,
@@ -204,6 +210,90 @@ export function computeRelationshipCurve(
   const curve: CubicBezier = { p0, c1, c2, p3 };
   const midPoint = evalCubic(curve, 0.5);
   return { curve, midPoint };
+}
+
+/** Проверка в локальных координатах узла с запасом под внешнюю половину обводки. */
+function relationshipBody(doc: MapDocument, node: MindNode) {
+  const { x, y, rotation = 0 } = node.geometry;
+  if (node.kind === 'organic') {
+    if (doc.settings.viewMode !== 'speed') return null;
+    const { centerX, pillW, pillH } = computeSpeedPillMetrics(doc, node);
+    return (p: Point) =>
+      Math.hypot(Math.max(0, Math.abs(p.x - centerX) - (pillW - pillH) / 2), p.y - y) <= pillH / 2 + 2;
+  }
+
+  const central = node.kind === 'central';
+  const { width, height } = central ? computeCentralDimensions(node) : computeBoxDimensions(node, doc);
+  const shape = central
+    ? node.attachments.centralImageAssetId ? 'rect' : resolveCentralShape(node.style.centralShape)
+    : isFramelessPresentationNode(node) ? 'rect' : resolveBoxShape(node.style.boxShape);
+  const pad = central ? 5 : 2.5;
+  const rx = width / 2;
+  const ry = height / 2;
+  const angle = rotation * Math.PI / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return (p: Point) => {
+    const u = (p.x - x) * cos + (p.y - y) * sin;
+    const v = (p.y - y) * cos - (p.x - x) * sin;
+    const dx = Math.abs(u);
+    const dy = Math.abs(v);
+    if (dx > rx + pad || dy > ry + pad) return false;
+    if (shape === 'ellipse') return (dx / (rx + pad)) ** 2 + (dy / (ry + pad)) ** 2 <= 1;
+    if (shape === 'diamond') return dx * ry + dy * rx <= rx * ry + pad * Math.hypot(rx, ry);
+    if (shape === 'hexagon') {
+      const cut = Math.min(24, width * 0.18, height * 0.48);
+      return dx * ry + dy * cut <= rx * ry + pad * Math.hypot(cut, ry);
+    }
+    if (shape === 'parallelogram') {
+      const skew = Math.min(22, width * 0.15, height * 0.42);
+      return Math.abs(u + v * skew / height) <= rx - skew / 2 + pad * Math.hypot(1, skew / height);
+    }
+    if (shape === 'rounded' || shape === 'pill') {
+      const radius = shape === 'pill' ? Math.min(rx, ry)
+        : central ? Math.min(22, Math.min(width, height) * 0.22) : 10;
+      // Углы buildRoundedRectPath заданы квадратичными дугами.
+      return Math.sqrt(rx + pad - dx) + Math.sqrt(ry + pad - dy) >= Math.sqrt(radius + pad);
+    }
+    // Для фигур с неровным краем оставляем наконечник вне габаритов.
+    return true;
+  };
+}
+
+function findBodyExit(curve: CubicBezier, inside: (p: Point) => boolean, end: 0 | 1) {
+  // Идём от соответствующего конца: сильно изогнутая связь может пересечь контур дважды.
+  const step = end === 0 ? 1 / 16 : -1 / 16;
+  let inner: number = end;
+  for (let i = 1; i <= 16; i++) {
+    let outer = end + step * i;
+    if (inside(evalCubic(curve, outer))) {
+      inner = outer;
+      continue;
+    }
+    for (let j = 0; j < 16; j++) {
+      const t = (inner + outer) / 2;
+      if (inside(evalCubic(curve, t))) inner = t;
+      else outer = t;
+    }
+    return outer;
+  }
+  return end;
+}
+
+/** Подписи, вложения и ручка изгиба сохраняют исходную привязку к B(0.5). */
+export function computeVisibleRelationshipCurve(
+  doc: MapDocument,
+  source: MindNode,
+  target: MindNode | Point,
+  curvatureOffset: number,
+) {
+  const full = computeRelationshipCurve(source, target, curvatureOffset);
+  const startBody = relationshipBody(doc, source);
+  const endBody = 'geometry' in target ? relationshipBody(doc, target) : null;
+  const from = startBody ? findBodyExit(full.curve, startBody, 0) : 0;
+  const to = endBody ? findBodyExit(full.curve, endBody, 1) : 1;
+  if (from >= to || (from === 0 && to === 1)) return full;
+  return { curve: sliceCubic(full.curve, from, to), midPoint: full.midPoint };
 }
 
 /**

@@ -30,7 +30,7 @@ export function evalCubic(curve: CubicBezier, t: number): Point {
   };
 }
 
-export function evalCubicTangent(curve: CubicBezier, t: number): Point {
+function cubicDerivative(curve: CubicBezier, t: number): Point {
   const u = 1 - t;
   const dx =
     3 * u * u * (curve.c1.x - curve.p0.x) +
@@ -41,6 +41,26 @@ export function evalCubicTangent(curve: CubicBezier, t: number): Point {
     6 * u * t * (curve.c2.y - curve.c1.y) +
     3 * t * t * (curve.p3.y - curve.c2.y);
 
+  return { x: dx, y: dy };
+}
+
+/** Точный участок исходной кривой с сохранением касательных на обоих концах. */
+export function sliceCubic(curve: CubicBezier, from: number, to: number): CubicBezier {
+  const p0 = evalCubic(curve, from);
+  const p3 = evalCubic(curve, to);
+  const start = cubicDerivative(curve, from);
+  const end = cubicDerivative(curve, to);
+  const scale = (to - from) / 3;
+  return {
+    p0,
+    c1: { x: p0.x + scale * start.x, y: p0.y + scale * start.y },
+    c2: { x: p3.x - scale * end.x, y: p3.y - scale * end.y },
+    p3,
+  };
+}
+
+export function evalCubicTangent(curve: CubicBezier, t: number): Point {
+  const { x: dx, y: dy } = cubicDerivative(curve, t);
   const len = Math.hypot(dx, dy);
   if (len < 1e-6) {
     const chordX = curve.p3.x - curve.p0.x;

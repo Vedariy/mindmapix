@@ -6,6 +6,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   CircleDot,
+  CircleHelp,
   Compass,
   CornerLeftUp,
   Disc3,
@@ -66,6 +67,7 @@ import {
 } from '../../core/store/appSettingsStore';
 import {
   CORE_BASICS_TRACK_ID,
+  openProductGuide,
   startOnboardingTrack,
 } from '../../core/store/onboardingStore';
 import type { EditorController } from '../../core/store/editorStore';
@@ -2090,8 +2092,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
       />
 
       {/* ЗОНА 3: Нижняя правая капсула камеры и уровней дерева */}
-      {viewMode !== 'radial' && viewMode !== 'capture' && (
-        <div className="floating-panel zoom-bar">
+      <div className="floating-panel zoom-bar">
+        {viewMode !== 'radial' && viewMode !== 'capture' && (
+          <>
           <div style={{ position: 'relative' }} ref={foldMenuRef}>
             <button
               type="button"
@@ -2258,8 +2261,19 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           >
             <Maximize2 size={15} />
           </button>
-        </div>
-      )}
+          <div className="toolbar-divider" />
+          </>
+        )}
+        <button
+          type="button"
+          className="icon-btn product-guide-trigger"
+          aria-label="Гид по продукту"
+          title="Гид по продукту"
+          onClick={() => openProductGuide(editor.store.state.doc)}
+        >
+          <CircleHelp size={18} />
+        </button>
+      </div>
     </>
   );
 };

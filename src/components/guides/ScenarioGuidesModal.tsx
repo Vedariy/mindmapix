@@ -39,6 +39,7 @@ import {
   GUIDE_CATEGORY_CHIPS,
   type GuideFilterCategoryId,
   formatComplexityBadge,
+  templatesInCategory,
 } from './guideCategories';
 
 export interface ScenarioGuidesModalProps {
@@ -102,10 +103,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
 
   const filteredTemplates = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return templates.filter((tpl) => {
-      if (categoryFilter !== 'all' && tpl.category !== categoryFilter) {
-        return false;
-      }
+    return templatesInCategory(templates, categoryFilter).filter((tpl) => {
       if (!q) return true;
       const haystack = [
         tpl.label,

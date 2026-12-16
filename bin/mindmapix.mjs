@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createMapDiscovery } from './map-discovery.mjs';
+import { createWorkBridge } from './work-bridge.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -217,6 +219,8 @@ function openInDefaultBrowser(url) {
 }
 
 export function createMindMapixServer(options = {}) {
+  const discovery = createMapDiscovery();
+  const tools = options.tools ? createWorkBridge() : null;
   const distDir = path.resolve(options.distDir || DEFAULT_DIST_DIR);
   const indexHtmlPath = path.join(distDir, 'index.html');
 
@@ -226,6 +230,14 @@ export function createMindMapixServer(options = {}) {
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
     const pathname = decodeURIComponent(reqUrl.pathname);
+    if (pathname.startsWith('/map-discovery/')) {
+      return void discovery(req, res, pathname.slice('/map-discovery/'.length));
+    }
+    if (pathname.startsWith('/v1/')) {
+      if (tools) return void tools(req, res, pathname);
+      res.writeHead(404);
+      return res.end();
+    }
 
     if (pathname === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -373,7 +385,8 @@ export async function startMindMapixServer(options = {}) {
   const host = options.host || '127.0.0.1';
   const requestedPort = options.port ?? 4173;
   const strictPort = Boolean(options.strictPort);
-  const server = createMindMapixServer({ distDir: options.distDir });
+  if (options.tools && host !== '127.0.0.1') throw new Error('--tools requires 127.0.0.1');
+  const server = createMindMapixServer({ distDir: options.distDir, tools: options.tools });
 
   const listenOnPort = (port) =>
     new Promise((resolve, reject) => {
@@ -435,6 +448,7 @@ function parseCliArgs(argv) {
     if (arg === '-h' || arg === '--help') opts.help = true;
     else if (arg === '-v' || arg === '--version') opts.version = true;
     else if (arg === '--no-open') opts.openBrowser = false;
+    else if (arg === '--tools') opts.tools = true;
     else if (arg === '--strict-port') opts.strictPort = true;
     else if (arg === '--lan') opts.host = '0.0.0.0';
     else if ((arg === '-p' || arg === '--port') && argv[i + 1]) {
@@ -472,6 +486,7 @@ Usage:
 Options:
   -p, --port <port>   Port to listen on (default: 4173)
   --host <host>       Host interface to bind (default: 127.0.0.1)
+  --tools             Enable local snapshots and proposals on 127.0.0.1
   --lan               Bind to 0.0.0.0 for LAN P2P collaboration
   --no-open           Do not automatically open the browser
   --strict-port       Exit if the requested port is already in use

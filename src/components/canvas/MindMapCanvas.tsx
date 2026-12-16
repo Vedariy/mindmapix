@@ -1,4 +1,5 @@
 import { useStore } from '@tanstack/react-store';
+import { requestWebResource, resourceAddress } from '../../core/plugins/webResource';
 import { resolveCanvasFolds } from '../../core/model/canvasFolds';
 import React, {
   useCallback,
@@ -10,6 +11,7 @@ import React, {
 } from 'react';
 import {
   computeRelationshipCurve,
+  computeVisibleRelationshipCurve,
   computeSubtreeCloudPath,
   projectPointToRelationshipCurvature,
 } from '../../core/geometry/annotations';
@@ -41,6 +43,7 @@ import {
   attachCanvasMultiFingerGestures,
   computeWheelZoomFactor,
 } from '../../core/geometry/canvasGesturePhysics';
+import { branchBadgePositions } from '../../core/geometry/branchBadges';
 import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoomGuard';
 import {
@@ -106,7 +109,6 @@ import {
   resolveVisibleCanvasLocalCenter,
 } from '../../core/store/editorStore';
 import {
-  computeGizmoLocalBasis,
   resolveAdaptiveNodeGizmoModel,
 } from '../../core/gizmo';
 import { getCachedAssetObjectUrl } from '../../io/storage/mapRepository';
@@ -116,7 +118,9 @@ import { CanvasCreatePad, CanvasHoldProgressRing } from './CanvasCreatePad';
 import { ControlPointsOverlay } from './ControlPointsOverlay';
 import { ContentUnitWorldSvg } from './FallbackRepresentationSvg';
 import { InlineEditor } from './InlineEditor';
+import { NodeCreationToolbar } from './NodeCreationToolbar';
 import { NodeContextPopup } from './NodeContextPopup';
+import { RelationshipDirectionControl } from './RelationshipDirectionControl';
 
 type DragState =
   | {
@@ -342,6 +346,33 @@ function combineMarqueeIds(
   return out;
 }
 
+function nodeBadgeRow(node: MindNode) {
+  const hasNotes = Boolean(node.attachments.notesHtml);
+  const primaryContentAssetId =
+    isFramelessPresentationNode(node) && node.content && 'assetId' in node.content
+      ? node.content.assetId
+      : undefined;
+  const badgeAttachedFiles = primaryContentAssetId
+    ? (node.attachments.attachedFiles ?? []).filter(
+        (f) => f.assetId !== primaryContentAssetId,
+      )
+    : (node.attachments.attachedFiles ?? []);
+  const hasFiles = badgeAttachedFiles.length > 0;
+  const hasLinks = node.content?.type === 'link' || node.attachments.links.length > 0;
+  const hasSubmap = Boolean(node.attachments.linkedMapId);
+  if (!(hasSubmap || hasNotes || hasFiles || hasLinks || node.pinned || node.locked)) return null;
+  const notesShift = hasSubmap ? 23 : 0;
+  const filesShift = notesShift + (hasNotes ? 23 : 0);
+  const linksShift = filesShift + (hasFiles ? 23 : 0);
+  const pinnedShift = linksShift + (hasLinks ? 23 : 0);
+  const lockedShift = pinnedShift + (node.pinned ? 18 : 0);
+
+  const shifts = [hasSubmap && 0, hasNotes && notesShift, hasFiles && filesShift,
+    hasLinks && linksShift, node.pinned && pinnedShift, node.locked && lockedShift]
+    .filter((shift): shift is number => typeof shift === 'number');
+  return { hasSubmap, hasNotes, hasFiles, hasLinks, notesShift, filesShift, linksShift, pinnedShift, lockedShift, shifts };
+}
+
 const EMPTY_SPACE_HOLD_DELAY_MS = 380;
 const EMPTY_SPACE_HOLD_RING_DELAY_MS = 130;
 const EMPTY_SPACE_HOLD_DRIFT_PX = 6;
@@ -453,6 +484,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const selectedRelIds = useStore(editor.store, (s) => s.selectedRelIds);
   const hoveredNodeId = useStore(editor.store, (s) => s.hoveredNodeId);
   const editingNodeId = useStore(editor.store, (s) => s.editingNodeId);
+  const freshlyCreatedNodeId = useStore(editor.store, (s) => s.freshlyCreatedNodeId);
   const editingSeedText = useStore(editor.store, (s) => s.editingSeedText);
   const editingRelId = useStore(editor.store, (s) => s.editingRelId);
   const localPreviewVariantByNodeId = useStore(
@@ -578,6 +610,19 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const selectedSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
   const selectedRelSet = useMemo(() => new Set(selectedRelIds), [selectedRelIds]);
   const isMultiNodeSelection = selectedNodeIds.length > 1;
+  // Запоминаем создание на время ввода. После подтверждения показываем пульт до смены выделения.
+  const [createdSelectionId, setCreatedSelectionId] = useState<string | null>(null);
+  const freshTreeId =
+    freshlyCreatedNodeId &&
+    freshlyCreatedNodeId === editingNodeId &&
+    !isFreeRootNode(doc, freshlyCreatedNodeId)
+      ? freshlyCreatedNodeId
+      : null;
+  useEffect(() => {
+    if (editingNodeId || isMultiNodeSelection || selectedNodeId !== createdSelectionId) {
+      setCreatedSelectionId(freshTreeId);
+    }
+  }, [freshTreeId, editingNodeId, selectedNodeId, createdSelectionId, isMultiNodeSelection]);
 
   // Закрываем попап «•••» и снимаем выбор с чужой картинки при смене активного узла
   useEffect(() => {
@@ -1706,6 +1751,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       : (validPopupNodeId ?? validHoveredNodeId ?? selectedNodeId);
   const activeGizmoNode = activeGizmoNodeId ? doc.nodes[activeGizmoNodeId] : undefined;
   const editingNode = editingNodeId ? doc.nodes[editingNodeId] : undefined;
+  const [directBadgeId, setDirectBadgeId] = useState<string | null>(null);
+  const showGizmo = !(directBadgeId && directBadgeId === activeGizmoNodeId) && !editingNodeId && !dragState && !connectingSourceId;
 
   const zoom = doc.viewport.zoom;
   const invZoom = 1 / Math.max(0.2, zoom);
@@ -1874,26 +1921,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
   const popupNode = popupNodeId ? doc.nodes[popupNodeId] : undefined;
   const dotsScreenPos = useMemo(() => {
-    if (!gizmoAnchor) return { x: 0, y: 0 };
-    const basis = computeGizmoLocalBasis(gizmoDirection, gizmoGrowthAngle);
-    const hubWorldX = gizmoAnchor.x + basis.ux * 6 * ctrlInvZoom;
-    const hubWorldY = gizmoAnchor.y + basis.uy * 6 * ctrlInvZoom;
-    const hubScreenX = hubWorldX * zoom + doc.viewport.x;
-    const hubScreenY = hubWorldY * zoom + doc.viewport.y;
+    if (!resolvedGizmoModel) return { x: 0, y: 0 };
+    const { hubWorld, visibleOrbs, invScale } = resolvedGizmoModel;
+    const menu = visibleOrbs.find((orb) => orb.intent.id === 'core:menu');
     return {
-      x: hubScreenX + basis.px * 24.5 * controlScale,
-      y: hubScreenY + basis.py * 24.5 * controlScale,
+      x: (hubWorld.x + (menu?.x ?? 0) * invScale) * zoom + doc.viewport.x,
+      y: (hubWorld.y + (menu?.y ?? 0) * invScale) * zoom + doc.viewport.y,
     };
-  }, [
-    gizmoAnchor,
-    gizmoDirection,
-    gizmoGrowthAngle,
-    ctrlInvZoom,
-    controlScale,
-    zoom,
-    doc.viewport.x,
-    doc.viewport.y,
-  ]);
+  }, [resolvedGizmoModel, zoom, doc.viewport]);
 
   const rubberBandPreview = useMemo(() => {
     if (!dragState || dragState.type !== 'createBranch') return null;
@@ -1946,6 +1981,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   }, [dragState, doc, effectiveSteepness]);
 
   const tryStartInlineEdit = (nodeId: string) => {
+    if (editor.store.state.doc.nodes[nodeId]?.content?.type === 'link') {
+      requestWebResource(editor, nodeId);
+      return;
+    }
     if (collabSession?.isNodeBusyByRemotePeer(nodeId)) {
       return;
     }
@@ -2460,7 +2499,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             id="rel-arrowhead"
             markerWidth="9"
             markerHeight="9"
-            refX="7"
+            refX="8"
             refY="4.5"
             orient="auto"
           >
@@ -2468,14 +2507,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           </marker>
 
           {(doc.relationships ?? []).map((rel) => {
-            const relColor = rel.color || '#65a30d';
+            const relColor = adaptBranchColorForDark(rel.color || '#65a30d', isDarkTheme);
             return (
               <React.Fragment key={`rel-markers-${rel.id}`}>
                 <marker
                   id={`rel-arrow-end-${rel.id}`}
                   markerWidth="9"
                   markerHeight="9"
-                  refX="7"
+                  refX="8"
                   refY="4.5"
                   orient="auto"
                 >
@@ -2485,7 +2524,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   id={`rel-arrow-start-${rel.id}`}
                   markerWidth="9"
                   markerHeight="9"
-                  refX="7"
+                  refX="8"
                   refY="4.5"
                   orient="auto-start-reverse"
                 >
@@ -2675,7 +2714,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             const src = doc.nodes[rel.sourceNodeId];
             const tgt = doc.nodes[rel.targetNodeId];
             if (!src || !tgt) return null;
-            const { curve } = computeRelationshipCurve(src, tgt, rel.curvatureOffset ?? -60);
+            const { curve } = computeVisibleRelationshipCurve(doc, src, tgt, rel.curvatureOffset ?? -60);
             const pathD = cubicToSvgPath(curve);
             const isRelSelected = selectedRelSet.has(rel.id);
 
@@ -2746,7 +2785,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           {connectingSourceId && doc.nodes[connectingSourceId] && (
             <path
               d={cubicToSvgPath(
-                computeRelationshipCurve(doc.nodes[connectingSourceId]!, cursorWorld, -55).curve,
+                computeVisibleRelationshipCurve(
+                  doc,
+                  doc.nodes[connectingSourceId]!,
+                  validHoveredNodeId && validHoveredNodeId !== connectingSourceId
+                    ? doc.nodes[validHoveredNodeId]!
+                    : cursorWorld,
+                  -60,
+                ).curve,
               )}
               fill="none"
               stroke="#65a30d"
@@ -2980,8 +3026,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       if (
                         nodeContent.type === 'audio' ||
                         nodeContent.type === 'video' ||
-                        nodeContent.type === 'file' ||
-                        nodeContent.type === 'link'
+                        nodeContent.type === 'file'
                       ) {
                         return;
                       }
@@ -3312,25 +3357,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             return null;
           })}
 
-          {/* Слой 4: Текст вдоль органических веток + бейджи */}
+          {/* Слой 4: Текст вдоль органических веток и развилки */}
           {visibleIds.map((id) => {
             const node = doc.nodes[id];
             if (!node) return null;
             const curve = branchCurves.get(id);
             const isEditing = editingNodeId === id;
-            const hasNotes = Boolean(node.attachments.notesHtml);
-            const primaryContentAssetId =
-              isFramelessPresentationNode(node) && node.content && 'assetId' in node.content
-                ? node.content.assetId
-                : undefined;
-            const badgeAttachedFiles = primaryContentAssetId
-              ? (node.attachments.attachedFiles ?? []).filter(
-                  (f) => f.assetId !== primaryContentAssetId,
-                )
-              : (node.attachments.attachedFiles ?? []);
-            const hasFiles = badgeAttachedFiles.length > 0;
-            const hasLinks = node.attachments.links.length > 0;
-            const hasSubmap = Boolean(node.attachments.linkedMapId);
             const hiddenFreeCount = collapsedHiddenFreeByHost.get(id) ?? 0;
             const hiddenCount =
               node.collapsed && node.childrenIds.length > 0
@@ -3477,6 +3509,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     if (!guide) return null;
                     return (
                       <text
+                        data-selected-branch-label={id === selectedNodeId ? id : undefined}
                         fontFamily={`${node.style.fontFamily}, sans-serif`}
                         fontSize={node.style.fontSize}
                         fontWeight={node.style.bold ? 700 : 400}
@@ -3502,215 +3535,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     );
                   })()}
 
-                {(hasSubmap || hasNotes || hasFiles || hasLinks || node.pinned || node.locked) &&
-                  (() => {
-                    let badgeX = node.geometry.x;
-                    let badgeY = node.geometry.y - 16;
-                    let stackDir = 1;
-
-                    if (node.kind === 'central') {
-                      const { width: cw, height: ch } = computeCentralDimensions(node);
-                      badgeX = node.geometry.x + cw * 0.3;
-                      badgeY = node.geometry.y - ch * 0.5 - 6 * controlScale;
-                    } else if (node.kind === 'box') {
-                      const dims = computeBoxDimensions(node);
-                      badgeX = node.geometry.x + dims.width / 2 - 12;
-                      badgeY = node.geometry.y - dims.height / 2 - 11 * controlScale;
-                    } else if (isSpeedMode) {
-                      const pill = computeSpeedPillMetrics(doc, node);
-                      badgeX = pill.centerX + pill.exitDir * (pill.pillW / 2 - 12);
-                      badgeY = node.geometry.y - pill.pillH / 2 - 10 * controlScale;
-                      stackDir = -pill.exitDir;
-                    } else {
-                      const dir = curve && isLeftHemisphere(curve) ? -1 : 1;
-                      const isLeaf = node.childrenIds.length === 0;
-                      const gizmoHere = activeGizmoNodeId === id;
-
-                      if (isLeaf && !gizmoHere) {
-                        // Выносим бейджи наружу за кончик листовой ветки — никогда не перекрывают текст
-                        badgeX = node.geometry.x + dir * (16 * controlScale);
-                        badgeY = node.geometry.y - 5 * controlScale;
-                        stackDir = dir;
-                      } else {
-                        // Для родительских веток или активного 4-кнопочного пульта поднимаем бейджи строго над верхней границей текста
-                        const textClearance = Math.max(15, node.style.fontSize) + 18;
-                        const inwardShift = gizmoHere ? 32 * controlScale : 16 * controlScale;
-                        badgeX = node.geometry.x - dir * inwardShift;
-                        badgeY = node.geometry.y - textClearance * controlScale;
-                        stackDir = -dir;
-                      }
-                    }
-
-                    const badgeOffset = (indexStep: number) => stackDir * indexStep;
-                    const notesShift = hasSubmap ? 23 : 0;
-                    const filesShift = notesShift + (hasNotes ? 23 : 0);
-                    const linksShift = filesShift + (hasFiles ? 23 : 0);
-                    const pinnedShift = linksShift + (hasLinks ? 23 : 0);
-                    const lockedShift = pinnedShift + (node.pinned ? 18 : 0);
-
-                    return (
-                      <g
-                        data-node-badges={id}
-                        data-badge-stack-dir={stackDir}
-                        transform={`translate(${badgeX.toFixed(1)}, ${badgeY.toFixed(1)}) scale(${controlScale.toFixed(2)})`}
-                        onPointerEnter={() => enterNodeHover(id)}
-                        onPointerLeave={() => scheduleLeaveNodeHover(id)}
-                      >
-                        {hasSubmap && (
-                          <g
-                            data-submap-portal={node.attachments.linkedMapId}
-                            style={{ cursor: 'pointer' }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (node.attachments.linkedMapId && onOpenLinkedMap) {
-                                onOpenLinkedMap(node.attachments.linkedMapId);
-                              } else {
-                                editor.selectNode(id);
-                                onOpenInspectorTab('content');
-                              }
-                            }}
-                          >
-                            <rect
-                              x={-10}
-                              y={-10}
-                              width={20}
-                              height={18}
-                              rx={5}
-                              fill={isDarkTheme ? '#0e2c26' : '#d1fae5'}
-                              stroke="#10b981"
-                              strokeWidth={1.3}
-                            />
-                            <text x={0} y={3} textAnchor="middle" fontSize={11}>
-                              🗺️
-                            </text>
-                            <title>
-                              Открыть вложенную карту:{' '}
-                              {node.attachments.linkedMapTitle || 'Подкарта'}
-                            </title>
-                          </g>
-                        )}
-
-                        {hasNotes && (
-                          <g
-                            transform={`translate(${badgeOffset(notesShift)}, 0)`}
-                            style={{ cursor: 'pointer' }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              editor.selectNode(id);
-                              onOpenInspectorTab('content');
-                            }}
-                          >
-                            <rect
-                              x={-10}
-                              y={-10}
-                              width={20}
-                              height={18}
-                              rx={5}
-                              fill={isDarkTheme ? '#2c2512' : '#fef9c3'}
-                              stroke="#eab308"
-                              strokeWidth={1.2}
-                            />
-                            <text x={0} y={3} textAnchor="middle" fontSize={11}>
-                              📝
-                            </text>
-                            <title>Открыть заметку узла</title>
-                          </g>
-                        )}
-
-                        {hasFiles && (
-                          <g
-                            transform={`translate(${badgeOffset(filesShift)}, 0)`}
-                            style={{ cursor: 'pointer' }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              editor.selectNode(id);
-                              const files = node.attachments.attachedFiles ?? [];
-                              if (onOpenAttachedFiles && files.length > 0) {
-                                onOpenAttachedFiles(files, 0, node.text);
-                              } else {
-                                onOpenInspectorTab('content');
-                              }
-                            }}
-                          >
-                            <rect
-                              x={-10}
-                              y={-10}
-                              width={20}
-                              height={18}
-                              rx={5}
-                              fill={isDarkTheme ? '#291a3a' : '#f3e8ff'}
-                              stroke="#a855f7"
-                              strokeWidth={1.2}
-                            />
-                            <text x={0} y={3} textAnchor="middle" fontSize={11}>
-                              📎
-                            </text>
-                            <title>
-                              Открыть прикреплённый файл ({node.attachments.attachedFiles?.length ?? 0})
-                            </title>
-                          </g>
-                        )}
-
-                        {hasLinks && (
-                          <g
-                            transform={`translate(${badgeOffset(linksShift)}, 0)`}
-                            style={{ cursor: 'pointer' }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const firstWeb = node.attachments.links.find((l) => l.kind === 'WEB');
-                              if (firstWeb && /^https?:\/\//i.test(firstWeb.url)) {
-                                window.open(firstWeb.url, '_blank', 'noopener,noreferrer');
-                              } else {
-                                editor.selectNode(id);
-                                onOpenInspectorTab('content');
-                              }
-                            }}
-                          >
-                            <rect
-                              x={-10}
-                              y={-10}
-                              width={20}
-                              height={18}
-                              rx={5}
-                              fill={isDarkTheme ? '#13283c' : '#e0f2fe'}
-                              stroke="#38bdf8"
-                              strokeWidth={1.2}
-                            />
-                            <text x={0} y={3} textAnchor="middle" fontSize={11}>
-                              🔗
-                            </text>
-                            <title>{node.attachments.links[0]?.url}</title>
-                          </g>
-                        )}
-
-                        {node.pinned && (
-                          <g transform={`translate(${badgeOffset(pinnedShift)}, 0)`}>
-                            <text x={0} y={3} textAnchor="middle" fontSize={11}>
-                              📌
-                            </text>
-                            <title>Закреплена от авто-раскладки Clean Up (Pin)</title>
-                          </g>
-                        )}
-
-                        {node.locked && (
-                          <g transform={`translate(${badgeOffset(lockedShift)}, 0)`}>
-                            <text x={0} y={3} textAnchor="middle" fontSize={11}>
-                              🔒
-                            </text>
-                            <title>Заблокирована от ручных изменений (Alt+L)</title>
-                          </g>
-                        )}
-                      </g>
-                    );
-                  })()}
-
                 {node.childrenIds.length > 0 &&
                   (() => {
-                    const isGizmoHost =
-                      activeGizmoNodeId === id &&
-                      !editingNodeId &&
-                      !dragState &&
-                      !connectingSourceId;
+                    const isGizmoHost = activeGizmoNodeId === id && showGizmo;
                     const strokeColor = adaptBranchColorForDark(node.style.branchColor, isDarkTheme);
                     const parentNode = node.parentId ? doc.nodes[node.parentId] : undefined;
                     const exitDir: 1 | -1 =
@@ -4264,17 +4091,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     {/* Компактная панель быстрых действий со связью */}
                     {(() => {
                       const showPolesBtn = isTensionRelationship(rel);
-                      const barW = (showPolesBtn ? 142 : 116) * ctrlInvZoom;
-                      const barX = showPolesBtn ? -58 * ctrlInvZoom : -58 * ctrlInvZoom;
+                      const barW = (showPolesBtn ? 215 : 188) * ctrlInvZoom;
                       return (
                     <g
                       className="relationship-quick-bar"
-                      transform={`translate(${midPoint.x}, ${
+                      transform={`translate(${midPoint.x - (showPolesBtn ? 13.5 * ctrlInvZoom : 0)}, ${
                         midPoint.y - (hasRelLabel ? pillH / 2 + 22 * ctrlInvZoom : 26 * ctrlInvZoom)
                       })`}
                     >
                       <rect
-                        x={barX}
+                        x={-94 * ctrlInvZoom}
                         y={-13 * ctrlInvZoom}
                         width={barW}
                         height={26 * ctrlInvZoom}
@@ -4285,7 +4111,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       />
                       {/* Подписать текст */}
                       <g
-                        transform={`translate(${-41 * ctrlInvZoom}, 0)`}
+                        transform={`translate(${-77 * ctrlInvZoom}, 0)`}
                         style={{ cursor: 'pointer' }}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -4311,37 +4137,19 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         <title>Подписать связь (F2)</title>
                       </g>
 
-                      {/* Развернуть направление */}
-                      <g
-                        transform={`translate(${-14 * ctrlInvZoom}, 0)`}
-                        style={{ cursor: 'pointer' }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          editor.reverseRelationshipDirection(rel.id);
-                        }}
-                      >
-                        <circle
-                          cx={0}
-                          cy={0}
-                          r={10 * ctrlInvZoom}
-                          fill={isDarkTheme ? '#232d40' : '#f1f5f9'}
+                      <g transform={`translate(${-14 * ctrlInvZoom},0) scale(${ctrlInvZoom})`}>
+                        <RelationshipDirectionControl
+                          editor={editor}
+                          rel={rel}
+                          source={src}
+                          target={tgt}
+                          dark={isDarkTheme}
                         />
-                        <text
-                          x={0}
-                          y={3.8 * ctrlInvZoom}
-                          textAnchor="middle"
-                          fontSize={11.5 * ctrlInvZoom}
-                          fill={isDarkTheme ? '#e2e8f0' : '#334155'}
-                          fontWeight={700}
-                        >
-                          ⇄
-                        </text>
-                        <title>Развернуть направление стрелки</title>
                       </g>
 
                       {/* Открыть вкладку контента (заметки, файлы, ссылки, картинки) */}
                       <g
-                        transform={`translate(${14 * ctrlInvZoom}, 0)`}
+                        transform={`translate(${50 * ctrlInvZoom}, 0)`}
                         style={{ cursor: 'pointer' }}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -4367,7 +4175,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
                       {/* Удалить связь */}
                       <g
-                        transform={`translate(${41 * ctrlInvZoom}, 0)`}
+                        transform={`translate(${77 * ctrlInvZoom}, 0)`}
                         style={{ cursor: 'pointer' }}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -4395,7 +4203,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
                       {showPolesBtn && (
                         <g
-                          transform={`translate(${68 * ctrlInvZoom}, 0)`}
+                          transform={`translate(${104 * ctrlInvZoom}, 0)`}
                           style={{ cursor: 'pointer' }}
                           data-testid="relationship-open-tension-poles"
                           onClick={(e) => {
@@ -5318,7 +5126,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           )}
 
           {/* Слой 6: Контекстно-адаптивный пульт узла (3-слойная модель MindMapix) */}
-          {resolvedGizmoModel && !editingNodeId && !dragState && !connectingSourceId && (
+          {resolvedGizmoModel && showGizmo && (
             <BranchTargetGizmo
               model={resolvedGizmoModel}
               onHoverChange={(hovered) =>
@@ -5326,6 +5134,237 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               }
             />
           )}
+
+          {/* Значки поверх подписей и прозрачной области пульта остаются доступны для клика. */}
+          {visibleIds.map((id) => {
+            const node = doc.nodes[id];
+            if (!node) return null;
+            const row = nodeBadgeRow(node);
+            if (!row) return null;
+            const {
+              hasSubmap, hasNotes, hasFiles, hasLinks,
+              notesShift, filesShift, linksShift, pinnedShift, lockedShift,
+            } = row;
+            const curve = branchCurves.get(id);
+            let badgeX = node.geometry.x;
+            let badgeY = node.geometry.y - 16;
+            let stackDir = 1;
+
+            const guide = organicTextGuides.get(id);
+            const parent = node.parentId && doc.nodes[node.parentId];
+            const gizmo = showGizmo && resolvedGizmoModel?.nodeId === id ? resolvedGizmoModel : null;
+            const positions = curve && guide && parent ? branchBadgePositions(
+              curve, getBranchWidths(parent, doc.settings.branchThickness, doc.nodes),
+              guide.reversed, row.shifts.length, controlScale,
+              gizmo ? 12 * controlScale + 12 * ctrlInvZoom
+                : node.childrenIds.length ? 12 * controlScale + 10 * ctrlInvZoom : 11 * controlScale,
+              gizmo ? gizmo.visibleOrbs.map(orb => ({
+                x: gizmo.hubWorld.x + orb.x * gizmo.invScale,
+                y: gizmo.hubWorld.y + orb.y * gizmo.invScale,
+                radius: orb.hitRadius * gizmo.invScale,
+              })) : [],
+            ) : null;
+
+            if (node.kind === 'central') {
+              const { width: cw, height: ch } = computeCentralDimensions(node);
+              badgeX = node.geometry.x + cw * 0.3;
+              badgeY = node.geometry.y - ch * 0.5 - 6 * controlScale;
+            } else if (node.kind === 'box') {
+              const dims = computeBoxDimensions(node);
+              badgeX = node.geometry.x + dims.width / 2 - 12;
+              badgeY = node.geometry.y - dims.height / 2 - 11 * controlScale;
+            } else if (isSpeedMode) {
+              const pill = computeSpeedPillMetrics(doc, node);
+              badgeX = pill.centerX + pill.exitDir * (pill.pillW / 2 - 12);
+              badgeY = node.geometry.y - pill.pillH / 2 - 10 * controlScale;
+              stackDir = -pill.exitDir;
+            } else if (curve && positions) {
+              badgeX = curve.p3.x;
+              badgeY = curve.p3.y;
+              stackDir = isLeftHemisphere(curve) ? 1 : -1;
+            }
+
+            const badgeTransform = (shift: number) => {
+              const point = positions?.[row.shifts.indexOf(shift)];
+              return point
+                ? `translate(${(point.x - badgeX) / controlScale}, ${(point.y - badgeY) / controlScale})`
+                : `translate(${stackDir * shift}, 0)`;
+            };
+            return (
+              <g
+                key={id}
+                opacity={attentionMask?.getNodeOpacity(id)}
+                className={positions && !dragState ? 'organic-branch-badges' : undefined}
+                data-node-badges={id}
+                data-badge-stack-dir={stackDir}
+                transform={`translate(${badgeX.toFixed(1)}, ${badgeY.toFixed(1)}) scale(${controlScale.toFixed(2)})`}
+                onPointerEnter={(event) => {
+                  // Hold a sliding row if the pointer catches it during the transition.
+                  if (positions) {
+                    event.currentTarget.getAnimations?.({ subtree: true }).forEach(a => a.pause());
+                  }
+                  // Direct hits must not summon a button under the pointer.
+                  if (positions && !gizmo) setDirectBadgeId(id);
+                  enterNodeHover(id);
+                }}
+                onPointerLeave={(event) => {
+                  if (positions) {
+                    event.currentTarget.getAnimations?.({ subtree: true }).forEach(a => a.play());
+                  }
+                  if (directBadgeId === id) setDirectBadgeId(null);
+                  scheduleLeaveNodeHover(id);
+                }}
+              >
+                {hasSubmap && (
+                  <g
+                    transform={badgeTransform(0)}
+                    data-submap-portal={node.attachments.linkedMapId}
+                    style={{ cursor: 'pointer' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (node.attachments.linkedMapId && onOpenLinkedMap) {
+                        onOpenLinkedMap(node.attachments.linkedMapId);
+                      } else {
+                        editor.selectNode(id);
+                        onOpenInspectorTab('content');
+                      }
+                    }}
+                  >
+                    <rect
+                      x={-10}
+                      y={-10}
+                      width={20}
+                      height={18}
+                      rx={5}
+                      fill={isDarkTheme ? '#0e2c26' : '#d1fae5'}
+                      stroke="#10b981"
+                      strokeWidth={1.3}
+                    />
+                    <text x={0} y={3} textAnchor="middle" fontSize={11}>
+                      🗺️
+                    </text>
+                    <title>
+                      Открыть вложенную карту:{' '}
+                      {node.attachments.linkedMapTitle || 'Подкарта'}
+                    </title>
+                  </g>
+                )}
+
+                {hasNotes && (
+                  <g
+                    transform={badgeTransform(notesShift)}
+                    style={{ cursor: 'pointer' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      editor.selectNode(id);
+                      onOpenInspectorTab('content');
+                    }}
+                  >
+                    <rect
+                      x={-10}
+                      y={-10}
+                      width={20}
+                      height={18}
+                      rx={5}
+                      fill={isDarkTheme ? '#2c2512' : '#fef9c3'}
+                      stroke="#eab308"
+                      strokeWidth={1.2}
+                    />
+                    <text x={0} y={3} textAnchor="middle" fontSize={11}>
+                      📝
+                    </text>
+                    <title>Открыть заметку узла</title>
+                  </g>
+                )}
+
+                {hasFiles && (
+                  <g
+                    transform={badgeTransform(filesShift)}
+                    style={{ cursor: 'pointer' }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      editor.selectNode(id);
+                      const files = node.attachments.attachedFiles ?? [];
+                      if (onOpenAttachedFiles && files.length > 0) {
+                        onOpenAttachedFiles(files, 0, node.text);
+                      } else {
+                        onOpenInspectorTab('content');
+                      }
+                    }}
+                  >
+                    <rect
+                      x={-10}
+                      y={-10}
+                      width={20}
+                      height={18}
+                      rx={5}
+                      fill={isDarkTheme ? '#291a3a' : '#f3e8ff'}
+                      stroke="#a855f7"
+                      strokeWidth={1.2}
+                    />
+                    <text x={0} y={3} textAnchor="middle" fontSize={11}>
+                      📎
+                    </text>
+                    <title>
+                      Открыть прикреплённый файл ({node.attachments.attachedFiles?.length ?? 0})
+                    </title>
+                  </g>
+                )}
+
+                {hasLinks && (
+                  <g
+                    data-web-resource-badge={id}
+                    transform={badgeTransform(linksShift)}
+                    style={{ cursor: 'pointer' }}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (e.detail > 1) return;
+                      if (resourceAddress(node)) {
+                        requestWebResource(editor, id);
+                      } else {
+                        editor.selectNode(id);
+                        onOpenInspectorTab('content');
+                      }
+                    }}
+                  >
+                    <rect
+                      x={-10}
+                      y={-10}
+                      width={20}
+                      height={18}
+                      rx={5}
+                      fill={isDarkTheme ? '#13283c' : '#e0f2fe'}
+                      stroke="#38bdf8"
+                      strokeWidth={1.2}
+                    />
+                    <text x={0} y={3} textAnchor="middle" fontSize={11}>
+                      🔗
+                    </text>
+                    <title>{resourceAddress(node) ?? node.attachments.links[0]?.url}</title>
+                  </g>
+                )}
+
+                {node.pinned && (
+                  <g transform={badgeTransform(pinnedShift)}>
+                    <text x={0} y={3} textAnchor="middle" fontSize={11}>
+                      📌
+                    </text>
+                    <title>Закреплена от авто-раскладки Clean Up (Pin)</title>
+                  </g>
+                )}
+
+                {node.locked && (
+                  <g transform={badgeTransform(lockedShift)}>
+                    <text x={0} y={3} textAnchor="middle" fontSize={11}>
+                      🔒
+                    </text>
+                    <title>Заблокирована от ручных изменений (Alt+L)</title>
+                  </g>
+                )}
+              </g>
+            );
+          })}
 
           {/* Прямоугольник рамки выделения ЛКМ (Marquee Selection) */}
           {dragState?.type === 'marquee' &&
@@ -5428,6 +5467,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           }}
         />
       )}
+
+      {showGizmo && resolvedGizmoModel && !popupNode && !editingRelId &&
+        resolvedGizmoModel.nodeId === selectedNodeId &&
+        selectedNodeId === createdSelectionId && (
+          <NodeCreationToolbar model={resolvedGizmoModel} />
+        )}
 
       {editingRelId &&
         (() => {

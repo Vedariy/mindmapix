@@ -28,6 +28,9 @@ import {
   getActiveCollabProvider,
   getRegisteredExporters,
   getRegisteredFileViewers,
+  getRegisteredIntegrations,
+  registerPlugin,
+  unregisterPlugin,
   getRegisteredTemplates,
   getSupportedImportAccept,
   pluginRegistryStore,
@@ -76,6 +79,39 @@ function collectCodeFiles(dir: string): string[] {
 }
 
 describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0 Plugins)', () => {
+  it('registers optional card panels without requiring a remote adapter in the local editor', () => {
+    const id = 'test-optional-card-panels';
+    const tasks = () => null;
+    const frame = () => null;
+    registerPlugin({
+      id,
+      name: 'Card panels',
+      description: 'Test panels',
+      version: '1',
+      license: 'MIT',
+      enabledByDefault: true,
+      integrations: [
+        {
+          id,
+          label: 'Example',
+          capabilities: ['read'],
+          locality: 'remote',
+          permissions: 'Selection',
+          tasks,
+          frame,
+          invoke: async () => ({}),
+        },
+      ],
+    });
+    try {
+      expect(getRegisteredIntegrations().find((a) => a.id === id)).toMatchObject({ tasks, frame });
+      setPluginEnabled(id, false);
+      expect(getRegisteredIntegrations().some((a) => a.id === id)).toBe(false);
+    } finally {
+      setPluginEnabled(id, true);
+      unregisterPlugin(id);
+    }
+  });
   afterEach(() => {
     for (const plugin of BUILTIN_PLUGINS) {
       setPluginEnabled(plugin.id, true);
@@ -140,7 +176,9 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
     expect(findRegisteredTemplate('aqal-canvas')).toBeDefined();
     expect(findRegisteredTemplate('guide-kids-homework')).toBeDefined();
     expect(findRegisteredTemplate('guide-cothinking-circle-session')).toBeDefined();
-    expect(getRegisteredTemplates().length).toBe(18);
+    expect(findRegisteredTemplate('guide-business-map')).toBeDefined();
+    expect(getRegisteredTemplates().filter(t => t.category !== 'integrations')).toHaveLength(19);
+    expect(findRegisteredTemplate('guide-integration-github')).toBeDefined();
     expect(getActiveCollabProvider()?.id).toBe('webrtc-yjs-e2ee');
     expect(getRegisteredExporters().some((e) => e.id === 'markdown-gfm')).toBe(true);
 
@@ -151,7 +189,12 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
 
     expect(findRegisteredTemplate('aqal')).toBeUndefined();
     expect(findRegisteredTemplate('guide-kids-homework')).toBeUndefined();
+    const workTemplates = getRegisteredTemplates();
+    expect(workTemplates).toHaveLength(12);
+    expect(workTemplates.every(t => t.category === 'integrations')).toBe(true);
+    setPluginEnabled('work-tools', false);
     expect(getRegisteredTemplates()).toHaveLength(0);
+    setPluginEnabled('work-tools', true);
     expect(getActiveCollabProvider()).toBeNull();
 
     // Включаем обратно
@@ -285,7 +328,7 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
     expect(editor.store.state.doc.nodes[nBottom.id]!.text).toBe('3. Третий шаг');
   });
 
-  it('выносит иконки (📝/📎) наружу за кончик листовых ветвей влево и вправо без перекрытия текста', async () => {
+  it('укладывает индикаторы от кончика к центру левой и правой ветвей', async () => {
     (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
     const { document: doc } = createAqalThinkingMapBundle();
     const editor = createEditorStore(doc);
@@ -327,19 +370,12 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
     expect(leftBadgeEl).not.toBeNull();
     expect(rightBadgeEl).not.toBeNull();
 
-    // На левой ветви бейджи вынесены строго левее кончика и стекаются влево (-1)
-    expect(leftBadgeEl!.getAttribute('data-badge-stack-dir')).toBe('-1');
-    const leftTransform = /translate\((-?\d+(?:\.\d+)?),/.exec(
-      leftBadgeEl!.getAttribute('transform') ?? '',
-    );
-    expect(Number(leftTransform![1])).toBeLessThan(leftLeaf.geometry.x);
-
-    // На правой ветви бейджи вынесены строго правее кончика и стекаются вправо (1)
-    expect(rightBadgeEl!.getAttribute('data-badge-stack-dir')).toBe('1');
-    const rightTransform = /translate\((-?\d+(?:\.\d+)?),/.exec(
-      rightBadgeEl!.getAttribute('transform') ?? '',
-    );
-    expect(Number(rightTransform![1])).toBeGreaterThan(rightLeaf.geometry.x);
+    for (const [row, inward] of [[leftBadgeEl!, 1], [rightBadgeEl!, -1]] as const) {
+      expect(row.getAttribute('data-badge-stack-dir')).toBe(String(inward));
+      const transform = row.querySelector('g')!.getAttribute('transform')!;
+      const dx = Number(transform.split('(')[1]!.split(',')[0]);
+      expect(dx * inward).toBeGreaterThan(0);
+    }
 
     await act(async () => {
       root.unmount();

@@ -2,6 +2,7 @@
 import { TrustArt, type TrustClock } from './TrustScene';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Plus, X } from 'lucide-react';
+import { entryChoices } from './EntryStudy';
 import './entryScenes.css';
 
 export function Seed() {
@@ -14,111 +15,157 @@ export function Seed() {
           <stop offset=".2" stopColor="#71ffd6" stopOpacity=".52" />
           <stop offset="1" stopColor="#00eebc" stopOpacity="0" />
         </radialGradient>
+        <radialGradient id={id + '-night'}>
+          <stop stopColor="#010610" stopOpacity=".94" />
+          <stop offset="1" stopColor="#010610" stopOpacity="0" />
+        </radialGradient>
       </defs>
-      <g className="entry-seed">
-        <circle cx="150" cy="108" r="86" fill={`url(#${id})`} opacity=".25" />
-        {Array.from({ length: 12 }, (_, i) => (
-          <ellipse
-            key={i}
-            cx="150"
-            cy="103"
-            rx={32 + i * 1.6}
-            ry={62 + i * 1.4}
-            transform={`rotate(${i * 15 - 46} 150 108)`}
-            fill="none"
-            stroke="currentColor"
-            strokeOpacity={0.12 + i * 0.012}
-            strokeWidth=".6"
-          />
-        ))}
-        <circle cx="150" cy="108" r="26" fill={`url(#${id})`} />
-        <circle cx="150" cy="108" r="8" fill="#d2fff1" />
-      </g>
+      <circle cx="150" cy="108" r="128" fill={`url(#${id}-night)`} />
+      <circle cx="150" cy="108" r="30" fill={`url(#${id})`} opacity=".64" />
+      <circle className="entry-seed" cx="150" cy="108" r="7" fill="#d2fff1" />
     </svg>
   );
 }
 
+const firstPairReady = 2.9;
+const shakeStart = firstPairReady + 1;
+const driftStart = shakeStart + 0.6;
+const secondPairReady = driftStart + 4;
+const linkStart = secondPairReady + 1;
+const clusterDuration = linkStart + 1.6;
+function phase(t: number, start: number, end: number) {
+  const u = Math.min(1, Math.max(0, (t - start) / (end - start)));
+  return u * u * (3 - 2 * u);
+}
+
 function Constellation({ playing }: { playing: boolean }) {
-  const state = useRef({ x: 0, v: 0 });
-  const [position, setPosition] = useState(0);
+  const [time, setTime] = useState(0);
   useEffect(() => {
-    const target = playing ? 1 : 0;
-    const body = state.current;
+    if (!playing) {
+      const reset = setTimeout(() => setTime(0), 300);
+      return () => clearTimeout(reset);
+    }
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      body.x = target;
-      body.v = 0;
-      setPosition(target);
+      setTime(clusterDuration);
       return;
     }
-    let last = performance.now(),
-      frame = 0;
-    // Damped spring. Preserve velocity on a quick change of direction.
-    function advance(now: number) {
-      let dt = Math.min(0.06, (now - last) / 1000);
-      last = now;
-      while (dt > 0) {
-        const h = Math.min(0.008, dt);
-        body.v += ((target - body.x) * 6.4 - 3.65 * body.v) * h;
-        body.x += body.v * h;
-        dt -= h;
-      }
-      if (Math.abs(body.x - target) + Math.abs(body.v) < 0.001) {
-        body.x = target;
-        body.v = 0;
-      } else frame = requestAnimationFrame(advance);
-      setPosition(body.x);
+    const start = performance.now();
+    let frame = 0;
+    function advance() {
+      const t = Math.min(clusterDuration, (performance.now() - start) / 1000);
+      setTime(t);
+      if (t < clusterDuration) frame = requestAnimationFrame(advance);
     }
-    frame = requestAnimationFrame(advance);
+    advance();
     return () => cancelAnimationFrame(frame);
   }, [playing]);
-  const d = 1 - position;
-  const xs = [100 - 30 * d, 145 + 5 * d, 227 + 12 * d],
-    ys = [74 - 10 * d, 118 + 33 * d, 83 - 6 * d];
+
+  const approach = phase(time, 0, 2.5);
+  // A short, damped sideways shake moves the whole pair together.
+  const beat = Math.max(
+    0,
+    Math.min(1, (time - shakeStart) / (driftStart - shakeStart)),
+  );
+  const shake = 5 * Math.sin(beat * 4 * Math.PI) * (1 - beat) ** 2;
+  const drift = phase(time, driftStart, driftStart + 3.5);
+  const x = 148 + 56 * approach - 94 * drift + shake;
+  const y = 157 - 28 * approach + 2 * drift + 25 * Math.sin(Math.PI * drift);
+  const cityX = 231 + shake;
+  const city =
+    phase(time, 1.6, firstPairReady) *
+    (1 - phase(time, driftStart, driftStart + 1.05));
+  const melody = phase(time, secondPairReady - 1.5, secondPairReady);
+  const glow =
+    phase(time, secondPairReady, secondPairReady + 0.22) *
+    (1 - phase(time, secondPairReady + 0.45, linkStart));
+  const link = phase(time, linkStart, clusterDuration);
+
+  // Fit the envelope to the moving pair along its shared axis.
+  function cluster(
+    ax: number,
+    ay: number,
+    color: string,
+    amount: number,
+    light = 0,
+  ) {
+    const angle = (Math.atan2(y - ay, x - ax) * 180) / Math.PI;
+    return (
+      <ellipse
+        transform={`translate(${(ax + x) / 2} ${(ay + y) / 2}) rotate(${angle})`}
+        rx={Math.hypot(x - ax, y - ay) / 2 + 34}
+        ry={40}
+        stroke={color}
+        strokeOpacity={0.72 + 0.28 * light}
+        style={{
+          filter: light ? `drop-shadow(0 0 ${7 * light}px #b6a3ff)` : undefined,
+        }}
+        fill={color}
+        fillOpacity={0.08 + 0.22 * light}
+        opacity={amount}
+        strokeWidth={1.3 + 1.1 * light}
+      />
+    );
+  }
   return (
-    <svg className="entry-art" viewBox="0 0 300 216" aria-hidden="true">
-      <path
-        className="entry-contour"
-        d="M48 84 C43 17 146 8 179 77 S188 191 120 172 Q54 149 48 84Z"
-        fill="#907dff18"
-        stroke="#beb4ff"
-      />
-      <path
-        className="entry-threads"
-        d={`M${xs[0]} ${ys[0]} Q138 ${77 + 30 * d} ${xs[1]} ${ys[1]} Q188 ${117 + 28 * d} ${xs[2]} ${ys[2]} Q160 ${25 - 20 * d} ${xs[0]} ${ys[0]}`}
-        stroke="#b5a6ff"
-        fill="none"
-        pathLength="1"
-      />
+    <svg
+      className="entry-art"
+      viewBox="0 0 300 216"
+      aria-hidden="true"
+      data-complete={playing && link === 1}
+    >
+      <g className="entry-clusters">
+        {cluster(cityX, 74, '#86dfff', city)}
+        {cluster(83, 65, '#beb4ff', melody, glow)}
+        <path
+          d="M209 74 C169 74 151 46 105 65"
+          stroke="#acbcff"
+          strokeWidth="1.5"
+          fill="none"
+          pathLength="1"
+          strokeDasharray="1"
+          strokeDashoffset={1 - link}
+          opacity={link > 0 ? 1 : 0}
+        />
+      </g>
       {[
-        [100, 74, 24, '#b5a7ff', 'Музыка'],
-        [145, 118, 17, '#7defdf', 'Море'],
-        [227, 83, 11, '#86dfff', 'Город'],
-      ].map(([x, y, r, c, name], i) => (
+        {
+          cx: 83,
+          cy: 65,
+          color: '#b5a7ff',
+          icon: 'M-4 6V-8L9-11V3 M-4-3L9-6 M-4 6a4 3 0 1 1-8 0a4 3 0 1 1 8 0 M9 3a4 3 0 1 1-8 0a4 3 0 1 1 8 0',
+        },
+        {
+          cx: cityX,
+          restX: 231,
+          cy: 74,
+          color: '#86dfff',
+          icon: 'M-12 10H12 M-10 10V-3H-3 M-3 10V-11H5V10 M5-5H10V10 M1-7v1 M1-2v1 M1 3v1 M-7 1v1 M-7 6v1',
+        },
+        {
+          cx: x,
+          cy: y,
+          restX: 148,
+          restY: 157,
+          color: '#7defdf',
+          icon: 'M-11-5q3-4 7 0t8 0t7 0 M-11 1q3-4 7 0t8 0t7 0 M-11 7q3-4 7 0t8 0t7 0',
+        },
+      ].map(({ cx, cy, color, icon, restX = cx, restY = cy }) => (
         <g
-          key={name}
+          key={color}
           className="entry-orb"
-          transform={`translate(${xs[i] - Number(x)} ${ys[i] - Number(y)})`}
-          style={{ color: String(c) }}
+          style={{
+            transform: `translate(${playing ? cx : restX}px, ${playing ? cy : restY}px)`,
+          }}
+          stroke={color}
         >
-          <circle cx={x} cy={y} r={r} fill="currentColor" opacity=".13" />
-          <circle
-            cx={x}
-            cy={y}
-            r={r}
+          <circle r="22" fill={color} fillOpacity=".12" strokeOpacity=".82" />
+          <path
+            d={icon}
             fill="none"
-            stroke="currentColor"
-            opacity=".8"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
-          <circle cx={x} cy={y} r="4" fill="currentColor" />
-          <text
-            x={x}
-            y={Number(y) + Number(r) + 18}
-            textAnchor="middle"
-            fill="currentColor"
-            fontSize="13"
-          >
-            {name}
-          </text>
         </g>
       ))}
     </svg>
@@ -143,12 +190,13 @@ export function EntryScenes({
   }, [active]);
   return (
     <div className="entry-scenes">
-      {['Зерно', 'Связи', 'Парадокс'].map((label, i) => (
+      {[entryChoices.seed, entryChoices.objects, entryChoices.pause].map((label, i) => (
         <button
           type="button"
-          key={String(label)}
+          key={label}
           className="entry-scene"
-          aria-label={'Начать · ' + label}
+          data-playing={active === i}
+          aria-label={label}
           onPointerEnter={(e) => {
             if (e.pointerType !== 'touch') setHover(i);
           }}
@@ -157,7 +205,17 @@ export function EntryScenes({
             if (e.currentTarget.matches(':focus-visible')) setFocus(i);
           }}
           onBlur={() => setFocus(-1)}
-          onClick={() => begin(i, clock ?? undefined)}
+          onClick={(event) => {
+            if (
+              event.detail &&
+              window.matchMedia?.('(hover: none)').matches &&
+              focus !== i
+            ) {
+              setFocus(i);
+              return;
+            }
+            begin(i, clock ?? undefined);
+          }}
         >
           {i === 0 ? (
             <Seed />
@@ -166,9 +224,9 @@ export function EntryScenes({
           ) : (
             <TrustArt clock={clock} />
           )}
-          <span className="entry-title">{String(label)}</span>
+          <span className="entry-title">{label}</span>
           <span className="entry-begin">
-            Начать <ArrowRight />
+            <ArrowRight aria-hidden="true" />
           </span>
         </button>
       ))}

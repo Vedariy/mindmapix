@@ -161,22 +161,22 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
       await act(async () => { button!.click(); });
     };
     expect(portal.querySelectorAll('.entry-scene')).toHaveLength(3);
-    await press('Начать · Зерно');
+    await press('Просто начать');
     const seed = () => portal.querySelector<HTMLInputElement>('.seed-center input')!;
     await act(async () => { setNativeControlValue(seed(), 'Мой черновик'); });
     await press('Ветка');
     expect(portal.querySelector('.seed-child input')).toBeTruthy();
     await press('К началу');
-    await press('Начать · Зерно');
+    await press('Просто начать');
     expect(seed().value).toBe('Мой черновик');
     await press('К началу');
-    await press('Начать · Парадокс');
+    await press('Увидеть новое');
     expect(portal.querySelector('.trust-space')?.textContent).toContain('Предсказуемость');
     await press('К началу');
     expect(localStorage.getItem('mindmapix:entry-study:1')).toBeNull();
     await act(async () => { setNativeControlValue(input, 'Свой вопрос'); });
     expect(input.value).toBe('Свой вопрос');
-    await press('Начать · Связи');
+    await press('Разобраться');
     await press('Море');
     expect(portal.querySelector('.thought-star, .thought-links')).toBeNull();
     expect(portal.querySelector('h2')?.textContent).toContain('Волны');
@@ -218,7 +218,7 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
       );
     });
     const portal = container.querySelector('.thought-portal')!;
-    for (const label of ['Начать · Связи', 'Море', 'Связать с темой «Музыка»', 'А что, если…']) {
+    for (const label of ['Разобраться', 'Море', 'Связать с темой «Музыка»', 'А что, если…']) {
       const button = Array.from(portal.querySelectorAll('button')).find(
         b => (b.getAttribute('aria-label') ?? b.textContent) === label,
       );

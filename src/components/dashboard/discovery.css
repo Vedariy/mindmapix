@@ -1,0 +1,597 @@
+.discover {
+  margin: auto;
+  padding: 0;
+  width: min(1370px, 95vw);
+  max-width: none;
+  max-height: 94dvh;
+  background: radial-gradient(ellipse at 80% 40%, #193048, transparent 58%), #0c1526;
+  color: #ebf4fd;
+  border: 1px solid #aacded36;
+  border-radius: 26px;
+  box-shadow: 0 16px 80px #0007;
+  color-scheme: dark;
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+  overscroll-behavior: contain;
+}
+.discover::backdrop {
+  background: #040a16be;
+  backdrop-filter: blur(6px);
+}
+.discover header,
+.discover h2,
+.discover-actions,
+.discover button:not(.uni-star) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.discover header {
+  justify-content: space-between;
+  padding: 14px 22px;
+  border-bottom: 1px solid #acd6ff22;
+}
+.discover h2,
+.discover h3 {
+  font-weight: 550;
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: -0.03em;
+}
+.discover p {
+  margin: 6px 0;
+}
+.discover small {
+  color: #afc5dc;
+  display: block;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.discover button:not(.uni-star),
+.discover input[type='search'] {
+  border: 1px solid #a1c9f62b;
+  background: #bddbff08;
+  border-radius: 20px;
+  min-height: 38px;
+  color: inherit;
+  padding: 7px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+.discover button:not(.uni-star):hover,
+.discover li button[aria-pressed='true'] {
+  background: #a4f3dc14;
+  border-color: #89eed682;
+}
+.discover button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.discover button.discover-add {
+  color: #102d2b;
+  background: #a6efda;
+}
+.discover button.discover-add:hover {
+  background: #c6f9ec;
+}
+.discover button svg {
+  width: 16px;
+  height: 16px;
+}
+.discover-body {
+  display: grid;
+  grid-template-columns: minmax(354px, 34%) minmax(0, 1fr);
+}
+.discover-body section {
+  min-width: 0;
+  padding: 20px 24px;
+  overflow-wrap: anywhere;
+}
+.discover-body section:first-child {
+  background: #07102166;
+}
+.discover-actions {
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+.discover input[type='search'] {
+  width: 100%;
+  cursor: text;
+  margin-top: 12px;
+}
+.discover ul {
+  padding: 0;
+  margin: 12px 0;
+  display: grid;
+  gap: 4px;
+  list-style: none;
+  max-height: 36vh;
+  overflow: auto;
+}
+.discover li button:not(.uni-star) {
+  display: block;
+  text-align: left;
+  border-radius: 12px;
+  border-color: transparent;
+  width: 100%;
+}
+.discover li strong,
+.discover li small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.discover details {
+  max-height: 110px;
+  overflow: auto;
+  margin: 12px 0;
+}
+.discover summary {
+  cursor: pointer;
+  color: #bce6e2;
+}
+.discover [role='alert'] {
+  color: #ffb6b6;
+}
+.discover-body section:last-child {
+  overflow: hidden;
+}
+.discover details [data-current='true'] {
+  color: #a8eadb;
+}
+.discover .discover-field {
+  position: relative;
+  height: clamp(300px, 49dvh, 570px);
+  margin: 0 auto 12px;
+  --core: min(32cqw, 24dvh);
+}
+.discover .uni-dust {
+  mask-image: radial-gradient(ellipse 72% 68%, black 27%, transparent 92%);
+  opacity: 0.85;
+}
+.discover-field button.found-star {
+  z-index: 1;
+  width: clamp(13px, calc(var(--star-diameter) * 2), 38px);
+  height: clamp(13px, calc(var(--star-diameter) * 2), 38px);
+  --size: var(--star-diameter);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.discover-field .found-star i:after {
+  display: none;
+}
+.discover-field .found-star i:before {
+  opacity: 0;
+}
+.discover-field .found-star[data-same='true'] i:before {
+  opacity: 0.78;
+  inset: -58%;
+  border-style: dashed;
+}
+.discover-field
+  .found-star:is([data-cluster='true'], [data-same='true'], [data-lit='true'])::before {
+  --light-size: calc(5.8 * var(--core-size));
+}
+.discover-field .found-star:is([aria-pressed='true'], [data-lit='true']) {
+  z-index: 3;
+  color: #a5ffeb;
+  --glow: #a5ffeb;
+}
+.discover-field .found-star:is([aria-pressed='true'], [data-lit='true']) i:before {
+  opacity: 0.95;
+  outline-offset: 3px;
+  border-style: solid;
+}
+.discover-field .found-star[data-dim='true'] {
+  opacity: 0.12;
+  pointer-events: none;
+}
+.discovery-selection {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke-linejoin: round;
+}
+.cluster-outline {
+  stroke: #9ff5e4bd;
+  stroke-width: 1.1;
+  fill: #8fffe310;
+}
+.copy-links {
+  stroke: #9dfaea99;
+  stroke-width: 0.85;
+}
+.discover-field .found-star[data-same='true'] {
+  opacity: 1;
+  color: #a6ffed;
+  z-index: 2;
+}
+.discover-field .found-star[aria-pressed='true'] i:before {
+  outline: 1px solid #cbfffabb;
+  outline-offset: 3px;
+}
+.discover .found-caption {
+  position: absolute;
+  z-index: 4;
+  transform: translateX(-50%);
+  border: 1px solid #9deada55;
+  color: #e5f6ff;
+  text-align: center;
+  pointer-events: none;
+  max-width: 40%;
+  width: max-content;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: #081224d9;
+}
+.discover .found-caption[data-above='true'] {
+  transform: translate(-50%, -100%);
+}
+.found-caption strong,
+.found-caption small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.found-caption strong {
+  font-weight: 550;
+  font-size: 13px;
+}
+.discover .found-caption small {
+  font-size: 11px;
+}
+.scan-core {
+  width: var(--core);
+  aspect-ratio: 1;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  pointer-events: none;
+  transform: translate(-50%, -50%) rotate(-16deg);
+  opacity: 0;
+  background: radial-gradient(closest-side, #95c9ff60, #6487fa1b 66%, transparent);
+}
+[data-scanning='true'] .scan-core {
+  opacity: 1;
+}
+.scan-disc {
+  position: absolute;
+  inset: -26%;
+  transform: scaleY(0.245);
+  border-radius: 50%;
+  filter: drop-shadow(0 0 10px #73c5ff99);
+}
+.scan-stream {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      closest-side,
+      transparent 19%,
+      #fff7dd 26%,
+      #ffe6b4c4 30%,
+      #80deff3d 48%,
+      transparent 77%
+    ),
+    repeating-radial-gradient(closest-side, #d8faff55 0 0.4%, transparent 0.7% 3%),
+    conic-gradient(
+      from 24deg,
+      #b580ff11,
+      #fac999d1,
+      #dff6ff,
+      #68d4ff55,
+      #334ef91a,
+      #aecaff9c,
+      #ffffff,
+      #b580ff11
+    );
+  mask-image: radial-gradient(closest-side, transparent 16%, black 30%, #0009 55%, transparent 98%);
+}
+.scan-shadow {
+  position: absolute;
+  inset: 29%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #010412 67%, #090f23 86%, #ffd5a588 96%, #fff1ce);
+  box-shadow:
+    0 0 2px 1px #fff8df,
+    0 0 10px #ffc993,
+    0 0 24px #96d7ff99;
+}
+.scan-front {
+  clip-path: inset(49% 0 0 0);
+}
+.scan-halo {
+  position: absolute;
+  inset: 23%;
+  border-radius: 50%;
+  border: 1px solid #d3eaff33;
+  background: conic-gradient(
+    transparent 8%,
+    #ffe5b8af 33%,
+    transparent 48%,
+    #9bdaffad 75%,
+    transparent 94%
+  );
+  mask-image: radial-gradient(closest-side, transparent 78%, black 81%, transparent 99%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scan-core {
+    transition: opacity 0.6s ease-out;
+  }
+  [data-scanning='true'] .scan-core {
+    animation: scan-begin 0.8s cubic-bezier(0.18, 0.74, 0.25, 1);
+  }
+  [data-scanning='true'] .scan-stream {
+    animation: scan-turn 16s linear infinite;
+  }
+  [data-scanning='true'] .scan-halo {
+    animation: scan-turn 23s linear infinite;
+  }
+  .discover-field .found-star::before,
+  .discover-field .found-star i {
+    transition:
+      width 0.45s,
+      height 0.45s,
+      opacity 0.3s;
+    animation: found-appear 0.55s ease-out;
+  }
+  @keyframes scan-turn {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+  @keyframes scan-begin {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -50%) rotate(-16deg) scale(0.3);
+    }
+  }
+  @keyframes found-appear {
+    from {
+      opacity: 0;
+      scale: 0.25;
+    }
+    65% {
+      scale: 1.35;
+    }
+  }
+}
+@media (min-width: 851px) {
+  .discover-body {
+    height: min(94dvh - 70px, 850px);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .discover-body section:first-child {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .discover-body section:first-child > :not(ul) {
+    flex: none;
+  }
+  .discover ul {
+    flex: 1 0 90px;
+    max-height: none;
+    align-content: start;
+    overscroll-behavior: contain;
+  }
+  .discover-body section:last-child {
+    overflow: auto;
+  }
+  .discover .discover-field {
+    height: clamp(205px, 100% - 235px, 570px);
+  }
+  .discover-detail h3 {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+@media (max-width: 850px) {
+  .discover-body {
+    display: flex;
+    flex-direction: column;
+  }
+  .discover-body section {
+    padding: 12px 16px;
+    display: contents;
+  }
+  .discover-body {
+    padding: 12px 16px;
+  }
+  .discover .discover-field {
+    height: clamp(208px, 32dvh, 360px);
+    order: 1;
+  }
+  .discover-body input[type='search'],
+  .discover-body ul {
+    order: 2;
+  }
+  .discover-body section:first-child > small:last-child {
+    order: 4;
+  }
+  .discover-detail,
+  .discover-body section:last-child > p {
+    order: 3;
+  }
+  .discover ul {
+    max-height: 18dvh;
+  }
+  .discover h2 {
+    font-size: 17px;
+  }
+}
+.discover .discover-batch {
+  margin-bottom: 6px;
+}
+.discover .discover-batch small {
+  color: #b4efdf;
+}
+.discover .discover-detail details {
+  max-height: 64px;
+  margin: 6px 0 10px;
+}
+
+.star-heading,
+.star-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.star-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.star-heading h3 {
+  flex: 1;
+  min-width: 100px;
+}
+.star-tools {
+  margin-left: auto;
+  flex: none;
+}
+.discover .star-tools button {
+  justify-content: center;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+}
+.discover .star-tools button[aria-pressed='true'] {
+  color: #ffdc8a;
+  border-color: #ffdc8a75;
+  background: #ffdc8a13;
+}
+.discover .star-tools button:last-child:hover {
+  color: #ffaea2;
+  border-color: #ffaea277;
+}
+.discover .star-confirm {
+  flex: 1 0 100%;
+  padding: 12px;
+  border: 1px solid #f9d59d57;
+  border-radius: 16px;
+  background: #101b30;
+}
+.star-confirm small {
+  margin: 6px 0;
+  color: #d6e8fc;
+}
+.star-confirm .discover-actions {
+  margin: 10px 0 0;
+}
+.discover .discover-detail button.copy-path {
+  display: block;
+  text-align: left;
+  min-height: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #afc5dc;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  width: 100%;
+}
+.discover .discover-detail button.copy-path:is(:hover, [data-current='true']) {
+  color: #a8eadb;
+  background: #78cbb20a;
+}
+.discover .hidden-stars {
+  max-height: 155px;
+  margin: 4px 0;
+  overflow: auto;
+}
+.discover .hidden-stars button {
+  width: 100%;
+  margin-top: 5px;
+  text-align: left;
+  border-radius: 9px;
+}
+.hidden-stars button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hidden-stars button svg {
+  flex: none;
+}
+.discover-field .found-star[data-primary='true']::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  width: calc(15px + 3 * var(--size));
+  aspect-ratio: 1;
+  background: radial-gradient(closest-side, #fffadfa8, #ffe09866 24%, #ffcd6600);
+}
+.discover-field .found-star[data-primary='true'] i:before {
+  border-color: #ffe0a0;
+  opacity: 1;
+  border-style: solid;
+}
+.discover-field .found-star[data-collapse='true']::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  background: #01030a;
+  border-radius: 50%;
+  width: 5px;
+  height: 5px;
+}
+.discover-field .found-star[data-collapse='true'] i {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .discover-field .found-star[data-primary='true']:not([data-collapse='true'])::after {
+    animation: principal-light 2.8s ease-in-out infinite alternate;
+  }
+  @keyframes principal-light {
+    from {
+      scale: 0.78;
+      opacity: 0.5;
+    }
+    to {
+      scale: 1.38;
+      opacity: 1;
+    }
+  }
+  .discover-field .found-star[data-collapse='true']::before {
+    animation: star-infall 0.33s ease-in forwards;
+  }
+  .discover-field .found-star[data-collapse='true']::after {
+    animation: dark-remnant 0.52s ease-out forwards;
+  }
+  @keyframes star-infall {
+    0% {
+      scale: 1;
+    }
+    32% {
+      scale: 1.16;
+      filter: brightness(1.6);
+    }
+    100% {
+      scale: 0;
+      opacity: 0;
+    }
+  }
+  @keyframes dark-remnant {
+    0%,
+    40% {
+      scale: 0;
+    }
+    68% {
+      scale: 1.55;
+    }
+    100% {
+      scale: 1;
+    }
+  }
+}

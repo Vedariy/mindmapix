@@ -15,6 +15,9 @@ import { p2pCollabPlugin } from './p2p-collab';
 import { scenarioGuidesPlugin } from './scenario-guides';
 import { stickyClustersPlugin } from './sticky-clusters';
 import { thoughtSpacePlugin } from './thought-space';
+import { workToolsPlugin } from './work-tools';
+
+export { integrationGuides } from './work-tools/integrationGuides';
 
 export const BUILTIN_PLUGINS: MindMapixPlugin[] = [
   p2pCollabPlugin,
@@ -25,6 +28,7 @@ export const BUILTIN_PLUGINS: MindMapixPlugin[] = [
   attentionSoundscapesPlugin,
   stickyClustersPlugin,
   thoughtSpacePlugin,
+  workToolsPlugin,
   branchRotationPlugin,
   mediaContentPlugin,
   markdownExportPlugin,

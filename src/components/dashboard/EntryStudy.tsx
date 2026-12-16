@@ -3,13 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Activity, X } from 'lucide-react';
 
 const key = 'mindmapix:entry-study:1';
-const choices = {
-  seed: 'Зерно',
-  objects: 'Связи',
-  pause: 'Парадокс',
+export const entryChoices = {
+  seed: 'Просто начать',
+  objects: 'Разобраться',
+  pause: 'Увидеть новое',
   intention: 'Своя тема',
 };
-export type Path = keyof typeof choices;
+export type Path = keyof typeof entryChoices;
 const labels = {
   question: 'Возник свой вопрос',
   discovery: 'Заметил что-то полезное',
@@ -147,7 +147,7 @@ export function useEntryStudy(enabled: boolean) {
                 const a = document.createElement('a');
                 a.href = URL.createObjectURL(
                   new Blob(
-                    [JSON.stringify({ choices, labels, visits }, null, 2)],
+                    [JSON.stringify({ choices: entryChoices, labels, visits }, null, 2)],
                     { type: 'application/json' },
                   ),
                 );

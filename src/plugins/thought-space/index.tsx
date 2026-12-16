@@ -17,6 +17,8 @@ import {
   Move,
   Eye,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { createId, getVisibleNodeIds, getSubtreeIds } from '../../core/model/document';
 import type { MapDocument, Point } from '../../core/model/types';
@@ -53,6 +55,7 @@ import {
 import { bounds, nearby, scene, standalone, clip, type Box } from './scene';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
 import { Layer } from './Layer';
+import { QuestionPicker } from './FieldPreview';
 import { DepthLens } from './DepthLens';
 import { DepthConnections, DepthMarks } from './DepthMarks';
 import {
@@ -168,6 +171,8 @@ export function ThoughtPanel({
   const [topics, setTopics] = useState<string[]>([]);
   const [at, setAt] = useState<Point>({ x: 0, y: 0 });
   const [text, setText] = useState('');
+  const [quiet, setQuiet] = useState(false);
+  const [question, setQuestion] = useState('');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(60);
   const [flag, setFlag] = useState(false);
@@ -189,6 +194,14 @@ export function ThoughtPanel({
   const rev = revisions[object?.revisionId ?? group?.headRevisionId ?? ''];
   const known = Object.keys(contours).length + Object.keys(placements).length;
   const active = show || known > 0;
+  const trying = show && mode === 'try' && !alternate;
+  const minimized = trying && quiet;
+  // Do not keep a personal question across a change of surface or audience.
+  useEffect(() => {
+    if (mode === 'try' && (alternate || shared !== draftShared.current || !writable)) {
+      setQuestion('');
+    }
+  }, [mode, alternate, shared, writable]);
   const missing = useMemo(
     () => (show && mode === 'list' ? missingExcerpts(doc, space) : []),
     [show, mode, doc.nodes, space],
@@ -237,10 +250,28 @@ export function ThoughtPanel({
       y: ((w > 680 ? Math.max(150, h * 0.24) : h * 0.24) - y) / zoom,
     };
   };
+  // A resize can leave the hand-held preview outside the visible map (e.g. rotation).
+  useEffect(() => {
+    const root = base.current;
+    if (!trying || !root || typeof ResizeObserver === 'undefined') return;
+    const resize = new ResizeObserver(() => {
+      const { width, height } = root.getBoundingClientRect();
+      const { x, y, zoom } = doc.viewport;
+      setAt((p) => {
+        const px = x + zoom * p.x,
+          py = y + zoom * p.y;
+        return px < 0 || px > width || py < 0 || py > height ? screenCenter() : p;
+      });
+    });
+    resize.observe(root);
+    return () => resize.disconnect();
+  }, [trying, doc.viewport.x, doc.viewport.y, doc.viewport.zoom]);
   function start(next: Mode, id = '', items: Member[] = []) {
     setLimit(60);
     setFocus(id);
     setMode(next);
+    setQuiet(false);
+    setQuestion('');
     setShow(true);
     setSearch('');
     setNotice('');
@@ -264,6 +295,7 @@ export function ThoughtPanel({
     if (!discard()) return;
     if (mode === 'incoming') clearTransfer();
     setShow(false);
+    setQuestion('');
     setFocus('');
     setMode('list');
     setText('');
@@ -290,9 +322,14 @@ export function ThoughtPanel({
     if (show) heading.current?.focus({ preventScroll: true });
   }, [show, mode, focus]);
   useEffect(() => {
-    if (!dragging) return;
+    if (!dragging || alternate) return;
     const move = (e: KeyboardEvent) => {
       if (
+        e.defaultPrevented ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement
@@ -312,7 +349,7 @@ export function ThoughtPanel({
     };
     window.addEventListener('keydown', move, true);
     return () => window.removeEventListener('keydown', move, true);
-  }, [dragging, doc.viewport.zoom]);
+  }, [dragging, alternate, doc.viewport.zoom]);
   useEffect(() => {
     if (mode === 'incoming') setAt(screenCenter());
   }, [mode, doc.viewport.x, doc.viewport.y, doc.viewport.zoom]);
@@ -384,6 +421,9 @@ export function ThoughtPanel({
   }
   function savePlace() {
     commit('Проекция сохранена', (s, d) => {
+      if (mode === 'try' && topics.some((id) => !d.nodes[id])) {
+        throw Error('Тема недоступна. Уберите её из окружения или начните заново.');
+      }
       const reading = { revisionId: material(s, d), contextRefs: topics, note: text.trim() };
       if (object && flag && same(topics, object.contextRefs)) {
         s.placements[focus] = { ...object, ...reading, position: at };
@@ -828,6 +868,7 @@ export function ThoughtPanel({
                     'Мысль',
                   topics,
                   hints,
+                  field: trying ? { question, parts: members.map((m) => m.label) } : undefined,
                 }
               : undefined
           }
@@ -883,7 +924,11 @@ export function ThoughtPanel({
         </div>
       )}
       {show && (
-        <section className="ts-panel" role="region" aria-label="Пространство мысли">
+        <section
+          className={'ts-panel' + (trying ? ' ts-trying' : '')}
+          role="region"
+          aria-label="Пространство мысли"
+        >
           <div className="ts-head">
             {mode !== 'list' && (
               <button aria-label="Назад" onClick={cancel}>
@@ -893,11 +938,21 @@ export function ThoughtPanel({
             <h2 tabIndex={-1} ref={heading}>
               {group && mode === 'view' ? 'Контур' : panelTitles[mode]}
             </h2>
+            {trying && (
+              <button
+                title={quiet ? 'Развернуть панель' : 'Свернуть панель и оставить холст'}
+                aria-label={quiet ? 'Развернуть панель' : 'Свернуть панель'}
+                aria-expanded={!quiet}
+                onClick={() => setQuiet(!quiet)}
+              >
+                {quiet ? <ChevronDown /> : <ChevronUp />}
+              </button>
+            )}
             <button aria-label="Закрыть пространство мысли" onClick={close}>
               <X />
             </button>
           </div>
-          <div className="ts-body">
+          <div className="ts-body" hidden={minimized}>
             {alternate && (
               <>
                 <button
@@ -938,7 +993,7 @@ export function ThoughtPanel({
                     {notice}
                   </div>
                 )}
-                {shared && (
+                {shared && !trying && (
                   <div className="ts-info">
                     {writable
                       ? 'Сохранённое увидят участники карты'
@@ -948,7 +1003,7 @@ export function ThoughtPanel({
                 {broken && (
                   <div role="alert">Данные недоступны в этой версии. Исходный раздел сохранён.</div>
                 )}
-                {back && (
+                {back && !trying && (
                   <button
                     onClick={() => {
                       editor.setViewport(back);
@@ -1441,57 +1496,79 @@ export function ThoughtPanel({
                     </button>
                   </>
                 )}
-                {dragging && (
+                {dragging && !trying && (
                   <>
                     <p>Укажите место на холсте или переместите стрелками. Esc — отменить.</p>
                     <button onClick={() => setAt(screenCenter())}>В центр видимой области</button>
                   </>
                 )}
-                {mode === 'try' && (
+                {trying && (
                   <>
-                    <h3>Окружение · {topics.length}</h3>
-                    <div className="ts-tags">
-                      {topics.map((id) => (
-                        <button key={id} onClick={() => switchTopic(id)}>
-                          {name(id)} ×
-                        </button>
-                      ))}
-                    </div>
-                    <p>
-                      {topics.length
-                        ? 'Останутся только выбранные темы'
-                        : 'Сохранится только положение. Выберите темы, если хотите их запомнить.'}
-                    </p>
-                    <div className="ts-tags">
-                      {hints
-                        .filter((h) => !topics.includes(h.id))
-                        .map((h) => (
-                          <button key={h.id} onClick={() => switchTopic(h.id)}>
-                            + {clip(name(h.id))}
-                          </button>
-                        ))}
-                    </div>
-                    {searchBox('Найти тему')}
-                    <div className="ts-list">
-                      {filtered.slice(0, limit).map((id) => (
-                        <label key={id}>
-                          <input
-                            type="checkbox"
-                            checked={topics.includes(id)}
-                            onChange={() => switchTopic(id)}
-                          />
-                          {name(id)}
-                        </label>
-                      ))}
-                      {more}
-                    </div>
-                    <div className="ts-tags">
-                      <button onClick={() => setTopics([])}>Без окружения</button>
-                      <button className="ts-main" onClick={savePlace} disabled={saveDisabled}>
-                        <Check />
-                        Оставить здесь
+                    <QuestionPicker question={question} change={setQuestion} />
+                    <div className="ts-field-help">
+                      <p>Поднесите к ветви или укажите место. Можно двигать стрелками.</p>
+                      <button
+                        aria-label="В центр видимой области"
+                        title="В центр видимой области"
+                        onClick={() => setAt(screenCenter())}
+                      >
+                        <Scan />
                       </button>
                     </div>
+                    <div className="ts-field-near" aria-live="polite" aria-atomic="true">
+                      <h3>{hints.length ? 'Рядом · добавить к проекции' : 'Рядом пока нет тем'}</h3>
+                      <div className="ts-tags">
+                        {hints.map(({ id }) => (
+                          <button
+                            key={id}
+                            aria-pressed={topics.includes(id)}
+                            onClick={() => switchTopic(id)}
+                          >
+                            {topics.includes(id) ? <Check /> : '+'} {clip(name(id))}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <details className="ts-field-search">
+                      <summary>Выбрать темы из списка</summary>
+                      {searchBox('Найти тему')}
+                      <div className="ts-list">
+                        {filtered.slice(0, limit).map((id) => (
+                          <label key={id}>
+                            <input
+                              type="checkbox"
+                              checked={topics.includes(id)}
+                              onChange={() => switchTopic(id)}
+                            />
+                            {name(id)}
+                          </label>
+                        ))}
+                        {filtered.length === 0 && <p>Нет подходящих тем</p>}
+                        {more}
+                      </div>
+                    </details>
+                    {topics.length > 0 && (
+                      <div className="ts-tags">
+                        {topics.map((id) => (
+                          <button
+                            key={id}
+                            onClick={() => switchTopic(id)}
+                            aria-label={'Убрать тему «' + name(id) + '»'}
+                          >
+                            {name(id)} <X />
+                          </button>
+                        ))}
+                        <button className="ts-quiet" onClick={() => setTopics([])}>
+                          Без окружения
+                        </button>
+                      </div>
+                    )}
+                    {text.trim() && (
+                      <details className="ts-field-search">
+                        <summary>С пояснением исходной проекции</summary>
+                        <p>{text}</p>
+                      </details>
+                    )}
                   </>
                 )}
                 {mode === 'move' && group && (
@@ -1773,7 +1850,7 @@ export function ThoughtPanel({
                     </button>
                   </>
                 )}
-                {mode !== 'list' && (
+                {mode !== 'list' && !trying && (
                   <button className="ts-quiet" onClick={cancel}>
                     {mode === 'view' || mode === 'origin' ? 'К списку' : 'Отменить'}
                   </button>
@@ -1781,6 +1858,32 @@ export function ThoughtPanel({
               </>
             )}
           </div>
+          {trying && !minimized && (
+            <div className="ts-field-footer">
+              <div aria-live="polite" className="ts-field-summary">
+                {flag && 'Изменить · '}
+                {topics.length
+                  ? 'Положение и темы · ' + topics.map(name).join(' + ')
+                  : 'Только положение'}
+                {text.trim() ? ' · с пояснением' : ''}
+              </div>
+              {shared && (
+                <small>
+                  {writable
+                    ? 'Проекцию увидят участники карты'
+                    : 'Только просмотр · запись недоступна'}
+                </small>
+              )}
+              {question.trim() && <small>Вопрос не сохранится</small>}
+              <div className="ts-tags">
+                <button onClick={cancel}>Отменить</button>
+                <button className="ts-main" onClick={savePlace} disabled={saveDisabled}>
+                  <Check />
+                  Оставить здесь
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       )}
     </div>

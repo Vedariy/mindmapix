@@ -28,6 +28,15 @@ import type {
  */
 export const DEFAULT_MAX_VISIBLE_PLUGIN_ORBS = 2;
 
+/** Границы пульта с учётом масштаба кнопок в локальных пикселях холста. */
+export function getGizmoScreenBounds(model: ResolvedNodeGizmoModel) {
+  const { doc, hubWorld, hoverBridgeRect: bridge, invScale, zoom } = model;
+  const scale = invScale * zoom;
+  const left = hubWorld.x * zoom + doc.viewport.x + bridge.x * scale;
+  const top = hubWorld.y * zoom + doc.viewport.y + bridge.y * scale;
+  return { left, top, right: left + bridge.width * scale, bottom: top + bridge.height * scale };
+}
+
 const RESERVED_CORE_INTENT_IDS = new Set<string>([
   'core:menu',
   'core:move',

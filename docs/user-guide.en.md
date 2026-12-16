@@ -259,6 +259,14 @@ Whenever you select **two or more sibling branches sharing the same parent** (`S
 - **`📌 Pin (Alt + P)`** — protects a branch's manual coordinates when running `Clean Up / SmartLayout`.
 - **`🔒 Lock (Alt + L)`** — makes a node read-only so structural anchors cannot be accidentally moved, edited, or deleted during live workshops.
 
+### Trying a different context
+
+In Organic view, select one or more nodes and open **Мысли → Примерить рядом** (Thoughts → Try nearby). With multiple nodes selected, the button reads “Вместе · N”. For an existing group, click its label. The originals stay in place.
+
+- Drag the preview, click a position on the canvas, or use the arrow keys. Hold Shift for larger steps. Nearby topics light up. Collapse the panel using the chevron to see more of the map.
+- Explore freely or choose **Задать вопрос** (Ask a question). Pick an example or type your own question. It stays visible on your screen during the preview and disappears when you finish.
+- Use “+” or the list to select topics. **Оставить здесь** (Keep here) saves the projection at that position with the topics you selected. Leave them unchecked to save the position alone. Other participants can see saved projections on a shared map. Press Esc to cancel a preview or use Undo after saving.
+
 ---
 
 ## 6. Rich Node Content, Split-Screen Document Reader & Nested Sub-maps
@@ -266,6 +274,9 @@ Whenever you select **two or more sibling branches sharing the same parent** (`S
 Non-overlapping outward badges (`🗺️`, `📝`, `📎`, `🔗`, `📌`, `🔒`) appear cleanly past the branch tip whenever content is attached.
 
 ### 6.1. Formatted Notes, Links & Transformable Branch Images
+
+**Web resource.** Select a node and choose **Inspector → Style → Node content type → Web resource**. Enter an HTTPS URL and save. Local services may use HTTP on loopback. You can also paste a single URL onto the canvas. Double-click the card or click 🔗 to open the site in the right pane. The pane follows the editor theme. Choose **Open in new tab** if the site blocks embedding or requires a separate sign-in. Loading a map never opens these sites automatically. Double-clicking a text node with a link still edits its text.
+
 In **Inspector → Content**:
 - **Rich Notes (`📝`):** Headings, bullet/numbered lists, bold/italic, inline code, and clean formatting reset.
 - **Hyperlinks (`🔗`):** Attach `WEB` URLs or `FILE` references.

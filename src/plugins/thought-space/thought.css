@@ -288,3 +288,130 @@
 .ts-panel {
   z-index: 3;
 }
+
+.ts-root {
+  --ts-sky: #1665a6;
+  --ts-violet: #7951a8;
+  --ts-gold: #925409;
+}
+.ts-root.ts-dark {
+  --ts-sky: #75cbff;
+  --ts-violet: #c8a5ff;
+  --ts-gold: #ffd68a;
+}
+.ts-question {
+  display: grid;
+  gap: 6px;
+}
+.ts-root .ts-question-open {
+  width: 100%;
+  justify-content: space-between;
+  background: var(--ts-wash);
+  border: none;
+  color: var(--ts-lens);
+  padding: 10px;
+}
+.ts-question-open span {
+  font-weight: 600;
+  max-height: 4em;
+  overflow: auto;
+}
+.ts-question-open small {
+  flex: none;
+  color: var(--ts-dim);
+  font-size: 12px;
+}
+.ts-question .ts-tags button:not(.ts-question-open) {
+  font-size: 12px;
+  padding: 6px;
+  justify-content: center;
+  flex: 1;
+}
+.ts-root .ts-trying button[aria-pressed='true'] {
+  border-color: var(--ts-lens, var(--ts-tone));
+  color: var(--ts-lens, var(--ts-tone));
+  background: var(--ts-wash);
+}
+.ts-field-help {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.ts-field-near .ts-tags button {
+  padding: 5px 8px;
+  font-size: 12px;
+}
+.ts-field-search summary {
+  cursor: pointer;
+  color: var(--ts-tone);
+  padding: 8px 0;
+}
+.ts-field-search input[type='search'] {
+  width: 100%;
+}
+.ts-field-footer {
+  flex: none;
+  border-top: 1px solid var(--ts-line);
+  padding: 10px 12px 12px;
+}
+.ts-field-footer small {
+  display: block;
+  font-size: 12px;
+  color: var(--ts-dim);
+}
+.ts-field-summary {
+  overflow-wrap: anywhere;
+  max-height: 3em;
+  overflow-y: auto;
+  font-weight: 600;
+}
+.ts-field-footer .ts-tags {
+  margin-top: 8px;
+}
+.ts-field-footer .ts-main {
+  flex: 1;
+}
+.ts-trying .ts-body {
+  overscroll-behavior: contain;
+}
+@container map-pane (max-width: 680px) {
+  .ts-trying .ts-head {
+    padding: 3px 8px;
+  }
+  .ts-trying .ts-body {
+    padding: 7px 10px;
+    gap: 4px;
+  }
+  .ts-trying .ts-field-footer {
+    padding: 6px 10px;
+  }
+  .ts-trying .ts-field-help p {
+    font-size: 11px;
+  }
+}
+.ts-trying .ts-body[hidden] {
+  display: none;
+}
+.ts-trying:has(.ts-body[hidden]) .ts-head {
+  border-bottom: 0;
+}
+.ts-field-search summary:focus-visible {
+  outline: 2px solid var(--ts-tone);
+}
+@container map-pane (max-height: 570px) {
+  .ts-trying {
+    max-height: calc(100% - 96px);
+    bottom: 18px;
+    top: auto;
+    overflow: auto;
+  }
+  .ts-trying .ts-body:not([hidden]) {
+    min-height: 82px;
+  }
+}
+
+/* Keep transient coaching out of the way of the user's current exploration. */
+.editor-shell:has(.ts-trying) .contextual-whisper-toast {
+  visibility: hidden;
+}

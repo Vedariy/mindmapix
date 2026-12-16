@@ -38,6 +38,7 @@ import {
   isCentralRootNode,
   isFramelessPresentationNode,
   isFreeRootNode,
+  relationshipEndpointsLabel,
 } from '../../core/model/document';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
 import { getNodeStreamOriginMeta } from '../../core/model/streamSedimentation';
@@ -291,8 +292,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           /* ======================== ИНСПЕКТОР СОЕДИНИТЕЛЬНОЙ ЛИНИИ (RELATIONSHIP) ======================== */
           (() => {
             if (!primaryRel) return null;
-            const srcTitle = doc.nodes[primaryRel.sourceNodeId]?.text || 'Узел';
-            const tgtTitle = doc.nodes[primaryRel.targetNodeId]?.text || 'Узел';
+            const endpoints = relationshipEndpointsLabel(doc, primaryRel);
             const relColor = primaryRel.color || '#65a30d';
             const relLineStyle = primaryRel.style?.lineStyle ?? 'dashed';
             const relArrowEnds = primaryRel.style?.arrowEnds ?? 'end';
@@ -327,13 +327,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
                         }}
-                        title={`${srcTitle} → ${tgtTitle}`}
+                        title={endpoints}
                       >
-                        {srcTitle} → {tgtTitle}
+                        {endpoints}
                       </div>
                     )}
                   </div>
-                  {!isMultiRel && (
+                  {!isMultiRel && relArrowEnds === 'end' && (
                     <button
                       type="button"
                       className="btn"
@@ -450,7 +450,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     </div>
 
                     <div className="field-group">
-                      <span className="field-label">Наконечники стрелки</span>
+                      <span className="field-label">Направление связи</span>
                       <div className="segmented-row">
                         <button
                           type="button"
@@ -460,7 +460,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             editor.updateRelationshipsStyle(relTargetIds, { arrowEnds: 'end' })
                           }
                         >
-                          → В конец
+                          → В одну
                         </button>
                         <button
                           type="button"
@@ -470,17 +470,18 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             editor.updateRelationshipsStyle(relTargetIds, { arrowEnds: 'both' })
                           }
                         >
-                          ↔ Оба
+                          ↔ В обе
                         </button>
                         <button
                           type="button"
+                          title="Слабая связь без стрелок"
                           className={`btn ${relArrowEnds === 'none' ? 'btn-primary' : ''}`}
                           style={{ height: 32, fontSize: 12 }}
                           onClick={() =>
                             editor.updateRelationshipsStyle(relTargetIds, { arrowEnds: 'none' })
                           }
                         >
-                          — Линия
+                          — Слабая
                         </button>
                       </div>
                     </div>

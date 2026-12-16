@@ -1,9 +1,16 @@
+import { branchBadgePositions } from '../../core/geometry/branchBadges';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  computeRelationshipCurve,
+  computeVisibleRelationshipCurve,
+  projectPointToRelationshipCurvature,
+} from '../../core/geometry/annotations';
+import {
   absControlPointToRel,
   computeBranchCurve,
+  evalCubic,
   getNodeExitDirection,
   relControlPointToAbs,
 } from '../../core/geometry/bezier';
@@ -42,7 +49,112 @@ import { renderPreviewSvg, renderStandaloneSvg } from '../../io/exporters/svgExp
 import { importImxArchive } from '../../io/imx/imxImporter';
 import { mapRepository } from '../../io/storage/mapRepository';
 
+describe('Индикаторы органической ветви', () => {
+  it('следуют изгибу, обходят кнопки и не перекрывают друг друга', () => {
+    const curve = {
+      p0: { x: 0, y: 0 }, c1: { x: 0, y: 130 },
+      c2: { x: 100, y: 200 }, p3: { x: 200, y: 200 },
+    };
+    const widths = { startWidth: 20, endWidth: 4 };
+    const buttons = [{ x: 175, y: 211, radius: 15 }];
+    const points = branchBadgePositions(curve, widths, false, 5, 1, 24, buttons);
+    expect(points).toHaveLength(5);
+    expect(points[0]!.x).toBeLessThan(150);
+    expect(points[4]!.y).toBeLessThan(points[0]!.y - 20);
+    for (const [i, point] of points.entries()) {
+      expect(Math.hypot(point.x - 175, point.y - 211)).toBeGreaterThanOrEqual(30);
+      for (const other of points.slice(0, i)) {
+        expect(Math.abs(point.x - other.x) >= 23 || Math.abs(point.y - other.y) >= 21).toBe(true);
+      }
+    }
+  });
+
+  it('переносит значки на короткой вертикальной ветви на сторону без текста', () => {
+    const curve = {
+      p0: { x: 0, y: 0 }, c1: { x: 0, y: 4 },
+      c2: { x: 0, y: 8 }, p3: { x: 0, y: 12 },
+    };
+    const points = branchBadgePositions(curve, { startWidth: 4, endWidth: 4 }, true, 3, 1, 11, []);
+    expect(points.map(p => p.x)).toEqual([15, 38, 61]);
+  });
+});
+
 describe('Geometry Kernel & Editor Store (Undo/Redo + Transactions + SmartLayout)', () => {
+  it.each([-1, 1])('добавляет ветку центра в свободную четверть без сдвига соседей (знак Y %i)', (sign) => {
+    const doc = createEmptyMapDocument('Trexwallet');
+    const rootId = doc.rootIds[0]!;
+    const root = doc.nodes[rootId]!;
+    root.geometry.x = 450;
+    root.geometry.y = 310;
+    const editor = createEditorStore(doc);
+    const back = editor.addChildNode(rootId, 'organic', {
+      text: 'Бэк', position: { x: 250, y: 210 }, startEdit: false,
+    })!;
+    editor.addChildNode(back, 'organic', { text: 'VPS', startEdit: false });
+    const front = editor.addChildNode(rootId, 'organic', {
+      text: 'Фронт', position: { x: 800, y: 310 + sign * 160 }, startEdit: false,
+    })!;
+    const before = editor.store.state.doc.nodes;
+    const id = editor.addChildNode(rootId, 'organic')!;
+    const after = editor.store.state.doc.nodes;
+    expect(after[id]!.geometry.x).toBeGreaterThan(root.geometry.x);
+    expect((after[id]!.geometry.y - root.geometry.y) * sign).toBeLessThan(-100);
+    expect(after[id]!.geometry.quadrantSlot).toBeUndefined();
+    expect(after[front]!.geometry).toEqual(before[front]!.geometry);
+    expect(after[back]!.geometry).toEqual(before[back]!.geometry);
+
+    // Следующая ветка занимает свободную нижнюю четверть слева.
+    editor.stopEditing();
+    const left = editor.addChildNode(rootId, 'box')!;
+    const box = editor.store.state.doc.nodes[left]!;
+    expect(box.geometry.x).toBeLessThan(root.geometry.x);
+    expect(box.geometry.y).toBeGreaterThan(root.geometry.y + 100);
+  });
+
+  it('обрезает дугу по обводкам обоих эллипсов и сохраняет привязку ручки изгиба', () => {
+    const editor = createEditorStore(createEmptyMapDocument('Платёжный шлюз'));
+    const targetId = editor.addCentralIdea({ x: 340, y: -750 }, 'Касса');
+    const doc = editor.store.state.doc;
+    const source = doc.nodes[doc.rootIds[0]!]!;
+    const target = doc.nodes[targetId]!;
+    const full = computeRelationshipCurve(source, target, -60);
+    const { curve, midPoint } = computeVisibleRelationshipCurve(doc, source, target, -60);
+    for (const [node, tip] of [[source, curve.p0], [target, curve.p3]] as const) {
+      const { width, height } = computeCentralDimensions(node);
+      const dx = tip.x - node.geometry.x;
+      const dy = tip.y - node.geometry.y;
+      expect(Math.hypot(dx / (width / 2 + 4), dy / (height / 2 + 4))).toBeGreaterThan(1);
+      expect(Math.hypot(dx / (width / 2 + 6), dy / (height / 2 + 6))).toBeLessThan(1);
+    }
+    expect(midPoint).toEqual(full.midPoint);
+    expect(projectPointToRelationshipCurvature(source, target, midPoint)).toBe(-60);
+    const reverse = computeVisibleRelationshipCurve(doc, target, source, 60);
+    for (const t of [0, 0.25, 0.5, 1]) {
+      const point = evalCubic(curve, t);
+      const other = evalCubic(reverse.curve, 1 - t);
+      expect(point.x).toBeCloseTo(other.x, 5);
+      expect(point.y).toBeCloseTo(other.y, 5);
+    }
+  });
+
+  it('учитывает поворот и размеры блока, оставляет открытый кончик органической ветки', () => {
+    const editor = createEditorStore(createEmptyMapDocument());
+    const root = editor.store.state.doc.rootIds[0]!;
+    const id = editor.addChildNode(root, 'box', { startEdit: false })!;
+    const branchId = editor.addChildNode(root, 'organic', { startEdit: false })!;
+    const doc = editor.store.state.doc;
+    const box = doc.nodes[id]!;
+    const label = doc.nodes[branchId]!;
+    const rotated = { ...box, geometry: {
+      x: 400, y: 0, rotation: 90, width: 200, height: 80, userSized: true,
+    } };
+    const source = { ...label, geometry: { x: 0, y: 0 } };
+    const { curve } = computeVisibleRelationshipCurve(doc, source, rotated, 0);
+    expect(curve.p0).toEqual({ x: 0, y: 0 });
+    expect(curve.p3.x).toBeCloseTo(357.5, 2);
+    expect(curve.p3.y).toBe(0);
+  });
+
   it('обратимо переводит относительные и абсолютные контрольные точки Безье', () => {
     const p0 = { x: 100, y: 200 };
     const p3 = { x: 420, y: 120 };

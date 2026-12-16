@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: MIT
+import { clusterOutline, copyTree } from '../../components/dashboard/discoverySelection';
+import {
+  complexityDiameter,
+  createDiscoveryLayout,
+  starDiameter,
+} from '../../components/dashboard/discoveryLayout';
+import { placeDiscoveries } from '../../components/dashboard/universeModel';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import { zipSync, strToU8 } from 'fflate';
+import { inspectMap } from '../../../bin/map-probe.mjs';
+import { DiscoveryDialog } from '../../components/dashboard/DiscoveryDialog';
+import { groupFiles, scanMaps } from '../../io/storage/discovery';
+
+const info = {
+  id: 'seed',
+  schemaVersion: 1,
+  meta: { title: 'Море', updatedAt: '2026-01-01' },
+  rootIds: ['a'],
+  nodes: { a: { text: 'Море' } },
+};
+const bytes = zipSync({ 'document.json': strToU8(JSON.stringify(info)) });
+const row = {
+  id: 'seed',
+  name: 'Море.omx',
+  size: bytes.length,
+  modified: 123,
+  title: 'Море',
+  hash: 'one',
+  path: '/folder/Море.omx',
+  ticket: '123',
+};
+it('distinguishes byte-identical copies, variants and unrelated files with equal titles', () => {
+  const files = groupFiles([
+    row,
+    { ...row, path: '/copy.omx' },
+    { ...row, hash: 'two' },
+    { ...row, hash: 'three', id: 'different' },
+  ]);
+  expect(files.map((g) => [g.copies.length, g.variants])).toEqual([
+    [2, 2],
+    [1, 2],
+    [1, 1],
+  ]);
+  expect(inspectMap('test.zip', bytes)).toMatchObject({ title: 'Море', nodes: 1, id: 'seed' });
+  expect(inspectMap('test.json', strToU8('{"title":"not a map"}'))).toBeNull();
+  expect(inspectMap('test.zip', zipSync({ 'readme.txt': strToU8('nothing') }))).toBeNull();
+  expect(inspectMap('old.imx', zipSync({ 'data.xml': strToU8('<root></root>') }))).toBeTruthy();
+});
+it('streams partial results and respects disabled importers', async () => {
+  const response = new Response(
+    [{ file: row }, { file: { ...row, name: 'test.mytx' } }, { done: true }]
+      .map((x) => JSON.stringify(x) + '\n')
+      .join(''),
+    { headers: { 'Content-Type': 'application/x-ndjson' } },
+  );
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response));
+  try {
+    const report = vi.fn();
+    await scanMaps('computer', new AbortController().signal, '.omx', report);
+    expect(report).toHaveBeenLastCalledWith([row], { done: true });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it('requests no scan before user action and imports only on explicit selection', async () => {
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith('available')) return new Response(null, { status: 204 });
+    if (url.endsWith('file/123')) return new Response(new Uint8Array(bytes));
+    return new Response(
+      [
+        row,
+        ...Array.from({ length: 55 }, (_, i) => ({
+          ...row,
+          path: '/archive/' + i + '.omx',
+          hash: i < 47 ? 'file' + i : i === 54 ? row.hash : 'file' + (i - 47),
+        })),
+      ]
+        .map((file) => JSON.stringify({ file }))
+        .join('\n') +
+        '\n' +
+        JSON.stringify({ done: true, folders: 1, checked: 1, skipped: 0 }) +
+        '\n',
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    );
+  });
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const el = document.createElement('div'),
+    root = createRoot(el),
+    add = vi.fn();
+  let count = 0;
+  const saveCopy = vi.fn(async () => String(++count)),
+    showCopies = vi.fn(async () => {});
+  const click = async (label: string) =>
+    act(async () => {
+      Array.from(el.querySelectorAll('button'))
+        .find((b) => b.textContent?.includes(label))!
+        .click();
+    });
+  try {
+    await act(async () =>
+      root.render(
+        <DiscoveryDialog
+          maps={[]}
+          close={vi.fn()}
+          open={vi.fn()}
+          add={add}
+          saveCopy={saveCopy}
+          showCopies={showCopies}
+          accept=".omx"
+        />,
+      ),
+    );
+    expect(fetcher.mock.calls.map((c) => c[0])).toEqual(['/map-discovery/available']);
+    await click('Все диски');
+    expect(el.textContent).toContain(row.path);
+    const dots = el.querySelectorAll<HTMLButtonElement>('.found-star');
+    expect(dots).toHaveLength(56);
+    expect(el.querySelectorAll('li')).toHaveLength(48);
+    expect(el.querySelector('.discover-field')?.getAttribute('data-scanning')).toBe('false');
+    await act(async () => dots[55].click());
+    expect(el.querySelector('[data-current="true"]')?.textContent).toBe('/archive/54.omx');
+    expect(el.querySelectorAll('[data-same="true"]')).toHaveLength(2);
+    expect(el.querySelector('.found-caption')?.textContent).toBe('archive');
+    expect(el.querySelector('.cluster-outline')?.getAttribute('d')).toMatch(/^M/);
+    expect(el.querySelector('.copy-links')?.getAttribute('d')).toMatch(/^M.*L/);
+    await act(async () => dots[12].click());
+    expect(el.querySelector('.copy-links')?.getAttribute('d')).toBe('');
+    await act(async () => dots[0].click());
+    expect(add).not.toHaveBeenCalled();
+    await click('Добавить карту');
+    expect(saveCopy).toHaveBeenCalledTimes(1);
+    expect(showCopies).toHaveBeenCalledWith(new Map([['1', '/folder']]));
+    await act(async () => dots[1].click());
+    await click('Всю папку');
+    expect(saveCopy).toHaveBeenCalledTimes(48);
+    await click('Все найденные');
+    expect(saveCopy).toHaveBeenCalledTimes(48);
+    expect(add).not.toHaveBeenCalled();
+    await click('Добавить копию');
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ name: row.name }));
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('redistributes streamed stars and orders distances by folder hierarchy', () => {
+  const place = createDiscoveryLayout();
+  const files = [
+    '/Users/vik/Ideas/A/1',
+    '/Users/vik/Ideas/A/2',
+    '/Users/vik/Ideas/B/3',
+    '/Users/vik/Archive/2020/music/4',
+  ].map((path) => ({ ...row, path }));
+  const first = place(files.slice(0, 1));
+  const earlier = place(files.slice(0, 2));
+  const stars = place(files);
+  expect(earlier[0]).not.toEqual(first[0]);
+  expect(stars.slice(0, 2)).not.toEqual(earlier);
+  expect(place(files)).toEqual(stars);
+  const d = (i: number) =>
+    Math.hypot((stars[i].x - stars[0].x) * 10, (stars[i].y - stars[0].y) * 6.4);
+  expect(d(1)).toBeLessThan(d(2));
+  expect(d(2)).toBeLessThan(d(3));
+  expect(stars[0].hue).toBe(stars[1].hue);
+  expect(starDiameter(56)).toBeLessThan(starDiameter(5));
+  const more = Array.from({ length: 500 }, (_, i) => ({
+    ...row,
+    path: 'C:\\Users\\test\\ideas\\' + i + '.omx',
+  }));
+  const dense = place([...files, ...more]);
+  expect(dense.slice(0, 4).map((s) => s.file)).toEqual(files);
+  expect(new Set(dense.map((p) => p.x + ',' + p.y)).size).toBe(504);
+  for (const s of dense) {
+    expect(Math.hypot((s.x - 50) / 16.7, (s.y - 50) / 19.6875)).toBeGreaterThan(1);
+    expect(s.x > 5 && s.x < 95 && s.y > 8 && s.y < 92).toBe(true);
+  }
+});
+
+it('balances nearest neighbours in a growing folder independently of scan batches', () => {
+  const files = Array.from({ length: 56 }, (_, i) => ({ ...row, path: '/garden/' + i + '.omx' }));
+  const stream = createDiscoveryLayout();
+  for (let n = 1; n < files.length; n++) stream(files.slice(0, n));
+  const stars = stream(files);
+  expect(stars).toEqual(createDiscoveryLayout()(files));
+  const gaps = stars.map((p) =>
+    Math.min(
+      ...stars.map((q) => (p === q ? Infinity : Math.hypot((p.x - q.x) * 10, (p.y - q.y) * 6.4))),
+    ),
+  );
+  expect(Math.max(...gaps) / Math.min(...gaps)).toBeLessThan(1.5);
+});
+
+it('reserves space on both sides of the centre as large folders arrive', () => {
+  const layout = createDiscoveryLayout();
+  const files = [2, 4, 6, 8, 40, 38, 8, 5, 4, 3, 5, 6, 4].flatMap((n, i) =>
+    Array.from({ length: n }, (_, j) => ({
+      ...row,
+      path: '/Test/' + Math.floor(i / 3) + '/Folder ' + i + '/' + j + '.omx',
+    })),
+  );
+  expect(files.length).toBe(133);
+  for (let n = 32; n <= 133; n++) {
+    const stars = layout(files.slice(0, n));
+    for (const axis of ['x', 'y'] as const) {
+      const ratio = stars.filter((s) => s[axis] < 50).length / n;
+      expect(ratio).toBeGreaterThan(0.32);
+      expect(ratio).toBeLessThan(0.68);
+    }
+  }
+});
+
+it('preserves manual placements and keeps incoming folders in adjacent sectors', () => {
+  const old = { sector: 3, x: 22, y: 30 };
+  const added = new Map(Array.from({ length: 9 }, (_, i) => ['m' + i, i < 7 ? 'a' : 'b'] as const));
+  const { layout, first } = placeDiscoveries({ places: { old }, links: [] }, added);
+  expect(layout.places.old).toEqual(old);
+  expect(first).toBe(4);
+  expect([...added.keys()].map((id) => layout.places[id].sector)).toEqual([
+    4, 4, 4, 4, 4, 4, 5, 6, 6,
+  ]);
+});
+
+it('counts map elements in foreign archives without counting notes and comments', () => {
+  for (const [ext, entry, body] of [
+    ['imx', 'data.xml', '<root><floatingIdea/><branchBox/><branchNode/><branch/></root>'],
+    ['mmap', 'Document.xml', '<m:Topic><m:Topic/><m:Topic/></m:Topic>'],
+    ['mytx', 'mapdata.xml', '<Node><Node/><Node/></Node>'],
+  ]) {
+    const archive = zipSync({
+      [entry]: strToU8(body + '<!-- <branchBox/><Node/><Topic/> --><![CDATA[<Topic/><Node/>]]>'),
+    });
+    expect(inspectMap('a.' + ext, archive)?.nodes).toBe(3);
+  }
+});
+
+it('rescales by the largest known map without hiding the smallest', () => {
+  const d = (n: number, max: number) => complexityDiameter(347, n, max);
+  expect(d(1, 200)).toBeGreaterThan(2);
+  expect(d(17, 32)).toBeLessThan(d(32, 32));
+  expect(d(32, 32)).toBeGreaterThan(d(32, 1200));
+  expect(d(1200, 1200)).toBeCloseTo(d(32, 32));
+});
+
+it('joins all 35 copies with 34 edges and keeps versions separate', () => {
+  const stars = createDiscoveryLayout()(
+    Array.from({ length: 347 }, (_, i) => ({
+      ...row,
+      path: '/folder/' + i + '.imx',
+      hash: i % 10 ? 'other' : 'selected',
+    })),
+  );
+  const edges = copyTree(stars, stars[10]);
+  expect(edges).toHaveLength(34);
+  const reached = new Set([stars[10]]);
+  for (const [a, b] of edges) {
+    expect(reached.has(a)).toBe(true);
+    expect(b.file.hash).toBe('selected');
+    reached.add(b);
+  }
+  expect(reached.size).toBe(35);
+  for (const n of [1, 2, 35])
+    expect(clusterOutline(stars.slice(0, n), 10)).not.toMatch(/NaN|Infinity/);
+});
+
+it('assigns one primary per digest, confirms the chosen duplicate and restores hidden singles across scans', async () => {
+  const key = 'mindmapix-discovery-stars-v1';
+  localStorage.removeItem(key);
+  const sample = [
+    row,
+    { ...row, path: '/sub/copy.omx', ticket: '456' },
+    { ...row, path: '/single.omx', hash: 'single', ticket: '789' },
+  ];
+  const fetcher = vi.fn(async (url: string) => {
+    if (url.endsWith('available') || url.includes('/symlink/'))
+      return new Response(null, { status: 204 });
+    const events = sample.map((file) => JSON.stringify({ file: { ...file, manageable: true } }));
+    return new Response(
+      [...events, '{"done":true,"folders":2,"checked":3,"skipped":0}', ''].join('\n'),
+      { headers: { 'Content-Type': 'application/x-ndjson' } },
+    );
+  });
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const el = document.createElement('div'),
+    root = createRoot(el);
+  const click = async (selector: string) =>
+    act(async () => {
+      el.querySelector<HTMLButtonElement>(selector)!.click();
+    });
+  const start = async () =>
+    act(async () => {
+      Array.from(el.querySelectorAll('button'))
+        .find((b) => b.textContent?.trim() === 'Все диски')!
+        .click();
+    });
+  const active = () => el.querySelectorAll('[data-primary="true"]');
+  const link = '[aria-label="Заменить копию символьной ссылкой"]';
+  try {
+    await act(async () =>
+      root.render(
+        <DiscoveryDialog maps={[]} accept=".omx" close={vi.fn()} open={vi.fn()} add={vi.fn()} />,
+      ),
+    );
+    await start();
+    expect(el.querySelector(link)).toBeNull();
+    await click('[aria-label="Сделать основной"]');
+    await click('.copy-path[data-current="false"]');
+    expect(el.querySelector(link)).toBeTruthy();
+    await click('[aria-label="Сделать основной"]');
+    expect(active()).toHaveLength(1);
+    expect(active()[0].getAttribute('aria-label')).toContain('/sub/copy.omx');
+    await start();
+    expect(active()).toHaveLength(1);
+    await click('.copy-path[data-current="false"]');
+    await click(link);
+    expect(fetcher.mock.calls.some(([url]) => url.includes('/symlink/'))).toBe(false);
+    await click('.star-confirm button:last-child');
+    expect(fetcher.mock.calls.at(-1)?.[0]).toBe('/map-discovery/symlink/123/456');
+    expect(el.querySelectorAll('.found-star')).toHaveLength(2);
+    await click('[data-hash="single"] button');
+    await click('[aria-label="Скрыть в «Мусор» без удаления файла"]');
+    expect(el.querySelectorAll('.found-star')).toHaveLength(1);
+    await start();
+    expect(el.querySelectorAll('.found-star')).toHaveLength(2);
+    await click('.hidden-stars button');
+    expect(el.querySelectorAll('.found-star')).toHaveLength(3);
+    expect(fetcher.mock.calls.some(([url]) => url.includes('/trash/'))).toBe(false);
+  } finally {
+    await act(() => root.unmount());
+    localStorage.removeItem(key);
+    vi.unstubAllGlobals();
+  }
+});

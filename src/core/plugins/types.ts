@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+import type { Connection, IntegrationCapability } from '../model/integrations';
+import type { Packet } from '../model/projections';
 import type React from 'react';
 import type {
   GizmoClickModifiers,
@@ -54,6 +56,7 @@ export interface GeneratedTemplateBundle {
 
 export type TemplateCategory =
   | 'quickstart'
+  | 'integrations'
   | 'learning'
   | 'life-and-family'
   | 'creativity-and-crafts'
@@ -84,6 +87,8 @@ export interface TemplateContribution {
   emoji?: string;
   /** Тематическая рубрика витрины шаблонов и гайдов */
   category?: TemplateCategory;
+  /** Показывать вводный маршрут первым при выборе его рубрики. */
+  featuredInCategory?: boolean;
   /** Ступень когнитивной сложности (от интуитивного старта за 60 сек до научного исследования) */
   complexity?: TemplateComplexityTier;
   /** Короткая метка аудитории и времени (например, «1–4 класс · 5 мин» или «60+ · Крупно и просто») */
@@ -1299,11 +1304,74 @@ export interface AdminWorkbenchPanelContribution {
   render: () => React.ReactNode;
 }
 
+export type { IntegrationCapability } from '../model/integrations';
+
+/** Card extensions receive a narrow view, never the editor or the whole document. */
+export interface TaskPanelProps {
+  scope: string;
+  items: readonly { id: string; title: string; done: boolean }[];
+  disabled: boolean;
+  accept: (id: string, done: boolean) => void;
+  notice: (text: string) => void;
+}
+export interface FramePanelProps {
+  file: string;
+  node: string;
+  disabled: boolean;
+  receive: (
+    image: Blob,
+    version: string,
+    title?: string,
+    layers?: unknown,
+    at?: string,
+  ) => Promise<void>;
+  annotate: (text: string) => void;
+  notice: (text: string) => void;
+}
+
+export interface ExchangePanelProps {
+  text: string;
+  snapshot?: string;
+  review: (packet: Packet, received?: string) => React.ReactNode;
+}
+
+/** An adapter receives only the fields approved for one invocation. */
+export interface IntegrationContribution extends Connection {
+  label: string;
+  locality: 'in-browser' | 'loopback' | 'remote';
+  exchange?: React.ComponentType<ExchangePanelProps>;
+  localExchange?: React.ComponentType<ExchangePanelProps>;
+  snapshotProvider?: string;
+  tasks?: React.ComponentType<TaskPanelProps>;
+  frame?: React.ComponentType<FramePanelProps>;
+  watch?: React.ComponentType<{
+    fields: string[];
+    credential: string;
+    disabled: boolean;
+    receive: (value: Record<string, unknown>, fields: string[], at: string) => void | Promise<void>;
+  }>;
+  unavailable?: () => string | undefined;
+  expiresAt?: number;
+  form?: {
+    fields: readonly string[];
+    operation: 'read' | 'project';
+    credential?: boolean;
+    table?: boolean;
+  };
+  invoke: (
+    operation: IntegrationCapability,
+    input: Record<string, unknown>,
+    signal: AbortSignal,
+  ) => Promise<Record<string, unknown>>;
+  disconnect?: () => void;
+}
+
 /**
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
  */
 export interface MindMapixPlugin {
+  integrations?: IntegrationContribution[];
   id: string;
   name: string;
   version: string;

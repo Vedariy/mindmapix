@@ -92,6 +92,118 @@ describe('Примерка на холсте', () => {
     act(() => editor.undo());
     expect(readSpace(editor.store.state.doc)).toBeUndefined();
   });
+  it('lets a question change the field without selecting a nearby topic or changing the map', () => {
+    const { editor, el, click, press } = mount();
+    const before = editor.store.state;
+    const card = () => el.querySelector('[data-field-card]')!;
+    const position = () => card().parentElement!.getAttribute('transform');
+    const halo = () => el.querySelector('[data-field-halo] ellipse[stroke]')!;
+    // Aim at the visible neighbour without dragging the original node.
+    const svg = el.querySelector('.is-preview')!;
+    const pointer = (type: string) =>
+      act(() => {
+        svg.dispatchEvent(
+          new MouseEvent(type, { bubbles: true, clientX: 100, clientY: 30, buttons: 1 }),
+        );
+      });
+    pointer('pointerdown');
+    pointer('pointerup');
+    expect(el.querySelector('[data-field-halo="nearby"]')).toBeTruthy();
+    expect(el.querySelector('[aria-label="Свой вопрос"]')).toBeNull();
+    const at = position();
+    click('Задать вопрос');
+    click('Что помогает?');
+    const dash = halo().getAttribute('stroke-dasharray');
+    click('Что мешает?');
+    expect(halo().getAttribute('stroke-dasharray')).not.toBe(dash);
+    expect(position()).toBe(at);
+    expect(card().textContent).toContain('Что мешает?');
+    expect(el.querySelector('.ts-field-summary')?.textContent).toBe('Только положение');
+    expect(editor.store.state.doc).toBe(before.doc);
+    expect(editor.store.state.revision).toBe(before.revision);
+    click('Свернуть панель');
+    expect(el.querySelector('.ts-body')?.hasAttribute('hidden')).toBe(true);
+    press('ArrowRight');
+    expect(position()).not.toBe(at);
+    click('Развернуть панель');
+    click('Оставить здесь');
+    const doc = editor.store.state.doc;
+    expect(Object.values(readSpace(doc)!.placements)[0].contextRefs).toEqual([]);
+    expect(JSON.stringify(doc)).not.toContain('Что мешает?');
+    click('Ещё одно место');
+    expect(card().textContent).toContain('Примерка');
+    expect(el.textContent).not.toContain('Что мешает?');
+  });
+  it('keeps a self-authored question out of the saved reading, including its inherited note', () => {
+    const { editor, el, click, topic } = mount();
+    const type = (selector: string, value: string) => {
+      const field = el.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+      act(() => {
+        field.focus();
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(
+          field,
+          value,
+        );
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    click('Оставить здесь');
+    type('textarea', 'Сохранённое пояснение');
+    click('Сохранить пояснение');
+    click('Ещё одно место');
+    click('Задать вопрос');
+    const question = 'Где место тишине?';
+    type('input[aria-label="Свой вопрос"]', question);
+    const preview = el.querySelector('[data-field-card]')!;
+    expect(preview.textContent).toContain(question);
+    const current = preview.parentElement!.getAttribute('transform');
+    act(() =>
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }),
+      ),
+    );
+    expect(preview.parentElement!.getAttribute('transform')).toBe(current);
+    act(() => el.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    click('Оставить здесь');
+    const doc = editor.store.state.doc;
+    const placements = Object.values(readSpace(doc)!.placements);
+    expect(placements).toHaveLength(2);
+    expect(placements[1]).toMatchObject({ contextRefs: [topic.id], note: 'Сохранённое пояснение' });
+    expect(JSON.stringify(doc)).not.toContain(question);
+    act(() => editor.undo());
+    expect(Object.keys(readSpace(editor.store.state.doc)!.placements)).toHaveLength(1);
+  });
+  it('restores the last point after a cancelled gesture and keeps the chosen theme', () => {
+    const { editor, el, click, topic } = mount();
+    const layer = el.querySelector('.is-preview')!;
+    const send = (type: string, x: number, id: number) =>
+      act(() => {
+        const event = new MouseEvent(type, { bubbles: true, buttons: 1, clientX: x, clientY: 32 });
+        Object.defineProperty(event, 'pointerId', { value: id });
+        layer.dispatchEvent(event);
+      });
+    const pos = () =>
+      el.querySelector('[data-field-card]')!.parentElement!.getAttribute('transform');
+    send('pointerdown', 95, 1);
+    send('pointerup', 95, 1);
+    const initial = pos();
+    act(() => el.querySelector<HTMLButtonElement>('.ts-field-near button')!.click());
+    send('pointerdown', 600, 2);
+    expect(pos()).not.toBe(initial);
+    send('pointercancel', 600, 3);
+    expect(pos()).not.toBe(initial);
+    send('pointercancel', 600, 2);
+    expect(pos()).toBe(initial);
+    expect(el.querySelector('[data-field-halo="selected"]')).toBeTruthy();
+    send('pointerdown', 700, 4);
+    send('pointerup', 700, 4);
+    send('lostpointercapture', 700, 4);
+    expect(pos()).not.toBe(initial);
+    click('Оставить здесь');
+    expect(Object.values(readSpace(editor.store.state.doc)!.placements)[0].contextRefs).toEqual([
+      topic.id,
+    ]);
+  });
   it('rejects a stale draft before creating a revision', () => {
     const { editor, el, click } = mount();
     act(() =>

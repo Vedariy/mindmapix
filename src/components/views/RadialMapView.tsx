@@ -1,4 +1,5 @@
 import { useStore } from '@tanstack/react-store';
+import { requestWebResource } from '../../core/plugins/webResource';
 import {
   ChevronsDownUp,
   ChevronsUpDown,
@@ -598,7 +599,8 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
                 }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
-                  beginRadialNodeEdit(sec.node.id);
+                  if (sec.node.content?.type === 'link') requestWebResource(editor, sec.node.id);
+                  else beginRadialNodeEdit(sec.node.id);
                 }}
               >
                 <path
@@ -657,7 +659,8 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                beginRadialNodeEdit(centerNode.id);
+                if (centerNode.content?.type === 'link') requestWebResource(editor, centerNode.id);
+                else beginRadialNodeEdit(centerNode.id);
               }}
             >
               <circle

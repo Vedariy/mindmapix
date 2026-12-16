@@ -48,6 +48,7 @@ interface StoredYjsRecord {
 }
 
 interface StoredFileHandleRecord {
+  documentUpdatedAt?: string;
   mapId: string;
   handle: unknown;
   fileName: string;
@@ -347,6 +348,28 @@ export const mapRepository = {
     return all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   },
 
+  // Join by id in one batch, keeping native file handles out of the query cache.
+  async listSummariesWithStorage(): Promise<MapSummary[]> {
+    const summaries = await mapRepository.listSummaries();
+    if (!summaries.length) return summaries;
+    try {
+      const files = hasIndexedDB()
+        ? await (await getDb()).getAll('fileHandles')
+        : Array.from(memoryFileHandles.values());
+      const byId = new Map(files.map(file => [file.mapId, file]));
+      return summaries.map((map): MapSummary => {
+        const file = byId.get(map.id);
+        if (!file) return map;
+        const state = !file.handle ? 'download'
+          : !file.documentUpdatedAt ? 'linked'
+          : file.documentUpdatedAt === map.updatedAt ? 'saved' : 'changed';
+        return { ...map, localFile: { state, name: file.fileName, savedAt: file.updatedAt } };
+      });
+    } catch {
+      return summaries.map(map => ({ ...map, localFile: { state: 'unknown' } }));
+    }
+  },
+
   async saveMap(
     doc: MapDocument,
     newAssets?: Record<string, Uint8Array>,
@@ -474,6 +497,7 @@ export const mapRepository = {
 
     if (!hasIndexedDB()) {
       memoryMaps.delete(mapId);
+      memoryFileHandles.delete(mapId);
       memorySummaries.delete(mapId);
       memoryYjsStates.delete(mapId);
       for (const key of Array.from(memoryAssets.keys())) {
@@ -622,10 +646,13 @@ export const mapRepository = {
     await tx.done;
   },
 
-  async saveFileHandle(mapId: string, handle: unknown, fileName: string): Promise<void> {
+  async saveFileHandle(
+    mapId: string, handle: unknown, fileName: string, documentUpdatedAt?: string,
+  ): Promise<void> {
     const rec: StoredFileHandleRecord = {
       mapId,
       handle,
+      documentUpdatedAt,
       fileName,
       updatedAt: new Date().toISOString(),
     };
@@ -642,11 +669,11 @@ export const mapRepository = {
   ): Promise<{ handle: unknown; fileName: string } | null> {
     if (!hasIndexedDB()) {
       const rec = memoryFileHandles.get(mapId);
-      return rec ? { handle: rec.handle, fileName: rec.fileName } : null;
+      return rec?.handle ? { handle: rec.handle, fileName: rec.fileName } : null;
     }
     const db = await getDb();
     const rec = await db.get('fileHandles', mapId);
-    return rec ? { handle: rec.handle, fileName: rec.fileName } : null;
+    return rec?.handle ? { handle: rec.handle, fileName: rec.fileName } : null;
   },
 
   async clearFileHandle(mapId: string): Promise<void> {

@@ -2,7 +2,19 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { createMapDiscovery } from './bin/map-discovery.mjs';
+import { workFonts } from './scripts/workFonts';
 import { WebSocketServer, type WebSocket } from 'ws';
+
+function discoveryPlugin(): Plugin {
+  const discovery = createMapDiscovery();
+  const install = (server: import('vite').ViteDevServer | import('vite').PreviewServer) => {
+    server.middlewares.use('/map-discovery', (req, res) => {
+      void discovery(req, res, (req.url || '/').slice(1));
+    });
+  };
+  return { name: 'mindmapix-discovery', configureServer: install, configurePreviewServer: install };
+}
 
 function p2pSignalingVitePlugin(): Plugin {
   return {
@@ -127,7 +139,19 @@ const basePath = process.env.VITE_BASE_PATH || '/';
 
 export default defineConfig({
   base: basePath,
-  plugins: [react(), p2pSignalingVitePlugin()],
+  plugins: [
+    react(), discoveryPlugin(), p2pSignalingVitePlugin(), workFonts(__dirname),
+    {
+      name: 'mindmapix-cli-map-probe',
+      apply: 'build',
+      buildStart() {
+        this.emitFile({
+          type: 'chunk', id: './bin/map-probe.mjs', fileName: 'map-probe.mjs',
+          preserveSignature: 'strict',
+        });
+      },
+    },
+  ],
   test: {
     environment: 'jsdom',
     globals: true,

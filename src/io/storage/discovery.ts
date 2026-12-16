@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MIT
+import { candidate, inspectMap, maxBytes, type MapInfo } from '../../../bin/map-probe.mjs';
+
+export type FoundMap = MapInfo & {
+  path: string;
+  name: string;
+  hash: string;
+  size: number;
+  modified: number;
+  ticket?: string;
+  manageable?: boolean;
+  file?: File;
+};
+export type ScanProgress = { checked: number; skipped: number; folders: number; done: boolean };
+export const emptyScan: ScanProgress = { checked: 0, skipped: 0, folders: 0, done: false };
+export type ScanSource = 'computer' | 'home' | File[];
+const request = (action: string, signal?: AbortSignal) =>
+  fetch('/map-discovery/' + action, {
+    method: 'POST',
+    headers: { 'X-Mindmapix-Discovery': '1' },
+    signal,
+    cache: 'no-store',
+    redirect: 'error',
+  });
+export async function canSearchComputer() {
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) return false;
+  try {
+    return (await request('available')).status === 204;
+  } catch {
+    return false;
+  }
+}
+
+export function groupFiles(files: FoundMap[]) {
+  const groups = new Map<string, FoundMap[]>(),
+    versions = new Map<string, Set<string>>();
+  for (const file of files) {
+    const copies = groups.get(file.hash) ?? [];
+    copies.push(file);
+    groups.set(file.hash, copies);
+    if (file.id) {
+      const hashes = versions.get(file.id) ?? new Set<string>();
+      hashes.add(file.hash);
+      versions.set(file.id, hashes);
+    }
+  }
+  return Array.from(groups.values(), (copies) => ({
+    file: copies[0],
+    copies,
+    variants: versions.get(copies[0].id ?? '')?.size ?? 1,
+  }));
+}
+
+export async function scanMaps(
+  source: ScanSource,
+  signal: AbortSignal,
+  accept: string,
+  report: (files: FoundMap[], progress: ScanProgress) => void,
+) {
+  const hits: FoundMap[] = [];
+  const allowed = new Set(accept.toLowerCase().split(','));
+  const supported = (name: string) => allowed.has('.' + name.toLowerCase().split('.').pop());
+  let progress = { ...emptyScan };
+  let last = 0;
+  const update = () => {
+    if (signal.aborted) return;
+    if (progress.done || Date.now() - last > 120) {
+      report(hits.slice(), { ...progress });
+      last = Date.now();
+    }
+  };
+  if (typeof source === 'string') {
+    const response = await request(source, signal);
+    if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('ndjson'))
+      throw new Error(
+        response.status === 429
+          ? 'Поиск уже идёт в другой вкладке.'
+          : 'Поиск на компьютере недоступен. Выберите папку.',
+      );
+    const reader = response.body.getReader(),
+      decoder = new TextDecoder();
+    let buffer = '';
+    while (!signal.aborted) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.file) {
+          if (supported(event.file.name)) hits.push(event.file);
+        } else progress = event;
+      }
+      update();
+    }
+    if (!progress.done && !signal.aborted)
+      throw new Error('Поиск прерван. Проверьте локальный сервер.');
+    return;
+  }
+  const folders = new Set<string>();
+  for (const file of source) {
+    if (signal.aborted) return;
+    const path = file.webkitRelativePath || file.name;
+    folders.add(path.slice(0, path.lastIndexOf('/')));
+    progress.folders = folders.size;
+    if (!candidate(file.name) || !supported(file.name)) continue;
+    progress.checked++;
+    try {
+      if (file.size > maxBytes) {
+        progress.skipped++;
+        continue;
+      }
+      const data = await file.arrayBuffer();
+      const info = inspectMap(file.name, new Uint8Array(data));
+      if (info) {
+        const digest = await crypto.subtle.digest('SHA-256', data);
+        const hash = Array.from(new Uint8Array(digest), (v) =>
+          v.toString(16).padStart(2, '0'),
+        ).join('');
+        hits.push({
+          ...info,
+          path,
+          file,
+          name: file.name,
+          hash,
+          size: file.size,
+          modified: file.lastModified,
+        });
+      }
+    } catch {
+      progress.skipped++;
+    }
+    update();
+  }
+  progress.done = true;
+  update();
+}
+
+export async function readFound(map: FoundMap, signal: AbortSignal) {
+  if (map.file) return map.file;
+  const response = await request('file/' + map.ticket, signal);
+  if (!response.ok) throw new Error('Файл изменился или доступ истёк. Повторите поиск.');
+  return new File([await response.blob()], map.name, { lastModified: map.modified });
+}
+
+export async function manageDuplicate(
+  action: 'trash' | 'symlink',
+  source: FoundMap,
+  keep: FoundMap,
+) {
+  if (
+    !source.manageable ||
+    !source.ticket ||
+    !keep.ticket ||
+    source.hash !== keep.hash ||
+    source.path === keep.path
+  )
+    throw new Error('Для работы с копиями запустите локальный поиск по диску.');
+  const response = await request(
+    [action, source.ticket, keep.ticket].join('/'),
+    new AbortController().signal,
+  );
+  if (response.status === 204) return;
+  if (response.status === 500) {
+    const data = await response.json();
+    if (data.recovery)
+      throw new Error('Не удалось вернуть копию на место. Проверьте путь ' + data.recovery);
+  }
+  if (response.status === 501) throw new Error('Системная корзина недоступна.');
+  if (response.status === 429) throw new Error('Дождитесь завершения другой операции.');
+  throw new Error(
+    'Не удалось изменить копию. Проверьте права доступа и повторите поиск для сверки файлов.',
+  );
+}
+
+export type StarPreferences = {
+  primary: Record<string, string>;
+  hidden: { path: string; hash: string; title: string }[];
+};
+const preferencesKey = 'mindmapix-discovery-stars-v1';
+export function readStarPreferences(): StarPreferences {
+  try {
+    const data = JSON.parse(localStorage.getItem(preferencesKey) ?? 'null');
+    if (data?.primary && Array.isArray(data.hidden)) return data;
+  } catch {
+    /* preferences unavailable */
+  }
+  return { primary: {}, hidden: [] };
+}
+export function writeStarPreferences(data: StarPreferences) {
+  localStorage.setItem(preferencesKey, JSON.stringify(data));
+}

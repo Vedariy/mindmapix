@@ -4,11 +4,16 @@ import { useStore } from '@tanstack/react-store';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { remember, returning } from '../components/dashboard/universeModel';
 import { MindMapCanvas } from '../components/canvas/MindMapCanvas';
+import { WebResourcePane } from '../components/viewer/WebResourcePane';
+import {
+  WEB_RESOURCE_EVENT, resourceAddress, webAddress, type WebResourceRequest,
+} from '../core/plugins/webResource';
 import { QuickSeedDropOverlay } from '../components/common/QuickSeedDropOverlay';
 import { ScenarioGuidesModal } from '../components/guides/ScenarioGuidesModal';
 import { HistoryDrawer } from '../components/history/HistoryDrawer';
 import { ContextualWhisperToast } from '../components/onboarding/ContextualWhisperToast';
 import { enterGuideCanvas, onboardingStore } from '../core/store/onboardingStore';
+import { useIdleGuide } from '../components/onboarding/useIdleGuide';
 import { InteractiveOnboardingHud } from '../components/onboarding/InteractiveOnboardingHud';
 import { HorizonSurfaceSheet } from '../components/horizon/HorizonSurfaceSheet';
 import {
@@ -197,6 +202,8 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const [inspectorOpen, setInspectorOpen] = useState(search.overview !== '1' && onboardingStore.state.firstGuideMapId !== mapId);
   const [inspectorTab, setInspectorTab] = useState<'style' | 'content'>(search.panel ?? 'style');
   const [filePreview, setFilePreview] = useState<FilePreviewRequest | null>(null);
+  const [webResource, setWebResource] = useState<WebResourceRequest | null>(null);
+  const closeWebResource = useCallback(() => setWebResource(null), []);
   const [referenceSplit, setReferenceSplit] = useState<ReferenceMapSplitRequest | null>(null);
   const [splitWidthPct, setSplitWidthPct] = useState(46);
   const [outlineOpen, setOutlineOpen] = useState(false);
@@ -380,6 +387,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
 
   const startSplitResize = useCallback((e: React.PointerEvent) => {
     e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     const container = splitContainerRef.current;
     if (!container) return;
     const onMove = (ev: PointerEvent) => {
@@ -397,11 +405,38 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   }, []);
 
   const revision = useStore(editor.store, (s) => s.revision);
+  useIdleGuide(editor, revision, !bundle || presenting || settingsOpen || guidesOpen || horizonOpen || quickSeedDropOpen);
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const editingNodeId = useStore(editor.store, (s) => s.editingNodeId);
   const viewport = useStore(editor.store, (s) => s.doc.viewport);
   const viewMode = useStore(editor.store, (s) => s.doc.settings.viewMode ?? 'organic');
   const narrativeSplitOpen = useStore(editor.store, (s) => s.narrativeSplitOpen);
+  useEffect(() => {
+    function openResource(event: Event) {
+      const request = (event as CustomEvent<WebResourceRequest>).detail;
+      if (request?.editor !== editor || request.mapId !== mapId) return;
+      const { doc } = editor.store.state;
+      const node = doc.nodes[request.nodeId];
+      if (!node || !request.url || webAddress(resourceAddress(node) ?? '') !== request.url ||
+          doc.settings.aiAccessPolicy === 'air-gapped') return;
+      setInspectorOpen(false);
+      setFilePreview(null);
+      setReferenceSplit(null);
+      editor.setNarrativeSplitOpen(false);
+      // A native viewer can claim the same gesture before the web fallback.
+      setWebResource(event.defaultPrevented ? null : request);
+    }
+    window.addEventListener(WEB_RESOURCE_EVENT, openResource);
+    return () => window.removeEventListener(WEB_RESOURCE_EVENT, openResource);
+  }, [editor, mapId]);
+  const webNode = webResource && editor.store.state.doc.nodes[webResource.nodeId];
+  const showWebResource = webResource && webResource.mapId === mapId && webNode &&
+    !filePreview && !referenceSplit && !narrativeSplitOpen && !presenting && !inspectorOpen &&
+    editor.store.state.doc.settings.aiAccessPolicy !== 'air-gapped' &&
+    webAddress(resourceAddress(webNode) ?? '') === webResource.url;
+  useEffect(() => {
+    if (webResource && !showWebResource) closeWebResource();
+  }, [webResource, showWebResource, closeWebResource]);
   const activeProjectionOpticId = useStore(editor.store, (s) => s.activeProjectionOpticId);
   const toolbarControls = useRegisteredToolbarControls();
   const activeProjectionStageOptic = React.useMemo(() => {
@@ -783,17 +818,20 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       const outcome = await saveOmxToLocalFile({
         mapId: currentDoc.id,
         omxBytes,
+        documentUpdatedAt: currentDoc.meta.updatedAt,
         suggestedFileName,
         forcePicker,
       });
+      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
       if (outcome.mode === 'disk-handle') {
         setLinkedDiskFileName(outcome.fileName);
         flashDiskFeedback(`Сохранено: ${outcome.fileName}`);
       } else if (outcome.mode === 'download') {
-        flashDiskFeedback(`Скачано: ${outcome.fileName}`);
+        setLinkedDiskFileName(await getLinkedLocalFileName(currentDoc.id));
+        flashDiskFeedback(`Отправлено на скачивание · ${outcome.fileName}`);
       }
     },
-    [collectAllAssetBlobs, flashDiskFeedback, flushActiveEditAndGetDoc],
+    [collectAllAssetBlobs, flashDiskFeedback, flushActiveEditAndGetDoc, queryClient],
   );
 
   const handleExportPdf = useCallback(async () => {
@@ -1775,6 +1813,13 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           )}
         </div>
 
+        {webResource && showWebResource && (
+          <>
+            <div className="editor-split-resizer" role="separator" aria-orientation="vertical"
+              aria-label="Изменить ширину веб-ресурса" onPointerDown={startSplitResize} />
+            <WebResourcePane request={webResource} widthPercent={splitWidthPct} onClose={closeWebResource} />
+          </>
+        )}
         {filePreview && !presenting && (
           <>
             <div

@@ -3,11 +3,13 @@
 import { applySmartLayoutInPlace } from '../../core/layout/smartLayout';
 import { createChildNode, createEmptyMapDocument, createId } from '../../core/model/document';
 import { CLEAN_V4_PALETTE } from '../../core/model/palettes';
+import { businessMap, businessGuide, revenueGuide } from './businessMap';
 import type {
   AttachedFile,
   BoxShape,
   MapDocument,
   NodeKind,
+  QuadrantSlot,
   WorkspaceViewMode,
 } from '../../core/model/types';
 import type {
@@ -116,6 +118,26 @@ export const SCENARIO_GUIDE_BOOKS: GuideBookContribution[] = [
     fileName: '07-cothinking-and-ai-centaur.md',
     markdown: getRawGuideBookMarkdown('07-cothinking-and-ai-centaur.md'),
   },
+  {
+    id: 'book-business-map',
+    title: '08. Пространство бизнеса',
+    subtitle: 'Девять областей, пять вопросов и семь ролей ИИ-сомыслителя',
+    emoji: '🧭',
+    category: 'work-and-business',
+    audienceLabel: 'Владелец и команда',
+    fileName: businessGuide,
+    markdown: getRawGuideBookMarkdown(businessGuide),
+  },
+  {
+    id: 'book-new-revenue',
+    title: '09. Новый источник дохода',
+    subtitle: 'От слов клиента и готовой наработки до платного пилота',
+    emoji: '🌱',
+    category: 'work-and-business',
+    audienceLabel: 'Предприниматели и команды продаж',
+    fileName: revenueGuide,
+    markdown: getRawGuideBookMarkdown(revenueGuide),
+  },
 ];
 
 interface BranchBlueprint {
@@ -125,6 +147,7 @@ interface BranchBlueprint {
   boxShape?: BoxShape;
   color?: string;
   side: 'right' | 'left';
+  quadrantSlot?: QuadrantSlot;
   collapsed?: boolean;
   notesHtml?: string;
   children?: Array<{
@@ -169,7 +192,7 @@ export interface ScenarioGuideSpec {
   relationships?: RelationshipBlueprint[];
 }
 
-function attachMarkdownFilesToRoot(params: {
+export function attachMarkdownFilesToRoot(params: {
   doc: MapDocument;
   assetBlobs: Record<string, Uint8Array>;
   files: Array<{ fileName: string; markdown: string }>;
@@ -202,11 +225,14 @@ function attachMarkdownFilesToRoot(params: {
   }
 
   if (attached.length > 0) {
-    root.attachments.attachedFiles = attached;
+    root.attachments.attachedFiles = [...attached, ...(root.attachments.attachedFiles ?? [])];
   }
 }
 
-export function buildScenarioGuideBundle(spec: ScenarioGuideSpec): GeneratedTemplateBundle {
+export function buildScenarioGuideBundle(
+  spec: ScenarioGuideSpec,
+  fullBookMd = getRawGuideBookMarkdown(spec.companionBookFile),
+): GeneratedTemplateBundle {
   const doc = createEmptyMapDocument(spec.mapTitle);
   const assetBlobs: Record<string, Uint8Array> = {};
 
@@ -258,6 +284,7 @@ export function buildScenarioGuideBundle(spec: ScenarioGuideSpec): GeneratedTemp
         branchColor: bp.color,
       });
       node.style.bold = true;
+      if (bp.quadrantSlot) node.geometry.quadrantSlot = bp.quadrantSlot;
       if (bp.notesHtml) {
         node.attachments.notesHtml = bp.notesHtml;
       }
@@ -319,7 +346,6 @@ export function buildScenarioGuideBundle(spec: ScenarioGuideSpec): GeneratedTemp
     });
   }
 
-  const fullBookMd = getRawGuideBookMarkdown(spec.companionBookFile);
   attachMarkdownFilesToRoot({
     doc,
     assetBlobs,
@@ -846,6 +872,7 @@ export const SCENARIO_GUIDE_SPECS: ScenarioGuideSpec[] = [
       },
     ],
   },
+  { ...businessMap, quickSheetMarkdown: getRawGuideBookMarkdown(revenueGuide) },
   {
     id: 'guide-business-launch-toc',
     label: 'Запуск дела, узкое звено и риски',

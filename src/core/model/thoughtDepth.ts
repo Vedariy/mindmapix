@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { createFreeNode, getEffectiveVisibleChildrenIds, getFreeRootIds } from './document';
 import type { MapDocument, Point } from './types';
+import { activeParts, projectionNodes, projectionOf } from './projections';
 import {
   editSpace,
   enclose,
@@ -135,6 +136,17 @@ export function depthViews(
   const node = doc.nodes[id];
   if (!node) return [];
   const views: DepthView[] = [];
+  const projection = projectionOf(node);
+  if (projection) {
+    const nodes = projectionNodes(doc, projection);
+    for (const [i, reading] of (activeParts(projection).readings ?? []).entries()) {
+      const parts = reading.keys.flatMap((key) => {
+        const n = nodes.get(key);
+        return n ? [part(doc, n.id, n.text)] : [];
+      });
+      if (parts.length) views.push({ key: 'projection-' + i, title: reading.title, parts, notes: [] });
+    }
+  }
   if (s) {
     const fromRevision = (revisionId: string): DepthPart[] => {
       const rev = s.revisions[revisionId];

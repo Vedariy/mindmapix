@@ -1,6 +1,7 @@
 import { act } from 'react';
 import ReactDOM from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useIdleGuide } from '../../components/onboarding/useIdleGuide';
 import { ContextualWhisperToast } from '../../components/onboarding/ContextualWhisperToast';
 import { InteractiveOnboardingHud } from '../../components/onboarding/InteractiveOnboardingHud';
 import { createChildNode, createEmptyMapDocument } from '../../core/model/document';
@@ -28,6 +29,7 @@ import {
   onboardingStore,
   reserveFirstGuide,
   enterGuideCanvas,
+  dismissActiveOnboardingTrack,
   resetAllOnboardingProgress,
   startOnboardingTrack,
 } from '../../core/store/onboardingStore';
@@ -61,6 +63,32 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
     resetAppSettings();
     for (const p of BUILTIN_PLUGINS) {
       setPluginEnabled(p.id, true);
+    }
+  });
+
+  it('отсчитывает две минуты от правки и не возвращает закрытый гид', () => {
+    const editor = createEditorStore(createEmptyMapDocument('Завтра'));
+    const root = ReactDOM.createRoot(document.createElement('div'));
+    function Canvas({ revision }: { revision: number }) {
+      useIdleGuide(editor, revision, false);
+      return null;
+    }
+    vi.useFakeTimers();
+    try {
+      act(() => root.render(<Canvas revision={0} />));
+      act(() => { vi.advanceTimersByTime(110_000); });
+      act(() => root.render(<Canvas revision={1} />));
+      act(() => { vi.advanceTimersByTime(119_999); });
+      expect(onboardingStore.state.activeTrackId).toBeNull();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(onboardingStore.state.activeTrackId).toBe(CORE_BASICS_TRACK_ID);
+      expect(onboardingStore.state.completedStepIdsByTrack[CORE_BASICS_TRACK_ID]).toEqual(['rename-center']);
+      act(() => dismissActiveOnboardingTrack());
+      act(() => { vi.advanceTimersByTime(240_000); });
+      expect(onboardingStore.state.activeTrackId).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      vi.useRealTimers();
     }
   });
 

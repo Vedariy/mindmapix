@@ -72,8 +72,8 @@ export function DiscoveryControls({
           </strong>
           <small>{file.path}</small>
           {confirm === 'symlink'
-            ? 'Копия отправится в корзину. Изменения по ссылке затронут основной файл.'
-            : 'Останется идентичная копия. Ссылки на удаляемый файл перестанут работать.'}
+            ? 'Копия отправится в корзину. Изменения по ссылке затронут основной файл. Смена отметки основной не перенаправит ссылку.'
+            : 'Останется идентичная копия. Ссылки вне области поиска могут перестать работать.'}
           <small>{other.path}</small>
           <div className="discover-actions">
             <button disabled={disabled} onClick={() => setConfirm(undefined)}>

@@ -67,6 +67,7 @@ test('only verified duplicates can be moved or linked, and trash errors restore 
       if (blocked) throw new Error('No trash');
       await fs.rename(file, path.join(root, '.trash-' + path.basename(file)));
     },
+    path.join(root, '.links'),
   );
   const server = http.createServer((req, res) => handler(req, res, req.url.slice(1)));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -102,4 +103,62 @@ test('only verified duplicates can be moved or linked, and trash errors restore 
   await assert.rejects(fs.lstat(c), { code: 'ENOENT' });
   for (const file of [a, path.join(root, '.trash-копия.omx'), path.join(root, '.trash-третья.omx')])
     assert.deepEqual(await fs.readFile(file), sample);
+});
+
+test('link targets survive a restart, narrower scans, a new primary and external links', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'map-links-')));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const folder = path.join(root, 'maps');
+  await fs.mkdir(folder);
+  const a = path.join(folder, 'A.omx');
+  const b = path.join(root, 'B.omx');
+  const c = path.join(folder, 'C.omx');
+  const sample = await fs.readFile(new URL('../docs/examples/garden.omx', import.meta.url));
+  for (const file of [a, b, c]) await fs.writeFile(file, sample);
+  const trash = [];
+  function restart(scope) {
+    return createMapDiscovery(() => [scope], async (file) => {
+      trash.push(path.basename(file));
+      await fs.rename(file, path.join(root, '.trash-' + trash.length));
+    }, path.join(root, '.links'));
+  }
+  let handler = restart(root);
+  const server = http.createServer((req, res) => handler(req, res, req.url.slice(1)));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = 'http://127.0.0.1:' + server.address().port;
+  const post = (route) => fetch(url + '/' + route, {
+    method: 'POST', headers: { origin: url, 'x-mindmapix-discovery': '1' },
+  });
+  async function scan() {
+    const rows = (await (await post('home')).text()).trim().split('\n').map((v) => JSON.parse(v));
+    const ticket = (file) => rows.find((r) => r.file?.path === file).file.ticket;
+    return (op, file, keep) => post([op, ticket(file), ticket(keep)].join('/'));
+  }
+  let perform = await scan();
+  assert.equal((await perform('symlink', b, a)).status, 204);
+  for (const scope of [null, root, folder]) {
+    if (scope) {
+      handler = restart(scope);
+      perform = await scan();
+    }
+    for (const op of ['trash', 'symlink']) {
+      const reply = await perform(op, a, c);
+      assert.equal(reply.status, 423);
+      assert.equal((await reply.json()).dependent, b);
+      assert.deepEqual(await fs.readFile(b), sample);
+    }
+  }
+  assert.deepEqual(trash, ['B.omx']);
+  await fs.unlink(b);
+  await fs.symlink(c, b);
+  const external = path.join(folder, 'external.omx');
+  await fs.symlink('A.omx', external);
+  perform = await scan();
+  const locked = await perform('trash', a, c);
+  assert.equal(locked.status, 423);
+  assert.equal((await locked.json()).dependent, external);
+  await fs.unlink(external);
+  assert.equal((await perform('trash', a, c)).status, 204);
+  assert.deepEqual(await fs.readFile(b), sample);
 });

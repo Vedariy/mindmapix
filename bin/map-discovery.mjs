@@ -62,9 +62,60 @@ async function verify(entry, filename = entry.filename) {
     throw new Error('Changed file');
 }
 
-async function replaceDuplicate(source, keep, link, trash) {
+// A primary marker belongs to a browser profile. A filesystem dependency
+// belongs to a path, even after a rename of the marker or an edit of the map.
+async function directTarget(filename) {
+  try {
+    return path.resolve(path.dirname(filename), await fs.readlink(filename));
+  } catch (error) {
+    if (['ENOENT', 'EINVAL', 'ENOTDIR'].includes(error.code)) return null;
+    throw error;
+  }
+}
+
+function linkIndex(directory, target) {
+  return path.join(directory, createHash('sha256').update(target).digest('hex') + '.jsonl');
+}
+
+async function rememberLink(directory, target, filename) {
+  await fs.mkdir(directory, { mode: 0o700, recursive: true });
+  const fd = await fs.open(linkIndex(directory, target),
+    constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | (constants.O_NOFOLLOW || 0), 0o600);
+  try {
+    // Write ahead. A failed action can leave a hint, never a live dependency
+    // without a record. Always verify hints against the filesystem before use.
+    await fd.writeFile(JSON.stringify(filename) + '\n');
+    await fd.sync();
+  } finally {
+    await fd.close();
+  }
+}
+
+async function protectTarget(directory, source) {
+  const target = source.filename;
+  const paths = new Set(source.links.get(target));
+  try {
+    const records = await fs.readFile(linkIndex(directory, target), 'utf8');
+    for (const line of records.split('\n')) {
+      if (!line) continue;
+      const filename = JSON.parse(line);
+      if (!path.isAbsolute(filename)) throw new Error('Invalid link record');
+      paths.add(filename);
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  for (const filename of paths) {
+    if (await directTarget(filename) === target)
+      throw Object.assign(new Error('Link depends on this file'), { dependent: filename });
+  }
+}
+
+async function replaceDuplicate(source, keep, link, trash, directory) {
   await verify(source);
   await verify(keep);
+  await protectTarget(directory, source);
+  if (link) await rememberLink(directory, keep.filename, source.filename);
   // Stage in a private sibling directory. Creating the symlink is exclusive:
   // if a new file appears at the old path, it must never be overwritten.
   const dir = await fs.mkdtemp(path.join(path.dirname(source.filename), '.mindmapix-'));
@@ -79,7 +130,10 @@ async function replaceDuplicate(source, keep, link, trash) {
     if (link) {
       await fs.symlink(keep.filename, source.filename);
       linked = true;
+      await verify(keep);
     }
+    // Catch dependencies created by a second local server during staging.
+    await protectTarget(directory, source);
     await trash(staged);
     if (
       await fs.lstat(staged).catch((e) => {
@@ -107,7 +161,8 @@ async function replaceDuplicate(source, keep, link, trash) {
 }
 
 // Only server-issued tickets from the same scan can authorise a duplicate pair.
-export function createMapDiscovery(getRoots = roots, trash = systemTrash) {
+export function createMapDiscovery(getRoots = roots, trash = systemTrash,
+  directory = path.join(os.homedir(), '.mindmapix', 'links-v1')) {
   let editing = false;
   const tickets = new Map(),
     cache = new Map();
@@ -148,12 +203,16 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash) {
         return end(409);
       editing = true;
       try {
-        await replaceDuplicate(source, keep, action[1] === 'symlink', trash);
+        await replaceDuplicate(source, keep, action[1] === 'symlink', trash, directory);
         cache.delete(source.filename);
         for (const [id, entry] of tickets)
           if (entry.filename === source.filename) tickets.delete(id);
         return end(204);
       } catch (error) {
+        if (error.dependent) {
+          res.writeHead(423, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ dependent: error.dependent }));
+        }
         if (error.recovery) {
           res.writeHead(500, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ recovery: error.recovery }));
@@ -183,6 +242,7 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash) {
     if (!['home', 'computer'].includes(route)) return end(404);
     if (scanning || editing) return end(429);
     const scan = randomUUID();
+    const links = new Map();
     scanning = true;
     const probe = await loadProbe().catch(() => null);
     if (!probe) {
@@ -213,8 +273,19 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash) {
           for await (const item of dir) {
             if (res.destroyed) break;
             if (Date.now() - last > 240) progress();
-            if (item.isSymbolicLink() || item.name.startsWith('.') || skip.has(item.name)) continue;
+            if (item.name.startsWith('.') || skip.has(item.name)) continue;
             const filename = path.join(folder, item.name);
+            if (item.isSymbolicLink()) {
+              // Inspect only the link text, never traverse linked directories.
+              if (candidate(item.name)) {
+                const target = await directTarget(filename).catch(() => null);
+                if (target) {
+                  if (!links.has(target)) links.set(target, []);
+                  links.get(target).push(filename);
+                }
+              }
+              continue;
+            }
             if (item.isDirectory()) {
               if (!['/proc', '/sys', '/dev', '/run', '/System/Volumes/Data'].includes(filename))
                 stack.push(filename);
@@ -241,6 +312,7 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash) {
               const ticket = randomUUID();
               tickets.set(ticket, {
                 scan,
+                links,
                 dev: stat.dev,
                 ino: stat.ino,
                 filename,

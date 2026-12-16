@@ -595,3 +595,7 @@
     }
   }
 }
+
+.discover [role="alert"] {
+  overflow-wrap: anywhere;
+}

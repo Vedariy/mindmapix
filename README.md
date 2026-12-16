@@ -53,7 +53,7 @@ For home directory or drive searches, [run MindMapix locally](#quick-start) on y
 | Link | Available on other copies once a primary is set. Moves the duplicate to the system trash and puts a symbolic link in its place. Editing through that link changes the primary file. |
 | Trash | Moves a duplicate to the system trash. A unique file stays on disk and is hidden from future searches until restored from the app’s Trash list. |
 
-Check both paths before confirming a disk change. Moving or renaming the primary can break links. Primary choices and hidden files are remembered in this browser. The browser folder picker supports read-only searches.
+Check both paths before confirming a disk change. MindMapix blocks removal and replacement of a file with known direct links. Paths of links it creates are recorded locally in `~/.mindmapix/links-v1`. Changing the primary does not redirect links. Renaming a file outside MindMapix can break them. External links outside the search scope may go undetected. Primary choices and hidden files are remembered in this browser. The browser folder picker supports read-only searches.
 
 
 <div align="center">

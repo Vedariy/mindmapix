@@ -162,6 +162,13 @@ export async function manageDuplicate(
     new AbortController().signal,
   );
   if (response.status === 204) return;
+  if (response.status === 423) {
+    const { dependent } = await response.json();
+    throw new Error(
+      'Файл защищён. На него ведёт ссылка ' + dependent +
+      '. Сначала перенаправьте её или замените самостоятельной копией и повторите поиск.',
+    );
+  }
   if (response.status === 500) {
     const data = await response.json();
     if (data.recovery)

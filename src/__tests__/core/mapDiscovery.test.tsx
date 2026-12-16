@@ -319,6 +319,14 @@ it('assigns one primary per digest, confirms the chosen duplicate and restores h
     await click('.copy-path[data-current="false"]');
     await click(link);
     expect(fetcher.mock.calls.some(([url]) => url.includes('/symlink/'))).toBe(false);
+    fetcher.mockResolvedValueOnce(
+      new Response(JSON.stringify({ dependent: '/outside/linked.omx' }), { status: 423 }),
+    );
+    await click('.star-confirm button:last-child');
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain('/outside/linked.omx');
+    expect(el.querySelectorAll('.found-star')).toHaveLength(3);
+    expect(active()).toHaveLength(1);
+    await click(link);
     await click('.star-confirm button:last-child');
     expect(fetcher.mock.calls.at(-1)?.[0]).toBe('/map-discovery/symlink/123/456');
     expect(el.querySelectorAll('.found-star')).toHaveLength(2);

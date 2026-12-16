@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: MIT
+import { useEffect, useRef, useState } from 'react';
+import { Activity, X } from 'lucide-react';
+
+const key = 'mindmapix:entry-study:1';
+const choices = {
+  seed: 'Зерно',
+  objects: 'Связи',
+  pause: 'Парадокс',
+  intention: 'Своя тема',
+};
+export type Path = keyof typeof choices;
+const labels = {
+  question: 'Возник свой вопрос',
+  discovery: 'Заметил что-то полезное',
+  pressure: 'Чувствовал давление',
+  irritation: 'Раздражало',
+  wasted: 'Потратил время зря',
+  voluntary: 'Вернулся по своей инициативе',
+};
+type Mark = keyof typeof labels;
+type Visit = {
+  day: string;
+  path?: Path;
+  first?: number;
+  second?: number;
+  content?: number;
+  created?: number;
+  marks: Partial<Record<Mark, number>>;
+};
+const day = () => new Date().toISOString().slice(0, 10);
+function read(): Visit[] | null {
+  try {
+    const data = JSON.parse(localStorage.getItem(key) ?? 'null');
+    return Array.isArray(data)
+      ? data.filter((v) => v?.marks && typeof v.day === 'string').slice(-50)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+// Clock starts when Home opens. Only deliberate actions are counted, never pointer movement.
+export function useEntryStudy(enabled: boolean) {
+  const [visits, setVisits] = useState(read);
+  const [error, setError] = useState(false);
+  const started = useRef(performance.now());
+  const current = useRef<Visit | null>(null);
+  const saved = useRef(visits);
+  function store(next: Visit[] | null) {
+    try {
+      if (next) localStorage.setItem(key, JSON.stringify(next));
+      else localStorage.removeItem(key);
+      setError(false);
+    } catch {
+      setError(true);
+    }
+    saved.current = next;
+    setVisits(next);
+  }
+  function update(fn: (v: Visit, ms: number) => void) {
+    if (!saved.current) return;
+    const v = current.current ?? { day: day(), marks: {} };
+    fn(v, Math.round(performance.now() - started.current));
+    const list = current.current ? saved.current.slice(0, -1) : saved.current;
+    current.current = v;
+    store([...list, v].slice(-50));
+  }
+  // Keep visits without actions in the denominator, including after opt-in.
+  useEffect(() => {
+    if (enabled && saved.current && !current.current) update(() => {});
+  }, [enabled]);
+  function record(path: Path, event: 'act' | 'content' | 'created' = 'act') {
+    if (event === 'content' && current.current?.content !== undefined) return;
+    update((v, ms) => {
+      v.path ??= path;
+      if (event === 'created') {
+        v.created ??= ms;
+        return;
+      }
+      if (event === 'content') {
+        if (v.content !== undefined) return;
+        v.content = ms;
+      }
+      if (v.first === undefined) v.first = ms;
+      else v.second ??= ms;
+    });
+  }
+  const dialog = useRef<HTMLDialogElement>(null);
+  const v = current.current;
+  const time = (ms?: number) =>
+    ms === undefined ? '—' : (ms / 1000).toFixed(1) + ' с';
+  const panel = (
+    <>
+      <button
+        aria-label="Исследование входа"
+        title="Исследование входа"
+        onClick={() => dialog.current?.showModal()}
+      >
+        <Activity size={16} />
+        {visits && <small>Опыт</small>}
+      </button>
+      <dialog
+        className="entry-study"
+        aria-label="Исследование входа"
+        ref={dialog}
+      >
+        <button aria-label="Закрыть" onClick={() => dialog.current?.close()}>
+          <X />
+        </button>
+        <h2>Исследование входа</h2>
+        <p>
+          Только в этом браузере. Хранятся день, первый выбранный путь, время до
+          действий и ваши отметки. Тексты и движения указателя не записываются.
+          До 50 посещений, включая входы без действий.
+        </p>
+        {visits ? (
+          <>
+            <p>
+              Посещений — {visits.length}. Дней —{' '}
+              {new Set(visits.map((item) => item.day)).size}.
+            </p>
+            <p>
+              Первое действие — {time(v?.first)} · второе — {time(v?.second)} ·
+              свой текст — {time(v?.content)} · карта — {time(v?.created)}
+            </p>
+            <fieldset>
+              <legend>Что вы заметили в этот раз?</legend>
+              {(Object.keys(labels) as Mark[]).map((m) => (
+                <label key={m}>
+                  <input
+                    type="checkbox"
+                    checked={v?.marks[m] !== undefined}
+                    onChange={(e) =>
+                      update((visit, ms) => {
+                        if (e.target.checked) visit.marks[m] = ms;
+                        else delete visit.marks[m];
+                      })
+                    }
+                  />{' '}
+                  {labels[m]}
+                </label>
+              ))}
+            </fieldset>
+            <button
+              onClick={() => {
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(
+                  new Blob(
+                    [JSON.stringify({ choices, labels, visits }, null, 2)],
+                    { type: 'application/json' },
+                  ),
+                );
+                a.download = 'mindmapix-entry.json';
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+              }}
+            >
+              Скачать JSON
+            </button>
+            <button
+              onClick={() => {
+                current.current = null;
+                store(null);
+              }}
+            >
+              Выключить и стереть
+            </button>
+          </>
+        ) : (
+          <button
+            onClick={() => {
+              started.current = performance.now();
+              store([]);
+              update(() => {});
+              dialog.current?.close();
+            }}
+          >
+            Включить наблюдение
+          </button>
+        )}
+        {error && (
+          <p role="alert">
+            Браузер ограничил доступ к хранилищу. Проверьте настройки сайта.
+          </p>
+        )}
+      </dialog>
+    </>
+  );
+  return { record, panel };
+}

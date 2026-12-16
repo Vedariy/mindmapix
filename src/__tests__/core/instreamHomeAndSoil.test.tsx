@@ -44,6 +44,8 @@ import {
 } from '../../core/store/appSettingsStore';
 import {
   onboardingStore,
+  enterGuideCanvas,
+  dismissActiveOnboardingTrack,
   resetAllOnboardingProgress,
 } from '../../core/store/onboardingStore';
 import {
@@ -107,6 +109,33 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     }
   });
 
+  it('запускает гид только внутри первой карты и учитывает уже введённую тему', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const open = vi.fn();
+    await act(async () => {
+      root.render(<QueryClientProvider client={client}><DashboardView onOpenMap={open} /></QueryClientProvider>);
+    });
+    await act(async () => { await new Promise(r => setTimeout(r, 40)); });
+    expect(container.querySelector('.entry-guide')).toBeNull();
+    expect(onboardingStore.state.activeTrackId).toBeNull();
+    const input = container.querySelector<HTMLTextAreaElement>('.entry-composer textarea')!;
+    await act(async () => { setNativeControlValue(input, 'Моё путешествие'); });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="emergence-create-map-btn"]')!.click();
+      await new Promise(r => setTimeout(r, 40));
+    });
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(onboardingStore.state.activeTrackId).toBeNull();
+    const bundle = await mapRepository.loadMapWithAssets(open.mock.calls[0][0]);
+    enterGuideCanvas(bundle!.document);
+    expect(onboardingStore.state.activeTrackId).toBe('core-basics-60s');
+    expect(onboardingStore.state.completedStepIdsByTrack['core-basics-60s']).toEqual(['rename-center']);
+    dismissActiveOnboardingTrack();
+    enterGuideCanvas(bundle!.document);
+    expect(onboardingStore.state.activeTrackId).toBeNull();
+    expect(await mapRepository.listSummaries()).toHaveLength(1);
+  });
+
   it('даёт исследовать разные ракурсы без сохранения и возвращает к своему черновику', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const open = vi.fn();
@@ -131,9 +160,23 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
       expect(button).toBeDefined();
       await act(async () => { button!.click(); });
     };
+    expect(portal.querySelectorAll('.entry-scene')).toHaveLength(3);
+    await press('Начать · Зерно');
+    const seed = () => portal.querySelector<HTMLInputElement>('.seed-center input')!;
+    await act(async () => { setNativeControlValue(seed(), 'Мой черновик'); });
+    await press('Ветка');
+    expect(portal.querySelector('.seed-child input')).toBeTruthy();
+    await press('К началу');
+    await press('Начать · Зерно');
+    expect(seed().value).toBe('Мой черновик');
+    await press('К началу');
+    await press('Начать · Парадокс');
+    expect(portal.querySelector('.trust-space')?.textContent).toContain('Предсказуемость');
+    await press('К началу');
+    expect(localStorage.getItem('mindmapix:entry-study:1')).toBeNull();
     await act(async () => { setNativeControlValue(input, 'Свой вопрос'); });
-    expect(portal.querySelector('.thought-sprout')?.textContent).toBe('Свой вопрос');
-    await press('Просто исследовать');
+    expect(input.value).toBe('Свой вопрос');
+    await press('Начать · Связи');
     await press('Море');
     expect(portal.querySelector('.thought-star, .thought-links')).toBeNull();
     expect(portal.querySelector('h2')?.textContent).toContain('Волны');
@@ -155,6 +198,7 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     expect(portal.querySelector('h2')?.textContent).toContain('замирает');
     await press('К началу');
     expect(input.value).toBe('Свой вопрос');
+    await press('Просто исследовать');
     await press('Город');
     await press('Продолжить своими словами');
     expect(input.value).toBe('Свой вопрос\nПерекрёсток замирает на красный.');
@@ -174,7 +218,7 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
       );
     });
     const portal = container.querySelector('.thought-portal')!;
-    for (const label of ['Море', 'Связать с темой «Музыка»', 'А что, если…']) {
+    for (const label of ['Начать · Связи', 'Море', 'Связать с темой «Музыка»', 'А что, если…']) {
       const button = Array.from(portal.querySelectorAll('button')).find(
         b => (b.getAttribute('aria-label') ?? b.textContent) === label,
       );

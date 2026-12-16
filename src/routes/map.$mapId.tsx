@@ -8,6 +8,7 @@ import { QuickSeedDropOverlay } from '../components/common/QuickSeedDropOverlay'
 import { ScenarioGuidesModal } from '../components/guides/ScenarioGuidesModal';
 import { HistoryDrawer } from '../components/history/HistoryDrawer';
 import { ContextualWhisperToast } from '../components/onboarding/ContextualWhisperToast';
+import { enterGuideCanvas, onboardingStore } from '../core/store/onboardingStore';
 import { InteractiveOnboardingHud } from '../components/onboarding/InteractiveOnboardingHud';
 import { HorizonSurfaceSheet } from '../components/horizon/HorizonSurfaceSheet';
 import {
@@ -193,7 +194,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const initializedMapIdRef = useRef<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [inspectorOpen, setInspectorOpen] = useState(search.overview !== '1');
+  const [inspectorOpen, setInspectorOpen] = useState(search.overview !== '1' && onboardingStore.state.firstGuideMapId !== mapId);
   const [inspectorTab, setInspectorTab] = useState<'style' | 'content'>(search.panel ?? 'style');
   const [filePreview, setFilePreview] = useState<FilePreviewRequest | null>(null);
   const [referenceSplit, setReferenceSplit] = useState<ReferenceMapSplitRequest | null>(null);
@@ -458,6 +459,9 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     initializedMapIdRef.current = bundle.document.id;
     lastAutoSnapshotAtRef.current = 0;
     editor.loadDocument(bundle.document);
+    const firstGuide = onboardingStore.state.firstGuideMapId === mapId;
+    enterGuideCanvas(bundle.document);
+    if (search.overview && !search.focus && !firstGuide) editor.selectNode(null);
 
     if (search.horizon === '1') {
       setHorizonOpen(true);

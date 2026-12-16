@@ -6137,6 +6137,36 @@ textarea {
   padding: 14px 16px;
 }
 
+.onboarding-hud-card[data-first-guide] {
+  width: min(378px, calc(100% - 32px));
+  border: 1px solid var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft), 0 16px 44px #07172738;
+}
+.onboarding-hud-card[data-first-guide] .onboarding-step-title {
+  font-size: 16px;
+}
+.onboarding-hud-card[data-first-guide] .onboarding-step-desc {
+  font-size: 14px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .onboarding-hud-card[data-first-guide] {
+    animation: guide-intro .55s ease-out;
+  }
+}
+@media (max-width: 640px) {
+  .onboarding-hud-card[data-first-guide] {
+    bottom: calc(152px + env(safe-area-inset-bottom));
+    gap: 5px;
+    padding: 10px 12px;
+    max-height: 35vh;
+    overflow: auto;
+  }
+}
+@keyframes guide-intro {
+  from { opacity: .45; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .onboarding-hud-minimized-wrap {
   position: absolute;
   right: 16px;

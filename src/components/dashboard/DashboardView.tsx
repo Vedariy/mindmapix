@@ -102,6 +102,7 @@ import {
 } from '../common/IntentionGlyphs';
 import { Universe } from './Universe';
 import { remember, returning } from './universeModel';
+import { useEntryStudy } from './EntryStudy';
 import { ThoughtPortal } from './ThoughtPortal';
 import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
 import {
@@ -365,6 +366,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const [surface, setSurface] = useState<'home' | 'sky' | 'library'>(() =>
     isInStream && returning()?.expanded ? 'sky' : 'home'
   );
+  const study = useEntryStudy(isInStream);
+  const [seedMode, setSeedMode] = useState(false);
   const [exampleIndex, setExampleIndex] = useState<number | null>(null);
   const [showSurfaces, setShowSurfaces] = useState(false);
   const libraryRef = useRef<HTMLDivElement>(null);
@@ -382,6 +385,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     if (surface === 'library') focusLibrary(searchRequested.current);
   };
   const focusThought = () => {
+    setSeedMode(false);
     setSurface('home');
     setExampleIndex(null);
     requestAnimationFrame(() => emergenceInputRef.current?.focus({ preventScroll: true }));
@@ -781,21 +785,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     }
   };
 
-  const maybeOfferFirstBlankQuest = () => {
-    const isVeryFirstVisit =
-      !isLoading &&
-      maps.length === 0 &&
-      !onboarding.firstBlankMapQuestOffered &&
-      !onboarding.completedTrackIds.includes(CORE_BASICS_TRACK_ID);
-    if (isVeryFirstVisit) {
-      markFirstBlankMapQuestOffered();
-      startOnboardingTrack(CORE_BASICS_TRACK_ID, { resetTrackSteps: true });
-    }
-  };
-
   const handleCreateMapFromEmergence = async (overrideSurface?: WorkspaceViewMode) => {
     if (createMapMutation.isPending) return;
-    if (!isInStream) maybeOfferFirstBlankQuest();
 
     const chosenSurface =
       overrideSurface ??
@@ -818,7 +809,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     if (!doc) return;
     if (!isInStream) setEmergenceText('');
     setEmergenceUsedVoice(false);
-    if (isInStream) remember({ id: doc.id, expanded: false });
+    if (isInStream) {
+      remember({ id: doc.id, expanded: false });
+      study.record('intention', 'created');
+    }
     onOpenMap(doc.id, isInStream ? { fromPortal: true } : undefined);
   };
 
@@ -877,6 +871,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         }
         if (chunk.trim()) {
           setEmergenceUsedVoice(true);
+          if (isInStream) study.record('intention', 'content');
           setEmergenceText(`${prefix}${chunk.trim()}`);
         }
       };
@@ -907,13 +902,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   };
 
   const handleStartInteractivePractice = async () => {
-    markFirstBlankMapQuestOffered();
-    startOnboardingTrack(CORE_BASICS_TRACK_ID, { resetTrackSteps: true });
+    if (createMapMutation.isPending) return;
+    setErrorMsg(null);
     const doc = await createMapMutation.mutateAsync({
       title: 'Моя первая живая карта',
       withStarterBranches: false,
       workspaceId: targetWorkspaceId,
-    });
+      initialViewMode: 'organic',
+      fromPortal: isInStream,
+    }).catch(() => null);
+    if (!doc) {
+      setErrorMsg('Не удалось создать карту для гида. Попробуйте ещё раз.');
+      return;
+    }
+    markFirstBlankMapQuestOffered();
+    startOnboardingTrack(CORE_BASICS_TRACK_ID, { resetTrackSteps: true });
     onOpenMap(doc.id);
   };
 
@@ -1210,7 +1213,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           data-testid="emergence-mouth-input"
           className="emergence-mouth-input"
           aria-label="Записать мысль"
-          placeholder={isInStream ? 'Начните с одной фразы…' : lex.emergencePlaceholder}
+          placeholder={isInStream ? 'Своя мысль или задача…' : lex.emergencePlaceholder}
           value={emergenceText}
           onFocus={() => setEmergenceFocused(true)}
           onBlur={() => setEmergenceFocused(false)}
@@ -1610,6 +1613,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           {isInStream && surface === 'sky' && !isLoading && universe(true)}
           {isInStream && (
             <ThoughtPortal
+              study={study}
+              seedMode={seedMode}
+              setSeedMode={setSeedMode}
               expand={() => setSurface('sky')}
               compact={surface === 'home' && workspaceScopedMaps.length ? universe(false) : null}
               glyphFamily={glyphFamily}

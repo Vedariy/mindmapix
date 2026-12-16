@@ -18,6 +18,7 @@ const ONBOARDING_STORAGE_KEY = 'mindmapix:onboarding:v1';
 export interface OnboardingState {
   welcomeBannerDismissed: boolean;
   firstBlankMapQuestOffered: boolean;
+  firstGuideMapId?: string;
   activeTrackId: string | null;
   hudMinimized: boolean;
   completedStepIdsByTrack: Record<string, string[]>;
@@ -60,6 +61,7 @@ function sanitizeOnboardingState(raw: Partial<OnboardingState> | null | undefine
   }
   return {
     welcomeBannerDismissed: Boolean(s.welcomeBannerDismissed),
+    firstGuideMapId: typeof s.firstGuideMapId === 'string' ? s.firstGuideMapId : undefined,
     firstBlankMapQuestOffered: Boolean(s.firstBlankMapQuestOffered),
     activeTrackId:
       typeof s.activeTrackId === 'string' && s.activeTrackId.trim().length > 0
@@ -138,6 +140,43 @@ export function markFirstBlankMapQuestOffered(): void {
   }));
 }
 
+// Reserve the first canvas only after a successful save. The actual guide
+// starts in the editor, so neither previews nor failed creations consume it.
+export function reserveFirstGuide(mapId: string): void {
+  const state = onboardingStore.state;
+  if (state.firstGuideMapId || state.firstBlankMapQuestOffered || state.activeTrackId ||
+      state.completedTrackIds.includes(CORE_BASICS_TRACK_ID)) return;
+  updateOnboardingState(prev => ({ ...prev, firstGuideMapId: mapId }));
+}
+
+export function enterGuideCanvas(doc: MapDocument): void {
+  const state = onboardingStore.state;
+  if (!state.firstGuideMapId) return;
+  if (state.firstGuideMapId !== doc.id) {
+    if (state.firstBlankMapQuestOffered) dismissActiveOnboardingTrack();
+    return;
+  }
+  if (state.firstBlankMapQuestOffered || state.activeTrackId) return;
+  const root = doc.nodes[doc.rootIds[0]];
+  if (!root) return;
+  const steps: string[] = [];
+  if (root.text.trim() && root.text !== 'Новая интеллект-карта') {
+    steps.push('rename-center');
+    if (root.childrenIds.length) steps.push('grow-first-branch');
+    if (root.childrenIds.length > 1) {
+      steps.push('add-sibling');
+      if (root.childrenIds.some(id => doc.nodes[id]?.childrenIds.length)) steps.push('add-child');
+    }
+  }
+  updateOnboardingState(prev => ({
+    ...prev,
+    firstBlankMapQuestOffered: true,
+    activeTrackId: CORE_BASICS_TRACK_ID,
+    hudMinimized: false,
+    completedStepIdsByTrack: { ...prev.completedStepIdsByTrack, [CORE_BASICS_TRACK_ID]: steps },
+  }));
+}
+
 export function startOnboardingTrack(trackId: string, options?: { resetTrackSteps?: boolean }): void {
   const cleanId = trackId.trim();
   if (!cleanId) return;
@@ -149,6 +188,7 @@ export function startOnboardingTrack(trackId: string, options?: { resetTrackStep
     }
     return {
       ...prev,
+      firstGuideMapId: undefined,
       activeTrackId: cleanId,
       hudMinimized: false,
       completedStepIdsByTrack: nextStepsByTrack,
@@ -166,6 +206,7 @@ export function setOnboardingHudMinimized(minimized: boolean): void {
 export function dismissActiveOnboardingTrack(): void {
   updateOnboardingState((prev) => ({
     ...prev,
+    firstGuideMapId: undefined,
     activeTrackId: null,
     hudMinimized: false,
   }));

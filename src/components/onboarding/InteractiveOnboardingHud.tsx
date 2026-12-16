@@ -327,6 +327,13 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
   let instruction = comfortMode && currentStep?.comfortInstruction
     ? currentStep.comfortInstruction : currentStep?.instruction;
   instruction = currentStep?.contextualInstruction?.(doc) ?? instruction;
+  const firstGuide = onboarding.firstGuideMapId === doc.id && activeTrack.id === CORE_BASICS_TRACK_ID;
+  if (firstGuide && currentStep && (viewMode === 'capture' || viewMode === 'radial') &&
+      currentStep.id !== 'switch-projection') {
+    instruction = 'Для работы с ветками выберите «Органика» вверху или нажмите «Показать где».';
+  } else if (firstGuide && currentStep?.id === 'grow-first-branch') {
+    instruction = 'Нажмите оранжевый «+» у центра или Tab. Назовите ветку и нажмите Enter.';
+  }
   if (activeBeacon === 'capture-mode') {
     const label = appSettings.headerUxParadigm === 'instream' ? lex.surfaceCaptureLabel : 'Пузыри';
     instruction = `Сверху по центру выберите «${label}» в переключателе режимов. Мысли появятся в виде пузырей, а внизу откроется панель с кнопкой «Голос».`;
@@ -343,7 +350,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
   if (currentStep?.id === 'open-split-screen' && appSettings.headerUxParadigm === 'instream') {
     instruction = 'Слева вверху нажмите название пространства со стрелкой ▾ → «Гайды и жизненные рецепты» (Alt+G). В карточке сценария нажмите «Шпаргалка сбоку».';
   }
-  if (target && (viewMode === 'radial' || viewMode === 'capture')) {
+  if (!firstGuide && target && (viewMode === 'radial' || viewMode === 'capture')) {
     instruction = `Вернитесь в «Органику» кнопкой «Показать где». ${instruction}`;
   }
 
@@ -383,6 +390,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
     <aside
       className={`floating-panel onboarding-hud-card ${comfortMode ? 'is-comfort' : ''}`}
       data-testid="interactive-onboarding-hud"
+      data-first-guide={firstGuide || (activeTrack.id === CORE_BASICS_TRACK_ID && currentStep?.id === 'rename-center') || undefined}
       aria-live="polite"
       aria-label="Интерактивное обучение на живом холсте"
     >
@@ -396,7 +404,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
             title="Переключить трек интерактивного обучения"
           >
             <span>{activeTrack.emoji}</span>
-            <span className="onboarding-track-name">{activeTrack.title}</span>
+            <span className="onboarding-track-name">{firstGuide ? 'Гид по продукту' : activeTrack.title}</span>
             <ChevronDown size={13} style={{ opacity: 0.65, flexShrink: 0 }} />
           </button>
 

@@ -22,6 +22,9 @@ import {
   type IntentionGlyphFamily,
 } from '../common/IntentionGlyphs';
 import './thoughtPortal.css';
+import { TrustSpace, concepts, type TrustClock } from './TrustScene';
+import { EntryScenes, SeedSpace } from './EntryScenes';
+import type { useEntryStudy } from './EntryStudy';
 
 const perspectives = ['Ритм', 'Пауза', 'А что, если…'];
 const fragments = [
@@ -33,7 +36,7 @@ const fragments = [
     color: '#b2a2ff',
     lines: [
       'Ударные повторяют один рисунок.',
-      'Тишина перед последним аккордом.',
+      'Как звучит пауза перед последним аккордом?',
       'Как прозвучала бы мелодия из шагов прохожих?',
     ],
   },
@@ -192,6 +195,9 @@ const Threads = React.memo(function Threads({ lens, muted }: { lens: number; mut
 });
 
 interface Props {
+  study: ReturnType<typeof useEntryStudy>;
+  seedMode: boolean;
+  setSeedMode: (value: boolean) => void;
   glyphFamily: IntentionGlyphFamily;
   compact?: React.ReactNode;
   expand: () => void;
@@ -217,6 +223,7 @@ interface Props {
 }
 
 export function ThoughtPortal({
+  study, seedMode, setSeedMode,
   glyphFamily,
   compact,
   expand,
@@ -246,7 +253,27 @@ export function ThoughtPortal({
   const [lens, setLens] = useState(0);
   const explore = useRef<HTMLButtonElement>(null);
   const active = selected !== null;
-  const personal = !!compact && !active;
+  const [showScenes, setShowScenes] = useState(false);
+  const personal = !!compact && !active && !showScenes && !seedMode;
+  const landing = !active && !personal && !seedMode;
+  const path = useRef<'objects'|'pause'>('objects');
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const [trust,setTrust]=useState<TrustClock|null>(null);
+  const paradox=active && trust!==null;
+  const begin = (index: number,clock?:TrustClock) => {
+    setTrust(index===2?clock??{start:performance.now(),seed:1}:null);
+    trigger.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+    if (index === 0) {
+      study.record('seed');
+      setSeedMode(true);
+    } else {
+      path.current = index === 2 ? 'pause' : 'objects';
+      study.record(path.current);
+      setLens(0);
+      setOthers([]);
+      setSelected(0);
+    }
+  };
   const thought = (active ? idea : draft).trim();
   const indices = selected === null ? [] : [selected, ...others.filter((i) => i !== selected)];
   const remaining = fragments.map((_, i) => i).filter((i) => !indices.includes(i));
@@ -255,10 +282,14 @@ export function ThoughtPortal({
   const phrase = crossing?.[lens] ?? fragments[selected ?? 0].lines[lens];
   const shorePhase = indices.includes(2) ? seaPhases[lens] : null;
   const choose = (index: number) => {
+    setTrust(null);
+    if (!active) path.current = 'objects';
+    study.record(path.current);
     setOthers([]);
     setSelected(index);
   };
   const connect = (index: number) => {
+    study.record(path.current);
     setOthers((prev) =>
       prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index],
     );
@@ -268,6 +299,7 @@ export function ThoughtPortal({
     setSaving(true);
     setFailed(false);
     try {
+      study.record(path.current);
       await growMap(
         idea.trim(),
         indices.map((i) => ({
@@ -278,6 +310,7 @@ export function ThoughtPortal({
         })),
         phrase,
       );
+      study.record(path.current, 'created');
     } catch {
       setFailed(true);
     } finally {
@@ -286,7 +319,9 @@ export function ThoughtPortal({
   };
   const close = () => {
     setSelected(null);
-    requestAnimationFrame(() => explore.current?.focus());
+    setTrust(null);
+    setSeedMode(false);
+    requestAnimationFrame(() => (trigger.current ?? explore.current)?.focus());
   };
   return (
     <section
@@ -316,21 +351,30 @@ export function ThoughtPortal({
           <Settings />
         </button>
       </header>
-      <div className="thought-body">
+      <SeedSpace active={seedMode} exit={close} grow={growMap} record={event=>study.record('seed',event)} />
+      {paradox && <TrustSpace initial={trust} exit={close} replay={()=>study.record('pause')} grow={async()=>{
+        study.record('pause');
+        await growMap('Доверие',concepts.map(({name})=>({name,caption:'',observation:'',color:'#a57bff'})),'');
+        study.record('pause','created');
+      }}/>}
+      <div className={landing ? 'entry-body' : 'thought-body'} hidden={seedMode||paradox}>
         <div className="thought-intro" hidden={active}>
+          {landing && <EntryScenes begin={begin}/>}
+          <div className="entry-composer"
+            onChangeCapture={e=>{if(e.target instanceof HTMLTextAreaElement && e.target.value.trim()) study.record('intention','content');}}
+            onClickCapture={e=>{if((e.target as Element).closest('button'))study.record('intention');}}
+            onKeyDownCapture={e=>{if(e.target instanceof HTMLTextAreaElement && e.target.value.trim() && e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing)study.record('intention');}}>
           {workspace && (
             <button className="thought-workspace" onClick={() => library('maps')}>
               {workspace}
               <ArrowUpRight />
             </button>
           )}
-          <h1>
-            О чём вы
-            <br />
-            <em>сейчас думаете?</em>
-          </h1>
+          {personal && <h1>О чём вы<br /><em>сейчас думаете?</em></h1>}
           {children}
+          </div>
           <div className="thought-actions">
+            {compact && <button onClick={()=>setShowScenes(!showScenes)}>{personal ? 'Поляна' : 'Моё пространство'}</button>}
             <button ref={explore} onClick={() => choose(0)}>
               <HorizonCompassGlyph family={glyphFamily} />
               Просто исследовать
@@ -345,7 +389,7 @@ export function ThoughtPortal({
             </button>
           </div>
         </div>
-        {active && (
+        {active && !paradox && (
           <div className="thought-example">
             <button autoFocus className="thought-back" onClick={close}>
               <ArrowLeft />К началу
@@ -379,7 +423,7 @@ export function ThoughtPortal({
             <h2 aria-live="polite">{phrase}</h2>
             <div className="thought-lenses" role="group" aria-label="Ракурс">
               {perspectives.map((name, i) => (
-                <button key={name} aria-pressed={lens === i} onClick={() => setLens(i)}>
+                <button key={name} aria-pressed={lens === i} onClick={() => {study.record(path.current); setLens(i);}}>
                   {name}
                 </button>
               ))}
@@ -394,9 +438,12 @@ export function ThoughtPortal({
               <input
                 ref={ideaField}
                 aria-label="Своя ассоциация"
-                placeholder="Какая мысль возникла?"
+                placeholder="Своя ассоциация…"
                 value={idea}
-                onChange={(e) => setIdea(e.target.value)}
+                onChange={(e) => {
+                  setIdea(e.target.value);
+                  if (e.target.value.trim()) study.record(path.current, 'content');
+                }}
                 maxLength={160}
                 disabled={saving}
               />
@@ -415,6 +462,7 @@ export function ThoughtPortal({
                 className="thought-use"
                 onClick={() => {
                   setSelected(null);
+                  study.record(path.current);
                   useIdea(phrase);
                 }}
               >
@@ -424,18 +472,13 @@ export function ThoughtPortal({
             )}
           </div>
         )}
-        <div
+        {!paradox && (active || personal) && <div
           className={personal ? 'thought-field personal' : 'thought-field'}
           data-perspective={active ? lens : undefined}
           role="group"
           aria-label={personal ? 'Мои карты' : 'Исследовать пример'}
         >
           {personal ? compact : <Threads lens={active ? lens : 0} muted={muted} />}
-          {!active && !personal && !thought && (
-            <button className="uni-start" onClick={expand}>
-              <Plus size={16} /> Выбрать место
-            </button>
-          )}
           {active && (indices.length > 1 || thought) && (
             <Connections indices={indices} idea={thought} />
           )}
@@ -454,7 +497,7 @@ export function ThoughtPortal({
             <button
               className="thought-core"
               aria-label={active ? 'Сменить ракурс' : 'Открыть пример'}
-              onClick={() => (active ? setLens((lens + 1) % perspectives.length) : choose(0))}
+              onClick={() => { study.record(path.current); setLens((lens + 1) % perspectives.length); }}
             />
           ) : null}
           {!personal &&
@@ -483,6 +526,7 @@ export function ThoughtPortal({
                   e.stopPropagation();
                   const origin = Number(value);
                   if (origin !== i) {
+                    study.record(path.current);
                     setSelected(origin);
                     setOthers([i]);
                   }
@@ -493,7 +537,7 @@ export function ThoughtPortal({
                 <span>{name}</span>
               </button>
             ))}
-        </div>
+        </div>}
       </div>
       <footer className="thought-footer">
         {recent ? (
@@ -507,6 +551,7 @@ export function ThoughtPortal({
         ) : (
           <span />
         )}
+        {study.panel}
         {controls.map(
           (c) =>
             c.renderHome && (

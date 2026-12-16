@@ -26,6 +26,8 @@ import {
   CORE_BASICS_TRACK_ID,
   SPATIAL_SUPERPOWERS_TRACK_ID,
   onboardingStore,
+  reserveFirstGuide,
+  enterGuideCanvas,
   resetAllOnboardingProgress,
   startOnboardingTrack,
 } from '../../core/store/onboardingStore';
@@ -60,6 +62,30 @@ describe('Interactive Onboarding («Руки помнят»): Reactive Quests, B
     for (const p of BUILTIN_PLUGINS) {
       setPluginEnabled(p.id, true);
     }
+  });
+
+  it('предлагает название на чистой карте и не переносит гид на другую карту', () => {
+    const first = createEmptyMapDocument();
+    reserveFirstGuide(first.id);
+    enterGuideCanvas(first);
+    expect(onboardingStore.state.completedStepIdsByTrack[CORE_BASICS_TRACK_ID]).toEqual([]);
+    expect(onboardingStore.state.activeTrackId).toBe(CORE_BASICS_TRACK_ID);
+    const second = createEmptyMapDocument();
+    enterGuideCanvas(second);
+    reserveFirstGuide(second.id);
+    enterGuideCanvas(second);
+    expect(onboardingStore.state.activeTrackId).toBeNull();
+  });
+
+  it('учитывает готовую ветку при входе из зерна', () => {
+    const doc = createEmptyMapDocument('Фильм');
+    const root = doc.nodes[doc.rootIds[0]];
+    const child = createChildNode({ doc, parentId: root.id, kind: 'organic', text: 'Музыка', x: 240, y: 0 });
+    doc.nodes[child.id] = child;
+    root.childrenIds.push(child.id);
+    reserveFirstGuide(doc.id);
+    enterGuideCanvas(doc);
+    expect(onboardingStore.state.completedStepIdsByTrack[CORE_BASICS_TRACK_ID]).toEqual(['rename-center', 'grow-first-branch']);
   });
 
   it('реактивно проходит все 6 шагов Трека 1 («Первые 60 секунд») от живых действий на холсте без кнопки «Далее»', () => {

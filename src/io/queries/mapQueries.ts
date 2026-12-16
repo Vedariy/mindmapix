@@ -27,6 +27,7 @@ import {
   findRegisteredTemplate,
   resolveActiveUiLexicon,
 } from '../../core/plugins/registry';
+import { reserveFirstGuide } from '../../core/store/onboardingStore';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
 import { type ImportedMapBundle, importImxArchive } from '../imx/imxImporter';
 import { decodeOmxArchive } from '../omx/omxCodec';
@@ -177,7 +178,7 @@ export function useCreateMapMutation() {
       initialStreamLines?: string[];
       fromPortal?: boolean;
       projectionText?: string;
-      initialBranches?: { name: string; color: string; caption: string; observation: string }[];
+      initialBranches?: { side?: 'left'|'right'; name: string; color: string; caption: string; observation: string }[];
       withStarterBranches?: boolean;
       template?: MapTemplateKind;
       initialViewMode?: WorkspaceViewMode;
@@ -223,7 +224,7 @@ export function useCreateMapMutation() {
           root.attachments.notesHtml = escapePlainTextToNoteParagraph(params.projectionText);
         const branches = params.initialBranches;
         branches.forEach(({ name, color, caption, observation }, i) => {
-          const side = i % 2 ? -1 : 1;
+          const side = branches[i].side === 'left' || (!branches[i].side && i % 2) ? -1 : 1;
           const y =
             branches.length === 2 ? (i ? 85 : -85) : branches.length > 2 ? (i - 1) * 135 : 0;
           const topic = createChildNode({
@@ -237,6 +238,7 @@ export function useCreateMapMutation() {
           });
           doc.nodes[topic.id] = topic;
           root.childrenIds.push(topic.id);
+          if (!caption) return;
           const detail = createChildNode({
             doc,
             parentId: topic.id,
@@ -324,7 +326,12 @@ export function useCreateMapMutation() {
       });
       return doc;
     },
-    onSuccess: () => {
+    onSuccess: (doc, params) => {
+      const previous = queryClient.getQueryData(mapsListQueryOptions().queryKey);
+      if (!params?.template && !params?.parentMapId && !params?.withStarterBranches &&
+          previous?.every(map => map.id === doc.id || map.sourceImxVersion || map.parentMapId)) {
+        reserveFirstGuide(doc.id);
+      }
       void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
     },
   });

@@ -423,6 +423,8 @@ export interface EpistemicOpticProjectionContext extends PluginEditorContext {
  * мультиплексор «Оптика ▾» на центральном острове шапки в режиме InStream.
  */
 export interface EpistemicOpticDescriptor {
+  /** Пример для подсказки. Графика внутри SVG с viewBox 0 0 280 112. */
+  hint?: { question: string; explanation: string; art: React.ReactNode };
   /** Краткое имя для активной пилюли в центре шапки (например, 'AQAL', 'Опоры', '⚖ Полюса') */
   shortLabel: string;
   /** Полное название методологической оптики для каталога */

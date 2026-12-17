@@ -2,6 +2,7 @@
 
 import { Compass, Flame } from 'lucide-react';
 import React from 'react';
+import { AqalHintArt } from './AqalHintArt';
 import type { MindMapixPlugin, OutlineFilterChip } from '../../core/plugins/types';
 import {
   AQAL_NAMESPACE,
@@ -162,9 +163,14 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
       placement: 'epistemic-optic',
       opticMeta: {
         shortLabel: 'AQAL',
+        hint: {
+          question: 'Что мы упустили?',
+          explanation: 'Сетка и радар помогают посмотреть на тему с четырёх сторон. Например, вы уже изучили цены и правила въезда. А куда хотят поехать дети?',
+          art: React.createElement(AqalHintArt),
+        },
         title: 'AQAL 2.0 · Интегральный компас и Cynefin',
         description:
-          '4 квадранта (Я · Мы · Оно · Они), радар баланса слепых пятен и 63 когнитивные практики',
+          'Сверьте личные желания, факты, общие планы и внешние условия.',
         accentColor: '#7c3aed',
         isActive: (doc) => Boolean(getAqalDocMeta(doc).enabled),
         onToggle: ({ editor }) => toggleAqalWorkspaceMode(editor),

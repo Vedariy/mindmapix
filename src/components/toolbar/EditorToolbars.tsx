@@ -1,3 +1,4 @@
+import { ViewHintButton } from './ViewHintButton';
 import { useStore } from '@tanstack/react-store';
 import {
   BookOpen,
@@ -83,35 +84,30 @@ const VIEW_MODE_ITEMS: Array<{
   id: WorkspaceViewMode;
   label: string;
   instreamLabel: string;
-  desc: string;
   renderIcon: () => React.ReactNode;
 }> = [
   {
     id: 'organic',
     label: 'Органика',
     instreamLabel: 'Органика',
-    desc: 'Классическая органическая карта (iMindMap)',
     renderIcon: () => <Sparkles size={14} />,
   },
   {
     id: 'speed',
     label: 'Speed',
     instreamLabel: 'Капсулы',
-    desc: 'Компактные структурные капсулы (Speed Map)',
     renderIcon: () => <Zap size={14} />,
   },
   {
     id: 'radial',
     label: 'Радиус',
     instreamLabel: 'Радиус',
-    desc: 'Кольцевая диаграмма 360° (Radial Map)',
     renderIcon: () => <Disc3 size={14} />,
   },
   {
     id: 'capture',
     label: 'Пузыри',
     instreamLabel: 'Поток',
-    desc: 'Быстрый сбор идей на скорости мысли (Fast Capture)',
     renderIcon: () => <CircleDot size={14} />,
   },
 ];
@@ -457,8 +453,26 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
     VIEW_MODE_ITEMS.find((item) => item.id === viewMode) ?? VIEW_MODE_ITEMS[0]!;
   const parentBreadcrumb =
     breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 2] : undefined;
+  React.useLayoutEffect(() => {
+    if (!opticsMenuOpen) return;
+    const host = opticsMenuRef.current;
+    const menu = host?.querySelector<HTMLElement>('.epistemic-optics-popover');
+    if (!host || !menu) return;
+    const position = () => {
+      const { left, width } = host.getBoundingClientRect();
+      const desired = left + (width - menu.offsetWidth) / 2;
+      const edge = window.innerWidth - menu.offsetWidth - 10;
+      menu.style.left = Math.max(10, Math.min(desired, edge)) - left + 'px';
+    };
+    position();
+    window.addEventListener('resize', position);
+    return () => window.removeEventListener('resize', position);
+  }, [opticsMenuOpen, activeEpistemicOptics.length]);
+
   const fullBreadcrumbPath =
     breadcrumbs.length > 1 ? breadcrumbs.map((b) => b.title).join(' / ') : undefined;
+  const modeLabel = (item: typeof activeViewMeta) =>
+    isInStream ? resolveInstreamSurfaceLabel(item.id, item.instreamLabel) : item.label;
 
   const setUiAppearance = (nextMode: UiAppearanceMode) => {
     updateAppSettings({ uiAppearance: nextMode });
@@ -1266,42 +1280,43 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           >
             <div className="view-switcher-pills" role="tablist" aria-label="Режим отображения">
               {VIEW_MODE_ITEMS.map((item) => (
-                <button
+                <ViewHintButton
+                  dark={effectiveDark}
+                  mode={item.id}
+                  heading={modeLabel(item)}
+            onKeyDown={(event) => {
+              // Keep native tab navigation here instead of adding a canvas branch.
+              if (event.key === 'Tab') event.stopPropagation();
+            }}
                   key={item.id}
                   type="button"
                   data-view-mode={item.id}
                   className={`view-pill ${viewMode === item.id ? 'active' : ''}`}
                   onClick={() => editor.setViewMode(item.id)}
-                  title={item.desc}
                 >
-                  {isInStream
-                    ? resolveInstreamSurfaceLabel(item.id, item.instreamLabel)
-                    : item.label}
-                </button>
+                  {modeLabel(item)}
+                </ViewHintButton>
               ))}
             </div>
 
             {/* Компактный Priority+ селектор для узких окон и Split-Screen */}
             <div className="view-switcher-compact-wrap">
-              <button
+              <ViewHintButton
+                dark={effectiveDark}
+                mode={activeViewMeta.id}
+                heading={modeLabel(activeViewMeta)}
                 type="button"
                 className={`icon-btn view-switcher-compact-btn ${viewModeMenuOpen ? 'active' : ''}`}
                 onClick={() => setViewModeMenuOpen((v) => !v)}
-                title={`Режим отображения: ${
-                  isInStream
-                    ? resolveInstreamSurfaceLabel(activeViewMeta.id, activeViewMeta.instreamLabel)
-                    : activeViewMeta.label
-                }`}
+                aria-expanded={viewModeMenuOpen}
                 aria-label="Выбрать режим отображения"
               >
                 {activeViewMeta.renderIcon()}
                 <span>
-                  {isInStream
-                    ? resolveInstreamSurfaceLabel(activeViewMeta.id, activeViewMeta.instreamLabel)
-                    : activeViewMeta.label}
+                  {modeLabel(activeViewMeta)}
                 </span>
                 <ChevronDown size={13} style={{ opacity: 0.7 }} />
-              </button>
+              </ViewHintButton>
 
               {viewModeMenuOpen && (
                 <div
@@ -1311,7 +1326,10 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   {VIEW_MODE_ITEMS.map((item) => {
                     const isCurrent = viewMode === item.id;
                     return (
-                      <button
+                      <ViewHintButton
+                        dark={effectiveDark}
+                        mode={item.id}
+                        heading={modeLabel(item)}
                         key={item.id}
                         data-view-mode={item.id}
                         type="button"
@@ -1331,13 +1349,11 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         >
                           {item.renderIcon()}
                           <span>
-                            {isInStream
-                              ? resolveInstreamSurfaceLabel(item.id, item.instreamLabel)
-                              : item.label}
+                            {modeLabel(item)}
                           </span>
                         </span>
                         {isCurrent && <span className="badge">✓</span>}
-                      </button>
+                      </ViewHintButton>
                     );
                   })}
                 </div>
@@ -1348,7 +1364,10 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               <>
                 <div className="toolbar-divider" />
                 <div ref={opticsMenuRef} style={{ position: 'relative', flexShrink: 0 }}>
-                  <button
+                  <ViewHintButton
+                    dark={effectiveDark}
+                    mode="optics"
+                    heading={lex.editorOpticsLabel}
                     type="button"
                     data-testid="epistemic-optics-trigger"
                     className={`icon-btn epistemic-optics-trigger ${
@@ -1358,12 +1377,12 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       setViewModeMenuOpen(false);
                       setOpticsMenuOpen((v) => !v);
                     }}
-                    title={
+                    detail={
                       activeEpistemicOptics.length > 0
                         ? `Активные оптики мышления: ${activeEpistemicOptics
                             .map((c) => c.opticMeta?.shortLabel ?? c.id)
                             .join(', ')}`
-                        : 'Методологические оптики мышления (AQAL, ТРИЗ, Лиминальное мышление, 6 Шляп…)'
+                        : undefined
                     }
                     aria-label="Методологические оптики мышления"
                     aria-expanded={opticsMenuOpen}
@@ -1389,16 +1408,11 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             } +${activeEpistemicOptics.length - 1}`}
                     </span>
                     <ChevronDown size={11} style={{ opacity: 0.6 }} />
-                  </button>
+                  </ViewHintButton>
 
                   {opticsMenuOpen && (
                     <div
                       className="floating-panel dropdown-menu epistemic-optics-popover"
-                      style={{
-                        left: '50%',
-                        transform: 'translateX(-50%)',
-                        minWidth: 306,
-                      }}
                     >
                       <div className="dropdown-section-caption">
                         Методологические оптики мышления
@@ -1414,7 +1428,12 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         }
                         const active = meta.isActive(doc, editor);
                         return (
-                          <button
+                          <ViewHintButton
+                            mode="optics"
+                            optic={meta}
+                            dark={effectiveDark}
+                            heading={meta.hint?.question ?? meta.title}
+                            aria-pressed={active}
                             key={ctrl.id}
                             type="button"
                             data-optic-id={ctrl.id}
@@ -1457,7 +1476,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                                 <span>{meta.title}</span>
                               </span>
                               {meta.description && (
-                                <span
+                                <span className="optic-summary"
                                   style={{
                                     fontSize: 11,
                                     color: 'var(--text-secondary)',
@@ -1482,7 +1501,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             >
                               {active ? 'Вкл' : 'Выкл'}
                             </span>
-                          </button>
+                          </ViewHintButton>
                         );
                       })}
                       {onOpenGuides && (

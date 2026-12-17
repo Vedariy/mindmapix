@@ -3932,6 +3932,33 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
         '[data-testid="epistemic-optics-trigger"]',
       ) as HTMLButtonElement;
       expect(opticsBtn.textContent).toContain('Оптика');
+      await act(async () => { opticsBtn.click(); });
+      const optics = container.querySelectorAll<HTMLButtonElement>('[data-optic-id]');
+      expect(optics.length).toBeGreaterThanOrEqual(4);
+      const previews = new Set<string>();
+      vi.useFakeTimers();
+      try {
+        for (const item of Array.from(optics)) {
+          const previous = item.getAttribute('aria-pressed');
+          act(() => {
+            item.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+            vi.advanceTimersByTime(400);
+          });
+          const tip = document.getElementById(item.getAttribute('aria-describedby')!);
+          expect(tip?.getAttribute('role')).toBe('tooltip');
+          expect(tip?.querySelector('strong')?.textContent).toContain('?');
+          expect(tip?.querySelector('p')?.textContent).toBeTruthy();
+          previews.add(tip!.querySelector('svg')!.innerHTML);
+          expect(item.getAttribute('aria-pressed')).toBe(previous);
+          act(() => { item.dispatchEvent(new MouseEvent('pointerout', { bubbles: true })); });
+          expect(tip!.isConnected).toBe(false);
+        }
+        expect(previews.size).toBe(optics.length);
+      } finally {
+        vi.useRealTimers();
+      }
+      await act(async () => { opticsBtn.click(); });
+
 
       // 5. Орбита Соприсутствия (⚭ Live P2P) вынесена в самостоятельную круглую капсулу вне .topbar-right без радиоантенны и без точки в покое
       const presenceOrbit = container.querySelector(

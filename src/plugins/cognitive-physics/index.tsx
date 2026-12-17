@@ -15,6 +15,7 @@ import {
   getStressLensSnapshot,
   subscribeStressLens,
 } from './ui/GroundingAndForkOverlays';
+import { GroundingHintArt, PulseHintArt, PolesHintArt } from './ui/OpticHintArt';
 import { TensionPolesArena } from './ui/TensionPolesArena';
 
 export const cognitivePhysicsPlugin: MindMapixPlugin = {
@@ -31,9 +32,14 @@ export const cognitivePhysicsPlugin: MindMapixPlugin = {
       placement: 'epistemic-optic',
       opticMeta: {
         shortLabel: 'Опоры',
+        hint: {
+          question: 'На что можно положиться?',
+          explanation: 'Отметьте, что подтверждено, а что вы пока предполагаете. Выберите «А если нет?», чтобы увидеть, какие планы зависят от допущения.',
+          art: <GroundingHintArt />,
+        },
         title: 'Проверка опор · Факт vs Допущение',
         description:
-          'Разделяет твёрдые Опоры (цитаты и гарантии владельца) от Допущений и запускает стресс-тест «А если нет?»',
+          'Проверьте, что изменится, если предположение окажется неверным.',
         accentColor: '#10b981',
         icon: <ShieldCheck size={14} />,
         isActive: (_doc, editor) => Boolean(editor?.store.state.groundingOpticActive),
@@ -55,9 +61,14 @@ export const cognitivePhysicsPlugin: MindMapixPlugin = {
       placement: 'epistemic-optic',
       opticMeta: {
         shortLabel: 'Пульс сада',
+        hint: {
+          question: 'Куда заглянуть сначала?',
+          explanation: 'Вопросы и противоречия из глубины карты видны на главных ветвях. Здесь знак «?» на ветви поездки подсказывает, что вопрос с ночлегом ещё открыт.',
+          art: <PulseHintArt />,
+        },
         title: 'Пульс сада · Восходящий тепловизор и дрейф тезиса',
         description:
-          'Поднимает сигналы ⚡ трений, ? вопросов и порталов Sub-maps 🗺️, проверяет дрейф заголовков и управляет Semantic LOD',
+          'Найдите вопросы и противоречия на свёрнутых ветвях.',
         accentColor: '#f59e0b',
         icon: <Activity size={14} />,
         isActive: (_doc, editor) => Boolean(editor?.store.state.gardenPulseOpticActive),
@@ -79,9 +90,14 @@ export const cognitivePhysicsPlugin: MindMapixPlugin = {
       placement: 'epistemic-optic',
       opticMeta: {
         shortLabel: '⚖ Полюса',
+        hint: {
+          question: 'Чем придётся поступиться?',
+          explanation: 'Задайте два приоритета и оцените варианты по каждому. Например, поезд дешевле, а самолёт быстрее. Что важнее в этой поездке?',
+          art: <PolesHintArt />,
+        },
         title: '⚖ Полюса · Силовое поле компромиссов',
         description:
-          'Локальная 60 FPS арена равновесия: перетянутые узлы ТРИЗ, пустые лакуны и стресс-тест приоритетов без ломки координат',
+          'Сравните варианты по конкурирующим приоритетам.',
         accentColor: '#d97706',
         icon: <Scale size={14} />,
         isActive: (_doc, editor) =>

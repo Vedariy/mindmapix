@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+import type { StarArchive } from './useStarArchive';
+import { horizonZone } from './horizonZone';
+import { createPortal } from 'react-dom';
 import { MapStorage, StorageLegend, storageHint } from './MapStorage';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -8,7 +11,6 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
-  Maximize2,
   Link2,
   List,
   Plus,
@@ -88,12 +90,12 @@ export const Dust = React.memo(function Dust() {
 });
 
 type Props = {
+  stars?: StarArchive;
   maps: MapSummary[];
   all: MapSummary[];
   expanded: boolean;
   lastSector?: React.MutableRefObject<number | null>;
   workspace?: string;
-  expand: () => void;
   home: () => void;
   library: () => void;
   discover?: () => void;
@@ -105,12 +107,12 @@ type Props = {
   create: (title: string) => Promise<string>;
 };
 export function Universe({
+  stars,
   maps,
   all,
   expanded,
   lastSector,
   workspace,
-  expand,
   home,
   library,
   backups,
@@ -157,12 +159,13 @@ export function Universe({
   }, [lastSector, browseSector]);
   // Preview other sectors without moving the user's selection or return point.
   const focused = backupFocus && backupIds?.has(backupFocus) ? backupFocus : null;
-  const inScope = backupIds ? maps.filter(m => backupIds.has(m.id)) : [];
-  const sector = focused && layout.places[focused]
-    ? layout.places[focused].sector
-    : inScope.length && !inScope.some(m => layout.places[m.id].sector === browseSector)
-      ? layout.places[inScope[0].id].sector
-      : browseSector;
+  const inScope = backupIds ? maps.filter((m) => backupIds.has(m.id)) : [];
+  const sector =
+    focused && layout.places[focused]
+      ? layout.places[focused].sector
+      : inScope.length && !inScope.some((m) => layout.places[m.id].sector === browseSector)
+        ? layout.places[inScope[0].id].sector
+        : browseSector;
   const local = maps.filter((m) => layout.places[m.id].sector === sector);
   const showing = hover || selected?.id;
   const results = query.trim()
@@ -250,11 +253,43 @@ export function Universe({
   } | null>(null);
   const [preview, setPreview] = useState<{ id: string; place: Place } | null>(null);
   const suppressClick = useRef(false);
+  const [ghost, setGhost] = useState<{ id: string; x: number; y: number; light: number }>();
+  const [frame, setFrame] = useState<DOMRect>();
+  React.useLayoutEffect(() => {
+    const node = field.current;
+    if (!node || !window.ResizeObserver) return;
+    const measure = () => setFrame(node.getBoundingClientRect());
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    window.addEventListener('resize', measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [expanded, mode, !!selected]);
+  function exclusion(rect: DOMRect) {
+    if (!stars) return undefined;
+    const zone = horizonZone(window.innerWidth, window.innerHeight);
+    return { ...zone, x: zone.x - rect.left, y: zone.y - rect.top };
+  }
+  // Screen size affects projection only. Resizing must never rewrite saved coordinates.
+  const projected: Layout['places'] = {};
+  if (frame?.width && frame.height && stars) {
+    const zone = exclusion(frame);
+    // Reserve archived places so that hiding one star never displaces its neighbours.
+    const reserved = stars.archived.filter((m) => layout.places[m.id]?.sector === sector);
+    for (const m of [...local, ...reserved].sort((a, b) => a.id.localeCompare(b.id))) {
+      const p = layout.places[m.id];
+      projected[m.id] = nearestSpot(projected, p, frame, undefined, zone) ?? p;
+    }
+  }
   function position(id: string) {
-    return preview?.id === id ? preview.place : layout.places[id];
+    return preview?.id === id ? preview.place : (projected[id] ?? layout.places[id]);
   }
   function spot(p: Place, except?: string) {
-    return nearestSpot(layout.places, p, field.current!.getBoundingClientRect(), except);
+    const rect = field.current!.getBoundingClientRect();
+    return nearestSpot({ ...layout.places, ...projected }, p, rect, except, exclusion(rect));
   }
   function moveStar(id: string, p: Place) {
     setSaved({ ...layout, places: { ...layout.places, [id]: p } });
@@ -304,7 +339,7 @@ export function Universe({
       pointer: e.pointerId,
       x: e.clientX,
       y: e.clientY,
-      from: layout.places[id],
+      from: position(id),
       moving: false,
     };
   }
@@ -318,7 +353,41 @@ export function Universe({
       return;
     }
     d.moving = true;
+    const hit = stars?.approach(e.clientX, e.clientY);
+    if (stars && hit) {
+      if (finish && hit.over) {
+        suppressClick.current = true;
+        stopDrag();
+        if (stars.collapse(d.id, e.clientX, e.clientY, tone(d.id))) {
+          setCurrent('');
+          setHover('');
+          reset();
+        }
+        return;
+      }
+      if (!finish) {
+        setGhost({ id: d.id, x: e.clientX, y: e.clientY, light: hit.light });
+        const bin = stars.target.current;
+        if (bin) {
+          bin.dataset.dragging = 'true';
+          bin.dataset.over = String(hit.over);
+          bin.style.setProperty('--heat', String(hit.light));
+        }
+      }
+    }
     const rect = field.current!.getBoundingClientRect();
+    if (
+      finish &&
+      hit &&
+      (e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom)
+    ) {
+      suppressClick.current = true;
+      stopDrag();
+      return;
+    }
     const p = spot(
       {
         sector,
@@ -334,6 +403,13 @@ export function Universe({
     } else if (p) setPreview({ id: d.id, place: p });
   }
   function stopDrag() {
+    const bin = stars?.target.current;
+    if (bin && drag.current?.moving) {
+      bin.dataset.dragging = 'false';
+      bin.dataset.over = 'false';
+      bin.style.setProperty('--heat', '0');
+    }
+    setGhost(undefined);
     drag.current = null;
     setPreview(null);
   }
@@ -394,6 +470,48 @@ export function Universe({
   const visibleEdges = edges.filter(
     (e) => points.some((m) => m.id === e.a) && points.some((m) => m.id === e.b),
   );
+  React.useLayoutEffect(() => {
+    const node = field.current;
+    if (!node || !frame?.width) return;
+    const items = Array.from(node.querySelectorAll<HTMLElement>('[data-map-star]'));
+    const occupied = items.map((el) => el.getBoundingClientRect());
+    const bin = stars?.target.current;
+    if (bin) occupied.push(bin.getBoundingClientRect());
+    const labels = items.map((el) => el.querySelector('span')?.getBoundingClientRect());
+    for (const [i, el] of items.entries()) {
+      const r = labels[i];
+      if (!r) continue;
+      const blocked = occupied.some(
+        (q, j) =>
+          j !== i &&
+          q.left < r.right + 5 &&
+          q.right > r.left - 5 &&
+          q.top < r.bottom + 4 &&
+          q.bottom > r.top - 4,
+      );
+      el.dataset.quiet = String(blocked);
+      if (!blocked) occupied.push(r);
+    }
+  }, [frame, sector, layout, showing, points.length, !!preview]);
+  React.useEffect(() => {
+    if (!ghost) return;
+    const cancelMove = () => {
+      suppressClick.current = true;
+      stopDrag();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        cancelMove();
+      }
+    };
+    window.addEventListener('keydown', escape, true);
+    window.addEventListener('blur', cancelMove);
+    return () => {
+      window.removeEventListener('keydown', escape, true);
+      window.removeEventListener('blur', cancelMove);
+    };
+  }, [!!ghost]);
   const stage = (
     <div
       className="uni-field"
@@ -419,6 +537,20 @@ export function Universe({
       }}
     >
       <Dust />
+      {ghost &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            className="uni-collapse uni-carried"
+            style={{
+              left: ghost.x,
+              top: ghost.y,
+              color: tone(ghost.id),
+              scale: String(1 + ghost.light * 0.45),
+            }}
+          />,
+          document.body,
+        )}
       <svg
         className="uni-edges"
         viewBox="0 0 1000 600"
@@ -432,9 +564,15 @@ export function Universe({
             <path
               key={JSON.stringify([a, b])}
               d={`M${10 * p.x} ${6 * p.y} Q${5 * (p.x + q.x) + 0.9 * (q.y - p.y)} ${3 * (p.y + q.y) - 0.8 * (q.x - p.x)} ${10 * q.x} ${6 * q.y}`}
-              opacity={backupIds
-                ? (backupIds.has(a) && backupIds.has(b) ? 0.95 : 0.1)
-                : (!showing || showing === a || showing === b ? 0.84 : 0.22)}
+              opacity={
+                backupIds
+                  ? backupIds.has(a) && backupIds.has(b)
+                    ? 0.95
+                    : 0.1
+                  : !showing || showing === a || showing === b
+                    ? 0.84
+                    : 0.22
+              }
               stroke={tone(a)}
               vectorEffect="non-scaling-stroke"
             >
@@ -452,6 +590,7 @@ export function Universe({
             data-map-star={m.id}
             data-in-backup={backupIds?.has(m.id)}
             data-backup-focus={focused === m.id}
+            data-carried={ghost?.id === m.id}
             data-dragging={preview?.id === m.id}
             data-bottom={p.y > 81}
             data-side={p.x < 15 ? 'left' : p.x > 85 ? 'right' : undefined}
@@ -491,20 +630,52 @@ export function Universe({
             }}
           >
             <i />
-            <span><MapStorage map={m} view="icon" />{m.title}</span>
+            <span>
+              <MapStorage map={m} view="icon" />
+              {m.title}
+            </span>
           </button>
         );
       })}
       {point && (
-        <div
-          className="uni-new"
-          data-bottom={point.y > 81}
-          data-side={point.x < 15 ? 'left' : point.x > 85 ? 'right' : undefined}
-          style={{ left: point.x + '%', top: point.y + '%' }}
-        >
-          <Plus size={20} />
-          <span>{draft || 'Новая карта'}</span>
-        </div>
+        <>
+          <div
+            className="uni-new"
+            aria-hidden="true"
+            style={{ left: point.x + '%', top: point.y + '%' }}
+          >
+            <Plus size={20} />
+          </div>
+          <form
+            className="uni-create"
+            data-above={point.y > 70}
+            style={{
+              left: `clamp(var(--half), ${point.x}%, 100% - var(--half))`,
+              top: point.y + '%',
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit();
+            }}
+          >
+            <input
+              ref={titleInput}
+              disabled={pending}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Назовите мысль"
+              aria-label="Название новой карты"
+              maxLength={160}
+            />
+            <button className="uni-primary" disabled={!draft.trim() || pending}>
+              Создать <ArrowRight />
+            </button>
+            <button type="button" disabled={pending} onClick={reset} aria-label="Отменить">
+              <X />
+            </button>
+          </form>
+        </>
       )}
     </div>
   );
@@ -512,9 +683,6 @@ export function Universe({
     return (
       <div className="uni-mini">
         {stage}
-        <button className="uni-expand" onClick={expand}>
-          <Maximize2 /> Все карты · {maps.length}
-        </button>
       </div>
     );
 
@@ -564,20 +732,37 @@ export function Universe({
           )}
         </div>
         <div className="uni-tools">
-          {discover && <button onClick={discover} aria-haspopup="dialog" aria-label="Найти карты на диске"><Radar /> На диске</button>}
-          <button data-testid="universe-library" onClick={library}><List /> Библиотека</button>
+          {discover && (
+            <button onClick={discover} aria-haspopup="dialog" aria-label="Найти карты на диске">
+              <Radar /> На диске
+            </button>
+          )}
+          <button data-testid="universe-library" onClick={library}>
+            <List /> Библиотека
+          </button>
           {backups && (
-            <button onClick={backups} aria-haspopup="dialog"><Archive /> Резервные копии</button>
+            <button onClick={backups} aria-haspopup="dialog">
+              <Archive /> Резервные копии
+            </button>
           )}
         </div>
       </header>
       <div className="uni-context" inert={mode === 'delete'}>
         <span>
           {workspace || 'Все пространства'} · {maps.length}
-          {backupIds && <> · В архиве {inScope.length} из {maps.length}</>}
+          {backupIds && (
+            <>
+              {' '}
+              · В архиве {inScope.length} из {maps.length}
+            </>
+          )}
         </span>
         {!backupIds && maps.length > 0 && <StorageLegend maps={maps} />}
-        {backupIds && sectors.length > 1 && <span>Область {sectors.indexOf(sector)+1} из {sectors.length}</span>}
+        {backupIds && sectors.length > 1 && (
+          <span>
+            Область {sectors.indexOf(sector) + 1} из {sectors.length}
+          </span>
+        )}
         {!backupIds && sectors.length > 1 && mode !== 'create' && (
           <div>
             <button
@@ -604,30 +789,7 @@ export function Universe({
           <small role="status">Позиции и ручные связи доступны только в этом сеансе.</small>
         )}
         {error && <small role="alert">{error}</small>}
-        {mode === 'create' ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit();
-            }}
-          >
-            <input
-              ref={titleInput}
-              disabled={pending}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder="Назовите мысль"
-              aria-label="Название новой карты"
-              maxLength={160}
-            />
-            <button className="uni-primary" disabled={!draft.trim() || pending}>
-              Создать <ArrowRight />
-            </button>
-            <button type="button" disabled={pending} onClick={reset} aria-label="Отменить">
-              <X />
-            </button>
-          </form>
-        ) : mode === 'delete' && selected ? (
+        {mode === 'create' ? null : mode === 'delete' && selected ? (
           <div className="uni-action uni-delete" role="alert">
             <span>
               Удалить карту «{selected.title}» вместе со звездой, вложениями и историей? Отменить
@@ -667,6 +829,30 @@ export function Universe({
               {maps.length > 1 && (
                 <button onClick={() => setMode('link')}>
                   <Link2 /> Связать
+                </button>
+              )}
+              {stars && (
+                <button
+                  title="Убрать с неба, оставить в библиотеке"
+                  onClick={() => {
+                    const rect = field.current!.getBoundingClientRect();
+                    const p = position(current);
+                    if (
+                      stars.collapse(
+                        current,
+                        rect.left + (p.x * rect.width) / 100,
+                        rect.top + (p.y * rect.height) / 100,
+                        tone(current),
+                      )
+                    ) {
+                      setCurrent('');
+                      setHover('');
+                      reset();
+                    }
+                  }}
+                >
+                  <Archive />
+                  Убрать с неба
                 </button>
               )}
               <button onClick={() => setMode('move')} title="Переместить" aria-label="Переместить">

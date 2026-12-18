@@ -9,7 +9,7 @@ import {
   closedCatmullRomToSvgPath,
   traceContourLoops,
 } from '../shared/contour';
-import type { ComputedStickyCluster, ResolvedLeaflet } from './stickyModel';
+import type { NoteBox as LeafBox, NoteClusterShape } from '../../core/plugins/types';
 
 export interface OrganicClusterContour {
   pathD: string;
@@ -25,7 +25,7 @@ function smin(a: number, b: number, k: number): number {
   return Math.min(a, b) - h * h * k * 0.25;
 }
 
-function clampPointToLeafletBox(target: Point, box: ResolvedLeaflet): Point {
+function clampPointToLeafletBox(target: Point, box: LeafBox): Point {
   const hw = Math.max(8, box.width / 2 - 8);
   const hh = Math.max(8, box.height / 2 - 8);
   return {
@@ -45,7 +45,7 @@ interface BridgeSegment {
  * Выделяет минимальное остовное дерево + короткие естественные рёбра кластера,
  * чтобы мембрана кластера всегда была единым связным контуром без лишней «паутины».
  */
-function buildClusterBridges(members: ResolvedLeaflet[], edges: Array<[number, number]>): BridgeSegment[] {
+function buildClusterBridges(members: LeafBox[], edges: Array<[number, number]>): BridgeSegment[] {
   const n = members.length;
   if (n < 2) return [];
 
@@ -120,7 +120,7 @@ function buildClusterBridges(members: ResolvedLeaflet[], edges: Array<[number, n
  * методом гладкого поля расстояний (Smooth SDF + Marching Squares + замкнутый кубический сплайн).
  */
 export function computeOrganicClusterContour(
-  cluster: ComputedStickyCluster,
+  cluster: NoteClusterShape,
   anchorWorldPos?: Point,
 ): OrganicClusterContour | null {
   if (cluster.members.length < 2) return null;

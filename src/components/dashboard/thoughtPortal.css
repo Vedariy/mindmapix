@@ -96,6 +96,15 @@
   outline: 2px solid var(--tint);
   outline-offset: 3px;
 }
+/* The visible focus ring follows each pebble's own path. */
+.thought-portal :is(.note-shore button, .note-plane .note-pebble):focus-visible {
+  outline: none;
+}
+.thought-portal :is(.note-shore button, .note-plane .note-pebble):focus-visible svg path {
+  stroke: var(--tint);
+  vector-effect: non-scaling-stroke;
+  stroke-width: 2px;
+}
 .thought-portal button svg {
   width: 18px;
   height: 18px;

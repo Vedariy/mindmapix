@@ -113,6 +113,7 @@ export {
 };
 
 export const stickyClustersPlugin: MindMapixPlugin = {
+  noteContour: (shape) => computeOrganicClusterContour(shape)?.pathD,
   id: 'sticky-clusters',
   name: 'Sticky Leaflets & Organic Clusters',
   version: '1.0.0',

@@ -91,6 +91,7 @@ import {
   useDeleteMapMutation,
   useDeleteWorkspaceMutation,
   useDropSoilSeedMutation,
+  useUpdateSoilSeedMutation,
   useImportMapFileMutation,
   useMoveMapToWorkspaceMutation,
   workspacesListQueryOptions,
@@ -103,6 +104,7 @@ import {
   PreserveProjectGlyph,
   SoilSeedGlyph,
 } from '../common/IntentionGlyphs';
+import { useStarArchive } from './useStarArchive';
 import { Universe } from './Universe';
 import { createId } from '../../core/model/document';
 import { placeDiscoveries, readLayout, layoutKey, remember, returning } from './universeModel';
@@ -276,7 +278,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     return { ...map, localFile: { state: 'found', name } };
   }), [summaries, foundFiles]);
   const { data: workspaces = [] } = useQuery(workspacesListQueryOptions());
-  const { data: soilSeeds = [] } = useQuery(soilSeedsListQueryOptions());
+  const { data: soilSeeds = [], isLoading: loadingNotes } = useQuery(soilSeedsListQueryOptions());
 
   const createMapMutation = useCreateMapMutation();
   const importFileMutation = useImportMapFileMutation();
@@ -285,6 +287,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const deleteWorkspaceMutation = useDeleteWorkspaceMutation();
   const moveMapWorkspaceMutation = useMoveMapToWorkspaceMutation();
   const dropSoilSeedMutation = useDropSoilSeedMutation();
+  const updateNote = useUpdateSoilSeedMutation();
 
   const appSettings = useAppSettings();
   const lex = useActiveUiLexicon();
@@ -329,6 +332,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const [openMenuMapId, setOpenMenuMapId] = useState<string | null>(null);
 
   // Устье зарождения и потока (Emergence & Seed Mouth)
+  const [fieldIds, setFieldIds] = useState<string[]>([]);
   const [emergenceText, setEmergenceText] = useState('');
   const [emergenceFocused, setEmergenceFocused] = useState(false);
   const [emergenceSurface, setEmergenceSurface] = useState<WorkspaceViewMode>(
@@ -378,7 +382,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const [surface, setSurface] = useState<'home' | 'sky' | 'library'>(() =>
     isInStream && returning()?.expanded ? 'sky' : 'home'
   );
-  const study = useEntryStudy(isInStream);
+  const study = useEntryStudy(isInStream && (import.meta.env.DEV || adminTuning.adminModeEnabled));
   const [seedMode, setSeedMode] = useState(false);
   const [exampleIndex, setExampleIndex] = useState<number | null>(null);
   const [showSurfaces, setShowSurfaces] = useState(false);
@@ -577,6 +581,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     });
   }, [maps, activeWorkspaceId]);
 
+  const stars = useStarArchive(workspaceScopedMaps);
   const emptyWorkspace = activeWorkspace && maps.length > 0 && workspaceScopedMaps.length === 0;
   const gardenSignals = useMemo(() => {
     let horizonMaps = 0;
@@ -736,6 +741,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     [emergenceText],
   );
 
+  const fieldNotes = useMemo(() => {
+    const byId = new Map(activeSoilSeeds.map(seed => [seed.id, seed]));
+    return fieldIds.flatMap(id => {
+      const note = byId.get(id);
+      return note && (note.workspaceId ?? DEFAULT_WORKSPACE_ID) === targetWorkspaceId ? [note] : [];
+    });
+  }, [activeSoilSeeds, fieldIds, targetWorkspaceId]);
+  const workspaceNotes = useMemo(() => soilSeeds.filter(seed =>
+    (seed.workspaceId ?? DEFAULT_WORKSPACE_ID) === targetWorkspaceId && seed.state !== 'grafted'
+  ), [soilSeeds, targetWorkspaceId]);
+  const expandNotes = isInStream && fieldNotes.length >= 3;
   const isHomeKineticTyping = emergenceFocused && emergenceText.trim().length > 0;
 
   const handleFiles = async (files: FileList | File[] | null, mode: 'open' | 'migration' = 'open') => {
@@ -800,13 +816,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
 
     const chosenSurface =
       overrideSurface ??
-      (parsedEmergence.mode === 'stream' ? 'capture' : emergenceSurface);
+      (!expandNotes && parsedEmergence.mode === 'stream' ? 'capture' : emergenceSurface);
 
     setErrorMsg(null);
     const doc = await createMapMutation.mutateAsync({
-      title: parsedEmergence.isEmpty ? undefined : parsedEmergence.title,
+      title: expandNotes ? emergenceText.trim() || 'Мои мысли' : parsedEmergence.isEmpty ? undefined : parsedEmergence.title,
+      initialBranches: expandNotes ? fieldNotes.map(({text}, index) => ({
+        name: text,
+        color: ['#97e8d8', '#a7c0fe', '#cab2fa'][index % 3],
+        caption: '',
+        observation: '',
+      })) : undefined,
       intention: parsedEmergence.intention,
-      initialStreamLines: parsedEmergence.streamLines,
+      initialStreamLines: expandNotes ? undefined : parsedEmergence.streamLines,
       withStarterBranches: false,
       initialViewMode: chosenSurface,
       fromPortal: isInStream,
@@ -823,7 +845,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       remember({ id: doc.id, expanded: false });
       study.record('intention', 'created');
     }
-    onOpenMap(doc.id, isInStream ? { fromPortal: true } : undefined);
+    onOpenMap(doc.id, isInStream ? { fromPortal: true, ...(expandNotes && { showWholeMap: true }) } : undefined);
   };
 
   const handleDropSeedFromEmergence = async () => {
@@ -839,6 +861,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       return null;
     });
     if (!saved) return;
+    if (isInStream) {
+      setFieldIds(ids => [...ids, saved.id]);
+      emergenceInputRef.current?.focus({ preventScroll: true });
+    }
     setEmergenceText(prev => prev === emergenceText ? '' : prev);
     setEmergenceUsedVoice(false);
 
@@ -1177,14 +1203,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     };
   }, [workspaces, activeWorkspace]);
 
-  const recent = useMemo(() => workspaceScopedMaps
+  const recent = useMemo(() => stars.visible
     .filter(m => !isPlaceholderBlankMap(m))
-    .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt))[0], [workspaceScopedMaps]);
+    .sort((a,b) => b.updatedAt.localeCompare(a.updatedAt))[0], [stars.visible]);
 
   const universe = (expanded: boolean) => (
     <Universe
       key={discoveryVersion}
-      maps={backup && expanded ? maps : workspaceScopedMaps}
+      maps={backup && expanded ? maps : stars.visible}
+      stars={backup && expanded ? undefined : stars}
       backupIds={highlight}
       backupFocus={backupFocus}
       backups={openBackup}
@@ -1194,7 +1221,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       lastSector={lastSector}
       remove={id => deleteMapMutation.mutateAsync(id)}
       workspace={backup && expanded ? undefined : activeWorkspace?.name}
-      expand={() => setSurface('sky')}
       home={() => setSurface('home')}
       library={() => showLibrary('maps')}
       open={id => onOpenMap(id, { fromUniverse: true })}
@@ -1211,6 +1237,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       className={`instream-emergence-mouth ${
         emergenceFocused ? 'is-focused' : ''
       } ${!parsedEmergence.isEmpty ? 'has-content' : ''}`}
+      data-expand-notes={expandNotes || undefined}
       data-testid="instream-emergence-mouth"
       aria-label={lex.emergenceMouthAria}
     >
@@ -1225,7 +1252,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           data-testid="emergence-mouth-input"
           className="emergence-mouth-input"
           aria-label="Записать мысль"
-          placeholder={isInStream ? 'Своя мысль или задача…' : lex.emergencePlaceholder}
+          placeholder={isInStream ? (fieldNotes.length ? 'Следующая мысль…' : 'Своя мысль или задача…') : lex.emergencePlaceholder}
           value={emergenceText}
           onFocus={() => setEmergenceFocused(true)}
           onBlur={() => setEmergenceFocused(false)}
@@ -1247,11 +1274,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               void handleCreateMapFromEmergence();
               return;
             }
-            if (e.key === 'Enter' && !e.shiftKey && !emergenceText.includes('\n')) {
+            if (e.key === 'Enter' && !e.shiftKey && (isInStream || !emergenceText.includes('\n'))) {
               e.preventDefault();
               if (emergenceText.trim()) {
                 void handleDropSeedFromEmergence();
-              } else {
+              } else if (!isInStream || !fieldNotes.length) {
                 void handleCreateMapFromEmergence();
               }
             }
@@ -1283,12 +1310,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               type="button"
               data-testid="emergence-drop-seed-btn"
               className="btn emergence-seed-btn"
+              aria-label={isInStream ? 'Записать мысль' : undefined}
               disabled={dropSoilSeedMutation.isPending}
               onClick={() => void handleDropSeedFromEmergence()}
               title={lex.bufferDropActionHint}
             >
-              <SoilSeedGlyph size={15} family={glyphFamily} />
-              <span>{isInStream ? (emergenceText.includes('\n') ? 'Записать' : 'Записать ↵') : lex.bufferDropActionShort}</span>
+              {isInStream ? <ArrowRight size={20} /> : <><SoilSeedGlyph size={15} family={glyphFamily} /><span>{lex.bufferDropActionShort}</span></>}
             </button>
           )}
 
@@ -1299,16 +1326,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
             disabled={createMapMutation.isPending}
             onClick={() => void handleCreateMapFromEmergence()}
             title={
-              parsedEmergence.isEmpty
+              expandNotes ? 'Раскрыть все заметки в карту (⌘↵)' : parsedEmergence.isEmpty
                 ? `Создать чистую карту в поверхности «${formatSurfaceLabel(emergenceSurface)}»`
                 : parsedEmergence.mode === 'stream'
                   ? 'Раскрыть поток мыслей в новой карте (⌘↵)'
                   : 'Создать карту с этой темой и намерением (⌘↵)'
             }
           >
-            {isInStream ? <ArrowRight size={20} /> : <Plus size={16} />}
+            {isInStream && !parsedEmergence.isEmpty ? <MycorrhizaGlyph family={glyphFamily} /> : isInStream ? <ArrowRight size={20} /> : <Plus size={16} />}
             <span>
-              {parsedEmergence.isEmpty
+              {expandNotes ? 'Раскрыть в карту →' : parsedEmergence.isEmpty
                 ? 'Новая карта'
                 : parsedEmergence.mode === 'stream'
                   ? 'Раскрыть в Поток →'
@@ -1626,13 +1653,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         {/* ================= ГЛАВНАЯ ПРОСТРАНСТВЕННАЯ СЦЕНА ================= */}
         <main className="dashboard-main" data-surface={isInStream ? surface : undefined} data-theme={isInStream ? 'dark' : undefined}>
           {isInStream && surface === 'sky' && !isLoading && universe(true)}
-          {isInStream && (
+          {isInStream && !isLoading && !loadingNotes && (
             <ThoughtPortal
               study={study}
+              stars={stars}
+              sky={surface === 'sky'}
+              previewBackup={!!backup}
               seedMode={seedMode}
               setSeedMode={setSeedMode}
               expand={() => setSurface('sky')}
-              compact={surface === 'home' && workspaceScopedMaps.length ? universe(false) : null}
+              compact={surface === 'home' && stars.visible.length ? universe(false) : null}
               glyphFamily={glyphFamily}
               workspace={activeWorkspace?.name}
               recent={recent}
@@ -1642,8 +1672,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               importFile={() => fileInputRef.current?.click()}
               recordCount={activeSoilSeeds.length}
               records={() => setSoilOpen(true)}
-              draft={emergenceText}
-              focusDraft={focusThought}
+              notes={fieldNotes}
+              workspaceNotes={workspaceNotes}
+              putAside={id => setFieldIds(ids => ids.filter(item => item !== id))}
+              bringNote={id => setFieldIds(ids => ids.includes(id) ? ids : [...ids, id])}
+              updateNote={async (id, changes) => {
+                const seed = workspaceNotes.find(item => item.id === id);
+                if (!seed) throw new Error('Запись недоступна');
+                await updateNote.mutateAsync({...seed, ...changes});
+              }}
+              makeMap={async (id, text) => {
+                const seed = workspaceNotes.find(item => item.id === id && item.state === 'active');
+                if (!seed || createMapMutation.isPending) throw new Error('Запись недоступна');
+                const doc = await createMapMutation.mutateAsync({
+                  title: text,
+                  intention: text,
+                  workspaceId: seed.workspaceId ?? targetWorkspaceId,
+                  withStarterBranches: false,
+                  initialViewMode: 'organic',
+                  fromPortal: true,
+                });
+                try {
+                  await updateNote.mutateAsync({
+                    ...seed, text, state: 'grafted', graftedToMapId: doc.id, graftedNodeId: doc.rootIds[0],
+                  });
+                  setFieldIds(ids => ids.filter(item => item !== id));
+                } catch {
+                  setErrorMsg('Карта создана. Не удалось связать с ней запись, поэтому она осталась на поле.');
+                }
+                remember({ id: doc.id, expanded: false });
+                onOpenMap(doc.id, { showWholeMap: true, fromPortal: true });
+              }}
+              leaveField={() => setFieldIds([])}
               growMap={async (title, initialBranches, projectionText) => {
                 const doc = await createMapMutation.mutateAsync({
                   title,
@@ -1947,6 +2007,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                   >
                     {uiIsDark ? <Sun size={15} /> : <Moon size={15} />}
                   </button>
+
 
                   <button
                     type="button"
@@ -3125,7 +3186,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       <SoilDrawerSheet
         open={soilOpen}
         onClose={() => setSoilOpen(false)}
-        seeds={soilSeeds}
+        seeds={soilSeeds.filter(seed => seed.state !== 'composted')}
         maps={maps}
         targetWorkspaceId={targetWorkspaceId}
         onOpenMap={onOpenMap}

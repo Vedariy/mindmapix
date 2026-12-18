@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { horizonZone } from './horizonZone';
+export { horizonZone } from './horizonZone';
 import type { MapSummary } from '../../core/model/types';
 
 import type { Layout, Place } from '../../io/storage/universeLayout';
@@ -21,14 +23,38 @@ export function nearestSpot(
   point: Place,
   box: { width: number; height: number },
   except?: string,
+  exclusion?: ReturnType<typeof horizonZone>,
 ): Place | null {
   const w = box.width || 800,
     h = box.height || 500;
+  const zone = exclusion ?? horizonZone(w, h);
   const others = Object.entries(places)
     .filter(([id, p]) => id !== except && p.sector === point.sector)
     .map(([, p]) => [(p.x * w) / 100, (p.y * h) / 100]);
   const x = Math.min(w - 26, Math.max(26, (point.x * w) / 100)),
     y = Math.min(h - 26, Math.max(26, (point.y * h) / 100));
+  // A radial step can skip the narrow gap between the circle and a field edge.
+  // Check the exact intersections before falling back to the collision search.
+  const clear = (a: number, b: number) =>
+    a >= 26 && a <= w - 26 && b >= 26 && b <= h - 26 &&
+    others.every(([cx, cy]) => Math.hypot(a - cx, b - cy) >= 62);
+  const distance = Math.hypot(x - zone.x, y - zone.y);
+  if (distance < zone.radius) {
+    const r = zone.radius + 0.01;
+    const angle = Math.atan2(y - zone.y, x - zone.x);
+    const candidates = [[zone.x + r * Math.cos(angle), zone.y + r * Math.sin(angle)]];
+    for (const sign of [-1, 1]) {
+      for (const a of [26, w - 26]) {
+        candidates.push([a, zone.y + sign * Math.sqrt(r ** 2 - (a - zone.x) ** 2)]);
+      }
+      for (const b of [26, h - 26]) {
+        candidates.push([zone.x + sign * Math.sqrt(r ** 2 - (b - zone.y) ** 2), b]);
+      }
+    }
+    const closest = candidates.filter(([a, b]) => clear(a, b))
+      .sort(([a,b], [c,d]) => Math.hypot(a-x,b-y) - Math.hypot(c-x,d-y))[0];
+    if (closest) return { x: closest[0] * 100 / w, y: closest[1] * 100 / h, sector: point.sector };
+  }
   // Search outwards only for a collision. Keep a clear hit target for each star.
   for (let r = 0; r <= Math.hypot(w, h); r += 8) {
     const steps = Math.max(1, Math.ceil((r * Math.PI) / 6));
@@ -36,8 +62,8 @@ export function nearestSpot(
       const angle = (2 * Math.PI * i) / steps;
       const a = x + r * Math.cos(angle),
         b = y + r * Math.sin(angle);
-      if (a < 26 || a > w - 26 || b < 26 || b > h - 26) continue;
-      if (others.every(([cx, cy]) => Math.hypot(a - cx, b - cy) >= 62))
+      if (Math.hypot(a - zone.x, b - zone.y) < zone.radius) continue;
+      if (clear(a, b))
         return { x: (a * 100) / w, y: (b * 100) / h, sector: point.sector };
     }
   }

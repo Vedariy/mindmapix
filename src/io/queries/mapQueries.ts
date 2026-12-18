@@ -479,7 +479,10 @@ export function useDropSoilSeedMutation() {
       const seed = createSoilSeed(params);
       return mapRepository.saveSoilSeed(seed);
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData<SoilSeed[]>(soilQueryKeys.list(), (rows = []) =>
+        [saved, ...rows.filter((row) => row.id !== saved.id)],
+      );
       void queryClient.invalidateQueries({ queryKey: soilQueryKeys.list() });
     },
   });
@@ -494,7 +497,10 @@ export function useUpdateSoilSeedMutation() {
         updatedAt: new Date().toISOString(),
       });
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      queryClient.setQueryData<SoilSeed[]>(soilQueryKeys.list(), rows =>
+        rows?.map(row => row.id === saved.id ? saved : row),
+      );
       void queryClient.invalidateQueries({ queryKey: soilQueryKeys.list() });
     },
   });

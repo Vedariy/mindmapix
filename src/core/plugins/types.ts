@@ -1372,7 +1372,16 @@ export interface IntegrationContribution extends Connection {
  * Декларативный манифест плагина mindmapix.
  * Позволяет сочетать MIT-ядро с плагинами под Apache-2.0 (или сторонними лицензиями).
  */
+export type NoteBox = { x: number; y: number; width: number; height: number };
+export interface NoteClusterShape {
+  members: NoteBox[];
+  edges: [number, number][];
+  centroid: { x: number; y: number };
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+}
+
 export interface MindMapixPlugin {
+  noteContour?: (shape: NoteClusterShape) => string | undefined;
   integrations?: IntegrationContribution[];
   id: string;
   name: string;

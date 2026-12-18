@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { useStarArchive, starArchiveKey } from '../../components/dashboard/useStarArchive';
+import { useNoteTools } from '../../components/dashboard/NoteTools';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -6,6 +8,7 @@ import type { MapSummary } from '../../core/model/types';
 import { Universe } from '../../components/dashboard/Universe';
 import {
   edgesFor,
+  horizonZone,
   nearestSpot,
   readLayout,
   reconcileLayout,
@@ -60,7 +63,6 @@ it('links across sectors, follows a link, unlinks and remembers the open star', 
           open={open}
           remove={vi.fn()}
           home={vi.fn()}
-          expand={vi.fn()}
           library={vi.fn()}
           create={vi.fn()}
         />,
@@ -82,6 +84,25 @@ it('links across sectors, follows a link, unlinks and remembers the open star', 
     vi.unstubAllGlobals();
     localStorage.removeItem(layoutKey);
     sessionStorage.removeItem(returnKey);
+  }
+});
+
+it.each([
+  [1000, 500],
+  [3440, 1280],
+  [390, 680],
+])('keeps the horizon clear for creation and moves at %i × %i', (width, height) => {
+  const zone = horizonZone(width, height);
+  const click = { x: (zone.x * 100) / width, y: (zone.y * 100) / height, sector: 1 };
+  const distance = (p: typeof click) =>
+    Math.hypot((p.x * width) / 100 - zone.x, (p.y * height) / 100 - zone.y);
+  for (const except of [undefined, 'moving']) {
+    const p = nearestSpot({}, click, { width, height }, except)!;
+    expect(distance(p)).toBeGreaterThanOrEqual(zone.radius - 0.001);
+    expect(distance(p)).toBeLessThanOrEqual(zone.radius + 8.001);
+  }
+  for (const p of Object.values(reconcileLayout(empty, maps).places)) {
+    expect(distance(p)).toBeGreaterThanOrEqual(zone.radius);
   }
 });
 
@@ -116,7 +137,6 @@ it('moves stars with their links, cancels a drag, and requires confirmation befo
           expanded
           open={open}
           home={vi.fn()}
-          expand={vi.fn()}
           library={vi.fn()}
           create={vi.fn()}
           remove={remove}
@@ -162,26 +182,178 @@ it('previews backed-up maps across sectors without losing the original position'
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const el = document.createElement('div');
   const root = createRoot(el);
-  const lastSector = {current:0};
+  const lastSector = { current: 0 };
   const render = async (backupFocus?: string, backupIds?: Set<string>) => {
-    await act(async () => root.render(
-      <Universe maps={maps} all={maps} expanded lastSector={lastSector}
-        create={vi.fn()} library={vi.fn()} home={vi.fn()} open={vi.fn()} remove={vi.fn()} expand={vi.fn()}
-        backupIds={backupIds} backupFocus={backupFocus} />
-    ));
+    await act(async () =>
+      root.render(
+        <Universe
+          maps={maps}
+          all={maps}
+          expanded
+          lastSector={lastSector}
+          create={vi.fn()}
+          library={vi.fn()}
+          home={vi.fn()}
+          open={vi.fn()}
+          remove={vi.fn()}
+          backupIds={backupIds}
+          backupFocus={backupFocus}
+        />,
+      ),
+    );
   };
   try {
-    await render(undefined,new Set(['6']));
+    await render(undefined, new Set(['6']));
     expect(el.querySelector('[data-map-star="6"]')?.getAttribute('data-in-backup')).toBe('true');
     expect(el.querySelector('[data-map-star="7"]')?.getAttribute('data-in-backup')).toBe('false');
-    await render('7',new Set(['0','7']));
+    await render('7', new Set(['0', '7']));
     expect(el.querySelector('[data-backup-focus="true"]')?.getAttribute('data-map-star')).toBe('7');
     await render();
     expect(lastSector.current).toBe(0);
     expect(el.querySelector('[data-map-star="0"]')).not.toBeNull();
   } finally {
-    await act(async()=>root.unmount());
+    await act(async () => root.unmount());
     vi.unstubAllGlobals();
     localStorage.removeItem(layoutKey);
   }
+});
+
+it('anchors the title to the new star and ignores clicks inside its form', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const el = document.createElement('div');
+  document.body.append(el);
+  const root = createRoot(el);
+  try {
+    await act(() =>
+      root.render(
+        <Universe
+          maps={[]}
+          all={[]}
+          expanded
+          open={vi.fn()}
+          remove={vi.fn()}
+          home={vi.fn()}
+          library={vi.fn()}
+          create={vi.fn()}
+        />,
+      ),
+    );
+    const field = el.querySelector<HTMLElement>('.uni-field')!;
+    field.getBoundingClientRect = () => ({ width: 1000, height: 500, left: 0, top: 0 }) as DOMRect;
+    const place = (x: number, y: number) =>
+      act(() => {
+        field.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
+      });
+    await place(350, 200);
+    const form = field.querySelector('form')!;
+    const input = form.querySelector('input')!;
+    expect(document.activeElement).toBe(input);
+    expect(form.style.top).toBe('40%');
+    expect(form.dataset.above).toBe('false');
+    await act(() => input.click());
+    expect(field.querySelector<HTMLElement>('.uni-new')!.style.left).toBe('35%');
+    await place(982, 480);
+    expect(form.dataset.above).toBe('true');
+    expect(form.style.top).toBe(field.querySelector<HTMLElement>('.uni-new')!.style.top);
+    await act(() => form.querySelector<HTMLButtonElement>('[aria-label="Отменить"]')!.click());
+    expect(field.querySelector('form')).toBeNull();
+  } finally {
+    await act(() => root.unmount());
+    el.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([false, true])(
+  'archives only on release and restores the linked star (expanded=%s)',
+  async (expanded) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const scoped = maps.slice(0, 2);
+    const initial = { ...reconcileLayout(empty, scoped), links: [['0', '1']] };
+    localStorage.setItem(layoutKey, JSON.stringify(initial));
+    const el = document.createElement('div');
+    const root = createRoot(el);
+    const remove = vi.fn(),
+      open = vi.fn();
+    function Sky() {
+      const stars = useStarArchive(scoped);
+      const tools = useNoteTools(
+        {
+          stars,
+          notes: [],
+          workspaceNotes: [],
+          putAside: vi.fn(),
+          bringNote: vi.fn(),
+          updateNote: vi.fn(),
+        },
+        false,
+      );
+      return (
+        <>
+          <Universe
+            maps={stars.visible}
+            stars={stars}
+            all={scoped}
+            expanded={expanded}
+            open={open}
+            home={vi.fn()}
+            library={vi.fn()}
+            create={vi.fn()}
+            remove={remove}
+          />
+          {tools.horizon}
+          {tools.dialog}
+        </>
+      );
+    }
+    const find = (s: string) => el.querySelector<HTMLElement>(s)!;
+    const selector = '[data-map-star="0"]';
+    try {
+      await act(() => root.render(<Sky />));
+      find('.uni-field').getBoundingClientRect = () => new DOMRect(0, 0, 1000, 500);
+      find('.note-horizon i').getBoundingClientRect = () => new DOMRect(772, 97, 56, 56);
+      const star = find(selector);
+      star.setPointerCapture = vi.fn();
+      const pointer = async (type: string, x: number) =>
+        act(() => {
+          const event = new MouseEvent(type, { clientX: x, clientY: 125, bubbles: true });
+          star.dispatchEvent(Object.assign(event, { pointerId: 1, isPrimary: true }));
+        });
+      for (const [end, x] of [
+        ['pointercancel', 800],
+        ['pointerup', 1100],
+        ['pointerup', 800],
+      ] as const) {
+        await pointer('pointerdown', 330);
+        await pointer('pointermove', 800);
+        expect(find(selector)).toBe(star);
+        await pointer(end, x);
+      }
+      expect(find(selector)).toBeNull();
+      await act(() => root.render(null));
+      await act(() => root.render(<Sky />));
+      expect(find(selector)).toBeNull();
+      await act(() => find('.note-horizon').click());
+      await act(() => find('.note-restore button').click());
+      expect(find(selector)).toBeTruthy();
+      expect(readLayout()).toEqual(initial);
+      expect(remove).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      await act(() => root.unmount());
+      vi.unstubAllGlobals();
+      localStorage.removeItem(layoutKey);
+      localStorage.removeItem(starArchiveKey);
+    }
+  },
+);
+
+it.each([
+  [1366, 768, 1366 * 0.955],
+  [2048, 1187, 2048 * 0.91],
+  [3440, 1350, 2830],
+])('aligns the horizon with the content edge at %i × %i', (w, h, right) => {
+  const zone = horizonZone(w, h);
+  expect(zone.x + 54).toBeCloseTo(right);
+  expect(zone.y + 38 - h).toBe(12);
 });

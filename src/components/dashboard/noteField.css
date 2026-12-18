@@ -1,0 +1,264 @@
+/* SPDX-License-Identifier: MIT */
+.thought-portal.writing {
+  height: 100%;
+  min-height: min(100%, 420px);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.thought-portal.writing [hidden] {
+  display: none;
+}
+.thought-portal .note-body,
+.note-body .thought-intro {
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: 0;
+}
+.note-body .thought-intro {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.thought-portal .thought-intro .emergence-mouth-main {
+  min-height: 46px;
+}
+.note-body .entry-composer {
+  width: min(100%, 680px);
+  margin: 10px auto clamp(8px, 6vh, 90px);
+}
+.note-body .thought-intro[data-anchored] {
+  position: relative;
+  --input-top: clamp(min(176px, 100% - 86px), var(--input-y), 100% - 86px);
+  grid-template-rows: var(--input-top);
+}
+.note-body .thought-intro[data-anchored] .entry-composer {
+  position: absolute;
+  width: min(100%, var(--input-width));
+  left: clamp(0px, var(--input-x), 100% - var(--input-width));
+  top: var(--input-top);
+  margin: 0;
+}
+@media (min-width: 920px) {
+  .note-body .thought-intro[data-anchored='beside'] {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .note-body .thought-intro[data-anchored='beside'] .entry-composer {
+    max-width: calc(100% - 292px);
+    left: max(0px, min(var(--input-x), 100% - 292px - var(--input-width)));
+  }
+  .note-body .thought-intro[data-anchored='beside'] .note-viewport {
+    margin-left: min(var(--notes-left), 100% - 280px);
+  }
+}
+.note-body .emergence-mouth-subbar:not(.expanded) {
+  display: none;
+}
+.thought-portal .thought-intro .has-content .emergence-mouth-actions {
+  width: auto;
+  flex-wrap: nowrap;
+}
+.thought-portal .thought-intro .has-content .emergence-mouth-main {
+  flex-wrap: nowrap;
+}
+.thought-portal .thought-intro .has-content .emergence-mouth-input {
+  flex: 1;
+  min-width: 0;
+}
+.thought-portal .thought-intro .has-content .emergence-create-btn {
+  color: var(--soft);
+  background: transparent;
+  width: auto;
+  padding: 0 8px;
+}
+.thought-portal .thought-intro .has-content .emergence-create-btn span {
+  position: static;
+  clip-path: none;
+  width: auto;
+  height: auto;
+  font-size: 13px;
+}
+.thought-portal .has-content .emergence-create-btn svg {
+  display: none;
+}
+.thought-portal .thought-intro .emergence-seed-btn {
+  background: var(--tint);
+  color: #0a2230;
+  width: 46px;
+  height: 46px;
+  border-radius: 16px;
+  padding: 0;
+  order: 1;
+}
+.thought-portal .thought-intro .emergence-seed-btn svg {
+  width: 22px;
+  height: 22px;
+}
+.note-body
+  .thought-intro
+  .instream-emergence-mouth:not(.has-content, [data-expand-notes])
+  .emergence-create-btn {
+  display: none;
+}
+.thought-portal .note-body .thought-intro [data-expand-notes] .emergence-create-btn {
+  width: auto;
+  padding: 0 6px;
+  background: transparent;
+  color: var(--tint);
+}
+.thought-portal .note-body .thought-intro [data-expand-notes] .emergence-create-btn svg {
+  display: none;
+}
+.thought-portal .note-body .thought-intro [data-expand-notes] .emergence-create-btn span {
+  position: static;
+  clip-path: none;
+  width: auto;
+  height: auto;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.thought-portal .thought-intro [data-expand-notes] .emergence-mouth-input {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .thought-portal .note-body .thought-intro [data-expand-notes] .emergence-create-btn {
+    padding: 0;
+    max-width: 86px;
+  }
+  .thought-portal .note-body .thought-intro [data-expand-notes] .emergence-create-btn span {
+    white-space: normal;
+    font-size: 12px;
+    line-height: 1.25;
+  }
+}
+.note-viewport {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  min-height: 0;
+  min-width: 0;
+}
+.note-plane {
+  position: relative;
+  isolation: isolate;
+}
+.note-plane > svg {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+}
+.note-plane > svg path {
+  fill: #78dece0c;
+  stroke: #92ebd678;
+  stroke-width: 1.1;
+}
+.thought-portal .note-plane .note-pebble {
+  --light: 151 232 216;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  padding: 12px 21px;
+  border-radius: 50%;
+  font-size: 17px;
+  line-height: 1.38;
+  color: #edf9fc;
+  background: transparent;
+  border: none;
+
+  transition:
+    left 0.55s ease,
+    top 0.55s ease,
+    background 0.35s;
+  animation: note-arrive 0.42s ease-out;
+}
+.thought-portal .note-plane .note-pebble:nth-of-type(3n + 2) {
+  --light: 167 192 254;
+}
+.thought-portal .note-plane .note-pebble:nth-of-type(3n) {
+  --light: 202 178 250;
+}
+.thought-portal .note-plane .note-pebble .pebble-light {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+  fill: rgb(var(--light) / 0.061);
+  stroke: rgb(var(--light) / 0.77);
+  stroke-width: 1.25;
+  filter: drop-shadow(0 0 8px rgb(var(--light) / 0.29));
+  animation: note-breathe 5.6s ease-in-out infinite;
+}
+.note-plane .note-pebble:nth-of-type(even) .pebble-light {
+  animation-delay: -1.8s;
+}
+.note-plane .note-pebble span {
+  position: relative;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.thought-portal .note-plane .note-pebble:is(:hover, :focus-visible) {
+  background: transparent;
+}
+.thought-portal .note-plane .note-pebble:is(:hover, :focus-visible) .pebble-light {
+  fill: #193142;
+  stroke: #befbea;
+  animation: none;
+}
+@keyframes note-breathe {
+  0%,
+  100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes note-arrive {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -44%) scale(0.9);
+  }
+}
+@media (max-width: 620px) {
+  .thought-portal .thought-intro .emergence-mouth-main {
+    min-height: 46px;
+  }
+  .note-body .entry-composer {
+    margin-bottom: 4px;
+  }
+  .thought-portal .thought-intro .has-content .emergence-create-btn span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .thought-portal .thought-intro .has-content .emergence-create-btn svg {
+    display: block;
+  }
+  .thought-portal.writing .thought-header {
+    flex-wrap: wrap;
+  }
+  .thought-portal .thought-intro .has-content .emergence-create-btn {
+    padding: 0 3px;
+  }
+  .thought-portal .thought-intro .has-content .emergence-create-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .thought-portal .note-plane .note-pebble,
+  .thought-portal .note-plane .note-pebble .pebble-light {
+    animation: none;
+    transition: none;
+  }
+}

@@ -59,7 +59,7 @@ export function useEntryStudy(enabled: boolean) {
     setVisits(next);
   }
   function update(fn: (v: Visit, ms: number) => void) {
-    if (!saved.current) return;
+    if (!enabled || !saved.current) return;
     const v = current.current ?? { day: day(), marks: {} };
     fn(v, Math.round(performance.now() - started.current));
     const list = current.current ? saved.current.slice(0, -1) : saved.current;
@@ -187,5 +187,5 @@ export function useEntryStudy(enabled: boolean) {
       </dialog>
     </>
   );
-  return { record, panel };
+  return { record, panel: enabled ? panel : null };
 }

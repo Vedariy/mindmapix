@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { NoteField } from './NoteField';
+import { useNoteTools, type NoteToolsProps } from './NoteTools';
 import { MapStorage } from './MapStorage';
 import {
   ArrowLeft,
@@ -24,7 +26,7 @@ import {
 } from '../common/IntentionGlyphs';
 import './thoughtPortal.css';
 import { TrustSpace, concepts, type TrustClock } from './TrustScene';
-import { EntryScenes, SeedSpace } from './EntryScenes';
+import { EntryScenes, Seed, SeedSpace } from './EntryScenes';
 import type { useEntryStudy } from './EntryStudy';
 
 const perspectives = ['Ритм', 'Пауза', 'А что, если…'];
@@ -196,6 +198,9 @@ const Threads = React.memo(function Threads({ lens, muted }: { lens: number; mut
 });
 
 interface Props {
+  sky?:boolean;
+  previewBackup?:boolean;
+  stars?:NoteToolsProps['stars'];
   study: ReturnType<typeof useEntryStudy>;
   seedMode: boolean;
   setSeedMode: (value: boolean) => void;
@@ -212,8 +217,13 @@ interface Props {
   records: () => void;
   recordCount: number;
   useIdea: (idea: string) => void;
-  draft: string;
-  focusDraft: () => void;
+  notes: NoteToolsProps['notes'];
+  workspaceNotes: NoteToolsProps['workspaceNotes'];
+  bringNote: NoteToolsProps['bringNote'];
+  putAside: NoteToolsProps['putAside'];
+  makeMap?: NoteToolsProps['makeMap'];
+  updateNote: NoteToolsProps['updateNote'];
+  leaveField?: () => void;
   growMap: (
     title: string,
     branches: { name: string; color: string; caption: string; observation: string }[],
@@ -224,7 +234,7 @@ interface Props {
 }
 
 export function ThoughtPortal({
-  study, seedMode, setSeedMode,
+  study, sky, stars, previewBackup, seedMode, setSeedMode,
   glyphFamily,
   compact,
   expand,
@@ -238,8 +248,7 @@ export function ThoughtPortal({
   records,
   recordCount,
   useIdea,
-  draft,
-  focusDraft,
+  notes, workspaceNotes, bringNote, putAside, updateNote, makeMap, leaveField,
   growMap,
   selected,
   setSelected,
@@ -256,6 +265,32 @@ export function ThoughtPortal({
   const active = selected !== null;
   const [showScenes, setShowScenes] = useState(false);
   const personal = !!compact && !active && !showScenes && !seedMode;
+  const writing = !active && !seedMode && notes.length > 0;
+  const tools = useNoteTools({ stars, notes, workspaceNotes, bringNote, putAside, updateNote, makeMap }, !active && !seedMode && !sky);
+  const returning = tools.peripheral && (writing || !compact);
+  const field = writing || returning;
+  const [anchor, setAnchor] = useState<{side: 'above' | 'beside'; style: React.CSSProperties}>();
+  // Record the actual input position before either Home layout gives way to the notes.
+  const fixedInput = writing && notes.length <= 3 ? anchor : undefined;
+  const rememberComposer = (composer: HTMLDivElement) => {
+    if (field) return;
+    const portal = composer.closest('.thought-portal');
+    const header = portal?.querySelector('.home-head');
+    const mouth = composer.querySelector('.instream-emergence-mouth');
+    if (!portal || !header || !mouth) return;
+    const box = mouth.getBoundingClientRect();
+    const frame = portal.getBoundingClientRect();
+    const inset = parseFloat(getComputedStyle(portal).paddingLeft) || 0;
+    const x = box.left - frame.left - inset;
+    const y = box.top - header.getBoundingClientRect().bottom;
+    const beside = personal && !tools.peripheral && frame.right - inset - box.right >= 300;
+    setAnchor({side: beside ? 'beside' : 'above', style: {
+      '--input-x': x + 'px',
+      '--input-y': y + 'px',
+      '--input-width': box.width + 'px',
+      '--notes-left': beside ? x + box.width + 12 + 'px' : '0px',
+    } as React.CSSProperties });
+  };
   const landing = !active && !personal && !seedMode;
   const path = useRef<'objects'|'pause'>('objects');
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -275,7 +310,7 @@ export function ThoughtPortal({
       setSelected(0);
     }
   };
-  const thought = (active ? idea : draft).trim();
+  const thought = active ? idea.trim() : '';
   const indices = selected === null ? [] : [selected, ...others.filter((i) => i !== selected)];
   const remaining = fragments.map((_, i) => i).filter((i) => !indices.includes(i));
   const muted = indices.length === 2 ? remaining[0] : -1;
@@ -324,22 +359,32 @@ export function ThoughtPortal({
     setSeedMode(false);
     requestAnimationFrame(() => (trigger.current ?? explore.current)?.focus());
   };
+  if (sky) return previewBackup ? null : (
+    <div className="thought-portal sky-horizon">
+      <div className="field-horizon" style={tools.anchorStyle}>{tools.horizon}</div>
+      {tools.dialog}
+    </div>
+  );
   return (
     <section
-      className={`thought-portal${active ? ' exploring' : ''}`}
+      className={`thought-portal${field ? ' writing' : ''}${returning ? ' returning' : ''}${active ? ' exploring' : ''}`}
       aria-label="Начало"
       onKeyDown={(e) => {
         if (active && e.key === 'Escape' && !e.defaultPrevented) close();
       }}
     >
+      <div className="home-head">
       <header className="thought-header">
         <div className="thought-logo">
           <MindMapixBrandMark size={32} />
           mindmapix
         </div>
-        <button onClick={expand}>
+        {writing && (
+          <button onClick={() => {setAnchor(undefined);leaveField?.();}}><ArrowLeft />К началу</button>
+        )}
+        <button className="uni-expand" onClick={expand}>
           <MycorrhizaGlyph family={glyphFamily} />
-          Мои карты
+          Мои карты{stars?.visible.length ? ` · ${stars.visible.length}` : ''}
         </button>
         <button onClick={records} aria-label="Мои записи">
           <SoilSeedGlyph family={glyphFamily} />
@@ -352,29 +397,43 @@ export function ThoughtPortal({
           <Settings />
         </button>
       </header>
+      {!active && !seedMode && !returning && tools.shelf}
+      </div>
+      {!active && !seedMode && tools.horizon && <div className="field-horizon" style={tools.anchorStyle}>{tools.horizon}</div>}
+      {tools.dialog}
       <SeedSpace active={seedMode} exit={close} grow={growMap} record={event=>study.record('seed',event)} />
       {paradox && <TrustSpace initial={trust} exit={close} replay={()=>study.record('pause')} grow={async()=>{
         study.record('pause');
         await growMap('Доверие',concepts.map(({name})=>({name,caption:'',observation:'',color:'#a57bff'})),'');
         study.record('pause','created');
       }}/>}
-      <div className={landing ? 'entry-body' : 'thought-body'} hidden={seedMode||paradox}>
-        <div className="thought-intro" hidden={active}>
-          {landing && <EntryScenes begin={begin}/>}
+      <div className={field ? 'note-body' : landing ? 'entry-body' : 'thought-body'} hidden={seedMode||paradox}>
+        <div className="thought-intro" hidden={active}
+          style={fixedInput?.style}
+          data-anchored={fixedInput?.side}>
+          {writing ? <NoteField notes={notes} tools={tools} /> : returning ? (
+            <button className="return-seed" type="button" aria-label="Просто начать"
+              title="Просто начать" onClick={() => begin(0)}><Seed /></button>
+          ) : landing && <EntryScenes begin={begin}/>}
           <div className="entry-composer"
             onChangeCapture={e=>{if(e.target instanceof HTMLTextAreaElement && e.target.value.trim()) study.record('intention','content');}}
-            onClickCapture={e=>{if((e.target as Element).closest('button'))study.record('intention');}}
-            onKeyDownCapture={e=>{if(e.target instanceof HTMLTextAreaElement && e.target.value.trim() && e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing)study.record('intention');}}>
-          {workspace && (
+            onClickCapture={e=>{if ((e.target as Element).closest('.emergence-seed-btn')) rememberComposer(e.currentTarget);
+              if((e.target as Element).closest('button'))study.record('intention');}}
+            onKeyDownCapture={e=>{if(e.target instanceof HTMLTextAreaElement && e.target.value.trim() && e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              rememberComposer(e.currentTarget);
+              study.record('intention');
+            }}}>
+          {!field && workspace && (
             <button className="thought-workspace" onClick={() => library('maps')}>
               {workspace}
               <ArrowUpRight />
             </button>
           )}
-          {personal && <h1>О чём вы<br /><em>сейчас думаете?</em></h1>}
+          {!writing && personal && <h1>О чём вы <em>сейчас думаете?</em></h1>}
           {children}
           </div>
-          <div className="thought-actions">
+          {returning && tools.shelf}
+          <div className="thought-actions" hidden={field}>
             {compact && <button onClick={()=>setShowScenes(!showScenes)}>{personal ? 'Поляна' : 'Моё пространство'}</button>}
             <button ref={explore} onClick={() => choose(0)}>
               <HorizonCompassGlyph family={glyphFamily} />
@@ -473,7 +532,7 @@ export function ThoughtPortal({
             )}
           </div>
         )}
-        {!paradox && (active || personal) && <div
+        {!writing && !paradox && (active || personal) && <div
           className={personal ? 'thought-field personal' : 'thought-field'}
           data-perspective={active ? lens : undefined}
           role="group"
@@ -487,7 +546,7 @@ export function ThoughtPortal({
             <button
               className="thought-sprout"
               title={thought}
-              onClick={() => (active ? ideaField.current?.focus() : focusDraft())}
+              onClick={() => ideaField.current?.focus()}
             >
               <svg className="thought-star" viewBox="0 0 80 80" aria-hidden="true">
                 <path fill="currentColor" d="M40 0Q42 37 78 40Q42 43 40 80Q38 43 2 40Q38 37 40 0" />
@@ -540,7 +599,7 @@ export function ThoughtPortal({
             ))}
         </div>}
       </div>
-      <footer className="thought-footer">
+      <footer className="thought-footer" hidden={field}>
         {recent ? (
           <button className="thought-recent" onClick={() => openMap(recent.id)}>
             <span>

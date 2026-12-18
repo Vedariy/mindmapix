@@ -136,6 +136,171 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     expect(await mapRepository.listSummaries()).toHaveLength(1);
   });
 
+  it('после переноса сразу показывает гальку в точке отпускания', async () => {
+    const seed = createSoilSeed({ text: 'Берег' });
+    await mapRepository.saveSoilSeed(seed);
+    const client = new QueryClient();
+    await act(async () => {
+      root.render(<QueryClientProvider client={client}><DashboardView onOpenMap={vi.fn()} /></QueryClientProvider>);
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); });
+    await act(async () => {
+      container.querySelector('.note-shore button')!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }),
+      );
+    });
+    const pebble = container.querySelector<HTMLButtonElement>('.note-pebble')!;
+    pebble.setPointerCapture = vi.fn();
+    pebble.closest('.thought-intro')!.getBoundingClientRect = () => new DOMRect(0, 0, 900, 500);
+    pebble.getBoundingClientRect = () => new DOMRect(344, 188, 212, 124);
+    const left = vi.fn(), top = vi.fn(), arrival = vi.fn(), background = vi.fn();
+    Object.defineProperty(pebble, 'getAnimations', {value: () => [
+      { transitionProperty: 'left', finish: left },
+      { transitionProperty: 'top', finish: top },
+      { animationName: 'note-arrive', finish: arrival },
+      { transitionProperty: 'background', finish: background },
+    ]});
+    const pointer = async (type: string, x: number, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+      Object.assign(event, { pointerId: 1, isPrimary: true });
+      await act(async () => { pebble.dispatchEvent(event); });
+    };
+    await pointer('pointerdown', 450, 250);
+    await pointer('pointermove', 620, 320);
+    expect(container.querySelector('.lifted-pebble')).not.toBeNull();
+    await pointer('pointerup', 620, 320);
+    expect(container.querySelector('.lifted-pebble')).toBeNull();
+    expect(pebble.style.left).toBe('620px');
+    expect(pebble.style.top).toBe('320px');
+    for (const finish of [left, top, arrival]) expect(finish).toHaveBeenCalledTimes(1);
+    expect(background).not.toHaveBeenCalled();
+    await act(async () => { root.render(null); });
+    client.clear();
+  });
+
+  it('принимает гальку в корзину только при отпускании внутри горизонта', async () => {
+    const seed = createSoilSeed({ text: 'Море' });
+    await mapRepository.saveSoilSeed(seed);
+    const client = new QueryClient();
+    await act(async () => {
+      root.render(<QueryClientProvider client={client}><DashboardView onOpenMap={vi.fn()} /></QueryClientProvider>);
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); });
+    const pebble = container.querySelector<HTMLButtonElement>('.note-shore button')!;
+    pebble.setPointerCapture = vi.fn();
+    const core = container.querySelector<HTMLElement>('.note-horizon i')!;
+    core.getBoundingClientRect = () => new DOMRect(484, 484, 32, 32);
+    Object.defineProperty(core, 'offsetWidth', {value:32});
+    const pointer = async (type: string, x: number) => {
+      const event = new MouseEvent(type, {bubbles:true, clientX:x, clientY:500});
+      Object.assign(event, {pointerId:1, isPrimary:true});
+      await act(async () => { pebble.dispatchEvent(event); });
+    };
+    const state = async () => (await mapRepository.listSoilSeeds()).find(n => n.id === seed.id)?.state;
+    await pointer('pointerdown', 200);
+    await pointer('pointermove', 500);
+    expect(container.querySelector('.note-horizon')?.getAttribute('data-over')).toBe('true');
+    expect(await state()).toBe('active');
+    await pointer('pointermove', 471);
+    expect(container.querySelector('.note-horizon')?.getAttribute('data-over')).toBe('false');
+    await pointer('pointercancel', 500);
+    expect(await state()).toBe('active');
+    await pointer('pointerdown', 200);
+    await pointer('pointermove', 500);
+    await pointer('pointerup', 500);
+    expect(await state()).toBe('composted');
+    await act(async () => { root.render(null); });
+    client.clear();
+  });
+
+  it('превращает последнюю редакцию одной гальки в центр карты и сохраняет связь', async () => {
+    const seed = createSoilSeed({ text: 'Берег' });
+    await mapRepository.saveSoilSeed(seed);
+    const open = vi.fn();
+    const client = new QueryClient();
+    await act(async () => {
+      root.render(<QueryClientProvider client={client}><DashboardView onOpenMap={open} /></QueryClientProvider>);
+    });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    await act(async () => container.querySelector<HTMLButtonElement>('.note-shore button')!.click());
+    const input = container.querySelector<HTMLTextAreaElement>('.pebble-edit textarea')!;
+    const button = container.querySelector<HTMLButtonElement>('[aria-label="Сделать картой"]')!;
+    expect(input.readOnly).toBe(true);
+    expect(container.querySelectorAll('.pebble-edit button')).toHaveLength(1);
+    await act(async () => { input.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+    expect(input.readOnly).toBe(false);
+    await act(async () => { setNativeControlValue(input, ' '); });
+    expect(button.disabled).toBe(true);
+    await act(async () => { setNativeControlValue(input, 'Берег памяти'); });
+    await act(async () => {
+      button.click();
+      await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    });
+    const saved = (await mapRepository.loadMapWithAssets(open.mock.calls[0][0]))!.document;
+    expect(saved.nodes[saved.rootIds[0]].text).toBe('Берег памяти');
+    expect((await mapRepository.listSoilSeeds()).find(n => n.id === seed.id)).toMatchObject({
+      text: 'Берег памяти', state: 'grafted', graftedToMapId: saved.id, graftedNodeId: saved.rootIds[0],
+    });
+    expect(container.querySelector('.pebble-edit')).toBeNull();
+    await act(async () => root.render(null));
+    client.clear();
+  });
+
+  it('возвращает прежнюю заметку на поле, сохраняет правку и восстанавливает из корзины', async () => {
+    const seed = createSoilSeed({ text: 'Чайки' });
+    await mapRepository.saveSoilSeed(seed);
+    await mapRepository.saveSoilSeed(createSoilSeed({ text: 'Чужая', workspaceId: 'other' }));
+    const client = new QueryClient();
+    const render = async () => {
+      await act(async () => {
+        root.render(<QueryClientProvider client={client}><DashboardView onOpenMap={vi.fn()} /></QueryClientProvider>);
+      });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 40)); });
+    };
+    const press = async (selector: string) => {
+      await act(async () => { container.querySelector<HTMLButtonElement>(selector)!.click(); });
+    };
+    await render();
+    expect(container.querySelector('.entry-scenes')).toBeNull();
+    expect(container.querySelector('.return-seed')).not.toBeNull();
+    expect(container.querySelector('.field-horizon .note-horizon')).not.toBeNull();
+    expect(container.querySelector('.note-shore')?.textContent).toContain('Чайки');
+    expect(container.querySelector('.note-shore')?.textContent).not.toContain('Чужая');
+    expect(container.querySelector('.note-pebble')).toBeNull();
+    const key = async (selector: string, key: string) => {
+      await act(async () => {
+        container.querySelector(selector)!.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true}));
+      });
+    };
+    await press('.note-shore button');
+    expect(container.querySelector('dialog.note-editor')).toBeNull();
+    expect(container.querySelector('.pebble-edit textarea')).not.toBeNull();
+    await key('.pebble-edit textarea', 'Escape');
+    await key('.note-shore button', ' ');
+    await press('.note-pebble');
+    const editor = container.querySelector<HTMLTextAreaElement>('.pebble-edit textarea')!;
+    expect(editor.readOnly).toBe(true);
+    await key('.pebble-edit textarea', 'F2');
+    expect(editor.readOnly).toBe(false);
+    await act(async () => { setNativeControlValue(editor, 'Чайки над водой'); });
+    await act(async () => { editor.blur(); });
+    expect(container.querySelector('.note-pebble')?.textContent).toBe('Чайки над водой');
+    await key('.note-pebble', ' ');
+    expect(container.querySelector('.note-shore button')?.textContent).toBe('Чайки над водой');
+    await key('.note-shore button', 'Delete');
+    expect(container.querySelector('.note-pebble')).toBeNull();
+    expect((await mapRepository.listSoilSeeds()).find(n => n.id === seed.id)?.state).toBe('composted');
+    await act(async () => { root.render(null); });
+    client.clear();
+    await render();
+    expect(container.querySelector('.note-shore')).toBeNull();
+    expect(container.querySelector('.entry-scenes')).not.toBeNull();
+    await press('.note-horizon');
+    await press('.note-restore button');
+    expect(container.querySelector('.note-shore')?.textContent).toContain('Чайки над водой');
+    expect((await mapRepository.listSoilSeeds()).find(n => n.id === seed.id)?.state).toBe('active');
+  });
+
   it('даёт исследовать разные ракурсы без сохранения и возвращает к своему черновику', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const open = vi.fn();
@@ -146,6 +311,7 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
         </QueryClientProvider>,
       );
     });
+    await vi.waitFor(() => expect(container.querySelector('.entry-scenes')).not.toBeNull());
     const portal = container.querySelector('.thought-portal')!;
     const surface = portal.closest('.dashboard-main');
     expect(surface?.getAttribute('data-theme')).toBe('dark');
@@ -176,6 +342,8 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     expect(localStorage.getItem('mindmapix:entry-study:1')).toBeNull();
     await act(async () => { setNativeControlValue(input, 'Свой вопрос'); });
     expect(input.value).toBe('Свой вопрос');
+    expect(portal.querySelector('.entry-scenes')).not.toBeNull();
+    expect(portal.querySelector('.note-pebble')).toBeNull();
     await press('Разобраться');
     await press('Море');
     expect(portal.querySelector('.thought-star, .thought-links')).toBeNull();
@@ -217,6 +385,7 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
         </QueryClientProvider>,
       );
     });
+    await vi.waitFor(() => expect(container.querySelector('.entry-scenes')).not.toBeNull());
     const portal = container.querySelector('.thought-portal')!;
     for (const label of ['Разобраться', 'Море', 'Связать с темой «Музыка»', 'А что, если…']) {
       const button = Array.from(portal.querySelectorAll('button')).find(
@@ -605,7 +774,24 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     const storedSeeds = await mapRepository.listSoilSeeds();
     expect(storedSeeds.length).toBe(1);
     expect(storedSeeds[0]!.text).toContain('датчиками влажности');
+    expect(container.querySelector('.note-pebble')?.textContent).toBe(storedSeeds[0]!.text);
+    expect(mouthInput.value).toBe('');
+    expect(document.activeElement).toBe(mouthInput);
+    expect(container.querySelector('.thought-intro[data-anchored]')).not.toBeNull();
+    await act(async () => { setNativeControlValue(mouthInput, 'Ещё одна мысль'); });
+    expect(container.querySelectorAll('.note-pebble')).toHaveLength(1);
     expect(container.querySelector('[data-testid="emergence-seed-whisper"]')).not.toBeNull();
+
+    const mouth = container.querySelector('[data-testid="instream-emergence-mouth"]')!;
+    for (const text of ['Вторая мысль', 'Третья мысль']) {
+      expect(mouth.hasAttribute('data-expand-notes')).toBe(false);
+      await act(async () => { setNativeControlValue(mouthInput, text); });
+      await act(async () => { mouth.querySelector<HTMLButtonElement>('.emergence-seed-btn')!.click(); });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
+    }
+    expect(mouthInput.value).toBe('');
+    expect(mouth.hasAttribute('data-expand-notes')).toBe(true);
+    expect(mouth.querySelector('.emergence-create-btn')?.textContent).toContain('Раскрыть в карту');
 
     // 4. Зарождаем новую карту с вопросом в поверхности «Капсулы» (`speed`)
     const speedChip = container.querySelector(
@@ -631,6 +817,9 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
       'Почему гибкие капсулы ускоряют синтез архитектуры?',
     );
     expect(createdLoaded?.document.settings.viewMode).toBe('speed');
+    const doc = createdLoaded!.document;
+    expect(doc.nodes[doc.rootIds[0]].childrenIds.map(id => doc.nodes[id].text))
+      .toEqual([storedSeeds[0]!.text, 'Вторая мысль', 'Третья мысль']);
     expect(createdLoaded?.document.meta.horizon?.intention).toBe(
       'Почему гибкие капсулы ускоряют синтез архитектуры?',
     );

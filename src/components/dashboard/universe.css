@@ -111,8 +111,7 @@
 .uni-star:is([data-lit='true'], [aria-pressed='true']) i:after {
   opacity: 0.8;
 }
-.uni-field .uni-star span,
-.uni-field .uni-new span {
+.uni-field .uni-star span {
   position: absolute;
   top: calc(100% + 10px);
   left: 50%;
@@ -151,22 +150,6 @@
   box-shadow: 0 0 36px #8cffe545;
   border: 1px dashed #9df9da;
   pointer-events: none;
-}
-.uni-mini .uni-expand {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  color: #b7d6e5;
-  font-size: 13px;
-  white-space: nowrap;
-  background: #0a1427ae;
-  border: 1px solid #acd9fc29;
-  border-radius: 23px;
-  padding: 0 15px;
-}
-.uni-mini .uni-expand svg {
-  width: 15px;
 }
 .thought-field.personal {
   width: min(52%, 77vh);
@@ -374,9 +357,20 @@
   text-align: left;
   overflow-wrap: anywhere;
 }
-.universe form {
-  width: min(510px, 100%);
+.universe .uni-create {
+  --half: min(215px, 50%);
+  position: absolute;
+  z-index: 4;
+  box-sizing: border-box;
+  width: calc(2 * var(--half));
+  transform: translate(-50%, 35px);
+  cursor: default;
+  background: #101e32f5;
+  font-size: 14px;
   padding: 3px 6px 3px 18px;
+}
+.universe .uni-create[data-above='true'] {
+  transform: translate(-50%, calc(-100% - 35px));
 }
 @media (max-width: 720px) {
   .thought-field.personal {
@@ -390,17 +384,13 @@
   .thought-field.personal .uni-field {
     height: 84%;
   }
-  .uni-field .uni-star span,
-  .uni-field .uni-new span {
+  .uni-field .uni-star span {
     font-size: 12px;
     top: calc(100% + 3px);
     max-width: 26cqw;
   }
   .uni-field .uni-star:not(.found-star) {
     --core-size: 17px;
-  }
-  .uni-mini .uni-expand {
-    min-height: 34px;
   }
   .universe {
     padding: 10px 12px 14px;
@@ -542,15 +532,15 @@
   cursor: grabbing;
   z-index: 4;
 }
-.uni-field :is(.uni-star, .uni-new)[data-bottom='true'] span {
+.uni-field .uni-star[data-bottom='true'] span {
   bottom: calc(100% + 6px);
   top: auto;
 }
-.uni-field :is(.uni-star, .uni-new)[data-side='left'] span {
+.uni-field .uni-star[data-side='left'] span {
   left: 0;
   transform: none;
 }
-.uni-field :is(.uni-star, .uni-new)[data-side='right'] span {
+.uni-field .uni-star[data-side='right'] span {
   right: 0;
   left: auto;
   transform: none;
@@ -578,4 +568,125 @@
     gap: 3px;
     font-size: 13px;
   }
+}
+
+.dashboard-main[data-surface='sky'] .thought-portal.sky-horizon {
+  display: contents;
+}
+.uni-field
+  .uni-star[data-quiet='true']:not(:focus-visible):not([data-lit='true']):not([aria-pressed='true'])
+  > span {
+  visibility: hidden;
+}
+.uni-field .uni-star[data-carried='true'] {
+  opacity: 0;
+  transition: none;
+}
+.uni-collapse {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  width: 58px;
+  height: 58px;
+  margin: -29px;
+  background: radial-gradient(circle, white 0 4%, currentColor 9%, transparent 53%);
+  filter: drop-shadow(0 0 8px currentColor);
+}
+.uni-collapse::after,
+.uni-collapse::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 100%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, currentColor, white, currentColor, transparent);
+}
+.uni-collapse::after {
+  transform: rotate(90deg);
+}
+.thought-portal .field-horizon:has([data-dragging='true']) {
+  z-index: 10;
+}
+
+/* Reserve the centre for writing. The preview can use more horizontal room
+   on wide displays without increasing type size. */
+@media (min-width: 721px) {
+  .thought-portal .thought-body:has(.thought-field.personal) {
+    width: min(100%, 2220px);
+    padding-block: clamp(20px, 5vh, 64px);
+  }
+  .thought-body:has(.thought-field.personal) .thought-intro {
+    width: 44%;
+    margin-left: 3%;
+  }
+
+  .thought-portal .thought-field.personal {
+    width: 49%;
+    height: min(62vh, 49vw, 930px);
+    right: 0;
+    aspect-ratio: auto;
+  }
+  .thought-field.personal .uni-mini {
+    height: 100%;
+  }
+  .thought-field.personal .uni-field {
+    height: calc(100% - 65px);
+  }
+}
+@media (min-width: 1600px) {
+  .thought-portal .thought-body:has(.thought-field.personal) {
+    width: min(82vw, 2220px);
+  }
+}
+@media (max-width: 720px) {
+  .thought-portal:has(.home-head .note-shore) .thought-body:has(.personal) {
+    padding-top: 74px;
+  }
+}
+
+/* Personal Home keeps a single focal point even with a full shore. */
+.thought-body:has(.thought-field.personal) .entry-composer {
+  container-type: inline-size;
+}
+.thought-body:has(.thought-field.personal) .thought-intro h1 {
+  font-size: clamp(31px, 7.6cqw, 52px);
+  line-height: 1.14;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+  margin-bottom: 0.55em;
+  color: #dae6f2;
+}
+.thought-portal .thought-body:has(.personal) .thought-intro .instream-emergence-mouth {
+  background: linear-gradient(110deg, #233d50, #202f49);
+  border-color: #a0e8daba;
+  box-shadow: 0 0 0 4px #9fffe707, 0 6px 44px #59cdbc20;
+}
+.thought-portal .thought-body:has(.personal) .thought-intro .instream-emergence-mouth:focus-within {
+  border-color: #afffe8;
+  box-shadow: 0 0 0 4px #9fffe712, 0 6px 44px #59cdbc29;
+}
+.thought-body:has(.personal) .emergence-mouth-input::placeholder {
+  color: #e0edf6;
+  opacity: 1;
+}
+@media (min-width: 721px) {
+  .thought-body:has(.personal) .emergence-mouth-input {
+    font-size: clamp(18px, 3.2cqw, 21px);
+  }
+}
+.thought-body:has(.personal) .thought-actions button:not(:hover, :focus-visible) {
+  color: #9cacc1;
+}
+.thought-portal:has(.thought-field.personal) .note-shore button:not(:hover, :focus-visible) {
+  opacity: calc(var(--shore-opacity, 0.5) * 0.62);
+}
+.thought-portal:has(.thought-field.personal) .note-horizon:not(:hover, :focus-visible, [data-dragging='true']) {
+  opacity: 0.6;
+}
+.thought-field.personal .uni-star:not(:hover, :focus-visible, [data-lit='true'], [data-carried='true']) {
+  opacity: 0.65;
+}
+.thought-field.personal .uni-star:not(:hover, :focus-visible, [data-lit='true']) i {
+  visibility: hidden;
 }

@@ -3935,6 +3935,18 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
       await act(async () => { opticsBtn.click(); });
       const optics = container.querySelectorAll<HTMLButtonElement>('[data-optic-id]');
       expect(optics.length).toBeGreaterThanOrEqual(4);
+      const canvasShortcut = vi.fn();
+      window.addEventListener('keydown', canvasShortcut);
+      try {
+        for (const control of [opticsBtn, ...Array.from(optics)]) {
+          const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+          control.dispatchEvent(tab);
+          expect(tab.defaultPrevented).toBe(false);
+        }
+        expect(canvasShortcut).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener('keydown', canvasShortcut);
+      }
       const previews = new Set<string>();
       vi.useFakeTimers();
       try {

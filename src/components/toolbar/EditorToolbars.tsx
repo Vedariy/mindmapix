@@ -1277,6 +1277,10 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           <div
             className={`floating-panel topbar-center ${isInStream ? 'is-instream' : ''}`}
             ref={viewModeMenuRef}
+            onKeyDown={(event) => {
+              // Keep native tab navigation here instead of adding a canvas branch.
+              if (event.key === 'Tab') event.stopPropagation();
+            }}
           >
             <div className="view-switcher-pills" role="tablist" aria-label="Режим отображения">
               {VIEW_MODE_ITEMS.map((item) => (
@@ -1284,10 +1288,6 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   dark={effectiveDark}
                   mode={item.id}
                   heading={modeLabel(item)}
-            onKeyDown={(event) => {
-              // Keep native tab navigation here instead of adding a canvas branch.
-              if (event.key === 'Tab') event.stopPropagation();
-            }}
                   key={item.id}
                   type="button"
                   data-view-mode={item.id}

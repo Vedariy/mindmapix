@@ -65,51 +65,25 @@
   flex: 1;
   min-width: 0;
 }
-.thought-portal .thought-intro .has-content .emergence-create-btn {
-  color: var(--soft);
-  background: transparent;
-  width: auto;
-  padding: 0 8px;
-}
-.thought-portal .thought-intro .has-content .emergence-create-btn span {
-  position: static;
-  clip-path: none;
-  width: auto;
-  height: auto;
-  font-size: 13px;
-}
-.thought-portal .has-content .emergence-create-btn svg {
-  display: none;
-}
 .thought-portal .thought-intro .emergence-seed-btn {
-  background: var(--tint);
-  color: #0a2230;
-  width: 46px;
-  height: 46px;
-  border-radius: 16px;
-  padding: 0;
-  order: 1;
+  white-space: nowrap;
+  min-height: 40px;
+  padding: 0 10px;
 }
 .thought-portal .thought-intro .emergence-seed-btn svg {
-  width: 22px;
-  height: 22px;
+  width: 19px;
+  height: 19px;
 }
-.note-body
-  .thought-intro
-  .instream-emergence-mouth:not(.has-content, [data-expand-notes])
-  .emergence-create-btn {
-  display: none;
-}
-.thought-portal .note-body .thought-intro [data-expand-notes] .emergence-create-btn {
+.thought-portal .note-body .thought-intro [data-expand-notes]:not(.has-content) .emergence-create-btn {
   width: auto;
   padding: 0 6px;
   background: transparent;
   color: var(--tint);
 }
-.thought-portal .note-body .thought-intro [data-expand-notes] .emergence-create-btn svg {
+.thought-portal .note-body .thought-intro [data-expand-notes]:not(.has-content) .emergence-create-btn svg {
   display: none;
 }
-.thought-portal .note-body .thought-intro [data-expand-notes] .emergence-create-btn span {
+.thought-portal .note-body .thought-intro [data-expand-notes]:not(.has-content) .emergence-create-btn span {
   position: static;
   clip-path: none;
   width: auto;
@@ -122,11 +96,11 @@
   min-width: 0;
 }
 @media (max-width: 480px) {
-  .thought-portal .note-body .thought-intro [data-expand-notes] .emergence-create-btn {
+  .thought-portal .note-body .thought-intro [data-expand-notes]:not(.has-content) .emergence-create-btn {
     padding: 0;
     max-width: 86px;
   }
-  .thought-portal .note-body .thought-intro [data-expand-notes] .emergence-create-btn span {
+  .thought-portal .note-body .thought-intro [data-expand-notes]:not(.has-content) .emergence-create-btn span {
     white-space: normal;
     font-size: 12px;
     line-height: 1.25;
@@ -237,22 +211,15 @@
   .note-body .entry-composer {
     margin-bottom: 4px;
   }
-  .thought-portal .thought-intro .has-content .emergence-create-btn span {
-    position: absolute;
-    clip-path: inset(50%);
-  }
-  .thought-portal .thought-intro .has-content .emergence-create-btn svg {
-    display: block;
+  .thought-portal .thought-intro .emergence-seed-btn span {
+    display: none;
   }
   .thought-portal.writing .thought-header {
     flex-wrap: wrap;
   }
   .thought-portal .thought-intro .has-content .emergence-create-btn {
-    padding: 0 3px;
-  }
-  .thought-portal .thought-intro .has-content .emergence-create-btn svg {
-    width: 18px;
-    height: 18px;
+    width: 40px;
+    min-height: 40px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

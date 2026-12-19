@@ -149,6 +149,8 @@ it('requires confirmation even for a legacy ZIP and preserves the matching origi
 
 it('tracks newly created and changed maps per scope after a download starts', async () => {
   const doc = createEmptyMapDocument('Старая');
+  await mapRepository.saveSoilSeed({ ...createSoilSeed({ text: 'В корзине' }), state: 'composted' });
+  await mapRepository.saveSoilSeed(createSoilSeed({ text: 'В работе' }));
   await mapRepository.saveMap(doc);
   const workspaces = await mapRepository.listWorkspaces();
   const el = document.createElement('div');
@@ -177,6 +179,7 @@ it('tracks newly created and changed maps per scope after a download starts', as
   };
   try {
     await render('first');
+    expect(el.textContent).toContain('тексты записей из корзины (1)');
     expect(highlight).toHaveBeenLastCalledWith(new Set([doc.id]));
     await act(async () => el.querySelector<HTMLButtonElement>('.backup-main')!.click());
     expect(download).toHaveBeenCalledTimes(1);

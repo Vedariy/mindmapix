@@ -10,7 +10,7 @@ Welcome to **`mindmapix`** — a private, **Local-First** organic mind map edito
 
 1. [Local-First Philosophy & Storage Architecture](#1-local-first-philosophy--storage-architecture)
 2. [Get Started: Launch & Your First Mind Map in 5 Minutes](#2-get-started-launch--your-first-mind-map-in-5-minutes)
-3. [InStream Home Sanctuary, Workspaces, Soil & Mycorrhiza](#3-instream-home-sanctuary-workspaces-soil--mycorrhiza)
+3. [Home, notes and library](#3-home-notes-and-library)
 4. [4 Synchronized Thinking Modes (Views)](#4-4-synchronized-thinking-modes-views)
 5. [Working with Nodes, Context-Adaptive Gizmo, 2D Canopy Rotation, Tree Folding, Alt-Relinking & Sticky Leaflets](#5-working-with-nodes-context-adaptive-gizmo-2d-canopy-rotation-tree-folding-alt-relinking--sticky-leaflets)
 6. [Rich Node Content, Split-Screen Document Reader & Nested Sub-maps](#6-rich-node-content-split-screen-document-reader--nested-sub-maps)
@@ -40,9 +40,9 @@ Welcome to **`mindmapix`** — a private, **Local-First** organic mind map edito
 | Scenario | Command / Action | Best For |
 | :--- | :--- | :--- |
 | **1. Instant Web App / 1-Click PWA** | Open **[vedariy.github.io/mindmapix](https://vedariy.github.io/mindmapix/)** *(click Install App for offline desktop use)* | Zero-install & offline use on any desktop or tablet browser |
-| **2. One-Command CLI (`npx`)** | `npx mindmapix` *(zero dependencies, flags: `--port 4173`, `--lan`, `--no-open`)* | Offline desktop workflow + built-in LAN WebRTC signaling relay |
-| **3. One-Command Docker (GHCR)** | `docker run --rm -p 8080:8080 ghcr.io/vedariy/mindmapix:latest` | Hosting inside a private company network on port `8080` with built-in `/ws-signaling` |
-| **4. From Source (`pnpm`)** | `pnpm install && pnpm dev` → `http://127.0.0.1:5173` | Customizing the app or authoring new plugins |
+| **Local CLI with Node.js 22** | [Build from source](../README.md#quick-start), then run `node bin/mindmapix.mjs` | Local server with `/ws-signaling` on port 4173 by default |
+| **Docker (GHCR)** | `docker run --rm -p 8080:8080 ghcr.io/vedariy/mindmapix:latest` | Hosting inside a private company network on port `8080` with built-in `/ws-signaling` |
+| **Development (`pnpm`)** | `pnpm install && pnpm dev` → `http://127.0.0.1:5173` | Customizing the app or authoring new plugins |
 
 ### 2.2. Build Your First Mind Map in 60 Seconds
 
@@ -54,10 +54,7 @@ flowchart LR
   S4 --> S5["5. Backup or Collaborate\n(Cmd+S to .omx / Live P2P)"]
 ```
 
-1. **Pick a starting point on the Dashboard:**
-   - Click **`+ New Map`** for a clean classic canvas,
-   - **`Fast Capture`** for rapid-fire bubble brainstorming, or
-   - **`AQAL Canvas`** to analyze a complex problem across all 4 integral quadrants.
+1. **Create a map.** On Home, type a topic and press **Enter** or choose the arrow. Leave the field empty for a blank map. Use **Cmd/Ctrl+Enter** with a topic in v0.7.0.
 2. **Name your Central Idea:** Double-click the central node (or press `F2`), type your topic, and press `Enter`.
 3. **Grow your tree at the speed of thought (keyboard-only flow):**
    - Press **`Tab`** — spawns an organic child branch and immediately opens inline editing.
@@ -69,19 +66,27 @@ flowchart LR
 
 ---
 
-## 3. InStream Home Workspace, Impulses & Topology
+## 3. Home, notes and library
 
-By default, the Home screen uses the spatial **`InStream`** paradigm matching the editor canvas (you can switch anytime between **`InStream`** and the two-pane **`Classic`** sidebar layout in **Settings → Appearance**):
+### Start with a thought
 
-- **Top Floating 3-Island Triad (`InStream`):**
-  1. **Left Island (Workspaces):** Switch across **`All`** and color-coded **Workspaces**, or click **`+`** to create a new workspace. Deleting a workspace **never deletes your maps** — they safely return to the default workspace.
-  2. **Center Island (Search `/` & 3 Library Views):** Press **`/`** to search across map titles, Horizon goals, and Impulse notes, and switch between **`Maps`** (preview cards), **`Topology`** (interactive SVG graph of cross-map `Sources ↔ Projections` and nested sub-maps across workspaces), and **`List`** (compact index).
-  3. **Right Island (`Impulses`, `Templates & Guides`, `Backups`, Personal Cocoon):** Access your zero-guilt Impulse buffer, the 3-tab guides/practices shelf, unified file import & `.mindmapix.zip` backup menu (`Inflow` vs `Preserve`), **`👓 Comfort Mode`**, theme toggle, and App Settings.
-- **Quick-Start & Stream Bar:**
-  - **Zero-Friction 1-Click Start:** Pick any of the 4 Living Surfaces (**`Organic` · `Capsules (Speed)` · `Radial` · `Stream (Fast Capture)`**) and click **`+ New Map`** for an instant blank canvas with zero questionnaires.
-  - **Topic, Question, or Stream Input:** Type (or dictate via **`🎙`**) right into the prompt bar (top islands gently quiet down while typing):
-    - **`Enter` (`To Impulses ↵`)** — captures a raw hypothesis, observation, or question into **`Impulses`** in under 2 seconds without leaving Home;
-    - **`Cmd/Ctrl + Enter` (`Unfold to Map →`)** — immediately creates a map centered on your topic (questions automatically anchor the map's **Intention**, and multi-line thought streams open straight into **`Stream / Fast Capture`** bubbles).
+| Home input | What happens in the current source build |
+| --- | --- |
+| **Enter** or **Cmd/Ctrl+Enter** | Opens a map. A single line becomes the central idea. A question sets the intention. Multiple lines can open in Stream. |
+| **В записи** or **Alt+Enter** (Option+Enter on Mac) | Saves a note and keeps the input ready for another. |
+| **Shift+Enter** | Inserts a line break. |
+
+**In v0.7.0**, Enter with text saves a note. Use Cmd/Ctrl+Enter to create a map with a topic. Editor shortcuts are listed in section 13.
+
+With three or more notes on the field, type a topic and press **Enter** to make them branches. Choose **Раскрыть в карту** with an empty field to use “Мои мысли” as the title. Open **Вид карты** to choose a view.
+
+### Find or restore a thought
+
+- **Записи** opens saved notes. Restore a discarded note via **Корзина → Восстановить** on Home.
+- **Мои карты** shows the workspace stars. **Убрать с неба** hides a star and keeps the map in the library. Restore the star from Trash on Home. **Удалить карту** deletes the map, attachments and history.
+- **Мои карты → Найти карты на диске** searches files. **Мусор** hides a unique file. Removing a verified duplicate moves it to the system trash.
+- **Мои карты → Библиотека** opens workspaces, cards, topology and search. Press **/** to search. Home also offers **Шаблоны** and **Открыть файл**.
+
 - **Zero-Guilt `Impulses` Buffer & Global `Alt + Shift + S` (`⌥⇧S`) Quick Capture:**
   - Free of `Inbox (N)` debt counters: impulses persist quietly in `IndexedDB` and surface semantic resonances (**`+ Supports`**, **`⚡ Grounding Check`**, **`✧ Cross-Map Bridge`**) against open `?` questions, unverified assumptions, and `✧ Goals` in your maps (strictly honoring `air-gapped` map privacy policies).
   - Integrate any impulse into a map as a sticky leaflet in 1 click (automatically linking the source map when bridging across maps) or unfold it into a new map. Inside any open map, press **`Alt + Shift + S` (`⌥⇧S`)** to capture an impulse without losing focus.
@@ -370,7 +375,7 @@ Select any branch and click **`⚡ Practice / Centaur…`** in the Inspector (or
    - **Presenter Follow Mode:** Click a teammate's avatar pill in the top bar to lock your camera onto their viewport in real time (panning manually detaches smoothly).
    - **Per-User Isolated `Undo / Redo`:** Pressing `Cmd/Ctrl + Z` reverts **only your own edits**, leaving teammates' work intact.
    - **32 KB Chunked Binary Streaming:** Newly attached images and `.md`/`.docx`/`.pdf` files (up to 10 MB) stream automatically peer-to-peer over `RTCDataChannel`.
-4. **Self-hosting.** LAN / VPN mode uses `/ws-signaling` without switching to Nostr. `npx mindmapix --lan` enables network access. Set up HTTPS and WSS for other devices on your LAN. To use a separate WebSocket relay, configure the same URL in both browsers before joining. The invite omits that URL and TURN credentials.
+4. **Self-hosting.** LAN / VPN mode uses `/ws-signaling` without switching to Nostr. `node bin/mindmapix.mjs --lan` enables network access. Set up HTTPS and WSS for other devices on your LAN. To use a separate WebSocket relay, configure the same URL in both browsers before joining. The invite omits that URL and TURN credentials.
 
 ---
 
@@ -378,10 +383,11 @@ Select any branch and click **`⚡ Practice / Centaur…`** in the Inspector (or
 
 Choose **My maps → Backups** next to **Library**. The same panel opens from the library, Home settings and the editor’s **Projection** menu.
 
-Choose a workspace or **All workspaces**. Review the maps, attachments and notes, including linked submaps from other workspaces. On desktop, hover over a title to locate its star. Download the ZIP and check your downloads. The date records when this browser generated the archive. The change count compares map IDs and modification times for the selected scope.
+Choose one workspace or **All workspaces**. Check the list of maps and the counts of attachments and notes. Linked submaps may come from other workspaces. Hover over a title to locate its star. Choose **Download backup (.zip)** and verify the download. The date refers to archive creation in this browser. The counter tracks changes to maps.
+
+**ZIP backups include the text of notes in Trash.** To share one map, review it and save an `.omx` file. Entries in “Только я” have their own private archive.
 
 Choose **Restore from file** or drop the ZIP into the window. Review the preview and confirm to add the contents. Matching IDs create separate copies. New archives include star positions and manual links between included maps. Version history stays in the original browser.
-
 
 | Format | Import | Export | Fidelity & Included Data |
 | :--- | :---: | :---: | :--- |
@@ -406,6 +412,8 @@ Press **`Cmd/Ctrl + ,`** (or click the gear icon in the top-right toolbar):
 - **Canvas & Grid:** Choose `Dots`, `Lines`, or `No Grid`, with separate light/dark opacity, grid step, and dot radius sliders.
 - **New Map Defaults & Navigation:** Default theme, default branch curve steepness, initial view mode, default font family, auto-save debounce delay, zoom sensitivity, and automatic `C2 → P3` tangent subtree flipping.
 - **Modular Plugins (`Plugin Registry`):** Enable or disable any built-in `Apache-2.0` plugin (`p2p-collab`, `branch-rotation`, `sticky-clusters`, `media-content`, `map-importers`, `file-viewers`, `aqal-methodology`, `markdown-export`) at runtime — the MIT core adapts immediately without reloading (for example, disabling `branch-rotation` hides the `↺` orb while keeping already-rotated canopies rendered and exportable).
+
+- **Intelligence and privacy.** In the current source build, “Только ветвь” limits dialogue context to the selected nodes, their ancestors and descendants, up to 40 nodes. Selecting a root includes its subtree. Only the current turn is sent. History stays visible locally. Notes and document excerpts have separate switches. Version 0.7.0 may include neighbouring branches.
 
 ---
 

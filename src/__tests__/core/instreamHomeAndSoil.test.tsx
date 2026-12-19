@@ -121,10 +121,17 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     const input = container.querySelector<HTMLTextAreaElement>('.entry-composer textarea')!;
     await act(async () => { setNativeControlValue(input, 'Моё путешествие'); });
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="emergence-create-map-btn"]')!.click();
+      const enter = (options: KeyboardEventInit = {}) => input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...options }),
+      );
+      expect(enter({ isComposing: true })).toBe(true);
+      expect(enter({ shiftKey: true })).toBe(true);
+      expect(enter()).toBe(false);
+      enter({ repeat: true });
       await new Promise(r => setTimeout(r, 40));
     });
     expect(open).toHaveBeenCalledTimes(1);
+    expect(await mapRepository.listSoilSeeds()).toHaveLength(0);
     expect(onboardingStore.state.activeTrackId).toBeNull();
     const bundle = await mapRepository.loadMapWithAssets(open.mock.calls[0][0]);
     enterGuideCanvas(bundle!.document);
@@ -134,6 +141,30 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     enterGuideCanvas(bundle!.document);
     expect(onboardingStore.state.activeTrackId).toBeNull();
     expect(await mapRepository.listSummaries()).toHaveLength(1);
+  });
+
+  it('после сохранения одной записи Enter в пустом поле открывает новую карту', async () => {
+    const open = vi.fn();
+    const client = new QueryClient();
+    await act(async () => {
+      root.render(<QueryClientProvider client={client}><DashboardView onOpenMap={open} /></QueryClientProvider>);
+    });
+    await act(async () => { await new Promise(r => setTimeout(r, 40)); });
+    const input = () => container.querySelector<HTMLTextAreaElement>('[data-testid="emergence-mouth-input"]')!;
+    await act(async () => { setNativeControlValue(input(), 'Сохранённая запись'); });
+    const enter = async (altKey: boolean) => {
+      await act(async () => {
+        input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey, bubbles: true }));
+        await new Promise(r => setTimeout(r, 40));
+      });
+    };
+    await enter(true);
+    expect(input().value).toBe('');
+    expect(open).not.toHaveBeenCalled();
+    await enter(false);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(await mapRepository.listSummaries()).toHaveLength(1);
+    expect((await mapRepository.listSoilSeeds()).map(note => note.text)).toEqual(['Сохранённая запись']);
   });
 
   it('после переноса сразу показывает гальку в точке отпускания', async () => {
@@ -786,12 +817,15 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     for (const text of ['Вторая мысль', 'Третья мысль']) {
       expect(mouth.hasAttribute('data-expand-notes')).toBe(false);
       await act(async () => { setNativeControlValue(mouthInput, text); });
-      await act(async () => { mouth.querySelector<HTMLButtonElement>('.emergence-seed-btn')!.click(); });
+      await act(async () => {
+        mouthInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true }));
+      });
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 40)); });
     }
     expect(mouthInput.value).toBe('');
     expect(mouth.hasAttribute('data-expand-notes')).toBe(true);
     expect(mouth.querySelector('.emergence-create-btn')?.textContent).toContain('Раскрыть в карту');
+    expect(await mapRepository.listSoilSeeds()).toHaveLength(3);
 
     // 4. Зарождаем новую карту с вопросом в поверхности «Капсулы» (`speed`)
     const speedChip = container.querySelector(

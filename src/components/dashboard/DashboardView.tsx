@@ -1251,7 +1251,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           rows={emergenceText.includes('\n') ? 3 : 1}
           data-testid="emergence-mouth-input"
           className="emergence-mouth-input"
-          aria-label="Записать мысль"
+          aria-label="Тема карты или текст заметки"
           placeholder={isInStream ? (fieldNotes.length ? 'Следующая мысль…' : 'Своя мысль или задача…') : lex.emergencePlaceholder}
           value={emergenceText}
           onFocus={() => setEmergenceFocused(true)}
@@ -1269,18 +1269,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               setEmergenceText('');
               return;
             }
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
+            if (e.key !== 'Enter' || e.shiftKey) return;
+            e.preventDefault();
+            if (e.repeat || createMapMutation.isPending || dropSoilSeedMutation.isPending) return;
+            if (e.altKey) {
+              void handleDropSeedFromEmergence();
+            } else {
               void handleCreateMapFromEmergence();
-              return;
-            }
-            if (e.key === 'Enter' && !e.shiftKey && (isInStream || !emergenceText.includes('\n'))) {
-              e.preventDefault();
-              if (emergenceText.trim()) {
-                void handleDropSeedFromEmergence();
-              } else if (!isInStream || !fieldNotes.length) {
-                void handleCreateMapFromEmergence();
-              }
             }
           }}
         />
@@ -1310,12 +1305,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               type="button"
               data-testid="emergence-drop-seed-btn"
               className="btn emergence-seed-btn"
-              aria-label={isInStream ? 'Записать мысль' : undefined}
-              disabled={dropSoilSeedMutation.isPending}
+              aria-label={isInStream ? 'Сохранить в записи' : undefined}
+              aria-keyshortcuts="Alt+Enter"
+              disabled={dropSoilSeedMutation.isPending || createMapMutation.isPending}
               onClick={() => void handleDropSeedFromEmergence()}
-              title={lex.bufferDropActionHint}
+              title={isInStream ? 'Сохранить в записи (Alt+Enter)' : lex.bufferDropActionHint}
             >
-              {isInStream ? <ArrowRight size={20} /> : <><SoilSeedGlyph size={15} family={glyphFamily} /><span>{lex.bufferDropActionShort}</span></>}
+              <SoilSeedGlyph size={16} family={glyphFamily} />
+              <span>{isInStream ? 'В записи' : lex.bufferDropActionShort}</span>
             </button>
           )}
 
@@ -1323,17 +1320,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
             type="button"
             data-testid="emergence-create-map-btn"
             className="btn btn-primary emergence-create-btn"
-            disabled={createMapMutation.isPending}
+            aria-keyshortcuts="Enter Control+Enter Meta+Enter"
+            disabled={createMapMutation.isPending || dropSoilSeedMutation.isPending}
             onClick={() => void handleCreateMapFromEmergence()}
             title={
-              expandNotes ? 'Раскрыть все заметки в карту (⌘↵)' : parsedEmergence.isEmpty
+              expandNotes ? 'Раскрыть все заметки в карту (Enter)' : parsedEmergence.isEmpty
                 ? `Создать чистую карту в поверхности «${formatSurfaceLabel(emergenceSurface)}»`
                 : parsedEmergence.mode === 'stream'
-                  ? 'Раскрыть поток мыслей в новой карте (⌘↵)'
-                  : 'Создать карту с этой темой и намерением (⌘↵)'
+                  ? 'Раскрыть поток мыслей в новой карте (Enter)'
+                  : 'Создать карту с этой темой и намерением (Enter)'
             }
           >
-            {isInStream && !parsedEmergence.isEmpty ? <MycorrhizaGlyph family={glyphFamily} /> : isInStream ? <ArrowRight size={20} /> : <Plus size={16} />}
+            {isInStream ? <ArrowRight size={20} /> : <Plus size={16} />}
             <span>
               {expandNotes ? 'Раскрыть в карту →' : parsedEmergence.isEmpty
                 ? 'Новая карта'
@@ -1413,11 +1411,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         ) : (
           <div className="emergence-mouth-hint">
             {isInStream
-              ? (parsedEmergence.isEmpty ? 'Enter — новая карта' : 'Ctrl / ⌘ + Enter — открыть на карте')
+              ? (parsedEmergence.isEmpty ? 'Enter — новая карта' : 'Enter — создать карту · Alt+Enter — в записи')
               : parsedEmergence.isEmpty
               ? lex.emergenceIdleHint
               : parsedEmergence.intention
-                ? 'Вопрос автоматически станет ориентиром Намерения карты (⌘↵)'
+                ? 'Enter — создать карту с вопросом · Alt+Enter — сохранить запись'
                 : lex.emergenceActiveHint}
           </div>
         )}

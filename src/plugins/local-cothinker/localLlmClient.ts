@@ -175,18 +175,45 @@ function stripHtmlPlain(html: string | undefined): string | undefined {
   return text ? text.slice(0, 220) : undefined;
 }
 
-export function serializeCompactLocalContext(
-  doc: MapDocument,
-  focusNodeIds: readonly string[],
-  policy?: CoThinkingContextPolicy,
-) {
-  const maxNodes = policy?.scope === 'focus-subtree' ? 40 : 220;
-  const includeNotes = policy?.includeNotes ?? true;
+// Ancestors are context, never starting points for expanding neighbouring branches.
+function branchIds(doc: MapDocument, focus: readonly string[], limit: number): Set<string> {
+  const selected = new Set<string>();
+  const queue: string[] = [];
+  for (const id of focus) {
+    if (!Object.hasOwn(doc.nodes, id) || selected.has(id)) continue;
+    selected.add(id);
+    queue.push(id);
+    if (selected.size === limit) break;
+  }
+  if (!queue.length) throw new Error('Выберите ветвь для запроса к ИИ.');
+  for (const id of queue) {
+    let parent = doc.nodes[id].parentId;
+    while (parent && selected.size < limit && !selected.has(parent) && Object.hasOwn(doc.nodes, parent)) {
+      selected.add(parent);
+      parent = doc.nodes[parent].parentId;
+    }
+  }
+  const queued = new Set(queue);
+  // Only explicit selections and their descendants enter this queue.
+  for (let i = 0; i < queue.length && selected.size < limit; i++) {
+    const id = queue[i];
+    for (const child of doc.nodes[id].childrenIds) {
+      if (queued.has(child) || doc.nodes[child]?.parentId !== id) continue;
+      queued.add(child);
+      selected.add(child);
+      queue.push(child);
+      if (selected.size === limit) break;
+    }
+  }
+  return selected;
+}
+
+function neighborhoodIds(doc: MapDocument, focusNodeIds: readonly string[], limit: number) {
   const selectedIds = new Set<string>();
   const queue: string[] = [];
 
   const enqueue = (id: string | null | undefined) => {
-    if (!id || selectedIds.has(id) || !doc.nodes[id] || selectedIds.size >= maxNodes) return;
+    if (!id || selectedIds.has(id) || !doc.nodes[id] || selectedIds.size >= limit) return;
     selectedIds.add(id);
     queue.push(id);
   };
@@ -194,14 +221,16 @@ export function serializeCompactLocalContext(
   for (const rid of doc.rootIds) enqueue(rid);
   for (const fid of focusNodeIds) {
     let cur: MindNode | undefined = doc.nodes[fid];
-    while (cur && selectedIds.size < maxNodes) {
+    const path = new Set<string>();
+    while (cur && selectedIds.size < limit && !path.has(cur.id)) {
+      path.add(cur.id);
       enqueue(cur.id);
       cur = cur.parentId ? doc.nodes[cur.parentId] : undefined;
     }
   }
 
   let idx = 0;
-  while (idx < queue.length && selectedIds.size < maxNodes) {
+  while (idx < queue.length && selectedIds.size < limit) {
     const id = queue[idx]!;
     idx += 1;
     const node = doc.nodes[id];
@@ -209,6 +238,33 @@ export function serializeCompactLocalContext(
     for (const cid of node.childrenIds) enqueue(cid);
   }
 
+  return selectedIds;
+}
+
+function activeDocumentForContext(
+  req: CoThinkingBeaconRequest | CoThinkingDialogueRequest,
+  ids: Set<string>,
+) {
+  const file = req.activeDocument;
+  if (!file || req.contextPolicy?.includeDocuments === false) return undefined;
+  if (req.contextPolicy?.scope !== 'focus-subtree') return file;
+  const owner = file.ownerNodeId;
+  return owner && ids.has(owner) &&
+    req.doc.nodes[owner].attachments.attachedFiles?.some(item => item.assetId === file.assetId)
+    ? file : undefined;
+}
+
+export function serializeCompactLocalContext(
+  doc: MapDocument,
+  focusNodeIds: readonly string[],
+  policy?: CoThinkingContextPolicy,
+) {
+  const maxNodes = policy?.scope === 'focus-subtree' ? 40 : 220;
+  const includeNotes = policy?.includeNotes ?? true;
+  const restricted = policy?.scope === 'focus-subtree';
+  const selectedIds = restricted
+    ? branchIds(doc, focusNodeIds, maxNodes)
+    : neighborhoodIds(doc, focusNodeIds, maxNodes);
   const nodes = Array.from(selectedIds)
     .map((id) => doc.nodes[id])
     .filter((n): n is MindNode => Boolean(n))
@@ -222,14 +278,22 @@ export function serializeCompactLocalContext(
       };
     });
 
+  let cachedDocExcerpts: Record<string, string> | undefined;
+  if (policy?.includeDocuments !== false) {
+    const cached = getCachedDocumentExcerptsForMap(doc.id);
+    if (!restricted) cachedDocExcerpts = cached;
+    else {
+      const assets = new Set(nodes.flatMap(n =>
+        doc.nodes[n.id].attachments.attachedFiles?.map(f => f.assetId) ?? []));
+      cachedDocExcerpts = Object.fromEntries(Object.entries(cached).filter(([id]) => assets.has(id)));
+    }
+  }
   return {
-    mapTitle: doc.meta.title || 'MindMap',
-    intention: doc.meta.horizon?.intention,
-    focusNodeIds: focusNodeIds.filter((id) => Boolean(doc.nodes[id])),
+    mapTitle: restricted ? nodes[0].text : doc.meta.title || 'MindMap',
+    intention: restricted ? undefined : doc.meta.horizon?.intention,
+    focusNodeIds: focusNodeIds.filter(id => selectedIds.has(id)),
     nodes,
-    ...(policy?.includeDocuments !== false
-      ? { cachedDocExcerpts: getCachedDocumentExcerptsForMap(doc.id) }
-      : {}),
+    ...(cachedDocExcerpts ? { cachedDocExcerpts } : {}),
   };
 }
 
@@ -390,7 +454,8 @@ export async function invokeLocalCoThinkerField(
   config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
   fetchImpl?: typeof fetch,
 ): Promise<FieldGhostProposal[]> {
-  const validIds = new Set(Object.keys(req.doc.nodes));
+  const context = serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy);
+  const validIds = new Set(context.nodes.map(n => n.id));
   const fallbackAnchor =
     req.focusNodeIds.find((id) => validIds.has(id)) ?? req.doc.rootIds[0];
 
@@ -444,9 +509,8 @@ export async function invokeLocalCoThinkerField(
       opticId: req.opticId,
       ...(req.customDirectives ? { customDirectives: req.customDirectives } : {}),
       promptNote: req.promptNote,
-      activeDocument:
-        req.contextPolicy?.includeDocuments !== false ? req.activeDocument : undefined,
-      context: serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy),
+      activeDocument: activeDocumentForContext(req, validIds),
+      context,
     },
     signal: req.signal,
     fetchImpl,
@@ -519,7 +583,8 @@ export async function converseLocalCoThinkerField(
   config: LocalCoThinkerConfig = localCoThinkerConfigStore.state,
   fetchImpl?: typeof fetch,
 ): Promise<CoThinkingDialogueReply> {
-  const validIds = new Set(Object.keys(req.doc.nodes));
+  const context = serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy);
+  const validIds = new Set(context.nodes.map(n => n.id));
   const fallbackAnchor =
     req.focusNodeIds.find((id) => validIds.has(id)) ?? req.doc.rootIds[0];
 
@@ -541,10 +606,9 @@ export async function converseLocalCoThinkerField(
       'Дай содержательный ответ в "replyText" и выдели 1–2 готовых к высадке тезиса в "proposals". Строго JSON {"replyText":"...","referencedNodeIds":["..."],"proposals":[{"title":"...","rationale":"...","morphology":"branch-sprout"|"soil-seed"}]}.',
     userPayload: {
       ...(req.customDirectives ? { customDirectives: req.customDirectives } : {}),
-      activeDocument:
-        req.contextPolicy?.includeDocuments !== false ? req.activeDocument : undefined,
-      context: serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy),
-      messages: req.messages.slice(-12),
+      activeDocument: activeDocumentForContext(req, validIds),
+      context,
+      messages: req.messages.slice(req.contextPolicy?.scope === 'focus-subtree' ? -1 : -12),
     },
     signal: req.signal,
     fetchImpl,
@@ -700,7 +764,8 @@ export async function synthesizeLocalBranchArtifact(
     format: req.format,
     customInstruction: req.customInstruction,
   });
-  const validIds = new Set(Object.keys(req.doc.nodes));
+  const context = serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy);
+  const validIds = new Set(context.nodes.map(n => n.id));
 
   const formatInstruction =
     req.format === 'rfc-spec'
@@ -725,8 +790,10 @@ export async function synthesizeLocalBranchArtifact(
       opticId: req.opticId,
       ...(req.customDirectives ? { customDirectives: req.customDirectives } : {}),
       customInstruction: req.customInstruction,
-      structuralBaselineMarkdown: fallback.markdown,
-      context: serializeCompactLocalContext(req.doc, req.focusNodeIds, req.contextPolicy),
+      structuralBaselineMarkdown: req.contextPolicy?.scope === 'focus-subtree' ||
+        req.contextPolicy?.includeNotes === false || req.contextPolicy?.includeDocuments === false
+        ? undefined : fallback.markdown,
+      context,
     },
     signal: req.signal,
     fetchImpl,

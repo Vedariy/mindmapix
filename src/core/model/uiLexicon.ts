@@ -189,8 +189,8 @@ export const ONTOLOGICAL_GARDEN_UI_LEXICON: UiLexiconDictionary = {
   bufferTriggerCalmHint: 'Почва: тихий слой семян мыслей без счётчиков долга (⌥⇧S)',
   bufferTriggerResonanceHint: 'Почва: назрел резонанс семян с живыми картами (⌥⇧S)',
   bufferResonanceAria: 'Назрел резонанс в Почве',
-  bufferDropActionShort: 'В Почву ↵',
-  bufferDropActionHint: 'Уложить мысль в Почву без смены экрана (Enter)',
+  bufferDropActionShort: 'В Почву',
+  bufferDropActionHint: 'Уложить мысль в Почву без смены экрана (Alt+Enter)',
   bufferAddButton: 'Бросить',
   bufferAddPlaceholder: 'Бросить мысль, наблюдение или вопрос в Почву…',
   bufferSearchPlaceholder: 'Найти семя по смыслу или слову…',
@@ -234,9 +234,9 @@ export const ONTOLOGICAL_GARDEN_UI_LEXICON: UiLexiconDictionary = {
   emergencePlaceholder:
     'Записать мысль, вопрос для новой карты или бросить семя в Почву…',
   emergenceIdleHint:
-    'Клик «Новая карта» — чистый холст · Текст + Enter — семя в Почву',
+    'Enter — создать карту · Shift+Enter — новая строка',
   emergenceActiveHint:
-    'Enter — сохранить в Почву · ⌘Enter — сразу раскрыть в карту',
+    'Enter — создать карту · Alt+Enter — сохранить в Почву',
   emergenceWhisperSaved: 'Семя тихо уложено в Почву →',
   emergenceWhisperMatched: 'Семя в Почве · откликнулось карте «{title}» →',
   inflowSectionLabel: 'Привнести в сад (Inflow)',
@@ -317,8 +317,8 @@ export const DEFAULT_NEUTRAL_UI_LEXICON: UiLexiconDictionary = {
   bufferTriggerResonanceHint:
     'Импульсы: найден смысловой резонанс с открытыми вопросами и целями карт (⌥⇧S)',
   bufferResonanceAria: 'Найден смысловой резонанс в Импульсах',
-  bufferDropActionShort: 'В импульсы ↵',
-  bufferDropActionHint: 'Сохранить мысль в буфер импульсов без смены экрана (Enter)',
+  bufferDropActionShort: 'В импульсы',
+  bufferDropActionHint: 'Сохранить мысль в буфер импульсов без смены экрана (Alt+Enter)',
   bufferAddButton: 'Сохранить',
   bufferAddPlaceholder: 'Зафиксировать идею, наблюдение или вопрос…',
   bufferSearchPlaceholder: 'Найти импульс по смыслу или слову…',
@@ -361,9 +361,9 @@ export const DEFAULT_NEUTRAL_UI_LEXICON: UiLexiconDictionary = {
   emergencePlaceholder:
     'Сформулировать тему, вопрос для новой карты или зафиксировать импульс…',
   emergenceIdleHint:
-    'Клик «Новая карта» — чистый холст · Текст + Enter — сохранить в Импульсы',
+    'Enter — создать карту · Shift+Enter — новая строка',
   emergenceActiveHint:
-    'Enter — сохранить в Импульсы · ⌘Enter — сразу раскрыть в карту',
+    'Enter — создать карту · Alt+Enter — сохранить в Импульсы',
   emergenceWhisperSaved: 'Импульс сохранён в буфере →',
   emergenceWhisperMatched: 'Импульс сохранён · найден резонанс с «{title}» →',
   inflowSectionLabel: 'Импорт и открытие (Inflow)',
@@ -442,8 +442,8 @@ export const FUNCTIONAL_PRAGMATIC_UI_LEXICON: UiLexiconDictionary = {
   bufferTriggerCalmHint: 'Быстрые заметки и черновые идеи (⌥⇧S)',
   bufferTriggerResonanceHint: 'Заметки: найдены подходящие карты для ваших идей (⌥⇧S)',
   bufferResonanceAria: 'Найдены подходящие карты для заметок',
-  bufferDropActionShort: 'В заметки ↵',
-  bufferDropActionHint: 'Сохранить в быстрые заметки без перехода на холст (Enter)',
+  bufferDropActionShort: 'В заметки',
+  bufferDropActionHint: 'Сохранить в быстрые заметки без перехода на холст (Alt+Enter)',
   bufferAddButton: 'Добавить',
   bufferAddPlaceholder: 'Записать быструю идею или вопрос…',
   bufferSearchPlaceholder: 'Поиск по заметкам…',
@@ -485,9 +485,9 @@ export const FUNCTIONAL_PRAGMATIC_UI_LEXICON: UiLexiconDictionary = {
   emergenceMouthAria: 'Создание новой карты или быстрой заметки',
   emergencePlaceholder: 'Введите тему новой карты или текст быстрой заметки…',
   emergenceIdleHint:
-    'Клик «Новая карта» — пустой холст · Текст + Enter — сохранить в заметки',
+    'Enter — создать карту · Shift+Enter — новая строка',
   emergenceActiveHint:
-    'Enter — сохранить в заметки · ⌘Enter — сразу открыть новую карту',
+    'Enter — создать карту · Alt+Enter — сохранить в заметки',
   emergenceWhisperSaved: 'Сохранено в быстрые заметки →',
   emergenceWhisperMatched: 'Сохранено · подходит к карте «{title}» →',
   inflowSectionLabel: 'Открыть / Импортировать файл',
@@ -816,7 +816,7 @@ export const UI_LEXICON_ONTOLOGY_CATALOG: ReadonlyArray<UiLexiconConceptSpec> = 
   {
     key: 'bufferDropActionShort',
     category: 'buffer',
-    conceptTitle: 'Короткий глагол/действие быстрого сброса (Enter)',
+    conceptTitle: 'Короткий глагол/действие быстрого сброса (Alt+Enter)',
     ontologicalEssence: 'Короткая формула мгновенного отпускания мысли без ухода с текущего экрана.',
   },
   {
@@ -1039,13 +1039,13 @@ export const UI_LEXICON_ONTOLOGY_CATALOG: ReadonlyArray<UiLexiconConceptSpec> = 
     key: 'emergenceIdleHint',
     category: 'emergence',
     conceptTitle: 'Спокойная подсказка под пустой строкой Устья',
-    ontologicalEssence: 'Разводит два базовых ритма: 1 клик в чистый холст или быстрый текстовый сброс по `Enter`.',
+    ontologicalEssence: 'Разводит два базовых ритма: 1 клик в чистый холст или запись мысли по `Alt+Enter`.',
   },
   {
     key: 'emergenceActiveHint',
     category: 'emergence',
-    conceptTitle: 'Подсказка развилки клавиш при наборе текста (`Enter` vs `⌘Enter`)',
-    ontologicalEssence: 'Даёт пальцам мгновенный выбор: отложить в фоновый слой (`Enter`) или сразу войти в глубокую карту (`⌘Enter`).',
+    conceptTitle: 'Подсказка развилки клавиш при наборе текста (`Enter` и `Alt+Enter`)',
+    ontologicalEssence: 'Даёт пальцам мгновенный выбор: сохранить заметку (`Alt+Enter`) или открыть карту (`Enter`).',
   },
   {
     key: 'emergenceWhisperSaved',

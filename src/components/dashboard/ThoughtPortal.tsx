@@ -420,7 +420,7 @@ export function ThoughtPortal({
             onClickCapture={e=>{if ((e.target as Element).closest('.emergence-seed-btn')) rememberComposer(e.currentTarget);
               if((e.target as Element).closest('button'))study.record('intention');}}
             onKeyDownCapture={e=>{if(e.target instanceof HTMLTextAreaElement && e.target.value.trim() && e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              rememberComposer(e.currentTarget);
+              if (e.altKey) rememberComposer(e.currentTarget);
               study.record('intention');
             }}}>
           {!field && workspace && (

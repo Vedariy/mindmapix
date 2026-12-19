@@ -30,6 +30,7 @@ import {
   CollabSessionManager,
   clearContextualDialogueThread,
   closeContextualDialogue,
+  sendContextualDialogueMessage,
   openContextualDialogue,
 } from '../../plugins/p2p-collab';
 import { PeerCursorsOverlay } from '../../plugins/p2p-collab/ui/PeerCursorsOverlay';
@@ -255,6 +256,16 @@ describe('Wave 1 AI Integration: Loopback Guard, Map Privacy Policy, Spatial Fan
 
     await collab.invokeSpatialIntent({ intent: 'unfold' });
     expect(remoteCalls).toBe(0);
+    expect(localCalls).toBe(1);
+
+    updateAppSettings({ aiIncludeDocumentExcerpts: false, aiContextScope: 'focus-subtree' });
+    await expect(collab.invokeSpatialIntent({ intent: 'document-verify' })).rejects.toThrow('выдержки документов');
+    openContextualDialogue({
+      mapId: editor.store.state.doc.id,
+      focusNodeIds: ['deleted-node'],
+      pinFocus: true,
+    });
+    expect(await sendContextualDialogueMessage({ editor, text: 'Что на этой ветви?' })).toBeNull();
     expect(localCalls).toBe(1);
 
     // 3. Переключаем карту в 'air-gapped' -> 0 провайдеров, 0 вызовов!

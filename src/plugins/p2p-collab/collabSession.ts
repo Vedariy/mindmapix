@@ -1278,6 +1278,10 @@ export class CollabSessionManager {
       params.intent === 'quote-crystallize' ||
       params.intent === 'document-submap';
 
+    if (isDocumentIntent && !appSettings.aiIncludeDocumentExcerpts) {
+      throw new Error('Для этого действия разрешите выдержки документов в настройках «Интеллект и приватность».');
+    }
+
     const chosenArchetype: CoThinkingAgentArchetype =
       params.archetype ??
       (isDocumentIntent

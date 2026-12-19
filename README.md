@@ -35,11 +35,13 @@
 
 ---
 
-## Your first five minutes with MindMapix 0.6
+## Your first five minutes with MindMapix
 
-1. **Start with a question.** Type “Can my garden go a month without watering?” on Home and press Enter. Add two branches, “What I know” and “What to test”. Or open the [sample garden map](./docs/examples/garden.omx).
+These steps describe the current source tree. In [v0.7.0](https://github.com/Vedariy/mindmapix/releases/tag/v0.7.0), use **Cmd/Ctrl+Enter** to create a map from a topic. Plain Enter saves a note in that release.
+
+1. **Start with a question.** Type “Can my garden go a month without watering?” on Home and press **Enter** to open a map. Add two branches, “What I know” and “What to test”. Or open the [sample garden map](./docs/examples/garden.omx). To save a note and stay on Home, choose **В записи** or press **Alt+Enter** (Option+Enter on Mac).
 2. **Plan a test.** Select a branch and open **Инструменты** (Tools) (⌥⇧W on Mac, Alt+Shift+W on Windows and Linux). Add a checklist or sketch. The [work tools guide](./docs/work-tools.md) includes exercises and optional local MCP setup in Russian.
-3. **Pick up where you left off.** Each saved map has a star on Home. Check **My maps** to see whether a file is linked. Save browser-only maps to disk before clearing site data.
+3. **Pick up where you left off.** Check **My maps** for the file status. Stars you hide still have a map in the library. Save browser-only maps to disk before clearing site data.
 
 ### Sort through an archive
 
@@ -78,7 +80,7 @@ Check both paths before confirming a disk change. MindMapix blocks removal and r
 | **🗒️ Sticky Leaflets & Organic Clusters** | Drop freeform sticky notes anywhere on the canvas — nearby notes auto-merge into titled organic cluster hulls tethered to the nearest branch, spawn cluster neighbors from the adaptive gizmo, clone with `Shift+Drag`, and crystallize into map branches in 1 Undo step. |
 | **📦 Universal Archive Rescue** | Open legacy **`.imx`** (v7 / v10 / v11), **MindManager (`.mmap`)**, **ThinkIt / MyThoughts (`.mytx`)**, **`.omx`**, and full-library **`.mindmapix.zip`** backups 100% client-side — preserving MultiMaps, notes, links, tasks, relationships, and embedded images. |
 | **🧠 4 Synchronized Thinking Modes** | Switch the same graph instantaneously between **Organic**, **Speed Map**, **360° Radial Sunburst**, and **Fast Capture (Idea Bubbles)** with hierarchical cluster packing. |
-| **🧭 InStream Home, Workspaces, Impulses (`⌥⇧S`) & Topology** | Spatial **InStream Home** with floating islands, **Quick-Start & Stream Prompt** (start in any of 4 surfaces or capture an idea into the zero-guilt **Impulses** buffer in 2s, plus `⌥⇧S` inside any map with semantic resonances), **Continue Flow** focal card, color-coded **Workspaces**, **Nested Sub-maps** (`🗺️`), and interactive **Topology** cross-map lineage graph. |
+| **Home, workspaces and notes** | Create a map with Enter, save a note with Alt+Enter or insert a line break with Shift+Enter. Connect stars, browse the library and export a backup in My maps. Backups include notes in Trash. Private entries have a separate archive. |
 | **📄 Split-Screen Document Preview** | Click any `📎` attachment (`.md`, `.docx`/`.docs`, `.txt`, `.pdf`) to auto-hide the formatting panel and split the screen — **mind map on the left, live document reader on the right** (resizable divider, plugin-extensible). |
 | **🔐 E2EE P2P Collaboration** | WebRTC + Yjs, live cursors, per-user undo, camera follow and 32 KB attachment chunks. [Invite a guest from localhost](./docs/user-guide.en.md#10-real-time-multiplayer-live-p2p--end-to-end-encrypted) or use your own server. |
 | **🔢 Power-User Editing** | Free-canvas panning on empty space (3-finger trackpad / `LMB` on background, `MMB` / `Space+Drag` anywhere), `Shift+Drag` or dock `Marquee` (`V`) box selection, 2-finger / wheel cursor-anchored zoom, **context-aware `Cmd/Ctrl+V` paste** (into selected branch, sticky cluster, or cursor position), fused contextual dock shelves & `+` creation menu, `1. 2. 3.` numbering, `Alt+H` History timeline & version snapshots, `Alt+L` node locking, presentation (`F5`), and **Obsidian Velvet** Dark Theme. |
@@ -124,7 +126,7 @@ flowchart LR
         P1["p2p-collab\nWebRTC + Yjs"]
         P2["map-importers\nMindManager .mmap · ThinkIt .mytx"]
         P3["file-viewers\n.md · .docx/.docs · .txt · .pdf"]
-        P4["aqal-methodology\nAQAL 2.0 + 64 Playbooks"]
+        P4["aqal-methodology\nAQAL 2.0 + 63 Playbooks"]
         P5["markdown-export\nGFM .md Exporter"]
         P6["sticky-clusters\nSticky Leaflets & Organic Clusters"]
         P7["branch-rotation\n2D Canopy Rotation + Compass HUD"]
@@ -134,8 +136,16 @@ flowchart LR
     P1 & P2 & P3 & P4 & P5 & P6 & P7 & P8 --> Ports
 ```
 
+The diagram shows a selection. The [built-in registry](./src/plugins/index.ts) includes the following plugins.
+
 | Plugin (`src/plugins/*`) | License | Capabilities |
 | :--- | :---: | :--- |
+| `local-cothinker` | `Apache-2.0` | Local model connections and branch dialogue |
+| `thought-space` | `Apache-2.0` | Thought projections, previews and private entries |
+| `attention-soundscapes` | `Apache-2.0` | Focus and ambient sound |
+| `cognitive-physics` | `Apache-2.0` | Thinking lenses and semantic cues |
+| `scenario-guides` | `Apache-2.0` | Scenario maps, guidebooks and guided onboarding |
+| `work-tools` | `Apache-2.0` | Checklists, sketches and [work tools](./docs/work-tools.md) |
 | `p2p-collab` | `Apache-2.0` | Serverless WebRTC + Yjs CRDT real-time collaboration, E2EE, peer cursors, per-user Undo, 32 KB asset streaming |
 | `branch-rotation` | `Apache-2.0` | 2D subtree canopy rotation (`↺` gizmo orb, live SVG Protractor Compass HUD, magnetic 45°/90° & `Shift` 15° snapping, `•••` orientation presets) |
 | `sticky-clusters` | `Apache-2.0` | Freeform sticky leaflets with automatic organic cluster hulls, branch tethering, adaptive `+🗒` cluster gizmo orb, `Shift+Drag` cloning, and `Alt+Drag` leaf-to-note conversion |
@@ -151,13 +161,19 @@ Every plugin can be toggled on/off at runtime via **App Settings → Modular Plu
 
 ## Quick Start
 
-### 1. Run locally with Node.js 22
+### 1. Run locally from source
+
+Use Node.js 22 and pnpm 9. If you already have the project, start with the install step at the project root.
 
 ```bash
-npx --yes --package=https://github.com/Vedariy/mindmapix/releases/download/v0.6.0/mindmapix-0.6.0.tgz mindmapix
+git clone https://github.com/Vedariy/mindmapix.git
+cd mindmapix
+pnpm install --frozen-lockfile
+npm run build
+node bin/mindmapix.mjs
 ```
 
-Starts the editor with a built-in `/ws-signaling` relay (`--port 4173`, `--lan`, `--no-open`).
+Open the address printed by the server (default `http://127.0.0.1:4173`). It includes `/ws-signaling` and accepts `--port`, `--lan` and `--no-open`. Repeat the last command to restart it. Rebuild after source changes.
 
 **Sharing from localhost, Docker or Vite.** Open **Live P2P**, start an Internet session and use **Copy link**. The guest opens [MindMapix on GitHub Pages](https://vedariy.github.io/mindmapix/). Nostr handles discovery and WebRTC carries the map. Keep your local tab open and share the secret link only with trusted editors. For LAN / VPN select **На этом сервере** on a shared HTTPS address with WebSocket signaling.
 

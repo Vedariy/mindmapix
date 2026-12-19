@@ -387,6 +387,14 @@ export async function sendContextualDialogueMessage(params: {
   const provider = allowedProviders[0]!;
   const thread = ensureMapDialogueThread(doc.id);
   const focusNodeIds = resolveEffectiveDialogueFocusIds(doc, params.editor, thread);
+  if (appSettings.aiContextScope === 'focus-subtree' && thread.pinnedFocusNodeIds?.length &&
+      !thread.pinnedFocusNodeIds.some(id => Object.hasOwn(doc.nodes, id))) {
+    contextualDialogueStore.setState(prev => ({
+      ...prev,
+      error: 'Закреплённая ветвь удалена. Снимите закрепление и выберите другую ветвь.',
+    }));
+    return null;
+  }
   const playbooks = getRegisteredCoThinkingPlaybooks();
   const activeOptic = resolveActiveEpistemicOptic(doc);
   const customArch = findStudioArchetypePresetById(thread.customArchetypeId, playbooks);
@@ -463,7 +471,8 @@ export async function sendContextualDialogueMessage(params: {
         opticId: effectiveOpticId,
         focusNodeIds,
         facets: doc.meta.horizon?.facets,
-        messages: threadWithUser.messages.map((m) => ({
+        // Keep the local thread intact, but do not replay content from a previous focus.
+        messages: (contextPolicy.scope === 'focus-subtree' ? [userMsg] : threadWithUser.messages).map((m) => ({
           role: m.role,
           content: m.content,
         })),

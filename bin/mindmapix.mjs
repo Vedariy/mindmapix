@@ -481,7 +481,8 @@ if (isInvokedAsCli()) {
 mindmapix v${readPackageVersion()} — Local-First Organic Mind Mapping Suite
 
 Usage:
-  npx mindmapix [options]
+  node bin/mindmapix.mjs [options]
+  mindmapix [options]
 
 Options:
   -p, --port <port>   Port to listen on (default: 4173)

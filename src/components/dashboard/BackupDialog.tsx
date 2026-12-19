@@ -69,6 +69,7 @@ export function BackupDialog({
   const [restored, setRestored] = useState(false);
   const [receipt, setReceipt] = useState(() => readReceipt(scope));
   const contents = file ? payload : snapshot;
+  const trashedNotes = contents?.soilSeeds?.filter(note => note.state === 'composted').length ?? 0;
   const existing = useMemo(() => new Set(maps.map((m) => m.id)), [maps]);
   const collisions = payload?.maps.filter((m) => existing.has(m.document.id)).length ?? 0;
   const changed = snapshot?.maps.filter(
@@ -285,6 +286,12 @@ export function BackupDialog({
               <small>
                 Вложений — {assets} · Записей — {contents.soilSeeds?.length ?? 0}
               </small>
+              {trashedNotes > 0 && (
+                <p role="note">
+                  В копию входят тексты записей из корзины ({trashedNotes}).
+                  Для передачи одной карты проверьте её содержимое и сохраните в .omx.
+                </p>
+              )}
               {!!extras && <small>Подкарт из других пространств — {extras}</small>}
               {contents.maps.length > 0 && (
                 <ul aria-label="Карты в архиве">

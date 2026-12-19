@@ -1020,13 +1020,13 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                   [
                     {
                       id: 'focus-subtree',
-                      label: 'Только ветвь (~40 узл.)',
-                      hint: 'Фокусный узел, его родословная до корня и ближайшие под-ветви',
+                      label: 'Только ветвь (до 40 узл.)',
+                      hint: 'Выбранные узлы, их предки и потомки. В диалоге отправляется только текущая реплика.',
                     },
                     {
                       id: 'neighborhood',
-                      label: 'Окрестность (до 400 узл.)',
-                      hint: 'Смысловая окрестность карты со связями и кластерами',
+                      label: 'Окрестность карты',
+                      hint: 'Может включать другие ветви и корни. Объём зависит от выбранного провайдера.',
                     },
                   ] as Array<{ id: AiContextScope; label: string; hint: string }>
                 ).map((item) => (

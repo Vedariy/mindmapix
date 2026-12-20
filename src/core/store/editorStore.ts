@@ -4736,6 +4736,15 @@ export function createEditorStore(
       }
     },
 
+    toggleMarkdownNote(nodeId: string) {
+      applyDocRecipe('Формат заметки', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        if (node.attachments.notesFormat) delete node.attachments.notesFormat;
+        else node.attachments.notesFormat = 'markdown';
+      });
+    },
+
     setNotesHtml(nodeId: string, notesHtml: string) {
       applyDocRecipe('Обновление заметки', (draft) => {
         const node = draft.nodes[nodeId];

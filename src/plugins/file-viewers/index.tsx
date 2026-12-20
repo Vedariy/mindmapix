@@ -18,12 +18,15 @@ function getFileExtension(name: string): string {
 }
 
 const MarkdownFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => {
-  const [rawMode, setRawMode] = useState(false);
-
   const sourceText = useMemo(
     () => new TextDecoder('utf-8', { fatal: false }).decode(ctx.bytes),
     [ctx.bytes],
   );
+  return <MarkdownPreview sourceText={sourceText} />;
+};
+
+function MarkdownPreview({ sourceText }: { sourceText: string }) {
+  const [rawMode, setRawMode] = useState(false);
   const renderedHtml = useMemo(() => renderMarkdownToSafeHtml(sourceText), [sourceText]);
 
   return (
@@ -520,6 +523,7 @@ export const fileViewersPlugin: MindMapixPlugin = {
     },
     {
       id: 'viewer-markdown',
+      renderMarkdownNote: (source) => <MarkdownPreview sourceText={source} />,
       label: 'Markdown',
       priority: 100,
       canHandle: isMarkdownFile,

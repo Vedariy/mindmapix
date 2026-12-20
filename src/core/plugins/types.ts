@@ -358,6 +358,7 @@ export interface FileViewerRenderContext {
  * Плагины регистрируют обработчики для .md, .docx/.docs, .txt, .pdf и любых кастомных форматов.
  */
 export interface FileViewerContribution {
+  renderMarkdownNote?: (source: string) => React.ReactNode;
   id: string;
   label: string;
   /** Чем выше приоритет, тем раньше выбирается вьюер при совпадении */

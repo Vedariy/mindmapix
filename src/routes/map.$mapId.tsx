@@ -4,6 +4,8 @@ import { useStore } from '@tanstack/react-store';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { remember, returning } from '../components/dashboard/universeModel';
 import { MindMapCanvas } from '../components/canvas/MindMapCanvas';
+import { useRegisteredFileViewers } from '../core/plugins/registry';
+import { markdownSource } from '../components/inspector/markdownNote';
 import { WebResourcePane } from '../components/viewer/WebResourcePane';
 import {
   WEB_RESOURCE_EVENT, resourceAddress, webAddress, type WebResourceRequest,
@@ -20,7 +22,7 @@ import {
   type ReferenceMapSplitRequest,
   RootsPopover,
 } from '../components/horizon/RootsPopover';
-import { NodeInspector } from '../components/inspector/NodeInspector';
+import { NodeInspector, type InspectorTab } from '../components/inspector/NodeInspector';
 import { OutlineDrawer } from '../components/outline/OutlineDrawer';
 import { PresentationOverlay } from '../components/presentation/PresentationOverlay';
 import { AppSettingsModal } from '../components/settings/AppSettingsModal';
@@ -200,8 +202,8 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [inspectorOpen, setInspectorOpen] = useState(search.overview !== '1' && onboardingStore.state.firstGuideMapId !== mapId);
-  const [inspectorTab, setInspectorTab] = useState<'style' | 'content'>(search.panel ?? 'style');
-  const [filePreview, setFilePreview] = useState<FilePreviewRequest | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>(search.panel ?? 'style');
+  const [filePreview, setFilePreview] = useState<(FilePreviewRequest & { noteId?: string }) | null>(null);
   const [webResource, setWebResource] = useState<WebResourceRequest | null>(null);
   const closeWebResource = useCallback(() => setWebResource(null), []);
   const [referenceSplit, setReferenceSplit] = useState<ReferenceMapSplitRequest | null>(null);
@@ -429,6 +431,11 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     window.addEventListener(WEB_RESOURCE_EVENT, openResource);
     return () => window.removeEventListener(WEB_RESOURCE_EVENT, openResource);
   }, [editor, mapId]);
+  const noteViewer = useRegisteredFileViewers().find((viewer) => viewer.renderMarkdownNote);
+  const noteNode = filePreview?.noteId ? editor.store.state.doc.nodes[filePreview.noteId] : undefined;
+  useEffect(() => {
+    if (filePreview?.noteId && !noteNode?.attachments.notesHtml) setFilePreview(null);
+  }, [filePreview, noteNode]);
   const webNode = webResource && editor.store.state.doc.nodes[webResource.nodeId];
   const showWebResource = webResource && webResource.mapId === mapId && webNode &&
     !filePreview && !referenceSplit && !narrativeSplitOpen && !presenting && !inspectorOpen &&
@@ -1716,6 +1723,13 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
               editor={editor}
               collabSession={collabSession}
               spacePressed={spacePressed}
+              onOpenMarkdownNote={(noteId) => {
+                setReferenceSplit(null);
+                editor.setNarrativeSplitOpen(false);
+                setInspectorOpen(false);
+                setHasOpenedSplitPreview(true);
+                setFilePreview({ noteId, files: [], activeIndex: 0 });
+              }}
               onOpenInspectorTab={(tab) => {
                 setFilePreview(null);
                 setReferenceSplit(null);
@@ -1829,6 +1843,26 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
               aria-label="Изменить ширину панели просмотра файла"
               onPointerDown={startSplitResize}
             />
+            {filePreview.noteId ? (
+              <aside className="file-preview-split-pane" style={{ width: splitWidthPct + '%' }} aria-label="Просмотр заметки">
+                <header className="fp-header">
+                  <div className="fp-header-filename">📝 {noteNode?.text || 'Заметка'}</div>
+                  <div className="fp-header-actions">
+                    <button type="button" className="btn" onClick={() => {
+                      editor.selectNode(filePreview.noteId!);
+                      setFilePreview(null);
+                      setInspectorTab('content');
+                      setInspectorOpen(true);
+                    }}>К заметке</button>
+                    <button type="button" className="icon-btn" title="Закрыть просмотр (Esc)" onClick={() => setFilePreview(null)}>✕</button>
+                  </div>
+                </header>
+                <div className="fp-body" key={filePreview.noteId}>
+                  {noteViewer?.renderMarkdownNote?.(markdownSource(noteNode?.attachments.notesHtml)) ??
+                    <pre className="fp-plain-pre">{markdownSource(noteNode?.attachments.notesHtml)}</pre>}
+                </div>
+              </aside>
+            ) : (
             <FilePreviewSplitPane
               docId={editor.store.state.doc.id}
               request={filePreview}
@@ -1887,6 +1921,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
                 void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
               }}
             />
+            )}
           </>
         )}
 

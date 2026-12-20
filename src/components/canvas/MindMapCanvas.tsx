@@ -1,3 +1,4 @@
+import { PasteFormatDialog, markdownFileName } from './PasteFormatDialog';
 import { useStore } from '@tanstack/react-store';
 import { requestWebResource, resourceAddress } from '../../core/plugins/webResource';
 import { resolveCanvasFolds } from '../../core/model/canvasFolds';
@@ -258,6 +259,7 @@ interface MindMapCanvasProps {
   spacePressed: boolean;
   onboardingNodeId?: string | null;
   onOpenInspectorTab: (tab: 'style' | 'content') => void;
+  onOpenMarkdownNote?: (id: string) => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
   onOpenLinkedMap?: (linkedMapId: string, focusNodeId?: string) => void | Promise<void>;
   onPickHorizonRootNode?: (nodeId: string) => boolean;
@@ -385,6 +387,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   spacePressed,
   onboardingNodeId,
   onOpenInspectorTab,
+  onOpenMarkdownNote,
   onOpenAttachedFiles,
   onOpenLinkedMap,
   onPickHorizonRootNode,
@@ -392,6 +395,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onSendNodesToHorizon,
   availableMaps,
 }) => {
+  const [pasteChoice, setPasteChoice] = useState<{
+    name: string;
+    insert: (format: 'text' | 'markdown') => void;
+  } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const canvasOverlays = useRegisteredCanvasOverlays();
@@ -2134,6 +2141,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
     const onPaste = (e: ClipboardEvent) => {
       if (
+        document.activeElement?.closest('.paste-format') ||
         isEditableElement(document.activeElement) ||
         isEditableElement(e.target) ||
         editor.store.state.editingNodeId ||
@@ -2150,79 +2158,89 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           : null;
       const pasteWorldPoint = resolvePasteWorldPoint(curDoc);
 
+      const fileHandler = canvasOverlays.find((overlay) => overlay.onCanvasExternalFiles)?.onCanvasExternalFiles;
+      const insertFiles = async (files: File[]) => {
+        try {
+          await fileHandler?.({
+            doc: curDoc, editor, isDark: isDarkTheme, files, worldPoint: pasteWorldPoint,
+            targetNodeId, source: 'paste', onOpenAttachedFiles, onOpenInspectorTab,
+          });
+        } catch {
+          window.alert('Не удалось сохранить вложение. Повторите вставку.');
+        }
+      };
       const files = collectClipboardFiles(e.clipboardData).filter(
         (f) => !isDedicatedMapArchiveFileName(f.name),
       );
       if (files.length > 0) {
+        if (fileHandler) {
+          e.preventDefault();
+          void insertFiles(files);
+        }
+        return;
+      }
+
+      const rawText = e.clipboardData?.getData('text/plain') ?? '';
+      const trimmedText = rawText.trim();
+      if (!trimmedText) return;
+      e.preventDefault();
+
+      const insertText = () => {
+        const isSingleUrl = /^https?:\/\/[^\s<>]+$/i.test(trimmedText);
+        const content: ContentPayload = isSingleUrl
+          ? { type: 'link', url: trimmedText }
+          : { type: 'text', text: trimmedText };
+
+        // Если на карте выделена идея / узел / ветвь дерева (не свободный узел) — вставленный контент сразу становится блочной ветвью от неё
+        if (targetNodeId && !isFreeRootNode(curDoc, targetNodeId)) {
+          editor.addChildNode(targetNodeId, 'box', {
+            text: isSingleUrl ? undefined : trimmedText,
+            content: isSingleUrl ? content : undefined,
+            link: isSingleUrl ? trimmedText : undefined,
+            startEdit: false,
+          });
+          return;
+        }
+
+        // Если выбран свободный узел или ни один узел не выбран — вставляем контент как свободный узел на холсте
         for (const ov of canvasOverlays) {
-          if (ov.onCanvasExternalFiles) {
-            e.preventDefault();
-            void ov.onCanvasExternalFiles({
+          if (ov.onCanvasPasteContent) {
+            const handled = ov.onCanvasPasteContent({
               doc: curDoc,
               editor,
               isDark: isDarkTheme,
-              files,
+              content,
               worldPoint: pasteWorldPoint,
-              targetNodeId,
-              source: 'paste',
               onOpenAttachedFiles,
               onOpenInspectorTab,
             });
-            break;
+            if (handled) return;
           }
         }
-        return;
-      }
 
-      const trimmedText = (e.clipboardData?.getData('text/plain') ?? '').trim();
-      if (!trimmedText) return;
-
-      const isSingleUrl = /^https?:\/\/[^\s<>]+$/i.test(trimmedText);
-      const content: ContentPayload = isSingleUrl
-        ? { type: 'link', url: trimmedText }
-        : { type: 'text', text: trimmedText };
-
-      // Если на карте выделена идея / узел / ветвь дерева (не свободный узел) — вставленный контент сразу становится блочной ветвью от неё
-      if (targetNodeId && !isFreeRootNode(curDoc, targetNodeId)) {
-        e.preventDefault();
-        editor.addChildNode(targetNodeId, 'box', {
+        // Базовое поведение ядра: создаём свободный узел на холсте
+        editor.addFreeNode({
+          position: pasteWorldPoint,
           text: isSingleUrl ? undefined : trimmedText,
-          content: isSingleUrl ? content : undefined,
+          content,
+          presentation: isSingleUrl ? 'glyph' : 'sticky-note',
           link: isSingleUrl ? trimmedText : undefined,
           startEdit: false,
         });
-        return;
-      }
+      };
 
-      // Если выбран свободный узел или ни один узел не выбран — вставляем контент как свободный узел на холсте
-      for (const ov of canvasOverlays) {
-        if (ov.onCanvasPasteContent) {
-          const handled = ov.onCanvasPasteContent({
-            doc: curDoc,
-            editor,
-            isDark: isDarkTheme,
-            content,
-            worldPoint: pasteWorldPoint,
-            onOpenAttachedFiles,
-            onOpenInspectorTab,
-          });
-          if (handled) {
-            e.preventDefault();
-            return;
-          }
-        }
+      if (fileHandler && /[\r\n]/.test(trimmedText)) {
+        const name = markdownFileName(rawText);
+        setPasteChoice({
+          name,
+          insert: (format) => {
+            if (format === 'text') insertText();
+            else void insertFiles([new File([rawText], name, { type: 'text/markdown' })]);
+          },
+        });
+      } else {
+        insertText();
       }
-
-      // Базовое поведение ядра: создаём свободный узел на холсте
-      e.preventDefault();
-      editor.addFreeNode({
-        position: pasteWorldPoint,
-        text: isSingleUrl ? undefined : trimmedText,
-        content,
-        presentation: isSingleUrl ? 'glyph' : 'sticky-note',
-        link: isSingleUrl ? trimmedText : undefined,
-        startEdit: false,
-      });
     };
 
     window.addEventListener('paste', onPaste);
@@ -2231,6 +2249,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
   return (
     <div ref={containerRef} style={{ width: '100%', height: '100%', position: 'relative' }}>
+      {pasteChoice && (
+        <PasteFormatDialog name={pasteChoice.name} onChoose={(choice) => {
+          setPasteChoice(null);
+          if (choice) pasteChoice.insert(choice);
+        }} />
+      )}
       <svg
         ref={svgRef}
         className={`canvas-stage ${
@@ -5257,7 +5281,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     onClick={(e) => {
                       e.stopPropagation();
                       editor.selectNode(id);
-                      onOpenInspectorTab('content');
+                      if (node.attachments.notesFormat === 'markdown' && onOpenMarkdownNote) {
+                        onOpenMarkdownNote(id);
+                      } else onOpenInspectorTab('content');
                     }}
                   >
                     <rect

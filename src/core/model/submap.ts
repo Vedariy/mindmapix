@@ -92,6 +92,7 @@ export function createSubmapFromNode(params: {
   central.style.fontFamily = sourceNode.style.fontFamily;
   central.style.textColor = sourceNode.style.textColor;
   central.attachments = {
+    notesFormat: sourceNode.attachments.notesFormat,
     notesHtml: sourceNode.attachments.notesHtml,
     links: structuredClone(sourceNode.attachments.links),
     attachedFiles: sourceNode.attachments.attachedFiles

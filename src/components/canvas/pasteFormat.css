@@ -1,0 +1,27 @@
+.paste-format {
+  width: min(360px, 90vw);
+  padding: 18px;
+  color: var(--text-primary);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+}
+.paste-format::backdrop { background: rgb(4 12 25 / 42%); }
+.paste-format[open] { display: grid; gap: 12px; }
+.paste-format button:not(.btn) {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--surface-muted);
+  color: inherit;
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+  font: inherit;
+}
+.paste-format button:not(.btn):is(:hover, :focus-visible) { border-color: #38bdf8; }
+.paste-format small { display: block; margin-top: 4px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.paste-format .btn { justify-self: end; }

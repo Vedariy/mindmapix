@@ -3005,6 +3005,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
 
   it('вставляет контент из буфера обмена (Paste): под курсор на видимом холсте, в центр над тулбаром/вне холста, и сразу как блочную ветвь при выбранном узле', async () => {
     registerBuiltinPlugins();
+    const openFiles = vi.fn();
     const doc = createEmptyMapDocument('Clipboard Paste Rules Test');
     const rootId = doc.rootIds[0]!;
     const editor = createEditorStore(doc);
@@ -3030,7 +3031,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
             onExportOpml={() => {}}
             onFitScreen={() => {}}
           />
-          <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />
+          <MindMapCanvas onOpenAttachedFiles={openFiles} editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />
         </div>,
       );
     });
@@ -3214,6 +3215,24 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
       url: 'https://example.com/architecture',
     });
     expect(pastedLinkBox.attachments.links[0]?.url).toBe('https://example.com/architecture');
+
+    await act(async () => {
+      editor.selectNode(parentBranchId);
+      dispatchPaste({ text: '# План\n\n- **Задача**' });
+    });
+    const markdown = Array.from(container.querySelectorAll<HTMLButtonElement>('.paste-format button'))
+      .find((button) => button.textContent?.includes('Markdown'));
+    expect(markdown).toBeDefined();
+    await act(async () => {
+      markdown!.click();
+      await vi.waitFor(() => expect(editor.store.state.doc.nodes[editor.store.state.selectedNodeId!]!.content?.type).toBe('file'));
+    });
+    const fileNode = editor.store.state.doc.nodes[editor.store.state.selectedNodeId!]!;
+    expect(fileNode.parentId).toBe(parentBranchId);
+    expect(fileNode.attachments.attachedFiles?.[0]?.name).toBe('План.md');
+    const icon = container.querySelector('[data-media-widget="file"] :is(rect, circle)');
+    await act(async () => { icon!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(openFiles).toHaveBeenCalledWith(fileNode.attachments.attachedFiles, 0, expect.any(String));
 
     // Вставка изображения (File) при выбранной ветви -> блочная медиа-ветвь (kind === 'box', content.type === 'image')
     const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -4042,6 +4061,28 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     } finally {
       collabSession?.stopSession();
     }
+  });
+
+  it('открывает MD-заметку по значку на ветке отдельно от файлов', async () => {
+    registerBuiltinPlugins();
+    const doc = createEmptyMapDocument('Карта');
+    const editor = createEditorStore(doc);
+    const id = editor.addChildNode(doc.rootIds[0]!, 'organic', { text: 'План', startEdit: false })!;
+    editor.setNotesHtml(id, '<p>**Шаг**</p><p>Текст</p>');
+    const openNote = vi.fn();
+    await act(async () => {
+      root.render(<>
+        <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} onOpenMarkdownNote={openNote} />
+        <NodeInspector editor={editor} activeTab="content" onTabChange={() => {}} onClose={() => {}} />
+      </>);
+    });
+    const md = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'MD');
+    await act(async () => { md!.click(); });
+    expect(container.querySelector<HTMLTextAreaElement>('.inspector-body textarea')?.value).toBe('**Шаг**\nТекст');
+    const badge = Array.from(container.querySelectorAll('svg title')).find((t) => t.textContent === 'Открыть заметку узла');
+    await act(async () => { badge!.parentElement!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(openNote).toHaveBeenCalledWith(id);
+    expect(editor.store.state.doc.nodes[id]!.attachments.notesHtml).toBe('<p>**Шаг**</p><p>Текст</p>');
   });
 
   it('отделяет мышление от контента узла в инспекторе', async () => {

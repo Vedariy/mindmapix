@@ -1,9 +1,9 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { computeBranchCurve, evalCubic } from '../../core/geometry/bezier';
-import { getBoxTextLayoutSpec, getCentralTextInnerWidth } from '../../core/geometry/boxShapes';
 import {
   computeBoxDimensions,
-  computeCentralDimensions,
+  computeShapeTextLayout,
+  computeTextEditDimensions,
   computeSpeedPillMetrics,
   estimateTextWidth,
   wrapTextToLines,
@@ -97,63 +97,21 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
 
   // Вычисляем мировые координаты, точные габариты и типографику поля ввода
   const layout = useMemo(() => {
-    if (node.kind === 'box' && !isFrameless) {
-      const dims = computeBoxDimensions(draftNode, doc);
-      const textSpec = getBoxTextLayoutSpec(node.style.boxShape, dims.width, dims.height);
-      const padX = Math.max(8, ((dims.width - textSpec.innerWidth) / 2) * zoom);
-      const padY = Math.max(4, 6 * zoom);
-      const containerW = Math.max(64, (dims.width - 6) * zoom);
-      const containerH = Math.max(28, (dims.height - 6) * zoom);
-      const fontSizePx = Math.max(10, Math.min(48, node.style.fontSize * zoom));
-      const wrapped = wrapTextToLines(
-        draft || ' ',
-        Math.max(48, textSpec.innerWidth),
-        node.style.fontSize,
-        node.style.fontFamily,
-        node.style.bold,
-      );
+    if ((node.kind === 'box' && !isFrameless) || node.kind === 'central') {
+      const dims = computeTextEditDimensions(node, draft, doc);
+      const label = computeShapeTextLayout(draftNode, dims);
       return {
-        worldX: node.geometry.x + textSpec.offsetX,
-        worldY: node.geometry.y + textSpec.offsetY,
-        containerW,
-        containerH,
-        padX,
-        padY,
-        fontSizePx,
+        worldX: node.geometry.x + label.offsetX,
+        worldY: node.geometry.y + label.offsetY,
+        containerW: (dims.width - 6) * zoom,
+        containerH: (dims.height - 6) * zoom,
+        padX: (dims.width - 6 - label.innerWidth) * zoom / 2,
+        padY: (dims.height - 6 - label.innerHeight) * zoom / 2,
+        fontSizePx: label.fontSize * zoom,
         fontWeight: node.style.bold ? 700 : 500,
-        textAlign: textSpec.align as 'left' | 'center',
-        rows: Math.max(1, Math.min(12, wrapped.length)),
-        maxScrollH: Math.max(containerH - padY * 2, fontSizePx * 1.4),
-      };
-    }
-
-    if (node.kind === 'central') {
-      const dims = computeCentralDimensions(draftNode);
-      const innerW = node.attachments.centralImageAssetId
-        ? Math.max(96, dims.width - 32)
-        : getCentralTextInnerWidth(node.style.centralShape, dims.width);
-      const containerW = Math.max(90, innerW * zoom);
-      const containerH = Math.max(40, (dims.height - 16) * zoom);
-      const fontSizePx = Math.max(11, Math.min(54, node.style.fontSize * zoom));
-      const wrapped = wrapTextToLines(
-        draft || ' ',
-        Math.max(64, innerW),
-        node.style.fontSize,
-        node.style.fontFamily,
-        node.style.bold,
-      );
-      return {
-        worldX: node.geometry.x,
-        worldY: node.geometry.y,
-        containerW,
-        containerH,
-        padX: Math.max(4, 6 * zoom),
-        padY: Math.max(4, 6 * zoom),
-        fontSizePx,
-        fontWeight: node.style.bold ? 700 : 600,
-        textAlign: 'center' as const,
-        rows: Math.max(1, Math.min(10, wrapped.length)),
-        maxScrollH: Math.max(containerH - 8, fontSizePx * 1.4),
+        textAlign: label.align,
+        rows: label.lines.length,
+        maxScrollH: Math.ceil(label.innerHeight * zoom),
       };
     }
 
@@ -263,6 +221,7 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
         ...(isInShape
           ? {
               width: `${layout.containerW}px`,
+              transform: `translate(-50%, -50%) rotate(${node.geometry.rotation ?? 0}deg)`,
               height: `${layout.containerH}px`,
               padding: `${layout.padY}px ${layout.padX}px`,
             }
@@ -298,6 +257,7 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
             ? {
                 color: inShapeTextColor,
                 caretColor: inShapeCaretColor,
+                lineHeight: isSpeedPill ? 1.32 : 1.28,
                 maxHeight: `${layout.maxScrollH}px`,
               }
             : {}),

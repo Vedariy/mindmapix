@@ -27,7 +27,7 @@ import {
   computeOrganicTextGuide,
   estimateTextWidth,
   isLeftHemisphere,
-  wrapTextToLines,
+  computeShapeTextLayout,
 } from '../../core/geometry/textLayout';
 import { isNonTextContent } from '../../core/model/content';
 import {
@@ -337,15 +337,7 @@ export function renderStandaloneSvg(
             `<g transform="translate(${(node.geometry.x + textSpec.offsetX).toFixed(2)}, ${(node.geometry.y + textSpec.offsetY).toFixed(2)})">${innerSvg}</g>`,
           );
         } else {
-          renderWrappedNodeText(
-            node,
-            dims.width,
-            boxParts,
-            textSpec.align,
-            textSpec.innerWidth,
-            textSpec.offsetX,
-            textSpec.offsetY,
-          );
+          renderWrappedNodeText(node, dims, boxParts);
         }
         if (Math.abs(rot) >= 0.05) {
           boxesAndCentralsSvg.push(
@@ -401,13 +393,7 @@ export function renderStandaloneSvg(
           `<g transform="translate(${node.geometry.x.toFixed(2)}, ${node.geometry.y.toFixed(2)})">${innerSvg}</g>`,
         );
       } else {
-        renderWrappedNodeText(
-          node,
-          w,
-          centralParts,
-          'center',
-          coverHref ? Math.max(96, w - 32) : getCentralTextInnerWidth(node.style.centralShape, w),
-        );
+        renderWrappedNodeText(node, { width: w, height: h }, centralParts);
       }
       if (Math.abs(rot) >= 0.05) {
         boxesAndCentralsSvg.push(
@@ -483,29 +469,11 @@ export function renderStandaloneSvg(
 
 function renderWrappedNodeText(
   node: MindNode,
-  boxWidth: number,
+  dims: { width: number; height: number },
   out: string[],
-  align: 'left' | 'center',
-  customInnerWidth?: number,
-  offsetX = 0,
-  offsetY = 0,
 ): void {
-  if (!node.text.trim()) return;
-  const wrapWidth = customInnerWidth ?? Math.max(60, boxWidth - 28);
-  const lines = wrapTextToLines(
-    node.text,
-    wrapWidth,
-    node.style.fontSize,
-    node.style.fontFamily,
-    node.style.bold,
-  );
-  const lineHeight = node.style.fontSize * 1.28;
-  const totalHeight = lines.length * lineHeight;
-  const startY = node.geometry.y + offsetY - totalHeight / 2 + node.style.fontSize * 0.88;
-  const anchorX =
-    align === 'center'
-      ? node.geometry.x + offsetX
-      : node.geometry.x - boxWidth / 2 + 14 + offsetX;
+  if (!node.text.trim() && !node.attachments.icons?.length) return;
+  const { lines, lineHeight, fontSize, x: anchorX, startY, align } = computeShapeTextLayout(node, dims);
   const textAnchor = align === 'center' ? 'middle' : 'start';
   const weight = node.style.bold ? '700' : '500';
   const fStyle = node.style.italic ? 'italic' : 'normal';
@@ -518,7 +486,7 @@ function renderWrappedNodeText(
     .join('');
 
   out.push(
-    `<text text-anchor="${textAnchor}" font-family="${escapeXml(node.style.fontFamily)}, sans-serif" font-size="${node.style.fontSize}" font-weight="${weight}" font-style="${fStyle}" fill="${escapeXml(node.style.textColor)}">${tspans}</text>`,
+    `<text text-anchor="${textAnchor}" font-family="${escapeXml(node.style.fontFamily)}, sans-serif" font-size="${fontSize}" font-weight="${weight}" font-style="${fStyle}" fill="${escapeXml(node.style.textColor)}">${tspans}</text>`,
   );
 }
 
@@ -661,15 +629,12 @@ export function renderPreviewSvg(doc: MapDocument): string {
       );
 
       if (node.text.trim()) {
-        const innerW = getCentralTextInnerWidth(node.style.centralShape, w);
-        const previewFontSize = Math.max(18, Math.min(26, node.style.fontSize));
-        const lines = wrapTextToLines(
-          node.text.trim(),
-          innerW,
-          previewFontSize,
-          node.style.fontFamily,
-          true,
-        ).slice(0, 2);
+        const preview = computeShapeTextLayout({
+          ...node,
+          style: { ...node.style, fontFamily: 'Inter', fontSize: Math.min(26, node.style.fontSize), bold: true },
+        }, { width: w, height: h });
+        const previewFontSize = preview.fontSize;
+        const lines = preview.lines.slice(0, 2);
         const lineH = previewFontSize * 1.22;
         const startY = node.geometry.y - (lines.length * lineH) / 2 + previewFontSize * 0.86;
         const tspans = lines

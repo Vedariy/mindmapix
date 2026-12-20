@@ -29,6 +29,7 @@ import {
   adjustOrganicBranchLengthForText,
   computeBoxDimensions,
   computeCentralDimensions,
+  computeTextEditDimensions,
   computeDisplayBranchCurve,
   computeMapBoundingBox,
   computeSpeedPillMetrics,
@@ -1888,6 +1889,21 @@ export function createEditorStore(
       this.setViewport({ x, y, zoom });
     },
 
+    // Saved pan is in canvas pixels and can belong to a much larger window.
+    restoreOpeningViewport() {
+      const doc = store.state.doc;
+      const id = doc.rootIds[0];
+      const root = id && doc.nodes[id];
+      if (!root) return;
+      const safe = resolveVisibleCanvasLocalRect();
+      const bounds = computeNodeScreenEnvelope(doc, root, false);
+      if (
+        bounds.left >= safe.left && bounds.right <= safe.right &&
+        bounds.top >= safe.top && bounds.bottom <= safe.bottom
+      ) return;
+      this.centerOnNode(root.id, { animate: false, localCenter: { x: safe.centerX, y: safe.centerY } });
+    },
+
     centerOnWorldPoint(
       worldPoint: Point,
       options?: { animate?: boolean; localCenter?: Point },
@@ -2982,6 +2998,9 @@ export function createEditorStore(
       applyDocRecipe('Изменение текста узла', (draft) => {
         const node = draft.nodes[nodeId];
         if (!node || node.locked) return;
+        const dims = node.kind !== 'organic' && !isNonTextContent(node.content) && text !== node.text
+          ? computeTextEditDimensions(node, text, draft)
+          : null;
         if (isNonTextContent(node.content)) {
           const baseFb =
             node.fallbackRepresentation ?? resolveFallbackRepresentation(node.content!);
@@ -3005,12 +3024,12 @@ export function createEditorStore(
         }
         if (node.kind === 'organic') {
           adjustOrganicBranchLengthForText(draft, nodeId, { shrinkToFit: true });
-        } else if (node.kind === 'box' && !node.geometry.userSized) {
+        } else if (dims) {
           const prevH = node.geometry.height ?? 48;
-          const dims = computeBoxDimensions(node, draft);
+          const prevW = node.geometry.width ?? 180;
           node.geometry.width = dims.width;
           node.geometry.height = dims.height;
-          if (dims.height > prevH + 2 && node.parentId) {
+          if (node.parentId && (dims.height > prevH + 2 || dims.width > prevW + 2)) {
             resolveTreeOverlapsFromNode(draft, node.parentId, { anchorChildId: node.id });
           }
         }

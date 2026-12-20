@@ -49,6 +49,8 @@ import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoom
 import {
   type OrganicTextGuide,
   computeBoxDimensions,
+  computeShapeTextLayout,
+  computeTextEditDimensions,
   computeCentralDimensions,
   computeDisplayBranchCurve,
   computeOrganicTextGuide,
@@ -2962,16 +2964,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             const isSelected = selectedSet.has(id);
             const isPrimarySingle = !isMultiNodeSelection && selectedNodeId === id;
             const isEditing = editingNodeId === id;
-            const iconPrefix = node.attachments.icons?.length
-              ? node.attachments.icons.join('') + ' '
-              : '';
+            const draftText = isEditing && editingDraft?.nodeId === id ? editingDraft.text : node.text;
 
             if (node.kind === 'box') {
-              const measureNode =
-                isEditing && editingDraft?.nodeId === id
-                  ? { ...node, text: editingDraft.text }
-                  : node;
-              const dims = computeBoxDimensions(measureNode, doc);
+              const dims = computeTextEditDimensions(node, draftText, doc);
               const rot = node.geometry.rotation ?? 0;
               const isFreeRoot = isFreeRootNode(doc, id);
               const isFrameless = isFramelessPresentationNode(node);
@@ -3199,27 +3195,15 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         />
                       </g>
                     ) : (
-                      renderSvgMultilineText(
-                        node,
-                        dims.width,
-                        textSpec.align,
-                        iconPrefix,
-                        textSpec.innerWidth,
-                        textSpec.offsetX,
-                        textSpec.offsetY,
-                        isDarkTheme,
-                      )
+                      renderSvgMultilineText(node, dims, isDarkTheme)
                     ))}
                 </g>
               );
             }
 
             if (node.kind === 'central') {
-              const measureNode =
-                isEditing && editingDraft?.nodeId === id
-                  ? { ...node, text: editingDraft.text }
-                  : node;
-              const { width: w, height: h } = computeCentralDimensions(measureNode);
+              const dims = computeTextEditDimensions(node, draftText, doc);
+              const { width: w, height: h } = dims;
               const rot = node.geometry.rotation ?? 0;
               const x = node.geometry.x - w / 2;
               const y = node.geometry.y - h / 2;
@@ -3339,16 +3323,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         />
                       </g>
                     ) : (
-                      renderSvgMultilineText(
-                        node,
-                        w - 16,
-                        'center',
-                        iconPrefix,
-                        centralTextInnerW,
-                        0,
-                        0,
-                        isDarkTheme,
-                      )
+                      renderSvgMultilineText(node, dims, isDarkTheme)
                     ))}
                 </g>
               );
@@ -5745,37 +5720,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
 function renderSvgMultilineText(
   node: MindNode,
-  maxWidth: number,
-  align: 'left' | 'center',
-  iconPrefix = '',
-  customInnerWidth?: number,
-  offsetX = 0,
-  offsetY = 0,
-  isDarkTheme = false,
+  dims: { width: number; height: number },
+  isDarkTheme: boolean,
 ): React.ReactNode {
-  const fullText = `${iconPrefix}${node.text}`;
-  if (!fullText.trim()) return null;
-  const wrapWidth = customInnerWidth ?? Math.max(60, maxWidth - 24);
-  const lines = wrapTextToLines(
-    fullText,
-    wrapWidth,
-    node.style.fontSize,
-    node.style.fontFamily,
-    node.style.bold,
-  );
-  const lineHeight = node.style.fontSize * 1.28;
-  const totalH = lines.length * lineHeight;
-  const startY = node.geometry.y + offsetY - totalH / 2 + node.style.fontSize * 0.88;
-  const x =
-    align === 'center'
-      ? node.geometry.x + offsetX
-      : node.geometry.x - maxWidth / 2 + 13 + offsetX;
+  if (!node.text.trim() && !node.attachments.icons?.length) return null;
+  const { lines, lineHeight, fontSize, x, startY, align } = computeShapeTextLayout(node, dims);
 
   return (
     <text
       textAnchor={align === 'center' ? 'middle' : 'start'}
       fontFamily={`${node.style.fontFamily}, sans-serif`}
-      fontSize={node.style.fontSize}
+      fontSize={fontSize}
       fontWeight={node.style.bold ? 700 : 500}
       fontStyle={node.style.italic ? 'italic' : 'normal'}
       fill={adaptTextColorForDark(node.style.textColor, isDarkTheme)}

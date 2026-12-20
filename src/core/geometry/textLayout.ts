@@ -25,7 +25,7 @@ import {
 } from './bezier';
 import {
   getCalloutTailHeight,
-  getCentralTextInnerWidth,
+  getBoxTextLayoutSpec,
   resolveBoxShape,
   resolveCentralShape,
 } from './boxShapes';
@@ -412,13 +412,13 @@ export function estimateTextWidth(
   text: string,
   fontSize: number,
   fontFamily = 'Helvetica Neue',
-  bold = false,
+  bold: boolean | number = false,
   italic = false,
 ): number {
   if (!text) return 0;
   const ctx = getMeasureContext();
   if (ctx) {
-    const weight = bold ? '700' : '400';
+    const weight = typeof bold === 'number' ? bold : bold ? 700 : 400;
     const style = italic ? 'italic' : 'normal';
     ctx.font = `${style} ${weight} ${fontSize}px "${fontFamily}", sans-serif`;
     const measured = ctx.measureText(text).width;
@@ -427,7 +427,7 @@ export function estimateTextWidth(
     }
   }
   // Надёжная эвристика для кириллицы/латиницы в среде без Canvas (jsdom / SSR)
-  const boldFactor = bold ? 1.08 : 1.0;
+  const boldFactor = bold === true || bold === 700 ? 1.08 : 1.0;
   let units = 0;
   for (const ch of text) {
     if (ch === ' ') units += 0.32;
@@ -445,7 +445,9 @@ export function wrapTextToLines(
   maxLineWidth: number,
   fontSize: number,
   fontFamily = 'Helvetica Neue',
-  bold = false,
+  bold: boolean | number = false,
+  italic = false,
+  wrapAtHyphens = false,
 ): string[] {
   const paragraphs = (text || '').split(/\r?\n/);
   const lines: string[] = [];
@@ -461,11 +463,24 @@ export function wrapTextToLines(
 
     for (let i = 1; i < words.length; i++) {
       const candidate = `${currentLine} ${words[i]}`;
-      if (estimateTextWidth(candidate, fontSize, fontFamily, bold) <= maxLineWidth) {
+      const fits = (line: string) =>
+        estimateTextWidth(line, fontSize, fontFamily, bold, italic) <= maxLineWidth;
+      if (fits(candidate)) {
         currentLine = candidate;
       } else {
+        // Как в textarea, используем дефис, если начало следующего слова
+        // ещё помещается. Слишком длинное слово оставляем для авторазмера.
+        const word = words[i]!;
+        let split = 0;
+        if (wrapAtHyphens && word.includes('-') && fits(word)) {
+          for (let j = word.indexOf('-'); j >= 0 && j < word.length - 1; j = word.indexOf('-', j + 1)) {
+            if (!fits(`${currentLine} ${word.slice(0, j + 1)}`)) break;
+            split = j + 1;
+          }
+        }
+        if (split) currentLine += ' ' + word.slice(0, split);
         lines.push(currentLine);
-        currentLine = words[i]!;
+        currentLine = word.slice(split);
       }
     }
     lines.push(currentLine);
@@ -534,172 +549,156 @@ export function computeBoxDimensions(
     };
   }
 
-  if (node.presentation === 'sticky-note') {
-    const cleaned = node.text.trim() || 'Заметка…';
-    const paragraphs = cleaned.split(/\r?\n/);
-    const maxSingleLine = paragraphs.reduce(
-      (acc, line) =>
-        Math.max(
-          acc,
-          estimateTextWidth(
-            line || ' ',
-            node.style.fontSize,
-            node.style.fontFamily,
-            node.style.bold,
-          ),
-        ),
-      0,
-    );
-    const width = Math.max(116, Math.min(198, Math.ceil(maxSingleLine + 38)));
-    const innerWidth = Math.max(60, width - 34);
-    const lines = wrapTextToLines(
-      cleaned,
-      innerWidth,
-      node.style.fontSize,
-      node.style.fontFamily,
-      node.style.bold,
-    );
-    const lineHeight = Math.round(node.style.fontSize * 1.34);
-    const height = Math.max(44, Math.ceil(lines.length * lineHeight + 20));
-    return { width, height };
-  }
-
+  const sticky = node.presentation === 'sticky-note';
+  const { fontSize, fontFamily, bold, italic } = node.style;
+  const text = shapeLabel(node);
+  const singleLine = text.split(/\r?\n/).reduce((max, line) =>
+    Math.max(max, estimateTextWidth(line, fontSize, fontFamily, bold ? 700 : 500, italic)), 0);
   const baseWidth = node.geometry.width ?? 180;
-  const singleLineWidth = estimateTextWidth(
-    node.text,
-    node.style.fontSize,
-    node.style.fontFamily,
-    node.style.bold,
-  );
-
-  // Для стандартных прямоугольников сохраняем точную историческую формулу расчёта
-  if (shape === 'rounded' || shape === 'rect') {
-    const targetWidth = Math.max(
-      110,
-      Math.min(340, Math.max(baseWidth, Math.min(300, singleLineWidth + 32))),
-    );
-    const innerWidth = Math.max(76, targetWidth - 28);
-    const lines = wrapTextToLines(
-      node.text,
-      innerWidth,
-      node.style.fontSize,
-      node.style.fontFamily,
-      node.style.bold,
-    );
-    const lineHeight = Math.round(node.style.fontSize * 1.32);
-    const computedHeight = Math.max(
-      node.geometry.height ?? 42,
-      lines.length * lineHeight + 20,
-    );
-
-    return {
-      width: targetWidth,
-      height: computedHeight,
-    };
+  const baseHeight = node.geometry.height;
+  let width: number;
+  let height: number;
+  if (sticky) {
+    width = Math.max(116, Math.min(198, Math.ceil(singleLine + 38)));
+    height = 44;
+  } else if (shape === 'diamond') {
+    width = Math.max(154, baseWidth, Math.min(380, (singleLine + 8) / 0.56 + 16));
+    height = baseHeight ?? 78;
+  } else if (shape === 'rounded' || shape === 'rect') {
+    width = Math.max(110, baseWidth, Math.min(300, singleLine + 32));
+    height = baseHeight ?? 42;
+  } else {
+    const extra = { hexagon: 66, parallelogram: 60, pill: 48, cloud: 50, note: 40, callout: 32 };
+    width = Math.max(120, baseWidth, Math.min(320, singleLine + extra[shape]));
+    height = baseHeight ?? (shape === 'cloud' ? 56 : shape === 'callout' ? 54 : 44);
   }
+  return growShapeForText(node, { width, height }, fontSize);
+}
 
-  // Геометрически-адаптивные отступы для фигурных блоков (ромб, гексагон, облако и др.)
-  const lineHeight = Math.round(node.style.fontSize * 1.32);
+type ShapeDimensions = { width: number; height: number };
 
-  if (shape === 'diamond') {
-    const contentWidth = Math.max(86, Math.min(210, singleLineWidth + 16));
-    const lines = wrapTextToLines(
-      node.text,
-      contentWidth,
-      node.style.fontSize,
-      node.style.fontFamily,
-      node.style.bold,
-    );
-    const contentHeight = lines.length * lineHeight + 12;
-    const width = Math.max(
-      154,
-      Math.min(380, Math.max(baseWidth, Math.round(contentWidth * 1.62 + 24))),
-    );
-    const height = Math.max(
-      node.geometry.height ?? 78,
-      Math.round(contentHeight * 1.72 + 18),
-    );
-    return { width, height };
+export function computeCentralDimensions(node: MindNode): ShapeDimensions {
+  const base = { width: node.geometry.width ?? 220, height: node.geometry.height ?? 124 };
+  if (node.geometry.userSized || node.attachments.centralImageAssetId || isNonTextContent(node.content)) {
+    return base;
   }
+  return growShapeForText(node, base, node.style.fontSize);
+}
 
-  const extraX =
-    shape === 'hexagon'
-      ? 56
-      : shape === 'parallelogram'
-        ? 52
-        : shape === 'pill'
-          ? 48
-          : shape === 'cloud'
-            ? 50
-            : shape === 'note'
-              ? 40
-              : 32; // callout
+function shapeLabel(node: MindNode): string {
+  const icons = node.attachments.icons?.join('');
+  return icons ? `${icons} ${node.text}` : node.text;
+}
 
-  const targetWidth = Math.max(
-    120,
-    Math.min(360, Math.max(baseWidth, Math.min(320, singleLineWidth + extraX))),
-  );
-  const innerWidth = Math.max(72, targetWidth - extraX + 6);
-  const lines = wrapTextToLines(
-    node.text,
-    innerWidth,
-    node.style.fontSize,
-    node.style.fontFamily,
-    node.style.bold,
-  );
-  const extraY =
-    shape === 'cloud'
-      ? 34
-      : shape === 'callout'
-        ? 22 + getCalloutTailHeight(lines.length * lineHeight + 34)
-        : shape === 'note'
-          ? 26
-          : 22;
-  const computedHeight = Math.max(
-    node.geometry.height ?? (shape === 'cloud' ? 56 : shape === 'callout' ? 54 : 44),
-    Math.round(lines.length * lineHeight + extraY),
-  );
-
+// Пусть вся прямоугольная область набора, включая углы крайних строк,
+// помещается внутри контура. Для овала 0.8² + 0.6² = 1, для ромба 0.56 + 0.44 = 1.
+function shapeTextArea(node: MindNode, { width, height }: ShapeDimensions) {
+  const central = node.kind === 'central';
+  const shape = central
+    ? (node.attachments.centralImageAssetId ? 'rect' : resolveCentralShape(node.style.centralShape))
+    : resolveBoxShape(node.style.boxShape);
+  const { align, offsetX, offsetY } = central
+    ? { align: 'center' as const, offsetX: 0, offsetY: 0 }
+    : getBoxTextLayoutSpec(node.style.boxShape, width, height);
+  let scaleX = 1;
+  let scaleY = 1;
+  let padX = central ? 36 : 26;
+  let padY = central ? 24 : 20;
+  switch (shape) {
+    case 'ellipse':
+    case 'pill':
+      scaleX = 0.8;
+      scaleY = 0.6;
+      padX = padY = central ? 16 : 10;
+      break;
+    case 'diamond':
+      scaleX = 0.56;
+      scaleY = 0.44;
+      padX = padY = central ? 22 : 16;
+      break;
+    case 'cloud':
+      padX = 38;
+      padY = central ? 34 : 28;
+      break;
+    case 'hexagon':
+      padX = 66;
+      break;
+    case 'parallelogram':
+      padX = 60;
+      break;
+    case 'note':
+      padX = 36;
+      padY = 24;
+      break;
+    case 'callout':
+      padY = 16 + getCalloutTailHeight(height);
+      break;
+  }
   return {
-    width: targetWidth,
-    height: computedHeight,
+    align, offsetX, offsetY, scaleX, scaleY, padX, padY,
+    innerWidth: Math.max(1, (width - Math.min(padX, width * 0.6)) * scaleX),
+    innerHeight: Math.max(1, (height - Math.min(padY, height * 0.75)) * scaleY),
   };
 }
 
-export function computeCentralDimensions(node: MindNode): { width: number; height: number } {
-  const baseW = node.geometry.width ?? 220;
-  const baseH = node.geometry.height ?? 124;
-  if (node.geometry.userSized || node.attachments.centralImageAssetId) {
-    return { width: baseW, height: baseH };
+function measureShapeLabel(node: MindNode, innerWidth: number, fontSize: number) {
+  const { fontFamily, bold, italic } = node.style;
+  const weight = bold ? 700 : 500;
+  const lines = wrapTextToLines(shapeLabel(node), innerWidth, fontSize, fontFamily, weight, italic, true);
+  const lineHeight = fontSize * 1.28;
+  const width = lines.reduce((max, line) =>
+    Math.max(max, estimateTextWidth(line, fontSize, fontFamily, weight, italic)), 0);
+  return { lines, lineHeight, width, height: lines.length * lineHeight, fontSize };
+}
+
+function growShapeForText(node: MindNode, base: ShapeDimensions, fontSize: number): ShapeDimensions {
+  const area = shapeTextArea(node, base);
+  let label = measureShapeLabel(node, area.innerWidth, fontSize);
+  let width = base.width;
+  if (label.width > area.innerWidth) {
+    // Длинное слово расширяет блок. После этого меняются переносы остальных слов.
+    width = Math.ceil(label.width / area.scaleX + area.padX + 2);
+    label = measureShapeLabel(node, shapeTextArea(node, { ...base, width }).innerWidth, fontSize);
   }
+  let height = base.height;
+  if (label.height > area.innerHeight) {
+    const padY = node.kind === 'box' && node.style.boxShape === 'callout' ? 28 : area.padY;
+    height = Math.ceil(label.height / area.scaleY + padY);
+  }
+  return { width, height };
+}
 
-  const shape = resolveCentralShape(node.style.centralShape);
-  const iconPrefix = node.attachments.icons?.length ? node.attachments.icons.join('') + ' ' : '';
-  const fullText = `${iconPrefix}${node.text}`;
-  const innerW = getCentralTextInnerWidth(shape, baseW);
-  const lines = wrapTextToLines(
-    fullText,
-    innerW,
-    node.style.fontSize,
-    node.style.fontFamily,
-    node.style.bold,
-  );
-  const lineHeight = node.style.fontSize * 1.28;
-  const textH = lines.length * lineHeight;
+// Размер в стиле — пользовательский максимум. Подгонка при перетаскивании
+// вычисляется заново по геометрии и не накапливает округления в документе.
+export function computeShapeTextLayout(node: MindNode, dims: ShapeDimensions) {
+  const area = shapeTextArea(node, dims);
+  const measure = (size: number) => measureShapeLabel(node, area.innerWidth, size);
+  const fits = (label: ReturnType<typeof measure>) =>
+    label.width <= area.innerWidth && label.height <= area.innerHeight;
+  let label = measure(node.style.fontSize);
+  if (!fits(label)) {
+    let lo = 0;
+    let hi = node.style.fontSize;
+    for (let i = 0; i < 16; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(measure(mid))) lo = mid;
+      else hi = mid;
+    }
+    label = measure(lo);
+  }
+  const x = node.geometry.x + area.offsetX - (area.align === 'left' ? area.innerWidth / 2 : 0);
+  const startY = node.geometry.y + area.offsetY - label.height / 2 + label.fontSize * 0.88;
+  return { ...area, ...label, x, startY };
+}
 
-  const minH =
-    shape === 'diamond'
-      ? Math.round(textH * 1.62 + 34)
-      : shape === 'cloud'
-        ? Math.round(textH + 54)
-        : shape === 'ellipse'
-          ? Math.round(textH + 46)
-          : Math.round(textH + 38);
-
-  return {
-    width: baseW,
-    height: Math.max(baseH, minH),
-  };
+// Общая геометрия черновика и результата. После ручного сжатия при вводе
+// сохраняем уже видимый кегль и увеличиваем только недостающие размеры.
+export function computeTextEditDimensions(node: MindNode, text: string, doc: MapDocument) {
+  const next = text === node.text ? node : { ...node, text };
+  const dims = node.kind === 'central' ? computeCentralDimensions(next) : computeBoxDimensions(next, doc);
+  if (next === node || !node.geometry.userSized || isNonTextContent(node.content) ||
+      isFramelessPresentationNode(node)) return dims;
+  return growShapeForText(next, dims, computeShapeTextLayout(node, dims).fontSize);
 }
 
 export interface SpeedPillMetrics {

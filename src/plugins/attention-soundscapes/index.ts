@@ -247,6 +247,7 @@ export const attentionSoundscapesPlugin: MindMapixPlugin = {
           node,
           onClosePopup,
         }),
+      nodeTab: 'thinking',
       renderNodeSection: ({ doc, editor, isDark, node, selectedNodeIds }) =>
         React.createElement(AttentionNodeInspectorSection, {
           doc,

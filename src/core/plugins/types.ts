@@ -647,6 +647,7 @@ export interface CanvasOverlayContribution {
  */
 export interface InspectorSectionContribution {
   id: string;
+  nodeTab?: 'content' | 'thinking';
   renderNodeSection?: (
     ctx: PluginEditorContext & { node: MindNode; selectedNodeIds: string[] },
   ) => React.ReactNode;

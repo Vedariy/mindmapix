@@ -171,6 +171,7 @@ export const cognitivePhysicsPlugin: MindMapixPlugin = {
   inspectorSections: [
     {
       id: 'cognitive-physics-inspector',
+      nodeTab: 'thinking',
       renderNodeSection: (ctx) => <CognitivePhysicsInspectorSection {...ctx} />,
     },
   ],

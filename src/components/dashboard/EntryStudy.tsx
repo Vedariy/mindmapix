@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useRef, useState } from 'react';
+import type { EntryVariant } from './entryVariant';
 import { Activity, X } from 'lucide-react';
 
 const key = 'mindmapix:entry-study:1';
@@ -19,7 +20,13 @@ const labels = {
   voluntary: 'Вернулся по своей инициативе',
 };
 type Mark = keyof typeof labels;
+type Exposure = { variant: EntryVariant; preview: boolean };
 type Visit = {
+  variant?: EntryVariant;
+  preview?: boolean;
+  guide?: number;
+  help?: number;
+  prompt?: number;
   day: string;
   path?: Path;
   first?: number;
@@ -41,7 +48,7 @@ function read(): Visit[] | null {
 }
 
 // Clock starts when Home opens. Only deliberate actions are counted, never pointer movement.
-export function useEntryStudy(enabled: boolean) {
+export function useEntryStudy(enabled: boolean, exposure?: Exposure) {
   const [visits, setVisits] = useState(read);
   const [error, setError] = useState(false);
   const started = useRef(performance.now());
@@ -60,7 +67,7 @@ export function useEntryStudy(enabled: boolean) {
   }
   function update(fn: (v: Visit, ms: number) => void) {
     if (!enabled || !saved.current) return;
-    const v = current.current ?? { day: day(), marks: {} };
+    const v: Visit = current.current ?? { day: day(), marks: {}, ...exposure };
     fn(v, Math.round(performance.now() - started.current));
     const list = current.current ? saved.current.slice(0, -1) : saved.current;
     current.current = v;
@@ -70,6 +77,14 @@ export function useEntryStudy(enabled: boolean) {
   useEffect(() => {
     if (enabled && saved.current && !current.current) update(() => {});
   }, [enabled]);
+  // Home may still be waiting for the library when this visit starts.
+  useEffect(() => {
+    if (exposure && !current.current?.variant) update(v => Object.assign(v, exposure));
+  }, [enabled, exposure]);
+  function note(action: 'guide' | 'help' | 'prompt') {
+    if (current.current?.[action] !== undefined) return;
+    update((visit, ms) => { visit[action] ??= ms; });
+  }
   function record(path: Path, event: 'act' | 'content' | 'created' = 'act') {
     if (event === 'content' && current.current?.content !== undefined) return;
     update((v, ms) => {
@@ -98,7 +113,7 @@ export function useEntryStudy(enabled: boolean) {
         onClick={() => dialog.current?.showModal()}
       >
         <Activity size={16} />
-        {visits && <small>Опыт</small>}
+        {exposure ? <small>Исследование входа · {exposure.variant}{exposure.preview ? ' · просмотр' : ''}</small> : visits && <small>Опыт</small>}
       </button>
       <dialog
         className="entry-study"
@@ -110,7 +125,9 @@ export function useEntryStudy(enabled: boolean) {
         </button>
         <h2>Исследование входа</h2>
         <p>
-          Только в этом браузере. Хранятся день, первый выбранный путь, время до
+          {exposure && <>Вариант {exposure.variant}{exposure.preview ? ' (предпросмотр)' : ''}. </>}
+          Только в этом браузере. Хранятся день, вариант, открытие гида и подсказок,
+          выбор вопроса, первый выбранный путь, время до
           действий и ваши отметки. Тексты и движения указателя не записываются.
           До 50 посещений, включая входы без действий.
         </p>
@@ -187,5 +204,5 @@ export function useEntryStudy(enabled: boolean) {
       </dialog>
     </>
   );
-  return { record, panel: enabled ? panel : null };
+  return { record, note, panel: enabled ? panel : null };
 }

@@ -14,7 +14,6 @@ const slots = [
   [15, 54],
   [61, 14],
 ];
-export const capacity = slots.length;
 export const returnKey = 'mindmapix-universe-return-v1';
 // Pointer placement uses the actual field dimensions. The sparse automatic
 // layout below is only for maps that have never had a position.
@@ -24,6 +23,7 @@ export function nearestSpot(
   box: { width: number; height: number },
   except?: string,
   exclusion?: ReturnType<typeof horizonZone>,
+  spacing = 62,
 ): Place | null {
   const w = box.width || 800,
     h = box.height || 500;
@@ -37,7 +37,7 @@ export function nearestSpot(
   // Check the exact intersections before falling back to the collision search.
   const clear = (a: number, b: number) =>
     a >= 26 && a <= w - 26 && b >= 26 && b <= h - 26 &&
-    others.every(([cx, cy]) => Math.hypot(a - cx, b - cy) >= 62);
+    others.every(([cx, cy]) => Math.hypot(a - cx, b - cy) >= spacing);
   const distance = Math.hypot(x - zone.x, y - zone.y);
   if (distance < zone.radius) {
     const r = zone.radius + 0.01;
@@ -70,40 +70,47 @@ export function nearestSpot(
   return null;
 }
 
-function available(places: Layout['places'], point: Place, except?: string) {
-  return Object.entries(places).every(
-    ([id, p]) =>
-      id === except ||
-      p.sector !== point.sector ||
-      Math.abs(p.x - point.x) >= 26 ||
-      Math.abs(p.y - point.y) >= 21,
-  );
+// Older backups use independent sector coordinates. Keep existing positions
+// first, then distribute overlapping and new stars over the same plane.
+function singlePlane(state: Layout, ids: string[]): Layout {
+  const keep = new Set(ids);
+  const places: Layout['places'] = Object.create(null);
+  const occupied: Place[] = [];
+  const distance = (a: Place, b: Place) => (1.6 * (a.x - b.x)) ** 2 + (a.y - b.y) ** 2;
+  const gap = Math.min(15, 65 / Math.sqrt(Math.max(1, ids.length)));
+  const saved = Object.entries(state.places).filter(([id]) => keep.has(id))
+    .sort(([, a], [, b]) => a.sector - b.sector);
+  for (const [id, p] of saved) {
+    if (p.sector && occupied.some(other => distance(p, other) < gap ** 2)) continue;
+    places[id] = { ...p, sector: 0 };
+    occupied.push(places[id]);
+  }
+  let index = 0;
+  for (const id of ids) {
+    if (places[id]) continue;
+    let best: Place | undefined;
+    let score = -1;
+    // Sample the spiral in batches. Prefer a free initial anchor, then the
+    // candidate with the largest clearance from its nearest neighbour.
+    for (let trial = 0; trial < 32; trial++, index++) {
+      const angle = index * 2.39996323;
+      const r = Math.sqrt((index * 0.41421356) % 1);
+      const [x, y] = slots[index] ?? [50 + 43*r*Math.cos(angle), 50 + 39*r*Math.sin(angle)];
+      const p = { x, y, sector: 0 };
+      let clearance = Infinity;
+      for (const other of occupied) clearance = Math.min(clearance, distance(p, other));
+      if (clearance > score) { best = p; score = clearance; }
+      if (index < slots.length && clearance >= gap ** 2) { index++; break; }
+    }
+    places[id] = best!;
+    occupied.push(best!);
+  }
+  return { places, links: state.links.filter(([a, b]) => a !== b && keep.has(a) && keep.has(b)) };
 }
 
-// Stable placement is independent of edits, library sorting, filters and search.
 export function reconcileLayout(state: Layout, maps: MapSummary[]): Layout {
-  const ids = new Set(maps.map((m) => m.id));
-  const places = Object.fromEntries(Object.entries(state.places).filter(([id]) => ids.has(id)));
-  const candidates = slots.map(([x, y]) => ({ x, y, sector: 0 }));
-  let sector = 0;
-  let index = 0;
-  for (const map of [...maps].sort(
-    (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
-  )) {
-    if (Object.hasOwn(places, map.id)) continue;
-    for (;;) {
-      const point = { ...candidates[index], sector };
-      if (++index === capacity) {
-        index = 0;
-        sector++;
-      }
-      if (available(places, point)) {
-        places[map.id] = point;
-        break;
-      }
-    }
-  }
-  return { places, links: state.links.filter(([a, b]) => a !== b && ids.has(a) && ids.has(b)) };
+  const sorted = [...maps].sort((a,b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  return singlePlane(state, sorted.map(m => m.id));
 }
 export function edgesFor(maps: MapSummary[], state: Layout) {
   const ids = new Set(maps.map((m) => m.id));
@@ -138,23 +145,8 @@ export function returning(): ReturnView | null {
   }
 }
 
-// Keep a folder together in the normal six-map Home sectors. Existing
-// positions and links, including hand-placed stars, are left untouched.
+// Folder boundaries belong to disk discovery only.
 export function placeDiscoveries(layout: Layout, added: Map<string, string>) {
-  const places = { ...layout.places };
-  for (const id of added.keys()) delete places[id];
-  const first = Object.values(places).reduce((n, p) => Math.max(n, p.sector + 1), 0);
-  let sector = first,
-    slot = 0,
-    folder = '';
-  for (const [id, path] of [...added].sort((a, b) => a[1].localeCompare(b[1]))) {
-    if (slot && (slot === capacity || path !== folder)) {
-      sector++;
-      slot = 0;
-    }
-    folder = path;
-    const [x, y] = slots[slot++];
-    places[id] = { x, y, sector };
-  }
-  return { layout: { ...layout, places }, first };
+  const ids = new Set([...Object.keys(layout.places), ...added.keys()]);
+  return { layout: singlePlane(layout, [...ids]) };
 }

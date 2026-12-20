@@ -28,7 +28,7 @@ const maps: MapSummary[] = Array.from({ length: 8 }, (_, i) => ({
 const empty = { places: {}, links: [] };
 it('keeps positions through reordering, additions and removal', () => {
   const first = reconcileLayout(empty, maps);
-  expect(first.places['6'].sector).toBe(1);
+  expect(first.places['6'].sector).toBe(0);
   const next = reconcileLayout({ ...first, links: [['1', '0']] }, maps.slice(1).reverse());
   expect(next.places['7']).toEqual(first.places['7']);
   expect(next.links).toEqual([]);
@@ -46,6 +46,30 @@ it('uses provenance once and never invents links from proximity', () => {
     { a: '0', b: '1', kind: 'Подкарта' },
   ]);
 });
+it('shows seven maps from five legacy sectors together and retains links', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const el = document.createElement('div');
+  const root = createRoot(el);
+  const seven = maps.slice(0, 7);
+  const places = Object.fromEntries(seven.map(({id}, i) =>
+    [id, { x: i < 5 ? 33 : 76, y: 25, sector: i % 5 }]));
+  localStorage.setItem(layoutKey, JSON.stringify({ places, links: [['0','4']] }));
+  try {
+    await act(() => root.render(<Universe maps={seven} all={seven} expanded
+      open={vi.fn()} remove={vi.fn()} home={vi.fn()} library={vi.fn()} create={vi.fn()} />));
+    expect(el.querySelectorAll('[data-map-star]')).toHaveLength(7);
+    expect(el.querySelector('[aria-label="Следующая область"]')).toBeNull();
+    const result = readLayout();
+    expect(result.links).toEqual([['0','4']]);
+    expect(new Set(Object.values(result.places).map(p => p.x + ',' + p.y)).size).toBe(7);
+    expect(reconcileLayout(result, seven)).toEqual(result);
+  } finally {
+    await act(() => root.unmount());
+    localStorage.removeItem(layoutKey);
+    vi.unstubAllGlobals();
+  }
+});
+
 it('links across sectors, follows a link, unlinks and remembers the open star', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const el = document.createElement('div');
@@ -70,7 +94,7 @@ it('links across sectors, follows a link, unlinks and remembers the open star', 
     );
     await click('[data-map-star="0"]');
     await click('.uni-buttons button:nth-child(2)');
-    await click('[aria-label="Следующая область"]');
+    expect(el.querySelectorAll('[data-map-star]')).toHaveLength(8);
     await click('[data-map-star="7"]');
     expect(readLayout().links).toEqual([['0', '7']]);
     await click('.uni-related button');
@@ -182,7 +206,6 @@ it('previews backed-up maps across sectors without losing the original position'
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const el = document.createElement('div');
   const root = createRoot(el);
-  const lastSector = { current: 0 };
   const render = async (backupFocus?: string, backupIds?: Set<string>) => {
     await act(async () =>
       root.render(
@@ -190,7 +213,6 @@ it('previews backed-up maps across sectors without losing the original position'
           maps={maps}
           all={maps}
           expanded
-          lastSector={lastSector}
           create={vi.fn()}
           library={vi.fn()}
           home={vi.fn()}
@@ -209,7 +231,6 @@ it('previews backed-up maps across sectors without losing the original position'
     await render('7', new Set(['0', '7']));
     expect(el.querySelector('[data-backup-focus="true"]')?.getAttribute('data-map-star')).toBe('7');
     await render();
-    expect(lastSector.current).toBe(0);
     expect(el.querySelector('[data-map-star="0"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());

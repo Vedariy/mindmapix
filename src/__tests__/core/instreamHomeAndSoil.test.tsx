@@ -1,3 +1,4 @@
+import { setLanguage } from '../../core/model/interfaceLanguage';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import ReactDOM from 'react-dom/client';
@@ -52,6 +53,7 @@ import {
   buildWorkspaceBackupArchive,
   restoreWorkspaceBackupToRepository,
 } from '../../io/omx/workspaceBackupCodec';
+import { prepareWorkspaceBackup } from '../../io/omx/workspaceBackupCodec';
 import { mapRepository } from '../../io/storage/mapRepository';
 import { BUILTIN_PLUGINS, registerBuiltinPlugins } from '../../plugins';
 
@@ -109,6 +111,132 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     }
   });
 
+  it('создаёт пространство из галактики и возвращается ко всем картам', async () => {
+    await mapRepository.saveMap(createEmptyMapDocument('Существующая карта'), {});
+    const client = new QueryClient();
+    try {
+      await act(async () => {
+        root.render(<QueryClientProvider client={client}><DashboardView onOpenMap={vi.fn()} /></QueryClientProvider>);
+      });
+      await vi.waitFor(() => expect(container.querySelector('.uni-expand')).not.toBeNull());
+      await act(async () => container.querySelector<HTMLButtonElement>('.uni-expand')!.click());
+      await act(async () => container.querySelector<HTMLButtonElement>('.sky-spaces button')!.click());
+      const name = container.querySelector<HTMLInputElement>('.sky-create input')!;
+      await act(async () => { setNativeControlValue(name, 'Личный сад'); });
+      await act(async () => container.querySelector<HTMLButtonElement>('.sky-create [type=submit]')!.click());
+      const picker = () => container.querySelector<HTMLSelectElement>('.sky-spaces select')!;
+      await vi.waitFor(() => expect(picker().selectedOptions[0]?.textContent).toBe('Личный сад'));
+      expect(container.querySelectorAll('[data-map-star]')).toHaveLength(0);
+      await act(async () => container.querySelector<HTMLButtonElement>('.universe header button')!.click());
+      expect(container.querySelector('.entry-scenes, .first-question, .first-guide-toggle')).toBeNull();
+      const homePicker = container.querySelector<HTMLSelectElement>('.thought-header .thought-workspace select')!;
+      expect(homePicker.selectedOptions[0]?.textContent).toBe('Личный сад');
+      const draft = container.querySelector<HTMLTextAreaElement>('[data-testid="emergence-mouth-input"]')!;
+      await act(async () => { setNativeControlValue(draft, 'Черновик мысли'); });
+      const homeGarden = homePicker.value;
+      const chooseHome = async (id: string) => act(async () => {
+        homePicker.value = id;
+        homePicker.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await chooseHome('all');
+      expect(container.querySelectorAll('[data-map-star]')).toHaveLength(1);
+      await chooseHome(homeGarden);
+      expect(draft.value).toBe('Черновик мысли');
+      expect(document.activeElement).toBe(draft);
+      expect(container.querySelector('.thought-intro h1')?.textContent).toContain('О чём вы');
+      expect(container.querySelector('.uni-mini')).not.toBeNull();
+      expect(container.querySelectorAll('[data-map-star]')).toHaveLength(0);
+      await act(async () => container.querySelector<HTMLButtonElement>('.uni-expand')!.click());
+      expect(picker().selectedOptions[0]?.textContent).toBe('Личный сад');
+      const garden = picker().value;
+      const switchTo = async (id: string) => act(async () => {
+        picker().value = id;
+        picker().dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await act(async () => container.querySelector<HTMLButtonElement>('.universe header button')!.click());
+      await act(async () => container.querySelector<HTMLButtonElement>('.home-universe')!.click());
+      expect(picker().value).toBe('all');
+      const star = () => container.querySelector<HTMLButtonElement>('[data-map-star]')!;
+      const original = star().dataset.mapStar;
+      const toggleGarden = async () => {
+        await act(async () => star().click());
+        await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.uni-buttons button'))
+          .find(button => button.textContent === 'Показать в…')!.click());
+        const label = Array.from(container.querySelectorAll<HTMLLabelElement>('.map-spaces label'))
+          .find(item => item.textContent === 'Личный сад')!;
+        await act(async () => label.querySelector('input')!.click());
+        await act(async () => container.querySelector<HTMLButtonElement>('.map-spaces .btn-primary')!.click());
+      };
+      await toggleGarden();
+      await vi.waitFor(() => expect(container.querySelector('.map-spaces')).toBeNull());
+      expect(container.querySelectorAll('[data-map-star]')).toHaveLength(1);
+      expect((await prepareWorkspaceBackup({ workspaceId: garden })).maps.map(m => m.document.id)).toEqual([original]);
+      await switchTo(garden);
+      await vi.waitFor(() => expect(star()?.dataset.mapStar).toBe(original));
+      await toggleGarden();
+      await vi.waitFor(() => expect(star()).toBeNull());
+      await switchTo('all');
+      expect(star().dataset.mapStar).toBe(original);
+      expect(await mapRepository.listSummaries()).toHaveLength(1);
+    } finally {
+      client.clear();
+      const created = (await mapRepository.listWorkspaces()).find(ws => ws.name === 'Личный сад');
+      if (created) await mapRepository.deleteWorkspace(created.id);
+    }
+  });
+
+  it('переключает язык Home без потери черновика', async () => {
+    const client = new QueryClient();
+    const key = 'mindmapix:ui-language';
+    const previous = localStorage.getItem(key);
+    try {
+      await act(async () => {
+        root.render(<QueryClientProvider client={client}><DashboardView onOpenMap={vi.fn()} /></QueryClientProvider>);
+      });
+      await vi.waitFor(() => expect(container.querySelector('.home-language select')).not.toBeNull());
+      const input = container.querySelector<HTMLTextAreaElement>('[data-testid="emergence-mouth-input"]')!;
+      const select = container.querySelector<HTMLSelectElement>('.home-language select')!;
+      const choose = async (value: string) => act(async () => {
+        select.focus();
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await choose('en');
+      expect(container.textContent).toContain('Map view');
+      expect(container.textContent).toContain('Guide');
+      await act(async () => { setNativeControlValue(input, 'Мой текст'); });
+      await choose('zh-CN');
+      expect(input.value).toBe('Мой текст');
+      expect(document.documentElement.lang).toBe('zh-CN');
+      expect(localStorage.getItem(key)).toBe('zh-CN');
+      await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    } finally {
+      await act(async () => { setLanguage(previous ?? 'ru'); });
+      if (previous === null) localStorage.removeItem(key);
+      client.clear();
+    }
+  });
+
+  it.each(['A', 'B', 'C'])('сразу фокусирует ввод мысли на Home %s', async variant => {
+    const key = 'mindmapix:entry-variant:1';
+    const previous = localStorage.getItem(key);
+    const client = new QueryClient();
+    try {
+      localStorage.setItem(key, variant);
+      await act(async () => {
+        root.render(<QueryClientProvider client={client}><DashboardView onOpenMap={vi.fn()} /></QueryClientProvider>);
+      });
+      await vi.waitFor(() => {
+        expect(container.querySelector('.first-question')?.getAttribute('data-variant')).toBe(variant);
+        expect(document.activeElement).toBe(container.querySelector('[data-testid="emergence-mouth-input"]'));
+      });
+    } finally {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+      client.clear();
+    }
+  });
+
   it('запускает гид только внутри первой карты и учитывает уже введённую тему', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const open = vi.fn();
@@ -117,6 +245,9 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     });
     await act(async () => { await new Promise(r => setTimeout(r, 40)); });
     expect(container.querySelector('.entry-guide')).toBeNull();
+    expect(container.querySelector('.thought-version')?.textContent).toBe(
+      'v' + (await import('../../../package.json')).version,
+    );
     expect(onboardingStore.state.activeTrackId).toBeNull();
     const input = container.querySelector<HTMLTextAreaElement>('.entry-composer textarea')!;
     await act(async () => { setNativeControlValue(input, 'Моё путешествие'); });
@@ -294,6 +425,7 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     await render();
     expect(container.querySelector('.entry-scenes')).toBeNull();
     expect(container.querySelector('.return-seed')).not.toBeNull();
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="emergence-mouth-input"]'));
     expect(container.querySelector('.field-horizon .note-horizon')).not.toBeNull();
     expect(container.querySelector('.note-shore')?.textContent).toContain('Чайки');
     expect(container.querySelector('.note-shore')?.textContent).not.toContain('Чужая');
@@ -342,7 +474,7 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
         </QueryClientProvider>,
       );
     });
-    await vi.waitFor(() => expect(container.querySelector('.entry-scenes')).not.toBeNull());
+    await vi.waitFor(() => expect(container.querySelector('.first-question')).not.toBeNull());
     const portal = container.querySelector('.thought-portal')!;
     const surface = portal.closest('.dashboard-main');
     expect(surface?.getAttribute('data-theme')).toBe('dark');
@@ -357,6 +489,23 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
       expect(button).toBeDefined();
       await act(async () => { button!.click(); });
     };
+    expect(portal.querySelector('.entry-scenes, .uni-expand, [aria-label="Мои записи"], [aria-label="Настройки"], [aria-label="Поиск по картам"]')).toBeNull();
+    expect(portal.querySelector('.thought-footer .first-help')).not.toBeNull();
+    const toggle = portal.querySelector<HTMLButtonElement>('.thought-surface')!;
+    await act(async () => { input.blur(); toggle.click(); });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(portal.querySelector<HTMLElement>('.emergence-surfaces-row')!.hidden).toBe(false);
+    await act(async () => { portal.querySelector<HTMLButtonElement>('[data-testid="emergence-surface-speed"]')!.click(); });
+    expect(toggle.textContent).toContain('Капсулы');
+    expect(document.activeElement).toBe(input);
+    await act(async () => { setNativeControlValue(input, 'Черновик'); });
+    await press('Не знаете, с чего начать?');
+    await press('Найти решение');
+    expect(portal.querySelector('h1')?.textContent).toContain('Какую задачу');
+    expect(input.value).toBe('Черновик');
+    await act(async () => { setNativeControlValue(input, ''); });
+    await press('Выбрать другой вопрос');
+    await press('Покажите, как это работает');
     expect(portal.querySelectorAll('.entry-scene')).toHaveLength(3);
     await press('Просто начать');
     const seed = () => portal.querySelector<HTMLInputElement>('.seed-center input')!;
@@ -416,9 +565,9 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
         </QueryClientProvider>,
       );
     });
-    await vi.waitFor(() => expect(container.querySelector('.entry-scenes')).not.toBeNull());
+    await vi.waitFor(() => expect(container.querySelector('.first-question')).not.toBeNull());
     const portal = container.querySelector('.thought-portal')!;
-    for (const label of ['Разобраться', 'Море', 'Связать с темой «Музыка»', 'А что, если…']) {
+    for (const label of ['Не знаете, с чего начать?', 'Покажите, как это работает', 'Разобраться', 'Море', 'Связать с темой «Музыка»', 'А что, если…']) {
       const button = Array.from(portal.querySelectorAll('button')).find(
         b => (b.getAttribute('aria-label') ?? b.textContent) === label,
       );
@@ -604,7 +753,7 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     expect(archive.soilSeedCount).toBe(1);
 
     // Восстанавливаем поверх существующей базы (вызывает коллизию ID и ремаппинг map1.id -> новый ID)
-    const restored = await restoreWorkspaceBackupToRepository(archive.bytes);
+    const restored = await restoreWorkspaceBackupToRepository(archive.bytes, 'copy');
     expect(restored.restoredMaps).toBe(1);
     expect(restored.restoredSoilSeeds).toBe(1);
 
@@ -1157,6 +1306,7 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
     });
 
     expect(container.querySelectorAll('[data-map-star]')).toHaveLength(4);
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="emergence-mouth-input"]'));
     await act(async () => container.querySelector<HTMLButtonElement>('.uni-expand')!.click());
     expect(container.querySelectorAll('.uni-edges path')).toHaveLength(2);
     await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="universe-library"]')!.click());

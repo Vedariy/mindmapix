@@ -20,7 +20,7 @@ import {
   type ReferenceMapSplitRequest,
   RootsPopover,
 } from '../components/horizon/RootsPopover';
-import { NodeInspector } from '../components/inspector/NodeInspector';
+import { NodeInspector, type InspectorTab } from '../components/inspector/NodeInspector';
 import { OutlineDrawer } from '../components/outline/OutlineDrawer';
 import { PresentationOverlay } from '../components/presentation/PresentationOverlay';
 import { AppSettingsModal } from '../components/settings/AppSettingsModal';
@@ -82,7 +82,8 @@ import { printVectorMapToPdf, renderMapPdfBlob } from '../io/exporters/pdfExport
 import { renderHiDpiPngBlob, triggerFileDownload } from '../io/exporters/pngExporter';
 import { renderStandaloneSvg } from '../io/exporters/svgExporter';
 import { encodeOmxArchive } from '../io/omx/omxCodec';
-import { BackupDialog, type BackupRequest } from '../components/dashboard/BackupDialog';
+import { chooseMapImport } from '../components/dashboard/importConflict';
+import { CopyWarning, BackupDialog, type BackupRequest } from '../components/dashboard/BackupDialog';
 import { isWorkspaceBackupArchive, type BackupContents } from '../io/omx/workspaceBackupCodec';
 import {
   mapDetailQueryOptions,
@@ -106,15 +107,19 @@ export interface MapEditorSearch {
   horizon?: string;
 }
 
+function searchText(value: unknown): string | undefined {
+  return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
+}
+
 export const mapEditorRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/map/$mapId',
   validateSearch: (search: Record<string, unknown>): MapEditorSearch => ({
-    overview: search.overview === '1' ? '1' : undefined,
-    focus: typeof search.focus === 'string' ? search.focus : undefined,
+    overview: (search.overview === '1' || search.overview === 1) ? '1' : undefined,
+    focus: searchText(search.focus),
     panel: search.panel === 'content' || search.panel === 'style' ? search.panel : undefined,
-    guide: typeof search.guide === 'string' ? search.guide : undefined,
-    horizon: typeof search.horizon === 'string' ? search.horizon : undefined,
+    guide: searchText(search.guide),
+    horizon: searchText(search.horizon),
   }),
   component: MapEditorRoutePage,
 });
@@ -152,15 +157,15 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         remember({ ...view, origin: { x, y } });
       }
     }
-    void navigate({ to: '/' });
-  }, [navigate]);
+    void navigate({ to: '/', search: { view: search.view } });
+  }, [navigate, search.view]);
   const queryClient = useQueryClient();
 
   const { data: bundle, isLoading } = useQuery(mapDetailQueryOptions(mapId));
   const { data: allMaps = [] } = useQuery(mapsListQueryOptions());
   const { data: allWorkspaces = [] } = useQuery(workspacesListQueryOptions());
   const createMapMutation = useCreateMapMutation();
-  const importMapMutation = useImportMapFileMutation();
+  const importMapMutation = useImportMapFileMutation(chooseMapImport, mapId);
   const extractSubmapMutation = useExtractSubtreeToSubmapMutation();
   const sproutProjectedMapMutation = useSproutProjectedMapMutation();
 
@@ -200,7 +205,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [inspectorOpen, setInspectorOpen] = useState(search.overview !== '1' && onboardingStore.state.firstGuideMapId !== mapId);
-  const [inspectorTab, setInspectorTab] = useState<'style' | 'content'>(search.panel ?? 'style');
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>(search.panel ?? 'style');
   const [filePreview, setFilePreview] = useState<FilePreviewRequest | null>(null);
   const [webResource, setWebResource] = useState<WebResourceRequest | null>(null);
   const closeWebResource = useCallback(() => setWebResource(null), []);
@@ -528,9 +533,13 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           zoom: z,
         });
       });
-    } else if (bundle.document.viewport.x === 0 && bundle.document.viewport.y === 0) {
+    } else if (search.overview || (bundle.document.viewport.x === 0 && bundle.document.viewport.y === 0)) {
       requestAnimationFrame(() => {
         editor.fitToViewport(window.innerWidth, window.innerHeight, search.overview ? 175 : 90);
+      });
+    } else {
+      requestAnimationFrame(() => {
+        if (editor.store.state.doc.id === mapId) editor.restoreOpeningViewport();
       });
     }
   }, [bundle, editor, handleOpenAttachedFiles, search.focus, search.guide, search.horizon, search.overview, splitWidthPct]);
@@ -645,7 +654,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       void navigate({
         to: '/map/$mapId',
         params: { mapId: newMapId },
-        search: {},
+        search: ({ view }) => ({ view }),
       });
     },
     [collectAllAssetBlobs, editor, navigate, queryClient],
@@ -676,7 +685,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       await navigate({
         to: '/map/$mapId',
         params: { mapId: targetMapId },
-        search: focusNodeId ? { focus: focusNodeId } : {},
+        search: ({ view }) => ({ view, focus: focusNodeId }),
       });
     },
     [editor, navigate, queryClient],
@@ -727,7 +736,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       void navigate({
         to: '/map/$mapId',
         params: { mapId: sproutedDoc.id },
-        search: {},
+        search: ({ view }) => ({ view }),
       });
     },
     [editor, navigate, queryClient, sproutProjectedMapMutation],
@@ -752,7 +761,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       void navigate({
         to: '/map/$mapId',
         params: { mapId: sproutedDoc.id },
-        search: {},
+        search: ({ view }) => ({ view }),
       });
     },
     [editor, navigate, queryClient],
@@ -783,7 +792,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       void navigate({
         to: '/map/$mapId',
         params: { mapId: subDoc.id },
-        search: {},
+        search: ({ view }) => ({ view }),
       });
     },
     [collectAllAssetBlobs, editor, extractSubmapMutation, navigate],
@@ -869,13 +878,14 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         file,
         workspaceId: docWorkspaceId,
       });
+      if (!imported || imported.document.id === mapId) return;
       void navigate({
         to: '/map/$mapId',
         params: { mapId: imported.document.id },
-        search: {},
+        search: ({ view }) => ({ view }),
       });
     },
-    [docWorkspaceId, importMapMutation, navigate, openBackup],
+    [docWorkspaceId, importMapMutation, navigate, openBackup, mapId],
   );
 
   const handleExportSvg = useCallback(() => {
@@ -1483,7 +1493,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         <button
           type="button"
           className="btn btn-primary"
-          onClick={() => void navigate({ to: '/' })}
+          onClick={() => void navigate({ to: '/', search: { view: search.view } })}
         >
           Вернуться в Мои карты
         </button>
@@ -1601,7 +1611,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
                 void navigate({
                   to: '/map/$mapId',
                   params: { mapId: doc.id },
-                  search: {},
+                  search: ({ view }) => ({ view }),
                 });
               }}
               onOpenFileDialog={() => fileInputRef.current?.click()}
@@ -2017,6 +2027,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         </div>
       )}
 
+      {!backup && <CopyWarning open={() => openBackup()} />}
       {backup && (
         <BackupDialog request={backup.request} currentMap={backup.currentMap} workspaceId={docWorkspaceId}
           maps={allMaps} workspaces={allWorkspaces} onClose={() => setBackup(null)} />
@@ -2061,7 +2072,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           void navigate({
             to: '/map/$mapId',
             params: { mapId: created.id },
-            search: tpl.autoOpenRootAttachmentInSplit ? { guide: '1' } : {},
+            search: ({ view }) => ({ view, guide: tpl.autoOpenRootAttachmentInSplit ? '1' : undefined }),
           });
         }}
       />

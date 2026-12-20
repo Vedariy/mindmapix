@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
+import { mapSpaces } from '../../core/model/mapSpaces';
+import { MapSpacesDialog } from './MapSpacesDialog';
+import { libraryChanged } from '../../io/storage/libraryChanges';
 
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { MapStorage } from './MapStorage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUp,
   ArrowRight,
-  Check,
+
   ChevronDown,
   ChevronUp,
   CircleDot,
@@ -24,6 +28,7 @@ import {
   MoreHorizontal,
   Network,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Sparkles,
@@ -79,6 +84,7 @@ import {
 } from '../../core/store/onboardingStore';
 import { importImxArchive } from '../../io/imx/imxImporter';
 import { DiscoveryDialog } from './DiscoveryDialog';
+import { chooseMapImport } from './importConflict';
 import { BackupDialog, type BackupRequest } from './BackupDialog';
 import { isWorkspaceBackupArchive } from '../../io/omx/workspaceBackupCodec';
 import {
@@ -108,6 +114,7 @@ import { useStarArchive } from './useStarArchive';
 import { Universe } from './Universe';
 import { createId } from '../../core/model/document';
 import { placeDiscoveries, readLayout, layoutKey, remember, returning } from './universeModel';
+import { entryVariants, useEntryVariant } from './entryVariant';
 import { useEntryStudy } from './EntryStudy';
 import { ThoughtPortal } from './ThoughtPortal';
 import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
@@ -119,6 +126,7 @@ import {
 } from '../guides/guideCategories';
 import { AdminWorkbenchModal } from '../settings/AdminWorkbenchModal';
 import { AppSettingsModal } from '../settings/AppSettingsModal';
+import { applyAppUpdate, useAppUpdateState } from '../../io/appUpdate';
 import { MycorrhizaConstellationView } from './MycorrhizaConstellationView';
 import { SoilDrawerSheet } from './SoilDrawerSheet';
 
@@ -264,11 +272,16 @@ export interface DashboardOpenMapOptions {
   focusNodeId?: string;
 }
 
+export type DashboardSurface = 'home' | 'sky' | 'library';
+
 export interface DashboardViewProps {
+  surface?: DashboardSurface;
+  onSurfaceChange?: (surface: DashboardSurface) => void;
   onOpenMap: (mapId: string, options?: DashboardOpenMapOptions) => void;
 }
 
-export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
+export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface: routedSurface, onSurfaceChange }) => {
+  const { lang, t } = useLanguage();
   const queryClient = useQueryClient();
   const { data: summaries = [], isLoading } = useQuery(mapsListQueryOptions());
   const [foundFiles, setFoundFiles] = useState(new Map<string, string>());
@@ -281,15 +294,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const { data: soilSeeds = [], isLoading: loadingNotes } = useQuery(soilSeedsListQueryOptions());
 
   const createMapMutation = useCreateMapMutation();
-  const importFileMutation = useImportMapFileMutation();
+  const importFileMutation = useImportMapFileMutation(chooseMapImport);
   const deleteMapMutation = useDeleteMapMutation();
   const createWorkspaceMutation = useCreateWorkspaceMutation();
   const deleteWorkspaceMutation = useDeleteWorkspaceMutation();
+  const [projection, setProjection] = useState<MapSummary | null>(null);
   const moveMapWorkspaceMutation = useMoveMapToWorkspaceMutation();
   const dropSoilSeedMutation = useDropSoilSeedMutation();
   const updateNote = useUpdateSoilSeedMutation();
 
   const appSettings = useAppSettings();
+  const appUpdate = useAppUpdateState();
   const lex = useActiveUiLexicon();
   const adminTuning = useAdminTuningState();
   useAdminWorkbenchGlobalShortcut();
@@ -379,16 +394,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const speechRecRef = useRef<BrowserSpeechRecognitionLike | null>(null);
   const whisperTimerRef = useRef<number | null>(null);
 
-  const [surface, setSurface] = useState<'home' | 'sky' | 'library'>(() =>
+  const [localSurface, setLocalSurface] = useState<DashboardSurface>(() =>
     isInStream && returning()?.expanded ? 'sky' : 'home'
   );
-  const study = useEntryStudy(isInStream && (import.meta.env.DEV || adminTuning.adminModeEnabled));
+  const surface = routedSurface ?? localSurface;
+  const setSurface = onSurfaceChange ?? setLocalSurface;
+  const homeReady = isInStream && surface === 'home' && !isLoading && !loadingNotes;
+  useEffect(() => {
+    if (homeReady) emergenceInputRef.current?.focus({ preventScroll: true });
+  }, [homeReady]);
+  const newcomer = maps.length === 0 && soilSeeds.length === 0;
+  const firstVisit = isInStream && newcomer && !isLoading && !loadingNotes && surface === 'home';
+  const entry = useEntryVariant(firstVisit);
+  const study = useEntryStudy(
+    isInStream && (import.meta.env.DEV || adminTuning.adminModeEnabled),
+    firstVisit ? entry : undefined,
+  );
   const [seedMode, setSeedMode] = useState(false);
   const [exampleIndex, setExampleIndex] = useState<number | null>(null);
   const [showSurfaces, setShowSurfaces] = useState(false);
   const libraryRef = useRef<HTMLDivElement>(null);
   const [discoveryVersion, setDiscoveryVersion] = useState(0);
-  const lastSector = useRef<number | null>(null);
   const focusLibrary = (search: boolean) => {
     const target = search ? searchInputRef.current : libraryRef.current;
     target?.focus({ preventScroll: true });
@@ -559,8 +585,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   const mapCountByWorkspace = useMemo(() => {
     const counts = new Map<string, number>();
     for (const m of maps) {
-      const wsId = m.workspaceId ?? DEFAULT_WORKSPACE_ID;
-      counts.set(wsId, (counts.get(wsId) ?? 0) + 1);
+      for (const id of mapSpaces(m)) counts.set(id, (counts.get(id) ?? 0) + 1);
     }
     return counts;
   }, [maps]);
@@ -576,8 +601,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
 
   const workspaceScopedMaps = useMemo(() => {
     return maps.filter((m) => {
-      const wsId = m.workspaceId ?? DEFAULT_WORKSPACE_ID;
-      return activeWorkspaceId === 'all' || wsId === activeWorkspaceId;
+      return activeWorkspaceId === 'all' || mapSpaces(m).includes(activeWorkspaceId);
     });
   }, [maps, activeWorkspaceId]);
 
@@ -772,7 +796,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           file,
           workspaceId: targetWorkspaceId,
         });
-        lastId = bundle.document.id;
+        if (bundle) lastId = bundle.document.id;
       }
 
       if (archives.length) {
@@ -797,6 +821,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       const buffer = await resp.arrayBuffer();
       const bundle = importImxArchive(buffer, sample.fileName);
       bundle.document.meta.workspaceId = targetWorkspaceId;
+      delete bundle.document.meta.additionalWorkspaceIds;
       await mapRepository.saveMap(bundle.document, bundle.assetBlobs);
       queryClient.setQueryData(mapQueryKeys.detail(bundle.document.id), {
         document: bundle.document,
@@ -895,7 +920,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     }
     try {
       const rec = new Ctor();
-      rec.lang = appSettings.aiResponseLanguage === 'en' ? 'en-US' : 'ru-RU';
+      rec.lang = lang === 'zh-CN' ? 'zh-CN' : lang === 'en' ? 'en-US' : 'ru-RU';
       rec.interimResults = true;
       rec.continuous = false;
       const prefix = emergenceText.trim() ? `${emergenceText.trim()} ` : '';
@@ -974,6 +999,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     onOpenMap(doc.id);
   };
 
+  const spaceDialog = useRef<HTMLDialogElement>(null);
+  const skyCreation = creatingWorkspace && isInStream && surface === 'sky';
+  useEffect(() => {
+    const dialog = spaceDialog.current;
+    if (!skyCreation || !dialog) return;
+    if (dialog.showModal) dialog.showModal();
+    else dialog.open = true;
+    dialog.querySelector('input')?.focus();
+    return () => dialog.close?.();
+  }, [skyCreation]);
+
   const submitWorkspaceCreation = async () => {
     const cleaned = wsDraftRef.current.name.trim();
     if (!cleaned || createWorkspaceMutation.isPending) return;
@@ -993,7 +1029,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
   };
 
   useEffect(() => {
-    if (!creatingWorkspace) return;
+    if (!creatingWorkspace || skyCreation) return;
     const onPointerDownCapture = (ev: PointerEvent) => {
       if (ev.target instanceof Node && wsCreateCardRef.current?.contains(ev.target)) {
         return;
@@ -1006,7 +1042,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
     };
     window.addEventListener('pointerdown', onPointerDownCapture, true);
     return () => window.removeEventListener('pointerdown', onPointerDownCapture, true);
-  }, [creatingWorkspace]);
+  }, [creatingWorkspace, skyCreation]);
 
   const renderWorkspaceCreationForm = (floating = false) => (
     <form
@@ -1018,7 +1054,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         type="text"
         className="input-control"
         style={{ height: 32, fontSize: 12.5 }}
-        placeholder="Название пространства (Исследования, Работа, Идеи)…"
+        aria-label={t('Название пространства')}
+        placeholder={t('Название пространства (Исследования, Работа, Идеи)…')}
         value={newWsName}
         onChange={(e) => setNewWsName(e.target.value)}
         onKeyDown={(e) => {
@@ -1067,7 +1104,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
             style={{ height: 28, padding: '0 8px', fontSize: 12 }}
             onClick={() => setCreatingWorkspace(false)}
           >
-            Отмена
+            {t('Отмена')}
           </button>
           <button
             type="submit"
@@ -1075,7 +1112,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
             style={{ height: 28, padding: '0 10px', fontSize: 12 }}
             disabled={!newWsName.trim() || createWorkspaceMutation.isPending}
           >
-            Создать
+            {t('Создать')}
           </button>
         </div>
       </div>
@@ -1084,7 +1121,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
 
   const renderCardMenu = (m: MapSummary) => {
     const isMenuOpen = openMenuMapId === m.id;
-    const currentWsId = m.workspaceId ?? DEFAULT_WORKSPACE_ID;
+
 
     return (
       <div className="map-card-menu-wrap" onClick={(e) => e.stopPropagation()}>
@@ -1125,44 +1162,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               </button>
             </div>
 
-            {workspaces.length > 1 && (
-              <div className="map-card-popover-section">
-                <div className="map-card-popover-label">Пространство</div>
-                {workspaces.map((ws) => {
-                  const active = currentWsId === ws.id;
-                  const cleanIcon = LEGACY_CLERICAL_ICONS.has(ws.icon) ? '' : `${ws.icon} `;
-                  return (
-                    <button
-                      key={ws.id}
-                      type="button"
-                      role="menuitem"
-                      className={`map-card-popover-item ${active ? 'selected' : ''}`}
-                      onClick={() => {
-                        setOpenMenuMapId(null);
-                        if (!active) {
-                          void moveMapWorkspaceMutation.mutateAsync({
-                            mapId: m.id,
-                            workspaceId: ws.id,
-                          });
-                        }
-                      }}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                        <span
-                          className="workspace-color-dot"
-                          style={{ background: ws.color }}
-                        />
-                        <span>
-                          {cleanIcon}
-                          {ws.name}
-                        </span>
-                      </span>
-                      {active && <Check size={13} />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <div className="map-card-popover-section">
+              <button type="button" role="menuitem" className="map-card-popover-item"
+                onClick={() => { setOpenMenuMapId(null); setProjection(m); }}>
+                {t('Показать в…')}
+              </button>
+            </div>
 
             <div className="map-card-popover-section">
               <button
@@ -1209,7 +1214,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
 
   const universe = (expanded: boolean) => (
     <Universe
-      key={discoveryVersion}
+      key={discoveryVersion + ':' + activeWorkspaceId}
+      spaceAction={map => <button onClick={() => setProjection(map)}>{t('Показать в…')}</button>}
+      workspaceTools={expanded && !backup ? (
+        <span className="sky-spaces">
+          <select aria-label={t('Пространство')} value={activeWorkspaceId}
+            onChange={e => selectWorkspace(e.target.value)}>
+            <option value="all">{t('Все пространства')}</option>
+            {workspaces.map(ws => <option key={ws.id} value={ws.id}>{ws.name}</option>)}
+          </select>
+          <button type="button" aria-label={t('Создать пространство')} title={t('Создать пространство')}
+            aria-haspopup="dialog" onClick={() => { setNewWsName(''); setCreatingWorkspace(true); }}>
+            <Plus size={16} />
+          </button>
+        </span>
+      ) : undefined}
       maps={backup && expanded ? maps : stars.visible}
       stars={backup && expanded ? undefined : stars}
       backupIds={highlight}
@@ -1218,7 +1237,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       discover={() => setDiscovering(true)}
       all={maps}
       expanded={expanded}
-      lastSector={lastSector}
       remove={id => deleteMapMutation.mutateAsync(id)}
       workspace={backup && expanded ? undefined : activeWorkspace?.name}
       home={() => setSurface('home')}
@@ -1239,7 +1257,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
       } ${!parsedEmergence.isEmpty ? 'has-content' : ''}`}
       data-expand-notes={expandNotes || undefined}
       data-testid="instream-emergence-mouth"
-      aria-label={lex.emergenceMouthAria}
+      aria-label={lang === 'ru' ? lex.emergenceMouthAria : t('Тема карты или текст заметки')}
     >
       <div className="emergence-mouth-main">
         <div className="emergence-mouth-glyph" aria-hidden="true">
@@ -1251,8 +1269,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           rows={emergenceText.includes('\n') ? 3 : 1}
           data-testid="emergence-mouth-input"
           className="emergence-mouth-input"
-          aria-label="Тема карты или текст заметки"
-          placeholder={isInStream ? (fieldNotes.length ? 'Следующая мысль…' : 'Своя мысль или задача…') : lex.emergencePlaceholder}
+          aria-label={t('Тема карты или текст заметки')}
+          placeholder={isInStream ? (fieldNotes.length ? t('Следующая мысль…') : newcomer ? t(entryVariants[entry.variant]) : t('Своя мысль или задача…')) : lex.emergencePlaceholder}
           value={emergenceText}
           onFocus={() => setEmergenceFocused(true)}
           onBlur={() => setEmergenceFocused(false)}
@@ -1290,10 +1308,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
             onClick={toggleEmergenceDictation}
             title={
               emergenceVoiceListening
-                ? 'Остановить голосовой ввод'
-                : 'Надиктовать мысль или импульс голосом'
+                ? t('Остановить голосовой ввод')
+                : t('Надиктовать мысль или импульс голосом')
             }
-            aria-label="Голосовой ввод мысли"
+            aria-label={t('Голосовой ввод мысли')}
           >
             {emergenceVoiceListening ? <MicOff size={15} /> : <Mic size={15} />}
           </button>
@@ -1305,14 +1323,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               type="button"
               data-testid="emergence-drop-seed-btn"
               className="btn emergence-seed-btn"
-              aria-label={isInStream ? 'Сохранить в записи' : undefined}
+              aria-label={isInStream ? t('Сохранить в записи') : undefined}
               aria-keyshortcuts="Alt+Enter"
               disabled={dropSoilSeedMutation.isPending || createMapMutation.isPending}
               onClick={() => void handleDropSeedFromEmergence()}
-              title={isInStream ? 'Сохранить в записи (Alt+Enter)' : lex.bufferDropActionHint}
+              title={isInStream ? t('Сохранить в записи (Alt+Enter)') : lex.bufferDropActionHint}
             >
               <SoilSeedGlyph size={16} family={glyphFamily} />
-              <span>{isInStream ? 'В записи' : lex.bufferDropActionShort}</span>
+              <span>{isInStream ? t('В записи') : lex.bufferDropActionShort}</span>
             </button>
           )}
 
@@ -1324,20 +1342,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
             disabled={createMapMutation.isPending || dropSoilSeedMutation.isPending}
             onClick={() => void handleCreateMapFromEmergence()}
             title={
-              expandNotes ? 'Раскрыть все заметки в карту (Enter)' : parsedEmergence.isEmpty
-                ? `Создать чистую карту в поверхности «${formatSurfaceLabel(emergenceSurface)}»`
+              expandNotes ? t('Раскрыть все заметки в карту (Enter)') : parsedEmergence.isEmpty
+                ? lang !== 'ru' ? t('Новая карта') : `Создать чистую карту в поверхности «${t(formatSurfaceLabel(emergenceSurface))}»`
                 : parsedEmergence.mode === 'stream'
-                  ? 'Раскрыть поток мыслей в новой карте (Enter)'
-                  : 'Создать карту с этой темой и намерением (Enter)'
+                  ? t('Раскрыть поток мыслей в новой карте (Enter)')
+                  : t('Создать карту с этой темой и намерением (Enter)')
             }
           >
             {isInStream ? <ArrowRight size={20} /> : <Plus size={16} />}
             <span>
-              {expandNotes ? 'Раскрыть в карту →' : parsedEmergence.isEmpty
-                ? 'Новая карта'
+              {expandNotes ? t('Раскрыть в карту →') : parsedEmergence.isEmpty
+                ? t('Новая карта')
                 : parsedEmergence.mode === 'stream'
-                  ? 'Раскрыть в Поток →'
-                  : 'Раскрыть в карту →'}
+                  ? t('Раскрыть в Поток →')
+                  : t('Раскрыть в карту →')}
             </span>
           </button>
         </div>
@@ -1348,16 +1366,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         {isInStream && (
           <button className="thought-surface" type="button" aria-expanded={showSurfaces}
             onClick={() => setShowSurfaces(!showSurfaces)}>
-            Вид карты <ChevronDown/>
+            {emergenceSurface === 'organic' ? t('Вид карты') : t(formatSurfaceLabel(emergenceSurface))} <ChevronDown/>
           </button>
         )}
         <div
           hidden={isInStream && !showSurfaces}
           className="emergence-surfaces-row"
           role="radiogroup"
-          aria-label="Стартовая живая поверхность новой карты"
+          aria-label={t('Стартовая живая поверхность новой карты')}
         >
-          <span className="emergence-surfaces-caption">Поверхность:</span>
+          <span className="emergence-surfaces-caption">{t('Поверхность:')}</span>
           {LIVING_SURFACES.map((surf) => {
             const effectiveActive =
               parsedEmergence.mode === 'stream'
@@ -1379,11 +1397,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                 aria-checked={effectiveActive}
                 data-testid={`emergence-surface-${surf.id}`}
                 className={`emergence-surface-chip ${effectiveActive ? 'active' : ''}`}
-                title={surf.hint}
-                onClick={() => setEmergenceSurface(surf.id)}
+                title={lang === 'ru' ? surf.hint : t(surfLabel)}
+                onClick={() => {
+                  setEmergenceSurface(surf.id);
+                  if (isInStream) {
+                    setShowSurfaces(false);
+                    emergenceInputRef.current?.focus({ preventScroll: true });
+                  }
+                }}
               >
                 {surf.renderIcon()}
-                <span>{surfLabel}</span>
+                <span>{t(surfLabel)}</span>
               </button>
             );
           })}
@@ -1405,13 +1429,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                 ? formatLexiconString(lex.emergenceWhisperMatched, {
                     title: seedWhisper.matchedMapTitle,
                   })
-                : isInStream ? 'Запись сохранена' : lex.emergenceWhisperSaved}
+                : isInStream ? t('Запись сохранена') : lex.emergenceWhisperSaved}
             </span>
           </button>
         ) : (
           <div className="emergence-mouth-hint">
             {isInStream
-              ? (parsedEmergence.isEmpty ? 'Enter — новая карта' : 'Enter — создать карту · Alt+Enter — в записи')
+              ? (parsedEmergence.isEmpty ? t('Enter — новая карта') : t('Enter — создать карту · Alt+Enter — в записи'))
               : parsedEmergence.isEmpty
               ? lex.emergenceIdleHint
               : parsedEmergence.intention
@@ -1517,6 +1541,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                   aria-label="Переключить тему интерфейса"
                 >
                   {uiIsDark ? <Sun size={16} color="#fbbf24" /> : <Moon size={16} />}
+                </button>
+                <button
+                  type="button"
+                  className={`dash-icon-btn ${appUpdate.updateAvailable ? 'active' : ''}`}
+                  disabled={appUpdate.updating}
+                  onClick={() => void applyAppUpdate()}
+                  title={
+                    appUpdate.updateAvailable
+                      ? 'Доступна новая версия — обновить приложение'
+                      : 'Обновить приложение (сбросить кэш PWA и загрузить свежую версию)'
+                  }
+                  aria-label="Обновить приложение"
+                >
+                  <RefreshCw size={16} />
                 </button>
                 <button
                   type="button"
@@ -1651,8 +1689,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
         {/* ================= ГЛАВНАЯ ПРОСТРАНСТВЕННАЯ СЦЕНА ================= */}
         <main className="dashboard-main" data-surface={isInStream ? surface : undefined} data-theme={isInStream ? 'dark' : undefined}>
           {isInStream && surface === 'sky' && !isLoading && universe(true)}
+          {projection && <MapSpacesDialog map={projection} spaces={workspaces}
+            create={name => createWorkspaceMutation.mutateAsync({ name })}
+            save={async ([workspaceId, ...additional]) => {
+              await moveMapWorkspaceMutation.mutateAsync({ mapId: projection.id, workspaceId, additional });
+            }}
+            close={() => setProjection(null)} />}
+          {skyCreation && (
+            <dialog ref={spaceDialog} className="sky-create" aria-labelledby="sky-create-heading"
+              onCancel={() => setCreatingWorkspace(false)}>
+              <strong id="sky-create-heading">{t('Новое пространство')}</strong>
+              {renderWorkspaceCreationForm()}
+            </dialog>
+          )}
           {isInStream && !isLoading && !loadingNotes && (
             <ThoughtPortal
+              backups={openBackup}
+              newcomer={newcomer}
+              variant={entry.variant}
+              focusThought={() => emergenceInputRef.current?.focus()}
               study={study}
               stars={stars}
               sky={surface === 'sky'}
@@ -1660,9 +1715,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
               seedMode={seedMode}
               setSeedMode={setSeedMode}
               expand={() => setSurface('sky')}
-              compact={surface === 'home' && stars.visible.length ? universe(false) : null}
+              compact={surface === 'home' && (stars.visible.length > 0 || emptyWorkspace) ? universe(false) : null}
               glyphFamily={glyphFamily}
-              workspace={activeWorkspace?.name}
+              workspace={activeWorkspace ?? undefined}
+              workspaces={workspaces}
+              selectWorkspace={selectWorkspace}
               recent={recent}
               openMap={id => { remember({ id, expanded: false }); onOpenMap(id); }}
               library={showLibrary}
@@ -1852,7 +1909,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     >
                       <Plus size={14} />
                     </button>
-                    {creatingWorkspace && renderWorkspaceCreationForm(true)}
+                    {creatingWorkspace && !skyCreation && renderWorkspaceCreationForm(true)}
                   </div>
                 </nav>
               </div>
@@ -2006,6 +2063,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
                     {uiIsDark ? <Sun size={15} /> : <Moon size={15} />}
                   </button>
 
+                  <button
+                    type="button"
+                    className={`instream-cocoon-btn ${appUpdate.updateAvailable ? 'is-active' : ''}`}
+                    disabled={appUpdate.updating}
+                    onClick={() => void applyAppUpdate()}
+                    title={
+                      appUpdate.updateAvailable
+                        ? 'Доступна новая версия — обновить приложение'
+                        : 'Обновить приложение (сбросить кэш PWA и загрузить свежую версию)'
+                    }
+                    aria-label="Обновить приложение"
+                  >
+                    <RefreshCw size={15} />
+                    {appUpdate.updateAvailable && <span>Обновить</span>}
+                  </button>
 
                   <button
                     type="button"
@@ -3203,21 +3275,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap }) => {
           close={() => setDiscovering(false)}
           open={id => { setDiscovering(false); onOpenMap(id); }}
           saveCopy={async file => {
-            const bundle = await parseAnyMapFile(file);
+            const bundle = await parseAnyMapFile(file, true);
             bundle.document.id = createId({ entity: 'map', origin: 'import' });
             bundle.document.meta.workspaceId = targetWorkspaceId;
+            delete bundle.document.meta.additionalWorkspaceIds;
             await mapRepository.insertBackup([], [bundle], []);
             return bundle.document.id;
           }}
           showCopies={async added => {
             await queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
-            const { layout, first } = placeDiscoveries(readLayout(), added);
+            const { layout } = placeDiscoveries(readLayout(), added);
             localStorage.setItem(layoutKey, JSON.stringify(layout));
-            lastSector.current = first;
+            libraryChanged();
             setDiscoveryVersion(v => v + 1);
           }}
           add={async file => {
-            const { document } = await importFileMutation.mutateAsync({ file, workspaceId: targetWorkspaceId });
+            const result = await importFileMutation.mutateAsync({ file, workspaceId: targetWorkspaceId });
+            if (!result) return;
+            const { document } = result;
             setDiscovering(false);
             if (isInStream) remember({ id: document.id, expanded: true });
             onOpenMap(document.id);

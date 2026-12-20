@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: MIT
+import { useLanguage, languages, setLanguage } from '../../core/model/interfaceLanguage';
+import { readCopyStatus, subscribeCopies } from '../../io/storage/libraryCopies';
+import { FirstGuide } from './FirstGuide';
+import type { EntryVariant } from './entryVariant';
 import { NoteField } from './NoteField';
 import { useNoteTools, type NoteToolsProps } from './NoteTools';
 import { MapStorage } from './MapStorage';
+import { APP_VERSION, applyAppUpdate, useAppUpdateState } from '../../io/appUpdate';
 import {
+  HardDrive,
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
+  ChevronDown,
+  FolderOpen,
   LayoutGrid,
+  RefreshCw,
   Search,
   Settings,
   PenLine,
@@ -15,7 +23,7 @@ import {
 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { useRegisteredToolbarControls } from '../../core/plugins/registry';
-import type { MapSummary } from '../../core/model/types';
+import type { MapSummary, Workspace } from '../../core/model/types';
 import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
 import {
   EmergenceGlyph,
@@ -197,7 +205,20 @@ const Threads = React.memo(function Threads({ lens, muted }: { lens: number; mut
   );
 });
 
+const prompts = [
+  ['Разобраться', 'В чём хочется разобраться?', 'Например, почему мне не хватает времени на важное?'],
+  ['Найти решение', 'Какую задачу хочется решить?', 'Например, как найти первых клиентов?'],
+  ['Развить идею', 'Какая идея у вас уже есть?', 'Можно начать с черновика в пару строк.'],
+  ['Создать', 'Что хочется создать?', 'Например, подкаст о своём городе.'],
+  ['Определиться', 'Между чем вы выбираете?', 'Запишите варианты, даже если пока сомневаетесь.'],
+  ['Разгрузить голову', 'Что накопилось?', 'Пишите в любом порядке, по одной мысли на строку.'],
+  ['Исследовать', 'Что вызывает у вас любопытство?', 'Например, как птицы находят дорогу домой?'],
+];
+
 interface Props {
+  newcomer: boolean;
+  variant: EntryVariant;
+  focusThought: () => void;
   sky?:boolean;
   previewBackup?:boolean;
   stars?:NoteToolsProps['stars'];
@@ -209,10 +230,13 @@ interface Props {
   expand: () => void;
   children: React.ReactNode;
   recent?: MapSummary;
-  workspace?: string;
+  workspace?: Workspace;
+  workspaces: Workspace[];
+  selectWorkspace: (id: string) => void;
   openMap: (id: string) => void;
   library: (view: 'maps' | 'search' | 'guides') => void;
   settings: () => void;
+  backups: () => void;
   importFile: () => void;
   records: () => void;
   recordCount: number;
@@ -234,17 +258,17 @@ interface Props {
 }
 
 export function ThoughtPortal({
-  study, sky, stars, previewBackup, seedMode, setSeedMode,
+  newcomer, variant, focusThought, study, sky, stars, previewBackup, seedMode, setSeedMode,
   glyphFamily,
   compact,
   expand,
   children,
   recent,
-  workspace,
+  workspace, workspaces, selectWorkspace,
   openMap,
   library,
   settings,
-  importFile,
+  backups, importFile,
   records,
   recordCount,
   useIdea,
@@ -254,6 +278,7 @@ export function ThoughtPortal({
   setSelected,
 }: Props) {
   const controls = useRegisteredToolbarControls();
+  const appUpdate = useAppUpdateState();
 
   const [others, setOthers] = useState<number[]>([]);
   const [idea, setIdea] = useState('');
@@ -264,6 +289,18 @@ export function ThoughtPortal({
   const explore = useRef<HTMLButtonElement>(null);
   const active = selected !== null;
   const [showScenes, setShowScenes] = useState(false);
+  const copies = React.useSyncExternalStore(subscribeCopies, readCopyStatus);
+  const { lang, t } = useLanguage();
+  const [help, setHelp] = useState(false);
+  const [prompt, setPrompt] = useState<string[]>();
+  const welcome = newcomer && !showScenes;
+  const helpButton = useRef<HTMLButtonElement>(null);
+  const backToThought = useRef<HTMLButtonElement>(null);
+  const openLessons = () => {
+    setShowScenes(true);
+    setHelp(false);
+    requestAnimationFrame(() => backToThought.current?.focus());
+  };
   const personal = !!compact && !active && !showScenes && !seedMode;
   const writing = !active && !seedMode && notes.length > 0;
   const tools = useNoteTools({ stars, notes, workspaceNotes, bringNote, putAside, updateNote, makeMap }, !active && !seedMode && !sky);
@@ -368,7 +405,7 @@ export function ThoughtPortal({
   return (
     <section
       className={`thought-portal${field ? ' writing' : ''}${returning ? ' returning' : ''}${active ? ' exploring' : ''}`}
-      aria-label="Начало"
+      aria-label={t('Начало')}
       onKeyDown={(e) => {
         if (active && e.key === 'Escape' && !e.defaultPrevented) close();
       }}
@@ -376,26 +413,81 @@ export function ThoughtPortal({
       <div className="home-head">
       <header className="thought-header">
         <div className="thought-logo">
+          <button type="button" className="home-universe" aria-label={t('Открыть все пространства')}
+            title={t('Открыть все пространства')} onClick={() => { selectWorkspace('all'); expand(); }} />
           <MindMapixBrandMark size={32} />
-          mindmapix
+          <span className="thought-brand">mindmapix
+            <small className="thought-version" title={t('Версия MindMapix')}>v{APP_VERSION}</small>
+          </span>
         </div>
-        {writing && (
-          <button onClick={() => {setAnchor(undefined);leaveField?.();}}><ArrowLeft />К началу</button>
+        {!newcomer && (
+          <label className="thought-workspace"
+            style={{ '--space-color': workspace?.color || '#9cebdc' } as React.CSSProperties}>
+            <i aria-hidden="true" />
+            <span>{workspace?.name || t('Все пространства')}</span>
+            <ChevronDown size={14} aria-hidden="true" />
+            <select aria-label={t('Пространство')} value={workspace?.id ?? 'all'}
+              onChange={event => {
+                selectWorkspace(event.target.value);
+                setShowScenes(false);
+                setAnchor(undefined);
+                focusThought();
+              }}>
+              <option value="all">{t('Все пространства')}</option>
+              {workspaces.map(ws => <option key={ws.id} value={ws.id}>{ws.name}</option>)}
+            </select>
+          </label>
         )}
+        <div className="home-controls">
+        {writing && (
+          <button onClick={() => {setAnchor(undefined);leaveField?.();}}><ArrowLeft />{t('К началу')}</button>
+        )}
+        {newcomer ? (
+          <button className="first-file" onClick={importFile} title={t('Открыть файл')} aria-label={t('Открыть файл')}>
+            <FolderOpen />
+          </button>
+        ) : <>
         <button className="uni-expand" onClick={expand}>
           <MycorrhizaGlyph family={glyphFamily} />
-          Мои карты{stars?.visible.length ? ` · ${stars.visible.length}` : ''}
+          {t('Мои карты')}{stars?.visible.length ? ` · ${stars.visible.length}` : ''}
         </button>
-        <button onClick={records} aria-label="Мои записи">
+        <button onClick={records} aria-label={t('Мои записи')}>
           <SoilSeedGlyph family={glyphFamily} />
-          <span>Записи{recordCount > 0 ? ' · ' + recordCount : ''}</span>
+          <span>{t('Записи')}{recordCount > 0 ? ' · ' + recordCount : ''}</span>
         </button>
-        <button onClick={() => library('search')} aria-label="Поиск по картам" title="Поиск (/)">
+        <button onClick={() => library('search')} aria-label={t('Поиск по картам')} title={t('Поиск (/)')}>
           <Search />
         </button>
-        <button onClick={settings} aria-label="Настройки" title="Настройки">
+        </>}
+        {appUpdate.updateAvailable && (
+          <button
+            onClick={() => void applyAppUpdate()}
+            disabled={appUpdate.updating}
+            aria-label={t('Обновить приложение')}
+            title={t('Доступна новая версия MindMapix')}
+          >
+            <RefreshCw />
+            <span>{t('Обновить')}</span>
+          </button>
+        )}
+        {!newcomer && <button onClick={settings} aria-label={t('Настройки')} title={t('Настройки')}>
           <Settings />
-        </button>
+        </button>}
+        {(newcomer || copies.folder || copies.error) && (
+          <button onClick={backups} title={copies.message || t('Резервные копии')}
+            aria-label={t('Резервные копии')} style={copies.error ? { color: '#ffb68a' } : undefined}>
+            <HardDrive />{copies.error && '!'}
+          </button>
+        )}
+        <label className="home-language" title={t('Язык интерфейса')}>
+          <span aria-hidden="true">{languages[lang].split(' ')[0]}</span>
+          <select aria-label={t('Язык интерфейса')} value={lang}
+            onChange={event => { setLanguage(event.target.value); focusThought(); }}>
+            {Object.entries(languages).map(([id, label]) =>
+              <option key={id} lang={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        </div>
       </header>
       {!active && !seedMode && !returning && tools.shelf}
       </div>
@@ -412,9 +504,26 @@ export function ThoughtPortal({
           style={fixedInput?.style}
           data-anchored={fixedInput?.side}>
           {writing ? <NoteField notes={notes} tools={tools} /> : returning ? (
-            <button className="return-seed" type="button" aria-label="Просто начать"
-              title="Просто начать" onClick={() => begin(0)}><Seed /></button>
-          ) : landing && <EntryScenes begin={begin}/>}
+            <button className="return-seed" type="button" aria-label={t('Просто начать')}
+              title={t('Просто начать')} onClick={() => begin(0)}><Seed /></button>
+          ) : landing && (welcome ? (
+            <div className="first-question" data-variant={variant} aria-live="polite">
+              {prompt ? <><h1>{t(prompt[1])}</h1><p>{t(prompt[2])}</p></> : variant === 'A' ? <>
+                <h1>{t('Что занимает ')}<em>{t('ваши мысли?')}</em></h1>
+                <p>{t('Разобраться в сложном, найти решение, развить идею или просто привести мысли в порядок.')}</p>
+              </> : variant === 'B' ? <>
+                <h1>{t('Пространство ')}<em>{t('для мысли')}</em></h1>
+                <p>{t('Разобраться в сложном. Увидеть связи. Создать новое.')}</p>
+              </> : null}
+            </div>
+          ) : <>
+            {newcomer && <div className="first-lesson">
+              <button ref={backToThought} onClick={() => { setShowScenes(false); focusThought(); }}><ArrowLeft />{t('К своей мысли')}</button>
+              <h1>{t('Как из мыслей рождается смысл')}</h1>
+              <p>{t('Выберите пример, чтобы добавить первую мысль, связать идеи или найти общее.')}</p>
+            </div>}
+            <EntryScenes begin={begin}/>
+          </>)}
           <div className="entry-composer"
             onChangeCapture={e=>{if(e.target instanceof HTMLTextAreaElement && e.target.value.trim()) study.record('intention','content');}}
             onClickCapture={e=>{if ((e.target as Element).closest('.emergence-seed-btn')) rememberComposer(e.currentTarget);
@@ -423,31 +532,25 @@ export function ThoughtPortal({
               if (e.altKey) rememberComposer(e.currentTarget);
               study.record('intention');
             }}}>
-          {!field && workspace && (
-            <button className="thought-workspace" onClick={() => library('maps')}>
-              {workspace}
-              <ArrowUpRight />
-            </button>
-          )}
-          {!writing && personal && <h1>О чём вы <em>сейчас думаете?</em></h1>}
+          {!writing && personal && <h1>{t('О чём вы ')}<em>{t('сейчас думаете?')}</em></h1>}
           {children}
           </div>
           {returning && tools.shelf}
-          <div className="thought-actions" hidden={field}>
-            {compact && <button onClick={()=>setShowScenes(!showScenes)}>{personal ? 'Поляна' : 'Моё пространство'}</button>}
+          {!(welcome && !field) && <div className="thought-actions" hidden={field}>
+            {compact && <button onClick={()=>setShowScenes(!showScenes)}>{personal ? t('Поляна') : t('Моё пространство')}</button>}
             <button ref={explore} onClick={() => choose(0)}>
               <HorizonCompassGlyph family={glyphFamily} />
-              Просто исследовать
+              {t('Просто исследовать')}
             </button>
             <button onClick={() => library('guides')}>
               <LayoutGrid />
-              Шаблоны
+              {t('Шаблоны')}
             </button>
             <button onClick={importFile}>
               <EmergenceGlyph family={glyphFamily} />
-              Открыть файл
+              {t('Открыть файл')}
             </button>
-          </div>
+          </div>}
         </div>
         {active && !paradox && (
           <div className="thought-example">
@@ -536,7 +639,7 @@ export function ThoughtPortal({
           className={personal ? 'thought-field personal' : 'thought-field'}
           data-perspective={active ? lens : undefined}
           role="group"
-          aria-label={personal ? 'Мои карты' : 'Исследовать пример'}
+          aria-label={personal ? t('Мои карты') : 'Исследовать пример'}
         >
           {personal ? compact : <Threads lens={active ? lens : 0} muted={muted} />}
           {active && (indices.length > 1 || thought) && (
@@ -600,10 +703,23 @@ export function ThoughtPortal({
         </div>}
       </div>
       <footer className="thought-footer" hidden={field}>
-        {recent ? (
+        {welcome && landing ? (
+          <FirstGuide
+            study={study.panel}
+            opened={() => study.note('guide')}
+            formulate={() => {
+              study.note('help');
+              setHelp(true);
+              helpButton.current?.focus();
+            }}
+            example={() => choose(0)}
+            practice={() => begin(0)}
+            lessons={openLessons}
+          />
+        ) : recent ? (
           <button className="thought-recent" onClick={() => openMap(recent.id)}>
             <span>
-              <small>Продолжить <MapStorage map={recent} /></small>
+              <small>{t('Продолжить ')}<MapStorage map={recent} /></small>
               {recent.activeFocusLabel || recent.intentionLabel || recent.title}
             </span>
             <ArrowRight />
@@ -611,7 +727,42 @@ export function ThoughtPortal({
         ) : (
           <span />
         )}
-        {study.panel}
+        {welcome && landing && !field && (
+            <div className="first-help" onKeyDown={e => {
+              if (e.key === 'Escape' && help) {
+                e.stopPropagation();
+                setHelp(false);
+                helpButton.current?.focus();
+              }
+            }} onMouseDown={e => { if (help && (e.target as Element).closest("button")) e.preventDefault(); }} onBlur={e => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) setHelp(false);
+            }}>
+              <button ref={helpButton} aria-expanded={help} onClick={() => {
+                if (!help) study.note('help');
+                setHelp(!help);
+              }}>
+                {prompt ? t('Выбрать другой вопрос') : t('Не знаете, с чего начать?')}<ChevronDown />
+              </button>
+              {help && <div className="first-options">
+                <p>{t('Что вам сейчас ближе?')}</p>
+                {prompts.map(item => (
+                  <button key={item[0]} onClick={() => {
+                    study.note('prompt');
+                    setPrompt(item);
+                    setHelp(false);
+                    focusThought();
+                  }}>{t(item[0])}</button>
+                ))}
+                <div>
+                  <button onClick={openLessons}>
+                    {t('Покажите, как это работает')}<ArrowRight />
+                  </button>
+                  <button onClick={() => library('guides')}><LayoutGrid />{t('Шаблоны')}</button>
+                </div>
+              </div>}
+            </div>
+        )}
+        {!welcome && study.panel}
         {controls.map(
           (c) =>
             c.renderHome && (

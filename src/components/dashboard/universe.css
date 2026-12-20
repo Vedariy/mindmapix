@@ -690,3 +690,58 @@
 .thought-field.personal .uni-star:not(:hover, :focus-visible, [data-lit='true']) i {
   visibility: hidden;
 }
+
+.sky-spaces {
+  display: inline-flex;
+  vertical-align: middle;
+  align-items: center;
+  gap: 4px;
+}
+.sky-spaces select {
+  max-width: min(52vw, 320px);
+  font: inherit;
+  color: #d2e2f2;
+  color-scheme: dark;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+.universe .sky-spaces button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  color: #a9eedc;
+  background: #a9eedc10;
+}
+.sky-create {
+  margin: auto;
+  padding: 20px;
+  width: min(380px, 92vw);
+  box-sizing: border-box;
+  border: 1px solid #b2daff29;
+  border-radius: 22px;
+  background: #101d30;
+  color: #def2ff;
+}
+.sky-create::backdrop { background: #03091888; }
+.sky-create .dash-ws-create-card {
+  padding: 12px 0 0;
+  gap: 14px;
+  border: none;
+  background: transparent;
+}
+.map-spaces form { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.map-spaces small { color: #bccde0; line-height: 1.45; }
+.map-spaces-list { max-height: 40dvh; overflow: auto; }
+.map-spaces-list label, .map-spaces-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.map-spaces-list label { cursor: pointer; padding: 9px; border-radius: 10px; }
+.map-spaces-list label:hover { background: #a9eedc10; }
+.map-spaces-list input { accent-color: #a9eedc; }
+.map-spaces-actions { justify-content: flex-end; }

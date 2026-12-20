@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { libraryChanged } from '../../io/storage/libraryChanges';
 import type { StarArchive } from './useStarArchive';
 import { horizonZone } from './horizonZone';
 import { createPortal } from 'react-dom';
@@ -9,8 +10,6 @@ import {
   Radar,
   ArrowLeft,
   ArrowRight,
-  ChevronLeft,
-  ChevronRight,
   Link2,
   List,
   Plus,
@@ -94,8 +93,9 @@ type Props = {
   maps: MapSummary[];
   all: MapSummary[];
   expanded: boolean;
-  lastSector?: React.MutableRefObject<number | null>;
   workspace?: string;
+  workspaceTools?: React.ReactNode;
+  spaceAction?: (map: MapSummary) => React.ReactNode;
   home: () => void;
   library: () => void;
   discover?: () => void;
@@ -111,8 +111,9 @@ export function Universe({
   maps,
   all,
   expanded,
-  lastSector,
   workspace,
+  workspaceTools,
+  spaceAction,
   home,
   library,
   backups,
@@ -143,30 +144,9 @@ export function Universe({
     if (point) titleInput.current?.focus({ preventScroll: true });
   }, [point]);
   const selected = maps.find((m) => m.id === current);
-  const sectors = [...new Set(maps.map((m) => layout.places[m.id].sector))].sort((a, b) => a - b);
-  const [page, setPage] = useState<number | null>(null);
-  const [initialSector] = useState(() => lastSector?.current);
-  const fallback =
-    initialSector != null && sectors.includes(initialSector) ? initialSector : (sectors[0] ?? 0);
-  const browseSector =
-    page != null && sectors.includes(page)
-      ? page
-      : selected
-        ? layout.places[selected.id].sector
-        : fallback;
-  useEffect(() => {
-    if (lastSector) lastSector.current = browseSector;
-  }, [lastSector, browseSector]);
-  // Preview other sectors without moving the user's selection or return point.
+  const sector = 0;
   const focused = backupFocus && backupIds?.has(backupFocus) ? backupFocus : null;
   const inScope = backupIds ? maps.filter((m) => backupIds.has(m.id)) : [];
-  const sector =
-    focused && layout.places[focused]
-      ? layout.places[focused].sector
-      : inScope.length && !inScope.some((m) => layout.places[m.id].sector === browseSector)
-        ? layout.places[inScope[0].id].sector
-        : browseSector;
-  const local = maps.filter((m) => layout.places[m.id].sector === sector);
   const showing = hover || selected?.id;
   const results = query.trim()
     ? maps.filter((m) =>
@@ -180,7 +160,11 @@ export function Universe({
   const isLinked = (id: string) => related.some((e) => e.a === id || e.b === id);
   function persist(next: Layout) {
     try {
-      localStorage.setItem(layoutKey, JSON.stringify(next));
+      const serialized = JSON.stringify(next);
+      if (localStorage.getItem(layoutKey) !== serialized) {
+        localStorage.setItem(layoutKey, serialized);
+        libraryChanged();
+      }
       setVolatile(false);
     } catch {
       setVolatile(true);
@@ -236,10 +220,8 @@ export function Universe({
         return;
       }
       setSaved({ ...layout, links: [...layout.links, [current, id]] });
-      setPage(null);
     } else {
       setCurrent(id);
-      setPage(null);
     }
     reset();
   }
@@ -274,14 +256,17 @@ export function Universe({
     return { ...zone, x: zone.x - rect.left, y: zone.y - rect.top };
   }
   // Screen size affects projection only. Resizing must never rewrite saved coordinates.
+  const spacing = frame?.width && frame.height
+    ? Math.min(62, Math.sqrt(frame.width * frame.height / Math.max(1, all.length)) * 0.52)
+    : 62;
   const projected: Layout['places'] = {};
   if (frame?.width && frame.height && stars) {
     const zone = exclusion(frame);
     // Reserve archived places so that hiding one star never displaces its neighbours.
-    const reserved = stars.archived.filter((m) => layout.places[m.id]?.sector === sector);
-    for (const m of [...local, ...reserved].sort((a, b) => a.id.localeCompare(b.id))) {
+    const reserved = stars.archived.filter((m) => layout.places[m.id]);
+    for (const m of [...maps, ...reserved].sort((a, b) => a.id.localeCompare(b.id))) {
       const p = layout.places[m.id];
-      projected[m.id] = nearestSpot(projected, p, frame, undefined, zone) ?? p;
+      projected[m.id] = nearestSpot(projected, p, frame, undefined, zone, spacing) ?? p;
     }
   }
   function position(id: string) {
@@ -289,19 +274,18 @@ export function Universe({
   }
   function spot(p: Place, except?: string) {
     const rect = field.current!.getBoundingClientRect();
-    return nearestSpot({ ...layout.places, ...projected }, p, rect, except, exclusion(rect));
+    return nearestSpot({ ...layout.places, ...projected }, p, rect, except, exclusion(rect), spacing);
   }
   function moveStar(id: string, p: Place) {
     setSaved({ ...layout, places: { ...layout.places, [id]: p } });
     setCurrent(id);
-    setPage(null);
     reset();
   }
   function place(p: Place) {
     const moving = mode === 'move' && selected;
     const next = spot(p, moving ? current : undefined);
     if (!next) {
-      setError('Нет свободного места. Выберите другую область.');
+      setError('Не удалось найти свободное место. Увеличьте окно.');
       return;
     }
     setError('');
@@ -326,7 +310,7 @@ export function Universe({
       spot({ x: 50, y: 50, sector }) ?? {
         x: 50,
         y: 50,
-        sector: Math.max(0, ...Object.values(layout.places).map((p) => p.sector)) + 1,
+        sector,
       }
     );
   }
@@ -420,7 +404,6 @@ export function Universe({
       await remove(selected.id);
       setCurrent('');
       setHover('');
-      setPage(sector);
       reset();
     } catch {
       setError('Не удалось удалить карту. Попробуйте ещё раз.');
@@ -455,21 +438,10 @@ export function Universe({
     }
     if (mode !== 'browse') {
       reset();
-      if (selected) setPage(null);
     } else if (current) {
-      setPage(sector);
       setCurrent('');
     } else home();
   }
-  const points = !backupIds && point && point.sector !== sector ? [] : local;
-  const nextSector = (d: number) => {
-    setPage(sectors[sectors.indexOf(sector) + d]);
-    if (mode === 'browse') setCurrent('');
-    setError('');
-  };
-  const visibleEdges = edges.filter(
-    (e) => points.some((m) => m.id === e.a) && points.some((m) => m.id === e.b),
-  );
   React.useLayoutEffect(() => {
     const node = field.current;
     if (!node || !frame?.width) return;
@@ -492,7 +464,7 @@ export function Universe({
       el.dataset.quiet = String(blocked);
       if (!blocked) occupied.push(r);
     }
-  }, [frame, sector, layout, showing, points.length, !!preview]);
+  }, [frame, sector, layout, showing, maps.length, !!preview]);
   React.useEffect(() => {
     if (!ghost) return;
     const cancelMove = () => {
@@ -524,8 +496,7 @@ export function Universe({
           !expanded ||
           pending ||
           mode === 'link' ||
-          mode === 'delete' ||
-          (point?.sector !== undefined && point.sector !== sector)
+          mode === 'delete'
         )
           return;
         const box = e.currentTarget.getBoundingClientRect();
@@ -557,7 +528,7 @@ export function Universe({
         preserveAspectRatio="none"
         aria-hidden="true"
       >
-        {visibleEdges.map(({ a, b, kind }) => {
+        {edges.map(({ a, b, kind }) => {
           const p = position(a),
             q = position(b);
           return (
@@ -581,7 +552,7 @@ export function Universe({
           );
         })}
       </svg>
-      {points.map((m) => {
+      {maps.map((m) => {
         const p = position(m.id);
         return (
           <button
@@ -608,7 +579,7 @@ export function Universe({
                 left: p.x + '%',
                 top: p.y + '%',
                 '--glow': tone(m.id),
-                '--size': Math.min(35, 17 + Math.sqrt(m.nodeCount) * 2) + 'px',
+                '--size': Math.min(35, spacing * 0.56, 17 + Math.sqrt(m.nodeCount) * 2) + 'px',
               } as React.CSSProperties
             }
             aria-label={(expanded ? 'Выбрать карту «' : 'Открыть карту «') + m.title + '»'}
@@ -749,7 +720,7 @@ export function Universe({
       </header>
       <div className="uni-context" inert={mode === 'delete'}>
         <span>
-          {workspace || 'Все пространства'} · {maps.length}
+          {workspaceTools ?? (workspace || 'Все пространства')} · {maps.length}
           {backupIds && (
             <>
               {' '}
@@ -758,30 +729,6 @@ export function Universe({
           )}
         </span>
         {!backupIds && maps.length > 0 && <StorageLegend maps={maps} />}
-        {backupIds && sectors.length > 1 && (
-          <span>
-            Область {sectors.indexOf(sector) + 1} из {sectors.length}
-          </span>
-        )}
-        {!backupIds && sectors.length > 1 && mode !== 'create' && (
-          <div>
-            <button
-              aria-label="Предыдущая область"
-              disabled={sector === sectors[0]}
-              onClick={() => nextSector(-1)}
-            >
-              <ChevronLeft />
-            </button>
-            {sectors.indexOf(sector) + 1} / {sectors.length}
-            <button
-              aria-label="Следующая область"
-              disabled={sector === sectors.at(-1)}
-              onClick={() => nextSector(1)}
-            >
-              <ChevronRight />
-            </button>
-          </div>
-        )}
       </div>
       {stage}
       <footer>
@@ -831,6 +778,7 @@ export function Universe({
                   <Link2 /> Связать
                 </button>
               )}
+              {spaceAction?.(selected)}
               {stars && (
                 <button
                   title="Убрать с неба, оставить в библиотеке"
@@ -871,7 +819,6 @@ export function Universe({
               </button>
               <button
                 onClick={() => {
-                  setPage(sector);
                   setCurrent('');
                 }}
                 aria-label="Снять выделение"

@@ -7,6 +7,7 @@ import {
   Lock,
   Monitor,
   Moon,
+  RefreshCw,
   RotateCcw,
   Settings,
   ShieldCheck,
@@ -59,6 +60,12 @@ import {
   startOnboardingTrack,
 } from '../../core/store/onboardingStore';
 import type { EditorController } from '../../core/store/editorStore';
+import {
+  APP_VERSION,
+  applyAppUpdate,
+  checkForAppUpdate,
+  useAppUpdateState,
+} from '../../io/appUpdate';
 import {
   EmergenceGlyph,
   HorizonCompassGlyph,
@@ -252,9 +259,11 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
   const intelligenceSections = useRegisteredSettingsSections('intelligence');
   const registeredUiLexicons = useRegisteredUiLexicons();
   const adminTuning = useAdminTuningState();
+  const appUpdate = useAppUpdateState();
 
   useEffect(() => {
     if (!open) return;
+    void checkForAppUpdate();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -292,12 +301,56 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
         </div>
 
         <div className="app-settings-body">
-          {onBackups && (
-            <button type="button" className="btn" aria-haspopup="dialog"
-              onClick={() => { onClose(); onBackups(); }}>
-              <Archive size={16} /> Резервные копии
-            </button>
-          )}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span className="badge">MindMapix v{APP_VERSION}</span>
+              {appUpdate.updateAvailable && (
+                <span
+                  className="badge"
+                  data-testid="app-update-available-badge"
+                  style={{ color: 'var(--accent)', borderColor: 'var(--accent)' }}
+                >
+                  {appUpdate.remoteVersion && appUpdate.remoteVersion !== APP_VERSION
+                    ? `Доступна v${appUpdate.remoteVersion}`
+                    : 'Доступно обновление'}
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                data-testid="app-update-btn"
+                className={`btn ${appUpdate.updateAvailable ? 'btn-primary' : ''}`}
+                disabled={appUpdate.updating}
+                title="Сохранить открытую карту, сбросить кэш PWA / Service Worker и загрузить свежую версию приложения"
+                onClick={() => void applyAppUpdate({ editor })}
+              >
+                <RefreshCw size={15} />
+                <span>{appUpdate.updating ? 'Обновление…' : 'Обновить приложение'}</span>
+              </button>
+              {onBackups && (
+                <button
+                  type="button"
+                  className="btn"
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    onClose();
+                    onBackups();
+                  }}
+                >
+                  <Archive size={16} /> Резервные копии
+                </button>
+              )}
+            </div>
+          </div>
           {/* Секция 0: Тема интерфейса */}
           <section className="app-settings-section">
             <h3 className="app-settings-section-title">Внешний вид и тёмная тема</h3>

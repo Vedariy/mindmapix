@@ -30,6 +30,7 @@ import {
   PinOff,
   Play,
   Plus,
+  RefreshCw,
   Settings,
   SlidersHorizontal,
   Sparkles,
@@ -40,6 +41,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { estimateTextWidth } from '../../core/geometry/textLayout';
+import { applyAppUpdate, useAppUpdateState } from '../../io/appUpdate';
 import { resolveActiveGoalLabel } from '../../core/model/horizon';
 import {
   MAP_THEME_PRESETS,
@@ -197,6 +199,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   onOpenSettings,
   onOpenGuides,
 }) => {
+  const appUpdate = useAppUpdateState();
   const [emergenceMenuOpen, setEmergenceMenuOpen] = useState(false);
   const [manifestMenuOpen, setManifestMenuOpen] = useState(false);
   const [wsMenuOpen, setWsMenuOpen] = useState(false);
@@ -215,6 +218,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   const wsMenuRef = useRef<HTMLDivElement | null>(null);
   const viewModeMenuRef = useRef<HTMLDivElement | null>(null);
   const opticsMenuRef = useRef<HTMLDivElement | null>(null);
+
   const appearanceRef = useRef<HTMLDivElement | null>(null);
   const foldMenuRef = useRef<HTMLDivElement | null>(null);
   const hudStackRef = useRef<HTMLDivElement | null>(null);
@@ -449,10 +453,6 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   const rootOriginsCount = doc.meta.rootOrigins?.length ?? 0;
   const showFloatingFocusStrip = Boolean(activeGoal && !doc.meta.horizon?.focusStripCollapsed);
 
-  const activeViewMeta =
-    VIEW_MODE_ITEMS.find((item) => item.id === viewMode) ?? VIEW_MODE_ITEMS[0]!;
-  const parentBreadcrumb =
-    breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 2] : undefined;
   React.useLayoutEffect(() => {
     if (!opticsMenuOpen) return;
     const host = opticsMenuRef.current;
@@ -469,10 +469,14 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
     return () => window.removeEventListener('resize', position);
   }, [opticsMenuOpen, activeEpistemicOptics.length]);
 
-  const fullBreadcrumbPath =
-    breadcrumbs.length > 1 ? breadcrumbs.map((b) => b.title).join(' / ') : undefined;
+  const activeViewMeta =
+    VIEW_MODE_ITEMS.find((item) => item.id === viewMode) ?? VIEW_MODE_ITEMS[0]!;
   const modeLabel = (item: typeof activeViewMeta) =>
     isInStream ? resolveInstreamSurfaceLabel(item.id, item.instreamLabel) : item.label;
+  const parentBreadcrumb =
+    breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 2] : undefined;
+  const fullBreadcrumbPath =
+    breadcrumbs.length > 1 ? breadcrumbs.map((b) => b.title).join(' / ') : undefined;
 
   const setUiAppearance = (nextMode: UiAppearanceMode) => {
     updateAppSettings({ uiAppearance: nextMode });
@@ -1772,9 +1776,28 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       </>
                     )}
 
+                    <div className="dropdown-divider" />
+                    <button
+                      type="button"
+                      data-testid="toolbar-update-app-item"
+                      className="dropdown-item"
+                      disabled={appUpdate.updating}
+                      onClick={() => {
+                        setAppearanceMenuOpen(false);
+                        void applyAppUpdate({ editor });
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        <RefreshCw size={15} />
+                        <span>
+                          {appUpdate.updating ? 'Обновление…' : 'Обновить приложение'}
+                        </span>
+                      </span>
+                      {appUpdate.updateAvailable && <span className="badge">Новое</span>}
+                    </button>
+
                     {onOpenSettings && (
                       <>
-                        <div className="dropdown-divider" />
                         <button
                           type="button"
                           className="dropdown-item"
@@ -1794,6 +1817,21 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   </div>
                 )}
               </div>
+
+              {appUpdate.updateAvailable && (
+                <button
+                  type="button"
+                  data-testid="topbar-update-available-btn"
+                  className="icon-btn active"
+                  disabled={appUpdate.updating}
+                  onClick={() => void applyAppUpdate({ editor })}
+                  title="Доступна новая версия MindMapix — нажмите, чтобы обновить без потери данных"
+                  aria-label="Обновить приложение"
+                >
+                  <RefreshCw size={15} />
+                  <span className="toolbar-btn-label">Обновить</span>
+                </button>
+              )}
 
               {adminTuning.adminModeEnabled && (
                 <button

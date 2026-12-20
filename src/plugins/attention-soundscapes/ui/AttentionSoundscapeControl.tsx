@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { useLanguage } from '../../../core/model/interfaceLanguage';
 import {
   Check,
   ChevronDown,
@@ -1488,6 +1489,7 @@ export function AttentionHomeControl({
 }: {
   shorePhase: keyof typeof shoreNames | null;
 }) {
+  const { t } = useLanguage();
   const state = useAttentionSoundscapeState();
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -1556,33 +1558,33 @@ export function AttentionHomeControl({
         }
       }}
     >
-      {unavailable && <span role="alert">Звук недоступен</span>}
+      {unavailable && <span role="alert">{t('Звук недоступен')}</span>}
       {shorePhase && state.isPlaying && !sea && (
-        <button onClick={listenToSea}>Послушать море</button>
+        <button onClick={listenToSea}>{t('Послушать море')}</button>
       )}
       <button
         aria-label={
-          state.isPlaying ? 'Остановить звук' : shorePhase ? 'Послушать море' : 'Включить звук'
+          state.isPlaying ? t('Остановить звук') : shorePhase ? t('Послушать море') : t('Включить звук')
         }
         onClick={play}
       >
         {state.isPlaying ? <Pause /> : <Play />}
-        {shorePhase && !state.isPlaying && 'Слушать'}
+        {shorePhase && !state.isPlaying && t('Слушать')}
       </button>
       <button ref={trigger} aria-expanded={open} onClick={() => setOpen(!open)}>
         <Headphones />
         {shorePhase && (sea || !state.isPlaying)
-          ? 'Море · ' + shoreNames[shorePhase]
+          ? t('Море') + ' · ' + t(shoreNames[shorePhase])
           : state.isPlaying
-            ? title
-            : 'Звуки'}
+            ? t(title)
+            : t('Звуки')}
         <ChevronDown />
       </button>
       {open && (
-        <div className="thought-mix" role="group" aria-label="Звуковая среда">
+        <div className="thought-mix" role="group" aria-label={t('Звуковая среда')}>
           {shorePhase && (
             <button aria-pressed={sea} onClick={listenToSea}>
-              Слушать море · {shoreNames[shorePhase]}
+              {t('Слушать море')} · {t(shoreNames[shorePhase])}
             </button>
           )}
           {COGNITIVE_MODES_ORDER.map((id) => {
@@ -1603,14 +1605,14 @@ export function AttentionHomeControl({
                   });
                 }}
               >
-                {findSoundCompositionPreset(mode.defaultPresetId).title}
+                {t(findSoundCompositionPreset(mode.defaultPresetId).title)}
               </button>
             );
           })}
           <label>
             <Volume2 />
             <input
-              aria-label="Громкость"
+              aria-label={t('Громкость')}
               type="range"
               min="0"
               max="1"
@@ -1620,8 +1622,8 @@ export function AttentionHomeControl({
             />
           </label>
           <button onClick={play}>
-            {state.isPlaying ? 'Пауза' : 'Слушать'} ·{' '}
-            {shorePhase && !state.isPlaying ? shoreNames[shorePhase] : title}
+            {state.isPlaying ? t('Пауза') : t('Слушать')} ·{' '}
+            {shorePhase && !state.isPlaying ? t(shoreNames[shorePhase]) : t(title)}
           </button>
         </div>
       )}

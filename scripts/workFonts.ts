@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
-import { readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
 
 // Preserve the relative paths expected by the Excalidraw font loader.
 export function workFonts(root: string): Plugin {
+  const { version: pkgVersion } = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+  if (!pkgVersion) throw new Error('Missing package version');
+  let lastBuildVersion = '';
   const dir = resolve(root, 'node_modules/@excalidraw/excalidraw/dist/prod/fonts');
   const files = new Map<string, string>();
   for (const path of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
@@ -48,12 +51,22 @@ export function workFonts(root: string): Plugin {
         this.emitFile({ type: 'asset', fileName, source: readFileSync(file) });
       for (const name of files.keys()) if (!name.includes('/Xiaolai/')) offline.add(name);
       const assets = JSON.stringify([...offline].sort());
-      const version = createHash('sha256').update(assets).digest('hex').slice(0, 12);
+      const version = createHash('sha256')
+        .update(`${pkgVersion}:${assets}`)
+        .digest('hex')
+        .slice(0, 12);
+      lastBuildVersion = version;
       this.emitFile({
         type: 'asset',
         fileName: 'work-offline.js',
-        source: `self.workOffline = { version: "${version}", assets: ${assets} };`,
+        source: `self.workOffline = { version: "${version}", appVersion: "${pkgVersion}", assets: ${assets} };`,
       });
+    },
+    writeBundle(options) {
+      const swPath = options.dir ? resolve(options.dir, 'sw.js') : '';
+      if (swPath && lastBuildVersion && existsSync(swPath)) {
+        appendFileSync(swPath, `\n// build:${pkgVersion}-${lastBuildVersion}\n`);
+      }
     },
   };
 }

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { candidate, inspectMap, maxBytes, type MapInfo } from '../../../bin/map-probe.mjs';
 
+import { isServiceFolder } from '../../../bin/discovery-folders.mjs';
+
 export type FoundMap = MapInfo & {
   path: string;
   name: string;
   hash: string;
   size: number;
+  birthtime?: number;
   modified: number;
   ticket?: string;
   manageable?: boolean;
@@ -14,10 +17,13 @@ export type FoundMap = MapInfo & {
 export type ScanProgress = { checked: number; skipped: number; folders: number; done: boolean };
 export const emptyScan: ScanProgress = { checked: 0, skipped: 0, folders: 0, done: false };
 export type ScanSource = 'computer' | 'home' | File[];
-const request = (action: string, signal?: AbortSignal) =>
+const request = (action: string, signal?: AbortSignal, includeService = false) =>
   fetch('/map-discovery/' + action, {
     method: 'POST',
-    headers: { 'X-Mindmapix-Discovery': '1' },
+    headers: {
+      'X-Mindmapix-Discovery': '1',
+      ...(includeService ? { 'X-Mindmapix-Include-Service': '1' } : {}),
+    },
     signal,
     cache: 'no-store',
     redirect: 'error',
@@ -56,6 +62,7 @@ export async function scanMaps(
   signal: AbortSignal,
   accept: string,
   report: (files: FoundMap[], progress: ScanProgress) => void,
+  includeService = false,
 ) {
   const hits: FoundMap[] = [];
   const allowed = new Set(accept.toLowerCase().split(','));
@@ -70,7 +77,7 @@ export async function scanMaps(
     }
   };
   if (typeof source === 'string') {
-    const response = await request(source, signal);
+    const response = await request(source, signal, includeService);
     if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('ndjson'))
       throw new Error(
         response.status === 429
@@ -102,7 +109,9 @@ export async function scanMaps(
   for (const file of source) {
     if (signal.aborted) return;
     const path = file.webkitRelativePath || file.name;
-    folders.add(path.slice(0, path.lastIndexOf('/')));
+    const folder = path.substring(0, path.lastIndexOf('/'));
+    if (!includeService && folder.split('/').some(isServiceFolder)) continue;
+    folders.add(folder);
     progress.folders = folders.size;
     if (!candidate(file.name) || !supported(file.name)) continue;
     progress.checked++;
@@ -197,4 +206,21 @@ export function readStarPreferences(): StarPreferences {
 }
 export function writeStarPreferences(data: StarPreferences) {
   localStorage.setItem(preferencesKey, JSON.stringify(data));
+}
+
+export async function moveFound(source: FoundMap, anchor: FoundMap): Promise<FoundMap> {
+  if (!source.ticket || !anchor.ticket) throw new Error('Обновите поиск на диске.');
+  const result = await request(['move', source.ticket, anchor.ticket].join('/'));
+  if (result.status === 200) {
+    const { path, ticket } = await result.json();
+    return { ...source, path, ticket };
+  }
+  if (result.status === 412) throw new Error('В этой папке уже есть файл с таким именем.');
+  if (result.status === 422) throw new Error('Перенос возможен только в пределах одного тома.');
+  if (result.status === 423) throw new Error('На файл ведёт ссылка ' + (await result.json()).dependent);
+  if (result.status === 500) {
+    const { recovery } = await result.json();
+    if (recovery) throw new Error('Проверьте расположение исходного файла: ' + recovery);
+  }
+  throw new Error('Перенос не подтверждён. Проверьте права и обновите карту диска.');
 }

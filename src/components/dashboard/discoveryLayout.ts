@@ -2,7 +2,12 @@
 import type { FoundMap } from '../../io/storage/discovery';
 
 type Point = { x: number; y: number };
-export type DiscoveryStar = Point & { folder: string; hue: number; file: FoundMap };
+export type DiscoveryStar = Point & {
+  folder: string;
+  glow: string;
+  alpha: boolean;
+  file: FoundMap;
+};
 export function starDiameter(n: number) {
   return Math.max(3, Math.min(20, 58 / Math.sqrt(n + 4)));
 }
@@ -16,165 +21,132 @@ export function complexityDiameter(total: number, nodes: number | undefined, max
 export const folderOf = (path: string) =>
   path.replaceAll('\\', '/').split('/').slice(0, -1).join('/');
 
-// Equal-area spiral seeds avoid bands. Small, deterministic variations
-// survive a rescan without requiring a continuously running simulation.
-function disk(count: number) {
-  const angle = Math.PI * (3 - Math.sqrt(5));
-  const slots: Point[] = [];
-  for (let i = 0; i < count; i++) {
-    const radius = Math.sqrt(0.49 ** 2 + ((0.966 ** 2 - 0.49 ** 2) * (i + 0.5)) / count);
-    const a = i * angle + (Math.sin(17.21 * i) * 0.48) / Math.sqrt(count);
-    slots.push({ x: radius * Math.cos(a), y: radius * Math.sin(a) });
-  }
-  return slots;
+const day = 86400000;
+// A six-month time scale leaves room for recent work near the centre.
+export function ageRadius(days: number) {
+  return 0.29 + 0.55 * Math.min(1, Math.log1p(days / 180) / Math.log1p(7305 / 180));
 }
 
-// Attraction towards the local centre of mass is balanced by short-range
-// repulsion. Grid buckets bound the work for large scans.
-const aspect = 1.68;
-function settle(stars: DiscoveryStar[]) {
-  const gap = 1.84 / Math.sqrt(stars.length);
-  const centers = new Map<string, { x: number; y: number; mass: number }>();
-  for (const s of stars) {
-    const center = centers.get(s.folder) ?? { x: 0, y: 0, mass: 0 };
-    const mass = 1 + Math.log1p(s.file.nodes ?? 0) * 0.25;
-    center.x += mass * s.x;
-    center.y += mass * s.y;
-    center.mass += mass;
-    centers.set(s.folder, center);
-  }
-  for (let pass = 0; pass < 10; pass++) {
-    const grid = new Map<number, Point[]>();
-    for (const s of stars) {
-      const center = centers.get(s.folder)!;
-      const dx = center.x / center.mass - s.x,
-        dy = center.y / center.mass - s.y;
-      const pull = pass >= 6 ? 0 : Math.min(0.026, (gap * 0.055) / (Math.hypot(dx, dy) + 0.001));
-      s.x += dx * pull;
-      s.y += dy * pull;
-      const x = Math.floor(s.x / gap),
-        y = Math.floor(s.y / gap);
-      for (let i = x - 1; i <= x + 1; i++)
-        for (let j = y - 1; j <= y + 1; j++) {
-          const bucket = grid.get(i + j * 65536);
-          if (!bucket) continue;
-          for (const q of bucket) {
-            const u = s.x - q.x,
-              v = s.y - q.y;
-            const d = Math.hypot(u, v);
-            if (d >= gap || !d) continue;
-            const shift = ((gap - d) * 0.42) / d;
-            s.x += shift * u;
-            s.y += shift * v;
-            q.x -= shift * u;
-            q.y -= shift * v;
-          }
-        }
-      const id = x + y * 65536;
-      const bucket = grid.get(id) ?? [];
-      bucket.push(s);
-      grid.set(id, bucket);
-    }
-    for (const s of stars) {
-      const r = Math.hypot(s.x / aspect, s.y);
-      const scale = Math.max(0.483, Math.min(0.975, r)) / (r || 1);
-      s.x *= scale;
-      s.y *= scale;
-    }
-  }
+// Stable scatter across rescans, independent of file timestamps and scan order.
+function scatter(path: string) {
+  let seed = 2166136261;
+  for (let i = 0; i < path.length; i++) seed = Math.imul(seed ^ path.charCodeAt(i), 16777619);
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+    return (seed >>> 0) / 2147483648 - 1;
+  };
 }
 
-// Recursively split the space between folder branches. Each leaf receives
-// exactly as many slots as files, regardless of scan order.
-function allocate(items: DiscoveryStar[], points: Point[]) {
-  if (!items.length) return;
-  if (items[0].folder === items[items.length - 1].folder) {
-    const cx = points.reduce((s, p) => s + p.x, 0) / points.length;
-    const cy = points.reduce((s, p) => s + p.y, 0) / points.length;
-    points.sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
-    items.forEach((star, i) => {
-      const p = points[i];
-      const k = items.length === 1 || Math.hypot(cx, cy) < 0.05 ? 1 : 0.78;
-      const x = cx + (p.x - cx) * k,
-        y = cy + (p.y - cy) * k;
-      const scale = Math.max(1, 0.481 / Math.max(0.001, Math.hypot(x, y)));
-      star.x = x * scale;
-      star.y = y * scale;
-    });
-    return;
-  }
-  let cut = 1,
-    best = Infinity;
-  for (let i = 1; i < items.length; i++) {
-    if (items[i - 1].folder === items[i].folder) continue;
-    const a = items[i - 1].folder.split('/'),
-      b = items[i].folder.split('/');
-    let depth = 0;
-    while (depth < a.length && a[depth] === b[depth]) depth++;
-    const cost = Math.abs(i / items.length - 0.5) + depth * 0.19;
-    if (cost < best) {
-      cut = i;
-      best = cost;
-    }
-  }
-  const span = (key: keyof Point) =>
-    points.reduce((m, p) => Math.max(m, p[key]), -1) -
-    points.reduce((m, p) => Math.min(m, p[key]), 1);
-  const axis = span('x') * 1.45 >= span('y') ? 'x' : 'y';
-  points.sort((a, b) => a[axis] - b[axis]);
-  allocate(items.slice(0, cut), points.slice(0, cut));
-  allocate(items.slice(cut), points.slice(cut));
+export function mapDates(file: FoundMap, now = Date.now()) {
+  const valid = (time: number) => (time > 0 && time <= now ? time : undefined);
+  const created = valid(Date.parse(file.createdAt ?? ''));
+  const updated = valid(Date.parse(file.updatedAt ?? '')) ?? valid(file.modified);
+  const birth = valid(file.birthtime ?? 0);
+  // A copied file can be younger than the content it contains.
+  const useBirth = birth && (!updated || birth <= updated);
+  return {
+    created: created ?? (useBirth ? birth : updated),
+    source: created ? 'document' : useBirth ? 'file' : updated ? 'estimate' : 'unknown',
+    updated: created && updated && updated < created ? undefined : updated,
+  };
 }
 
-export function createDiscoveryLayout() {
-  const colors = new Map<string, number>();
+const spectrum = [
+  [70, 164, 255],
+  [124, 226, 255],
+  [244, 248, 255],
+  [255, 212, 110],
+  [255, 133, 65],
+  [255, 63, 91],
+];
+function temperature(days: number, nodes = 0) {
+  // Mass slows cooling slightly, without making a dormant giant look new.
+  const mass = Math.min(1, Math.log1p(Math.max(0, nodes)) / Math.log1p(1000));
+  const t = Math.min(1, Math.log1p(days / (1 + mass)) / Math.log1p(1825)) * 5;
+  const i = Math.min(4, Math.floor(t));
+  const rgb = spectrum[i].map((v, j) => Math.round(v + (spectrum[i + 1][j] - v) * (t - i)));
+  return 'rgb(' + rgb.join(',') + ')';
+}
+
+function folderGap(a: string, b: string) {
+  if (a === b) return 0;
+  const left = a.split('/'),
+    right = b.split('/');
+  let common = 0;
+  while (common < left.length && left[common] === right[common]) common++;
+  return Math.min(5, left.length + right.length - 2 * common);
+}
+
+// Keep one time reference across all batches of a scan.
+export function createDiscoveryLayout(now = Date.now()) {
   return (files: FoundMap[]): DiscoveryStar[] => {
     const stars = files.map((file) => {
-      const folder = folderOf(file.path);
-      if (!colors.has(folder)) colors.set(folder, (190 + colors.size * 47) % 360);
-      return { file, folder, hue: colors.get(folder)!, x: 0, y: 0 };
+      const dates = mapDates(file, now);
+      const radius = dates.created ? ageRadius((now - dates.created) / day) : 0.56;
+      const glow = dates.updated ? temperature((now - dates.updated) / day, file.nodes) : '#aab7ca';
+      return {
+        file,
+        folder: folderOf(file.path),
+        glow,
+        radius,
+        updated: dates.updated ?? 0,
+        alpha: false,
+        x: 0,
+        y: 0,
+      };
     });
     const ordered = [...stars].sort((a, b) =>
-      a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0,
+      a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : a.file.path.localeCompare(b.file.path),
     );
-    if (files.length <= 10 && colors.size > 1) {
-      const groups = new Map<string, DiscoveryStar[]>();
-      for (const star of ordered) {
-        const members = groups.get(star.folder) ?? [];
-        members.push(star);
-        groups.set(star.folder, members);
+    const gaps = ordered.map(
+      (s, i) => 1 + folderGap(s.folder, ordered[(i + 1) % ordered.length].folder),
+    );
+    const unit = (2 * Math.PI) / gaps.reduce((sum, gap) => sum + gap, 0);
+    // One alpha per multi-map folder. Path order resolves exact ties.
+    for (let start = 0; start < ordered.length; ) {
+      let end = start + 1;
+      let leader = ordered[start];
+      while (end < ordered.length && ordered[end].folder === leader.folder) {
+        const next = ordered[end++];
+        const mass = (next.file.nodes ?? 0) - (leader.file.nodes ?? 0);
+        if (mass > 0 || (mass === 0 && next.updated > leader.updated)) leader = next;
       }
-      const folders = [...groups.keys()];
-      const gaps = folders.map((folder, i) => {
-        const a = folder.split('/'),
-          b = folders[(i + 1) % folders.length].split('/');
-        let depth = 0;
-        while (depth < a.length && a[depth] === b[depth]) depth++;
-        return Math.min(6, a.length + b.length - 2 * depth);
-      });
-      const unit = (2 * Math.PI) / (files.length - groups.size + gaps.reduce((a, b) => a + b, 0));
-      let cursor = 0;
-      folders.forEach((folder, j) => {
-        const members = groups.get(folder)!;
-        members.forEach((p, i) => {
-          const a = unit * (cursor + i);
-          p.x = 0.73 * Math.cos(a);
-          p.y = 0.73 * Math.sin(a);
-        });
-        cursor += members.length - 1 + gaps[j];
-      });
-    } else allocate(ordered, disk(files.length));
-
-    const angle = 0.66 * Math.sqrt(files.length) + 0.23 * colors.size;
-    for (const p of stars) {
-      const r = Math.hypot(p.x, p.y),
-        a = Math.atan2(p.y, p.x) + angle;
-      // Compensate for the shorter vertical axis of the viewport.
-      const t = a + 0.12 * Math.sin(2 * a);
-      p.x = aspect * r * Math.cos(t);
-      p.y = r * Math.sin(t);
+      leader.alpha = end > start + 1;
+      start = end;
     }
-    if (stars.length > 10) settle(stars);
-    return stars.map((p) => ({ ...p, x: 50 + (44 * p.x) / aspect, y: 50 + 41 * p.y }));
+
+    let cursor = 0;
+    ordered.forEach((star, i) => {
+      const angle = (cursor + 0.5) * unit;
+      cursor += gaps[i];
+      const random = scatter(star.file.path);
+      const spread = Math.min(0.13, star.radius * 0.33);
+      // Keep each star in its angular slot. Try nearby positions until the
+      // projected disc clears its neighbours, including across the seam.
+      const clearance = Math.min(46, 340 / Math.sqrt(ordered.length));
+      const neighbours = Math.min(i, i + 12 >= ordered.length ? 24 : 12);
+      let best = -1;
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const theta = angle + random() * Math.min(0.12, unit * 0.4);
+        const a = theta + 0.12 * Math.sin(2 * theta);
+        const radius = star.radius + random() * spread;
+        const x = 50 + 44 * radius * Math.cos(a);
+        const y = 50 + 41 * radius * Math.sin(a);
+        let distance = Infinity;
+        for (let j = 0; j < neighbours; j++) {
+          // The previous twelve slots and the first twelve around the seam.
+          const index = j < 12 ? i - j - 1 : j - 12;
+          const other = ordered[index];
+          distance = Math.min(distance, ((x - other.x) * 10) ** 2 + ((y - other.y) * 6.4) ** 2);
+        }
+        if (distance > best) {
+          star.x = x;
+          star.y = y;
+          best = distance;
+        }
+        if (best >= clearance ** 2) break;
+      }
+    });
+    return stars;
   };
 }

@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import os from 'node:os';
 import path from 'node:path';
+import { isServiceFolder } from './discovery-folders.mjs';
 // Development uses the source. The published, dependency-free CLI uses
 // the same probe bundled by Vite with its ZIP decoder.
 async function loadProbe() {
@@ -160,7 +161,56 @@ async function replaceDuplicate(source, keep, link, trash, directory) {
   }
 }
 
-// Only server-issued tickets from the same scan can authorise a duplicate pair.
+// The destination is a verified sibling of another scan result. Never accept
+// client-supplied paths or rename over an existing file.
+async function moveMap(source, anchor, directory) {
+  const folder = path.dirname(anchor.filename);
+  if (folder === path.dirname(source.filename)) throw new Error('Same folder');
+  const destination = path.join(folder, path.basename(source.filename));
+  if (source.dev !== anchor.dev) throw Object.assign(new Error('Different volumes'), { code: 'EXDEV' });
+  await verify(source);
+  await verify(anchor);
+  await protectTarget(directory, source);
+  // Avoid staging on an ordinary name conflict. The exclusive link below
+  // also handles a concurrent creator.
+  const existing = await fs.lstat(destination).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (existing) throw Object.assign(new Error('Destination exists'), { code: 'EEXIST' });
+  const dir = await fs.mkdtemp(path.join(path.dirname(source.filename), '.mindmapix-'));
+  const staged = path.join(dir, path.basename(source.filename));
+  let moved = false;
+  try {
+    // Ensure exclusive rollback is possible before moving the original.
+    const probe = path.join(dir, '.link-test');
+    await fs.link(source.filename, probe);
+    await fs.unlink(probe);
+    await fs.rename(source.filename, staged);
+    moved = true;
+    await verify(source, staged);
+    await verify(anchor);
+    await protectTarget(directory, source);
+    await fs.link(staged, destination);
+    await verify(source, destination);
+    await fs.unlink(staged);
+    return destination;
+  } catch (error) {
+    if (moved) {
+      try {
+        await fs.link(staged, source.filename);
+        await fs.unlink(staged);
+      } catch {
+        throw Object.assign(new Error('Recovery required'), { recovery: staged });
+      }
+    }
+    throw error;
+  } finally {
+    await fs.rmdir(dir).catch(() => {});
+  }
+}
+
+// Only server-issued tickets from the same scan can authorise a pair.
 export function createMapDiscovery(getRoots = roots, trash = systemTrash,
   directory = path.join(os.homedir(), '.mindmapix', 'links-v1')) {
   let editing = false;
@@ -186,27 +236,36 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash,
     if (route === 'available') return end(204);
     const now = Date.now();
     for (const [key, v] of tickets) if (v.expires < now) tickets.delete(key);
-    const action = /^(trash|symlink)\/([a-f0-9-]+)\/([a-f0-9-]+)$/.exec(route);
+    const action = /^(trash|symlink|move)\/([a-f0-9-]+)\/([a-f0-9-]+)$/.exec(route);
     if (action) {
       const source = tickets.get(action[2]),
         keep = tickets.get(action[3]);
-      if (!trash) return end(501);
+      const moving = action[1] === 'move';
+      if (!trash && !moving) return end(501);
       if (scanning || editing) return end(429);
       if (
         !source ||
         !keep ||
         source.scan !== keep.scan ||
-        source.hash !== keep.hash ||
+        (!moving && source.hash !== keep.hash) ||
         source.filename === keep.filename ||
         (source.dev === keep.dev && source.ino === keep.ino)
       )
         return end(409);
       editing = true;
       try {
-        await replaceDuplicate(source, keep, action[1] === 'symlink', trash, directory);
+        const destination = moving ? await moveMap(source, keep, directory) : null;
+        if (!moving) await replaceDuplicate(source, keep, action[1] === 'symlink', trash, directory);
         cache.delete(source.filename);
         for (const [id, entry] of tickets)
           if (entry.filename === source.filename) tickets.delete(id);
+        if (destination) {
+          cache.delete(destination);
+          const ticket = randomUUID();
+          tickets.set(ticket, { ...source, filename: destination });
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ path: destination, ticket }));
+        }
         return end(204);
       } catch (error) {
         if (error.dependent) {
@@ -217,6 +276,8 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash,
           res.writeHead(500, { 'Content-Type': 'application/json' });
           return res.end(JSON.stringify({ recovery: error.recovery }));
         }
+        if (moving && error.code === 'EEXIST') return end(412);
+        if (moving && error.code === 'EXDEV') return end(422);
         return end(
           error.code === 'ENOSYS' || (error.code === 'ENOENT' && error.syscall?.startsWith('spawn'))
             ? 501
@@ -264,6 +325,8 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash,
     };
     try {
       progress();
+      const includeService = req.headers['x-mindmapix-include-service'] === '1';
+      const temp = path.resolve(os.tmpdir());
       const stack = [...getRoots(route)];
       while (stack.length && !res.destroyed) {
         const folder = stack.pop();
@@ -287,6 +350,7 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash,
               continue;
             }
             if (item.isDirectory()) {
+              if (!includeService && (isServiceFolder(item.name) || filename === temp)) continue;
               if (!['/proc', '/sys', '/dev', '/run', '/System/Volumes/Data'].includes(filename))
                 stack.push(filename);
               continue;
@@ -328,6 +392,7 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash,
                   path: filename,
                   name: item.name,
                   size: stat.size,
+                  birthtime: stat.birthtimeMs,
                   modified: stat.mtimeMs,
                   hash: record.hash,
                 },

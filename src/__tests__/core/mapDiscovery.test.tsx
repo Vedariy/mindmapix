@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: MIT
 import { clusterOutline, copyTree } from '../../components/dashboard/discoverySelection';
 import {
+  ageRadius,
+  mapDates,
   complexityDiameter,
   createDiscoveryLayout,
   starDiameter,
 } from '../../components/dashboard/discoveryLayout';
 import { placeDiscoveries } from '../../components/dashboard/universeModel';
+import { webcrypto } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import { inspectMap } from '../../../bin/map-probe.mjs';
 import { DiscoveryDialog } from '../../components/dashboard/DiscoveryDialog';
+import { forgetSearch, lastSearch, rememberSearch } from '../../io/storage/discoverySnapshot';
 import { groupFiles, scanMaps } from '../../io/storage/discovery';
 
 const info = {
@@ -115,7 +120,14 @@ it('requests no scan before user action and imports only on explicit selection',
       ),
     );
     expect(fetcher.mock.calls.map((c) => c[0])).toEqual(['/map-discovery/available']);
+    const toggle = el.querySelector<HTMLInputElement>('[role="switch"]')!;
+    expect(toggle.checked).toBe(false);
+    await act(async () => toggle.click());
+    expect(fetcher).toHaveBeenCalledTimes(1);
     await click('Все диски');
+    expect(fetcher).toHaveBeenCalledWith('/map-discovery/computer', expect.objectContaining({
+      headers: expect.objectContaining({ 'X-Mindmapix-Include-Service': '1' }),
+    }));
     expect(el.textContent).toContain(row.path);
     const dots = el.querySelectorAll<HTMLButtonElement>('.found-star');
     expect(dots).toHaveLength(56);
@@ -166,7 +178,7 @@ it('redistributes streamed stars and orders distances by folder hierarchy', () =
     Math.hypot((stars[i].x - stars[0].x) * 10, (stars[i].y - stars[0].y) * 6.4);
   expect(d(1)).toBeLessThan(d(2));
   expect(d(2)).toBeLessThan(d(3));
-  expect(stars[0].hue).toBe(stars[1].hue);
+  expect(stars[0].glow).toBe(stars[1].glow);
   expect(starDiameter(56)).toBeLessThan(starDiameter(5));
   const more = Array.from({ length: 500 }, (_, i) => ({
     ...row,
@@ -214,15 +226,13 @@ it('reserves space on both sides of the centre as large folders arrive', () => {
   }
 });
 
-it('preserves manual placements and keeps incoming folders in adjacent sectors', () => {
+it('preserves manual placements and places incoming folders on one plane', () => {
   const old = { sector: 3, x: 22, y: 30 };
   const added = new Map(Array.from({ length: 9 }, (_, i) => ['m' + i, i < 7 ? 'a' : 'b'] as const));
-  const { layout, first } = placeDiscoveries({ places: { old }, links: [] }, added);
-  expect(layout.places.old).toEqual(old);
-  expect(first).toBe(4);
-  expect([...added.keys()].map((id) => layout.places[id].sector)).toEqual([
-    4, 4, 4, 4, 4, 4, 5, 6, 6,
-  ]);
+  const { layout } = placeDiscoveries({ places: { old }, links: [] }, added);
+  expect(layout.places.old).toEqual({ ...old, sector: 0 });
+  expect(Object.values(layout.places)).toHaveLength(10);
+  expect(Object.values(layout.places).every(p => p.sector === 0)).toBe(true);
 });
 
 it('counts map elements in foreign archives without counting notes and comments', () => {
@@ -341,6 +351,119 @@ it('assigns one primary per digest, confirms the chosen duplicate and restores h
   } finally {
     await act(() => root.unmount());
     localStorage.removeItem(key);
+    vi.unstubAllGlobals();
+  }
+});
+
+it('filters service folders before reading selected files and retains both ordinary paths', async ({ onTestFinished }) => {
+  if (!globalThis.crypto?.subtle) {
+    vi.stubGlobal('crypto', webcrypto);
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+  }
+  const batch = ['Мои/assets', 'Мои/build notes', 'Мои/Dist/assets', 'tmp', 'Мои/fixtures/imx']
+    .map(folder => ({
+      webkitRelativePath: folder + '/garden.omx',
+      name: 'garden.omx',
+      size: bytes.length,
+      arrayBuffer: vi.fn(async () => Buffer.alloc(bytes.length).fill(bytes).buffer),
+    }));
+  const report = vi.fn();
+  const signal = new AbortController().signal;
+  await scanMaps(batch as unknown as File[], signal, '.omx', report);
+  expect(report.mock.lastCall?.[0]).toHaveLength(2);
+  for (const file of batch.slice(2)) expect(file.arrayBuffer).not.toHaveBeenCalled();
+  await scanMaps(batch as unknown as File[], signal, '.omx', report, true);
+  expect(report.mock.lastCall?.[0]).toHaveLength(5);
+});
+
+it('keeps an old map on its orbit when edits heat it up and copies change file dates', () => {
+  const now = Date.parse('2026-12-01');
+  const place = createDiscoveryLayout(now);
+  const createdAt = '2018-01-01';
+  const native = { ...info, meta: { ...info.meta, createdAt, updatedAt: createdAt } };
+  const metadata = inspectMap('history.omx', zipSync({ 'document.json': strToU8(JSON.stringify(native)) }));
+  expect(metadata?.createdAt).toBe(createdAt);
+  const old = { ...row, ...metadata, modified: now, birthtime: now };
+  const active = { ...old, updatedAt: '2026-12-01' };
+  const [cold, hot, young] = place([old, { ...active, path: '/b' }, { ...active, path: '/c', createdAt: active.updatedAt }]);
+  const radius = (star: typeof hot) => Math.hypot((star.x - 50) / 44, (star.y - 50) / 41);
+  const [edited] = place([active, { ...active, path: '/b' }, { ...active, path: '/c', createdAt: active.updatedAt }]);
+  expect(radius(cold)).toBeCloseTo(radius(edited));
+  expect(radius(hot)).toBeGreaterThan(radius(young));
+  expect(hot.glow).toEqual(young.glow);
+  expect(cold.glow).toBe('rgb(255,63,91)');
+  expect(hot.glow).toBe('rgb(70,164,255)');
+  const warm = { ...active, updatedAt: '2026-10-01' };
+  expect(place([warm])[0].glow).not.toEqual(place([{ ...warm, nodes: 800 }])[0].glow);
+});
+
+it('marks uncertain dates and ignores invalid or future timestamps', () => {
+  const file = { ...row, createdAt: 'invalid', updatedAt: '2099-01-01', birthtime: 100 };
+  expect(mapDates(file, 200)).toMatchObject({ created: 100, source: 'file' });
+  expect(mapDates({ ...file, birthtime: 150 }, 200)).toMatchObject({ created: 123, source: 'estimate' });
+  expect(mapDates({ ...file, modified: 0, birthtime: 0 }, 200).source).toBe('unknown');
+});
+
+it('keeps young maps near the centre and spreads identical dates across a cloud', () => {
+  expect(ageRadius(30)).toBeLessThan(0.33);
+  expect(ageRadius(365)).toBeGreaterThan(ageRadius(30));
+  expect(ageRadius(3650)).toBeGreaterThan(ageRadius(365));
+  const files = Array.from({ length: 200 }, (_, i) => ({ ...row, path: '/old/' + i }));
+  const layout = createDiscoveryLayout();
+  const stars = layout(files);
+  const radii = stars.map(s => Math.hypot((s.x - 50) / 44, (s.y - 50) / 41));
+  expect(Math.max(...radii) - Math.min(...radii)).toBeGreaterThan(0.18);
+  expect(layout([...files].reverse()).reverse()).toEqual(stars);
+});
+
+it('marks one alpha by node count, edit date and stable path only in groups', () => {
+  const files = [
+    { ...row, path: '/ideas/d', nodes: 9, modified: 400 },
+    { ...row, path: '/ideas/c', nodes: 10, modified: 200 },
+    { ...row, path: '/ideas/b', nodes: 10, modified: 200 },
+    { ...row, path: '/ideas/a', nodes: 10, modified: 100 },
+    { ...row, path: '/solo/file', nodes: 100 },
+  ];
+  const stars = createDiscoveryLayout()(files);
+  expect(stars.filter(s => s.alpha).map(s => s.file.path)).toEqual(['/ideas/b']);
+});
+
+
+it('restores the last completed search without scanning, keeps credentials tab-local and forgets it', async () => {
+  const fetcher = vi.fn(async () => new Response(null, {status: 204}));
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const el = document.createElement('div');
+  const root = createRoot(el);
+  const key = 'mindmapix-discovery-last-v1';
+  try {
+    rememberSearch({ files: [row, {...row, path:'/other/file.omx', hash:'two', ticket:'456'}],
+      time:Date.now(), includeService:false, scope:'computer',
+      progress:{done:true,folders:2,checked:2,skipped:0} });
+    expect(localStorage.getItem(key)).not.toContain('"ticket"');
+    expect(lastSearch()?.files[0].ticket).toBe('123');
+    sessionStorage.removeItem(key);
+    expect(lastSearch()?.files[0].ticket).toBeUndefined();
+    await act(async () => root.render(
+      <DiscoveryDialog maps={[]} accept=".omx" close={vi.fn()} open={vi.fn()} add={vi.fn()} />
+    ));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith('/map-discovery/available', expect.anything());
+    expect(el.querySelectorAll('.found-star')).toHaveLength(2);
+    expect(el.querySelectorAll('.folder-contour[d]')).toHaveLength(2);
+    const select = el.querySelector('select')!;
+    await act(async () => {
+      select.value = 'all';
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+    });
+    expect(el.querySelector('.discover-field')?.getAttribute('data-outlines')).toBe('all');
+    await act(async () => Array.from(el.querySelectorAll('button')).find(b => b.textContent === 'Забыть список')!.click());
+    expect(lastSearch()).toBeUndefined();
+    expect(el.querySelectorAll('.found-star')).toHaveLength(0);
+  } finally {
+    await act(() => root.unmount());
+    forgetSearch();
+    localStorage.removeItem('mindmapix-outlines');
     vi.unstubAllGlobals();
   }
 });

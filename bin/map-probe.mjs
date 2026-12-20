@@ -59,6 +59,7 @@ export function inspectMap(name, bytes) {
   return {
     id: doc.id,
     title: doc.meta.title || name,
+    createdAt: typeof doc.meta.createdAt === 'string' ? doc.meta.createdAt : undefined,
     updatedAt: typeof doc.meta.updatedAt === 'string' ? doc.meta.updatedAt : undefined,
     nodes: Object.keys(doc.nodes).length,
   };

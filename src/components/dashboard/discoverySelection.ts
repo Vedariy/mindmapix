@@ -81,6 +81,13 @@ export function selectionPainter(
   const caption = field.querySelector<HTMLElement>('.found-caption')!;
   const buttons = field.querySelectorAll<HTMLElement>('.found-star');
   const nodes = new Map(stars.map((star, i) => [star, buttons[i]]));
+  const folders = new Map<string, DiscoveryStar[]>();
+  for (const star of stars) {
+    if (!folders.has(star.folder)) folders.set(star.folder, []);
+    folders.get(star.folder)!.push(star);
+  }
+  const contours = Array.from(field.querySelectorAll<SVGPathElement>('.folder-contour'),
+    path => ({ path, stars: folders.get(path.dataset.folder!)! }));
   const members = stars.filter((s) => s.folder === selected.folder);
   const edges = copyTree(stars, selected);
   const pad =
@@ -99,6 +106,8 @@ export function selectionPainter(
       const y = parseFloat(pinned ? node.style.top : node.style.getPropertyValue('--orbit-y'));
       return { x: (x * width) / 100, y: (y * height) / 100 };
     };
+    for (const group of contours)
+      group.path.setAttribute('d', clusterOutline(group.stars.map(point), 10));
     const points = members.map(point);
     boundary.setAttribute('d', clusterOutline(points, pad));
     links.setAttribute(

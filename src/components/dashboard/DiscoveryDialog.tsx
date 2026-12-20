@@ -4,6 +4,7 @@ import { Radar, FolderOpen, HardDrive, X, Square, House } from 'lucide-react';
 import type { MapSummary } from '../../core/model/types';
 import {
   manageDuplicate,
+  moveFound,
   readStarPreferences,
   writeStarPreferences,
   type StarPreferences,
@@ -17,7 +18,13 @@ import {
 } from '../../io/storage/discovery';
 import { DiscoveryControls, HiddenStars, type StarAction } from './DiscoveryControls';
 import { DiscoveryGalaxy } from './DiscoveryGalaxy';
-import { folderOf, createDiscoveryLayout, type DiscoveryStar } from './discoveryLayout';
+import { mapDates, folderOf, createDiscoveryLayout, type DiscoveryStar } from './discoveryLayout';
+import {
+  lastSearch,
+  rememberSearch,
+  forgetSearch,
+  type Snapshot,
+} from '../../io/storage/discoverySnapshot';
 import './discovery.css';
 
 type Props = {
@@ -43,8 +50,26 @@ export function DiscoveryDialog({
   const ref = useRef<HTMLDialogElement>(null),
     picker = useRef<HTMLInputElement>(null);
   const run = useRef<AbortController | null>(null);
+  const [snapshot, setSnapshot] = useState(() => {
+    const saved = lastSearch();
+    if (!saved) return;
+    const allowed = new Set(accept.toLowerCase().split(','));
+    return {
+      ...saved,
+      files: saved.files.filter((f) => allowed.has('.' + f.name.toLowerCase().split('.').pop())),
+    };
+  });
+  const [includeService, setIncludeService] = useState(snapshot?.includeService ?? false);
+  const [proposal, setProposal] = useState<{ source: FoundMap; anchor: FoundMap }>();
+  const [outlines, setOutlines] = useState(() => {
+    try {
+      return localStorage.getItem('mindmapix-outlines') ?? 'selected';
+    } catch {
+      return 'selected';
+    }
+  });
   const [local, setLocal] = useState(false);
-  const [scanned, setFiles] = useState<FoundMap[]>([]);
+  const [scanned, setFiles] = useState<FoundMap[]>(snapshot?.files ?? []);
   const [preferences, setPreferences] = useState(readStarPreferences);
   const [collapsing, setCollapsing] = useState<string>();
   const [feedback, setFeedback] = useState('');
@@ -56,8 +81,10 @@ export function DiscoveryDialog({
       ),
     [scanned, preferences.hidden],
   );
-  const [progress, setProgress] = useState(emptyScan);
-  const [status, setStatus] = useState<'idle' | 'busy' | 'stopped' | 'done'>('idle');
+  const [progress, setProgress] = useState(snapshot?.progress ?? emptyScan);
+  const [status, setStatus] = useState<'idle' | 'busy' | 'stopped' | 'done'>(
+    snapshot ? 'done' : 'idle',
+  );
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const layout = useRef(createDiscoveryLayout());
@@ -66,7 +93,7 @@ export function DiscoveryDialog({
   const [highlight, setHighlight] = useState<string>();
   const list = useRef<HTMLUListElement>(null);
   const [loadingCopy, setImporting] = useState(false);
-  const importing = loadingCopy || editing;
+  const importing = loadingCopy || editing || !!proposal;
   const [saved, setSaved] = useState(new Map<string, string>());
   const [notice, setNotice] = useState('');
   const groups = useMemo(
@@ -93,6 +120,7 @@ export function DiscoveryDialog({
   const file =
     group?.copies.find((c) => c.path === selectedPath && matching.has(c.path)) ??
     group?.copies.find((c) => matching.has(c.path));
+  const readOnly = !!file && !file.file && !file.ticket;
   const primary = group?.copies.find((c) => preferences.primary[c.hash] === c.path);
   const selectStar = useCallback((star: DiscoveryStar) => {
     setSelectedPath(star.file.path);
@@ -105,15 +133,60 @@ export function DiscoveryDialog({
     const dialog = ref.current!;
     dialog.showModal?.();
     picker.current?.setAttribute('webkitdirectory', '');
+    if (snapshot) matches?.(snapshot.files);
     void canSearchComputer().then(setLocal);
     return () => {
       run.current?.abort();
       dialog.close?.();
     };
   }, []);
+  function commit(next: Snapshot) {
+    setSnapshot(next);
+    if (!rememberSearch(next)) setError('Снимок доступен только до перезагрузки страницы.');
+  }
+  function updateFiles(next: FoundMap[]) {
+    setFiles(next);
+    matches?.(next);
+    if (snapshot && status === 'done') commit({ ...snapshot, files: next });
+  }
+  async function confirmMove() {
+    if (!proposal || editing) return;
+    const { source, anchor } = proposal;
+    setProposal(undefined);
+    setEditing(true);
+    setFeedback('');
+    setError('');
+    try {
+      const moved = await moveFound(source, anchor);
+      updateFiles(scanned.map((f) => (f === source ? moved : f)));
+      if (preferences.primary[source.hash] === source.path)
+        savePreferences({
+          ...preferences,
+          primary: { ...preferences.primary, [source.hash]: moved.path },
+        });
+      setQuery('');
+      setHighlight(undefined);
+      setSelectedPath(moved.path);
+      setFeedback('Файл перемещён в ' + folderOf(moved.path));
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setEditing(false);
+    }
+  }
+  function restorePrevious() {
+    if (!snapshot) return setStatus('stopped');
+    setQuery('');
+    setSelectedPath(undefined);
+    setFiles(snapshot.files);
+    matches?.(snapshot.files);
+    setProgress(snapshot.progress);
+    setStatus('done');
+    setFeedback('Показан предыдущий завершённый поиск.');
+  }
   function stop() {
     run.current?.abort();
-    setStatus('stopped');
+    restorePrevious();
   }
   async function start(source: ScanSource) {
     run.current?.abort();
@@ -134,19 +207,33 @@ export function DiscoveryDialog({
     setQuery('');
     setProgress(emptyScan);
     try {
-      await scanMaps(source, controller.signal, accept, (next, stats) => {
-        if (received !== next.length) {
-          received = next.length;
+      await scanMaps(
+        source,
+        controller.signal,
+        accept,
+        (next, stats) => {
+          if (stats.done && !controller.signal.aborted)
+            commit({
+              files: next,
+              progress: stats,
+              time: Date.now(),
+              includeService,
+              scope: typeof source === 'string' ? source : 'picker',
+            });
+          if (received !== next.length || stats.done) {
+            received = next.length;
 
-          setFiles(next);
-          matches?.(next);
-        }
-        setProgress(stats);
-      });
+            setFiles(next);
+            matches?.(next);
+          }
+          setProgress(stats);
+        },
+        includeService,
+      );
       if (!controller.signal.aborted) setStatus('done');
     } catch (e) {
       if (!controller.signal.aborted) {
-        setStatus('stopped');
+        restorePrevious();
         setError((e as Error).message);
       }
     }
@@ -205,8 +292,7 @@ export function DiscoveryDialog({
       if (action === 'hide') setPreferences(next);
       else {
         const remaining = scanned.filter((c) => c !== file);
-        setFiles(remaining);
-        matches?.(remaining);
+        updateFiles(remaining);
         if (primary === file) savePreferences(next);
       }
       setQuery('');
@@ -226,6 +312,7 @@ export function DiscoveryDialog({
       setCollapsing(undefined);
     }
   }
+  const dates = file && mapDates(file);
   const folder = file ? folderOf(file.path) : '';
   const pending = groups.filter((g) => !saved.has(g.file.hash));
   const cluster = pending.flatMap((g) => g.copies.find((c) => folderOf(c.path) === folder) ?? []);
@@ -290,9 +377,18 @@ export function DiscoveryDialog({
       aria-labelledby="discover-title"
       onCancel={(e) => {
         e.preventDefault();
-        if (!importing) close();
+        if (proposal) setProposal(undefined);
+        else if (!importing) close();
       }}
     >
+      {proposal && (
+        <MoveConfirmation
+          source={proposal.source}
+          anchor={proposal.anchor}
+          cancel={() => setProposal(undefined)}
+          confirm={() => void confirmMove()}
+        />
+      )}
       <header>
         <h2 id="discover-title">
           <Radar /> Найти карты на диске
@@ -337,6 +433,67 @@ export function DiscoveryDialog({
               </>
             )}
           </div>
+          {snapshot && !busy && (
+            <div className="last-scan">
+              <small>
+                {snapshot.scope === 'home'
+                  ? 'Домашняя папка'
+                  : snapshot.scope === 'computer'
+                    ? 'Все диски'
+                    : 'Выбранная папка'}{' '}
+                · {new Date(snapshot.time).toLocaleString('ru-RU')}
+              </small>
+              <div className="discover-actions">
+                <button
+                  disabled={importing || (snapshot.scope !== 'picker' && !local)}
+                  onClick={() =>
+                    snapshot.scope === 'picker'
+                      ? picker.current?.click()
+                      : void start(snapshot.scope)
+                  }
+                >
+                  Обновить
+                </button>
+                <button
+                  disabled={importing}
+                  title="Удалить только сохранённый список, файлы останутся на диске"
+                  onClick={() => {
+                    try {
+                      forgetSearch();
+                    } catch {
+                      setError('Не удалось удалить снимок.');
+                      return;
+                    }
+                    setSnapshot(undefined);
+                    setFiles([]);
+                    matches?.([]);
+                    setStatus('idle');
+                    setError('');
+                    setFeedback('');
+                  }}
+                >
+                  Забыть список
+                </button>
+              </div>
+              {scanned.length > 0 && !scanned[0].ticket && !scanned[0].file && (
+                <small>Сохранённый обзор. Для доступа к файлам обновите поиск.</small>
+              )}
+            </div>
+          )}
+          <label className="discover-service">
+            <input
+              type="checkbox"
+              role="switch"
+              checked={includeService}
+              disabled={busy || importing}
+              onChange={(event) => setIncludeService(event.target.checked)}
+            />
+            Показывать служебные файлы
+          </label>
+          <small>
+            При следующем поиске {includeService ? 'включу' : 'пропущу'} временные папки, сборки и
+            тестовые примеры.
+          </small>
           <HiddenStars items={preferences.hidden} restore={restore} disabled={busy || importing} />
           {feedback && <small role="status">{feedback}</small>}
           {error && <p role="alert">{error}</p>}
@@ -409,7 +566,36 @@ export function DiscoveryDialog({
           </small>
         </section>
         <section>
+          {stars.length > 0 && !busy && (
+            <div className="folder-modes">
+              <label>
+                Контуры{' '}
+                <select
+                  aria-label="Контуры папок"
+                  value={outlines}
+                  onChange={(event) => {
+                    setOutlines(event.target.value);
+                    try {
+                      localStorage.setItem('mindmapix-outlines', event.target.value);
+                    } catch {
+                      /* session only */
+                    }
+                  }}
+                >
+                  <option value="selected">Выбранная папка</option>
+                  <option value="all">Все папки</option>
+                  <option value="none">Без контуров</option>
+                </select>
+              </label>
+              {status === 'done' && scanned[0]?.ticket && (
+                <small>Потяните звезду в другую папку для переноса</small>
+              )}
+            </div>
+          )}
           <DiscoveryGalaxy
+            outlines={outlines}
+            canMove={status === 'done'}
+            propose={(source, anchor) => setProposal({ source, anchor })}
             stars={stars}
             primary={primary?.path}
             collapsing={collapsing}
@@ -420,7 +606,20 @@ export function DiscoveryDialog({
             disabled={importing}
             select={selectStar}
           />
-          {file ? (
+          {stars.length > 0 && (
+            <div className="orbit-key">
+              <span>Ближе к центру — моложе · Крупнее — больше узлов</span>
+              {stars.some((s) => s.alpha) && (
+                <span title="При равном числе узлов выбирается последняя изменённая карта">
+                  <b>α</b> · Самая крупная в папке
+                </span>
+              )}
+              <span>
+                Правки недавно <i aria-hidden="true" /> давно
+              </span>
+            </div>
+          )}
+          {file && dates ? (
             <div className="discover-detail">
               <div className="star-heading">
                 <h3>{file.title}</h3>
@@ -435,9 +634,18 @@ export function DiscoveryDialog({
                   />
                 )}
               </div>
-              <small>
+              <small title={'Файл изменён ' + new Date(file.modified).toLocaleString('ru-RU')}>
                 {file.nodes != null && file.nodes + ' узл. · '}
-                {Math.ceil(file.size / 1024)} КБ · {new Date(file.modified).toLocaleString('ru-RU')}
+                {Math.ceil(file.size / 1024)} КБ ·{' '}
+                {dates.created
+                  ? (dates.source === 'document'
+                      ? 'Создана '
+                      : dates.source === 'file'
+                        ? 'По дате создания файла ≈ '
+                        : 'По дате изменения ≈ ') +
+                    new Date(dates.created).toLocaleDateString('ru-RU')
+                  : 'Возраст неизвестен'}
+                {dates.updated && ' · Изменена ' + new Date(dates.updated).toLocaleString('ru-RU')}
               </small>
               {existing && (
                 <p>
@@ -480,20 +688,20 @@ export function DiscoveryDialog({
                     <>
                       <button
                         className="discover-add"
-                        disabled={importing || saved.has(file.hash)}
+                        disabled={importing || readOnly || saved.has(file.hash)}
                         onClick={() => void collect([file])}
                       >
                         {saved.has(file.hash) ? 'Уже добавлена' : 'Добавить карту'}
                       </button>
                       <button
                         title={folder || 'Корневая папка'}
-                        disabled={importing || !cluster.length}
+                        disabled={importing || readOnly || !cluster.length}
                         onClick={() => void collect(cluster)}
                       >
                         Всю папку · {cluster.length}
                       </button>
                       <button
-                        disabled={importing || !pending.length}
+                        disabled={importing || readOnly || !pending.length}
                         onClick={() => void collect(pending.map((g) => g.file))}
                       >
                         Все найденные · {pending.length}
@@ -512,7 +720,7 @@ export function DiscoveryDialog({
                 )}
                 <button
                   className={!saveCopy || busy ? 'discover-add' : ''}
-                  disabled={importing}
+                  disabled={importing || readOnly}
                   onClick={() => void importCopy()}
                 >
                   {loadingCopy ? 'Добавляю…' : 'Добавить копию и открыть'}
@@ -523,6 +731,53 @@ export function DiscoveryDialog({
             <p>Найденные карты появятся здесь. Вы сами решаете, какие добавить в библиотеку.</p>
           )}
         </section>
+      </div>
+    </dialog>
+  );
+}
+
+function MoveConfirmation({
+  source,
+  anchor,
+  cancel,
+  confirm,
+}: {
+  source: FoundMap;
+  anchor: FoundMap;
+  cancel: () => void;
+  confirm: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current!;
+    node.showModal?.();
+    return () => node.close?.();
+  }, []);
+  return (
+    <dialog
+      className="move-confirm"
+      ref={dialog}
+      aria-label="Переместить файл на диске"
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      }}
+    >
+      <h3>Переместить файл на диске?</h3>
+      <p>{source.path}</p>
+      <small>Новое расположение</small>
+      <p>{anchor.path.slice(0, -anchor.name.length) + source.name}</p>
+      <small>
+        Ссылки на прежний путь могут перестать работать. Существующие файлы не заменяются.
+      </small>
+      <div className="discover-actions">
+        <button autoFocus onClick={cancel}>
+          Отмена
+        </button>
+        <button className="discover-add" onClick={confirm}>
+          Переместить
+        </button>
       </div>
     </dialog>
   );

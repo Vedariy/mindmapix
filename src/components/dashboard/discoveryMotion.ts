@@ -22,7 +22,7 @@ export function useDiscoveryMotion(
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(refresh) : undefined;
     observer?.observe(el);
     return () => observer?.disconnect();
-  }, [chosen, stars]);
+  }, [chosen, stars, busy]);
   useLayoutEffect(() => {
     const el = field.current!;
     const reduced =
@@ -62,7 +62,9 @@ export function useDiscoveryMotion(
 
       for (const { start, pose, arc, radius, node } of tracks) {
         pose.angle = start.angle + arc * ease;
-        pose.radius = start.radius + (radius - start.radius) * ease;
+        // Reserve the core during the scan, then open the inner orbits as it fades.
+        const target = radius + tilt * Math.max(0, 0.49 - radius);
+        pose.radius = start.radius + (target - start.radius) * ease;
 
         const u = rx * pose.radius * Math.cos(pose.angle),
           v = ry * pose.radius * Math.sin(pose.angle);

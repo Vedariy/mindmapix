@@ -40,10 +40,22 @@ test('discovery is local, read-only, recursive and detects replaced files', asyn
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line));
+  const service = ['private/tmp', 'Temp', 'dist/assets', 'build', 'fixtures/imx'];
+  for (const folder of service) {
+    await fs.mkdir(path.join(root, folder), { recursive: true });
+    await fs.writeFile(path.join(root, folder, 'copy.omx'), sample);
+  }
+  const deep = await fetch(url + '/home', {
+    method: 'POST',
+    headers: { origin: url, 'x-mindmapix-discovery': '1', 'x-mindmapix-include-service': '1' },
+  });
+  const expanded = (await deep.text()).trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(expanded.filter(row => row.file).length, 2 + service.length);
   const rows = await scan();
   assert.equal(rows.at(-1).done, true);
   const hits = rows.filter((row) => row.file).map((row) => row.file);
   assert.equal(hits.length, 2);
+  assert.ok(hits.every(hit => Number.isFinite(hit.birthtime)));
   assert.equal(hits[0].hash, hits[1].hash);
   const key = hits.find((h) => h.path === first).ticket;
   assert.deepEqual(Buffer.from(await (await post('file/' + key)).arrayBuffer()), sample);
@@ -161,4 +173,50 @@ test('link targets survive a restart, narrower scans, a new primary and external
   await fs.unlink(external);
   assert.equal((await perform('trash', a, c)).status, 204);
   assert.deepEqual(await fs.readFile(b), sample);
+});
+
+test('moves only within a verified scan, protects links and never overwrites a path', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'map-move-')));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dest = path.join(root, 'other');
+  await fs.mkdir(dest);
+  const source = path.join(root, 'one.omx'), anchor = path.join(dest, 'two.omx');
+  const target = path.join(dest, 'one.omx');
+  const data = await fs.readFile(new URL('../docs/examples/garden.omx', import.meta.url));
+  await fs.writeFile(source, data);
+  await fs.writeFile(anchor, JSON.stringify({schemaVersion:1,id:'other',meta:{title:'Other'},nodes:{},rootIds:[]}));
+  const link = path.join(root, 'alias.omx');
+  await fs.symlink(source, link);
+  const handler = createMapDiscovery(() => [root], null, path.join(root, '.links'));
+  const server = http.createServer((req, res) => handler(req, res, req.url.slice(1)));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const post = route => fetch(origin + '/' + route, {
+    method: 'POST', headers: {origin, 'x-mindmapix-discovery':'1'},
+  });
+  const scan = async () => Object.fromEntries((await (await post('home')).text()).trim()
+    .split('\n').map(line => JSON.parse(line).file).filter(Boolean).map(f => [f.path,f.ticket]));
+  const hits = await scan();
+  const move = () => post('move/' + hits[source] + '/' + hits[anchor]);
+  assert.equal((await move()).status, 423);
+  await fs.unlink(link);
+  assert.equal((await post('move/' + hits[source] + '/' + (await scan())[anchor])).status,409);
+  await fs.writeFile(target, 'keep');
+  assert.equal((await move()).status, 412);
+  assert.equal(await fs.readFile(target, 'utf8'), 'keep');
+  assert.deepEqual(await fs.readFile(source), data);
+  await fs.unlink(target);
+  await fs.writeFile(source, 'changed');
+  assert.equal((await move()).status,409);
+  await fs.writeFile(source, data);
+  const response = await move();
+  assert.equal(response.status,200);
+  const moved = await response.json();
+  assert.equal(moved.path,target);
+  await assert.rejects(fs.stat(source), {code:'ENOENT'});
+  assert.deepEqual(await fs.readFile(target),data);
+  assert.equal((await post('file/' + hits[source])).status,404);
+  assert.equal((await post('file/' + moved.ticket)).status,200);
+  assert.equal((await move()).status,409);
 });

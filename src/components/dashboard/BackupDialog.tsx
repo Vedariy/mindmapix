@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
+import { mapSpaces } from '../../core/model/mapSpaces';
+import { useSyncExternalStore } from 'react';
+import { canConnect, configureCopies, readCopyStatus, saveCopy, subscribeCopies } from '../../io/storage/libraryCopies';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArchiveRestore, Check, Download, HardDrive, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_WORKSPACE_ID, type MapSummary, type Workspace } from '../../core/model/types';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
 import {
+  type ImportChoice,
   type BackupContents,
   type WorkspaceBackupPayload,
   decodeWorkspaceBackup,
@@ -43,6 +47,30 @@ function dateLabel(iso: string) {
   return new Date(iso).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+export function CopyWarning({ open }: { open: () => void }) {
+  const state = useSyncExternalStore(subscribeCopies, readCopyStatus);
+  if (!state.error) return null;
+  return <button className="copy-warning" onClick={open}>
+    <HardDrive size={16} /> <span role="alert">{state.message}</span>
+  </button>;
+}
+
+function LibraryCopies({ currentMap }: Pick<Props, 'currentMap'>) {
+  const state = useSyncExternalStore(subscribeCopies, readCopyStatus);
+  return <section className="library-copies">
+    <strong>Автокопии всей библиотеки{state.folder && ' · ' + state.folder}</strong>
+    {canConnect() ? <>
+      <small>После изменений раз в минуту создаётся новый ZIP со всеми пространствами, картами и записями, включая корзину. Старые архивы остаются в папке. Выберите личную папку.</small>
+      {state.folder && <button disabled={state.busy} onClick={() => void saveCopy(true, currentMap)}>Создать копию сейчас</button>}
+      <button disabled={state.busy} onClick={() => void configureCopies(!state.folder, currentMap)}>
+        {state.folder ? 'Отключить автокопии' : 'Выбрать папку и включить'}
+      </button>
+      <small role="status" style={{ color: state.error ? '#ffbb96' : undefined }}>{state.message}</small>
+    </> : <small>Браузер не поддерживает запись в папку. Скачайте ZIP вручную.</small>}
+    <small>В другом браузере или на другом порту выберите «Восстановить из файла» и откройте нужный ZIP. Слияние выполняется вручную.</small>
+  </section>;
+}
+
 export function BackupDialog({
   request,
   workspaceId,
@@ -66,6 +94,7 @@ export function BackupDialog({
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [choices, setChoices] = useState(new Map<string, ImportChoice>());
   const [restored, setRestored] = useState(false);
   const [receipt, setReceipt] = useState(() => readReceipt(scope));
   const contents = file ? payload : snapshot;
@@ -79,7 +108,7 @@ export function BackupDialog({
     scope === 'all'
       ? 0
       : snapshot?.maps.filter(
-          ({ document: d }) => (d.meta.workspaceId ?? DEFAULT_WORKSPACE_ID) !== scope,
+          ({ document: d }) => !mapSpaces(d.meta).includes(scope),
         ).length;
   const assets = contents?.maps.reduce(
     (n, m) => n + Object.keys(m.assetBlobs).filter((id) => m.document.assets[id]).length,
@@ -132,6 +161,7 @@ export function BackupDialog({
   function reset(next: File | null) {
     setError('');
     setMessage('');
+    setChoices(new Map());
     setPayload(null);
     setSnapshot(null);
     setFile(next);
@@ -166,11 +196,14 @@ export function BackupDialog({
     setBusy(true);
     setError('');
     try {
-      const result = await restoreBackupPayload(payload);
+      const result = await restoreBackupPayload(payload, choices);
+      for (const id of result.replacedIds) client.removeQueries({ queryKey: mapQueryKeys.detail(id) });
       setRestored(true);
       setMessage(
         'Добавлено карт — ' +
-          result.restoredMaps +
+          (result.restoredMaps - result.replacedIds.length) +
+          ', заменено — ' + result.replacedIds.length +
+          ', пропущено — ' + result.skippedMaps +
           ', записей — ' +
           result.restoredSoilSeeds +
           '.' +
@@ -236,6 +269,7 @@ export function BackupDialog({
                 <small>Личные раскрытия сохраняются отдельно в разделе «Только я».</small>
               </div>
             </div>
+            <LibraryCopies currentMap={currentMap} />
             <label>
               Что включить в копию
               <select
@@ -313,11 +347,22 @@ export function BackupDialog({
                         )}
                         <span className="backup-name">{d.meta.title}</span>
                         {file && !restored && existing.has(d.id) ? (
-                          <small>Будет создана копия</small>
+                          <label>
+                            <small>В библиотеке · {new Date(maps.find(m => m.id === d.id)!.updatedAt).toLocaleString('ru-RU')}</small>
+                            <small>В архиве · {new Date(d.meta.updatedAt).toLocaleString('ru-RU')}</small>
+                            <select aria-label={'Действие для «' + d.meta.title + '»'}
+                              disabled={busy} value={choices.get(d.id) ?? 'keep'}
+                              onChange={event => setChoices(new Map(choices).set(d.id, event.target.value as ImportChoice))}>
+                              <option value="keep">Оставить существующую</option>
+                              <option value="copy">Создать копию</option>
+                              {currentMap?.document.id !== d.id && <option value="replace">Заменить из архива</option>}
+                            </select>
+                            {currentMap?.document.id === d.id && <small>Для замены открытой карты перейдите в библиотеку.</small>}
+                          </label>
                         ) : (
                           !file &&
                           scope !== 'all' &&
-                          (d.meta.workspaceId ?? DEFAULT_WORKSPACE_ID) !== scope && (
+                          !mapSpaces(d.meta).includes(scope) && (
                             <small>
                               Подкарта ·{' '}
                               {
@@ -336,8 +381,8 @@ export function BackupDialog({
               {!hasData && <small>Здесь пока нет карт или записей.</small>}
               {file && !restored && hasData && (
                 <p>
-                  {collisions > 0 && <>Уже есть в библиотеке — {collisions}. </>}Карты и записи
-                  добавятся отдельно. Существующие данные сохранятся.
+                  {collisions > 0 && <>Уже есть в библиотеке — {collisions}. </>}Новые карты и записи добавятся в библиотеку.
+                  {[...choices.values()].includes('replace') && <strong> Выбранные для замены карты будут перезаписаны.</strong>}
                 </p>
               )}
               {!file && hasData && (
@@ -370,7 +415,7 @@ export function BackupDialog({
                   disabled={busy || !hasData}
                   onClick={() => void restore()}
                 >
-                  {busy ? 'Восстанавливаем…' : 'Добавить из архива'}
+                  {busy ? 'Восстанавливаем…' : [...choices.values()].includes('replace') ? 'Заменить и восстановить' : 'Добавить из архива'}
                 </button>
               )
             )}

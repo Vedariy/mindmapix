@@ -210,7 +210,7 @@ describe('Смысловая глубина', () => {
       workspaces: [],
       maps: [doc, source].map((document) => ({ document, assetBlobs: {} })),
     });
-    const result = await restoreWorkspaceBackupToRepository(backup.bytes);
+    const result = await restoreWorkspaceBackupToRepository(backup.bytes, 'copy');
     const restored = await mapRepository.loadMapWithAssets(result.firstMapId!);
     const link = restored!.document.nodes[id].attachments.linkedMapId;
     expect(link).toBeTruthy();

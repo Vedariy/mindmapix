@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { mapSpaces, setMapSpaces } from '../../core/model/mapSpaces';
 
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { createId } from '../../core/model/document';
@@ -205,13 +206,13 @@ export async function prepareWorkspaceBackup(params: {
   const initialMapIds = isWholeLibrary
     ? allSummaries.map((s) => s.id)
     : allSummaries
-        .filter((s) => (s.workspaceId ?? DEFAULT_WORKSPACE_ID) === params.workspaceId)
+        .filter((s) => mapSpaces(s).includes(params.workspaceId!))
         .map((s) => s.id);
 
   if (
     params.currentMap &&
     (isWholeLibrary ||
-      (params.currentMap.document.meta.workspaceId ?? DEFAULT_WORKSPACE_ID) === params.workspaceId)
+      mapSpaces(params.currentMap.document.meta).includes(params.workspaceId!))
   ) {
     initialMapIds.push(params.currentMap.document.id);
   }
@@ -250,7 +251,7 @@ export async function prepareWorkspaceBackup(params: {
   const includedWorkspaceIds = new Set<string>();
   if (targetWorkspace) includedWorkspaceIds.add(targetWorkspace.id);
   for (const { document: doc } of loadedMaps.values()) {
-    includedWorkspaceIds.add(doc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID);
+    for (const id of mapSpaces(doc.meta)) includedWorkspaceIds.add(id);
   }
 
   const exportedWorkspaces = isWholeLibrary
@@ -305,11 +306,18 @@ export async function buildWorkspaceBackupArchive(params: { workspaceId?: string
   return packWorkspaceBackup(await prepareWorkspaceBackup(params), params.workspaceId);
 }
 
-export async function restoreWorkspaceBackupToRepository(input: ArrayBuffer | Uint8Array) {
-  return restoreBackupPayload(decodeWorkspaceBackup(input));
+export async function restoreWorkspaceBackupToRepository(input: ArrayBuffer | Uint8Array, mode: 'keep' | 'copy' = 'keep') {
+  return restoreBackupPayload(decodeWorkspaceBackup(input), mode);
 }
 
-export async function restoreBackupPayload(payload: WorkspaceBackupPayload) {
+export type ImportChoice = 'keep' | 'copy' | 'replace';
+
+export async function restoreBackupPayload(
+  payload: WorkspaceBackupPayload,
+  choices: 'keep' | 'copy' | ReadonlyMap<string, ImportChoice> = 'keep',
+) {
+  const keep = new Set<string>();
+  const replace = new Set<string>();
   const existingWorkspaces = await mapRepository.listWorkspaces();
   const existingSummaries = await mapRepository.listSummaries();
   const existingWsIds = new Set(existingWorkspaces.map((w) => w.id));
@@ -343,7 +351,12 @@ export async function restoreBackupPayload(payload: WorkspaceBackupPayload) {
   // 2. Готовим таблицу переназначения ID карт (если карта с таким ID уже есть локально)
   const mapIdRemap = new Map<string, string>();
   for (const { document: doc } of payload.maps) {
-    const nextId = existingMapIds.has(doc.id)
+    const choice = typeof choices === 'string' ? choices : choices.get(doc.id) ?? 'keep';
+    if (existingMapIds.has(doc.id)) {
+      if (choice === 'keep') keep.add(doc.id);
+      if (choice === 'replace') replace.add(doc.id);
+    }
+    const nextId = existingMapIds.has(doc.id) && choice === 'copy'
       ? createId({ entity: 'map', origin: 'import' })
       : doc.id;
     mapIdRemap.set(doc.id, nextId);
@@ -353,12 +366,13 @@ export async function restoreBackupPayload(payload: WorkspaceBackupPayload) {
   // 3. Сохраняем карты с перелинкованными `parentMapId`, `workspaceId` и `linkedMapId`
   let firstMapId: string | null = null;
   for (const { document: rawDoc, assetBlobs } of payload.maps) {
+    if (keep.has(rawDoc.id)) continue;
     const doc = structuredClone(rawDoc);
     doc.id = mapIdRemap.get(rawDoc.id) ?? rawDoc.id;
     remapThoughtLinks(doc, mapIdRemap);
 
-    const origWs = doc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID;
-    doc.meta.workspaceId = wsIdMap.get(origWs) ?? DEFAULT_WORKSPACE_ID;
+    setMapSpaces(doc.meta, mapSpaces(doc.meta).flatMap(id =>
+      id === DEFAULT_WORKSPACE_ID ? [id] : wsIdMap.get(id) ?? []));
 
     if (doc.meta.parentMapId && mapIdRemap.has(doc.meta.parentMapId)) {
       doc.meta.parentMapId = mapIdRemap.get(doc.meta.parentMapId);
@@ -397,6 +411,8 @@ export async function restoreBackupPayload(payload: WorkspaceBackupPayload) {
     for (const rawSeed of payload.soilSeeds) {
       const seed = structuredClone(rawSeed);
       if (existingSeedIds.has(seed.id)) {
+        if (choices !== 'copy' && (!seed.originMapId || !mapIdRemap.has(seed.originMapId) ||
+            mapIdRemap.get(seed.originMapId) === seed.originMapId)) continue;
         seed.id = createId({
           entity: 'note',
           origin: 'import',
@@ -419,13 +435,15 @@ export async function restoreBackupPayload(payload: WorkspaceBackupPayload) {
     }
   }
 
-  await mapRepository.insertBackup(newWorkspaces, newMaps, newSeeds);
+  await mapRepository.insertBackup(newWorkspaces, newMaps, newSeeds, replace);
   const layoutSaved =
-    !payload.manifest.universe || mergeLayout(payload.manifest.universe, mapIdRemap);
+    !payload.manifest.universe || mergeLayout(payload.manifest.universe, mapIdRemap, keep);
   return {
     layoutSaved,
     restoredWorkspaces: newWorkspaces.length,
-    restoredMaps: payload.maps.length,
+    restoredMaps: newMaps.length,
+    replacedIds: [...replace],
+    skippedMaps: keep.size,
     restoredSoilSeeds: newSeeds.length,
     firstMapId,
     primaryWorkspaceId,

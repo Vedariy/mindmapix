@@ -771,7 +771,7 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
     expect(Array.from(decodedSub.assetBlobs['att-bin-1']!)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 
     // Восстанавливаем поверх существующих карт — проверяем коллизионно-безопасное переназначение ID и перелинковку!
-    const restored = await restoreWorkspaceBackupToRepository(archive.bytes);
+    const restored = await restoreWorkspaceBackupToRepository(archive.bytes, 'copy');
     expect(restored.restoredMaps).toBe(2);
     expect(restored.firstMapId).not.toBe(parentDoc.id);
 

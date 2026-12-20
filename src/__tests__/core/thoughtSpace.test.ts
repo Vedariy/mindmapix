@@ -217,7 +217,7 @@ describe('Пространство становления мысли', () => {
         workspaces: [],
         maps: (both ? [doc, source] : [doc]).map((document) => ({ document, assetBlobs: {} })),
       });
-      const result = await restoreWorkspaceBackupToRepository(bytes);
+      const result = await restoreWorkspaceBackupToRepository(bytes, 'copy');
       expect(result.firstMapId).not.toEqual(doc.id);
       const bundle = await mapRepository.loadMapWithAssets(result.firstMapId!);
       return readSpace(bundle!.document)!.revisions[revisionId];

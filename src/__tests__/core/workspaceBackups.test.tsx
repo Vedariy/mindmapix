@@ -15,8 +15,11 @@ import {
   packWorkspaceBackup,
   decodeWorkspaceBackup,
   restoreWorkspaceBackupToRepository,
+  restoreBackupPayload,
   encodeWorkspaceBackup,
 } from '../../io/omx/workspaceBackupCodec';
+import { importMapBundle, parseAnyMapFile } from '../../io/queries/mapQueries';
+import { encodeOmxArchive } from '../../io/omx/omxCodec';
 import * as downloads from '../../io/exporters/pngExporter';
 
 afterEach(async () => {
@@ -66,7 +69,7 @@ it('includes recursive submaps, isolates unrelated notes and remaps manual conne
   expect(snapshot.universe?.links).toEqual([[first.id, sub.id]]);
   expect(snapshot.universe?.places[excluded.id]).toBeUndefined();
   const { bytes } = packWorkspaceBackup(snapshot, main.id);
-  const result = await restoreWorkspaceBackupToRepository(bytes);
+  const result = await restoreWorkspaceBackupToRepository(bytes, 'copy');
   expect(result.restoredMaps).toBe(2);
   const copy = await mapRepository.loadMapWithAssets(result.firstMapId!);
   const linked = copy!.document.nodes[first.rootIds[0]].attachments.linkedMapId;
@@ -135,11 +138,11 @@ it('requires confirmation even for a legacy ZIP and preserves the matching origi
         </QueryClientProvider>,
       ),
     );
-    expect(el.textContent).toContain('Будет создана копия');
+    expect(el.textContent).toContain('Оставить существующую');
     expect(await mapRepository.listSummaries()).toHaveLength(1);
     await act(async () => el.querySelector<HTMLButtonElement>('.backup-main')!.click());
-    expect(el.textContent).toContain('Добавлено карт — 1');
-    expect(await mapRepository.listSummaries()).toHaveLength(2);
+    expect(el.textContent).toContain('Добавлено карт — 0');
+    expect(await mapRepository.listSummaries()).toHaveLength(1);
     expect(await mapRepository.loadMapWithAssets(doc.id)).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -199,4 +202,52 @@ it('tracks newly created and changed maps per scope after a download starts', as
     await act(async () => root.unmount());
     client.clear();
   }
+});
+
+it('reopens an OMX by ID, allows cancellation, replacement and explicit copies', async () => {
+  const doc = createEmptyMapDocument('Original');
+  const bytes = encodeOmxArchive(doc, {});
+  const file = Object.assign(new File([], 'renamed.omx'), { arrayBuffer: async () => bytes.buffer });
+  const parse = () => parseAnyMapFile(file);
+  const keep = vi.fn(async () => 'keep' as const);
+  await importMapBundle(await parse(), undefined, keep);
+  expect(keep).not.toHaveBeenCalled();
+  doc.nodes[doc.rootIds[0]].text = 'Edited';
+  await mapRepository.saveMap(doc, { stale: new Uint8Array([1]) });
+  const reopened = await importMapBundle(await parse(), undefined, keep);
+  expect(reopened?.document.nodes[doc.rootIds[0]].text).toBe('Edited');
+  expect(await importMapBundle(await parse(), undefined, async () => null)).toBeNull();
+  await expect(importMapBundle(await parse(), undefined, async () => 'replace', doc.id)).rejects.toThrow('Закройте');
+  await importMapBundle(await parse(), undefined, async () => 'replace');
+  const saved = await mapRepository.loadMapWithAssets(doc.id);
+  expect(saved?.document.nodes[doc.rootIds[0]].text).toBe('Original');
+  expect(saved?.assetBlobs).toEqual({});
+  expect(await mapRepository.listSummaries()).toHaveLength(1);
+  const copy = await importMapBundle(await parse(), undefined, async () => 'copy');
+  expect(copy?.document.id).not.toBe(doc.id);
+  expect(await mapRepository.listSummaries()).toHaveLength(2);
+});
+
+it('keeps matching maps and notes on repeat ZIP restore and replaces only selected maps', async () => {
+  const parent = createEmptyMapDocument('Parent');
+  const child = createEmptyMapDocument('Child');
+  parent.nodes[parent.rootIds[0]].attachments.linkedMapId = child.id;
+  child.meta.parentMapId = parent.id;
+  const bytes = encodeWorkspaceBackup({
+    scope: 'library',
+    workspaces: await mapRepository.listWorkspaces(),
+    maps: [parent, child].map(document => ({ document, assetBlobs: {} })),
+    soilSeeds: [createSoilSeed({ text: 'Note', originMapId: parent.id })],
+  });
+  await restoreWorkspaceBackupToRepository(bytes);
+  const repeated = await restoreWorkspaceBackupToRepository(bytes);
+  expect(repeated).toMatchObject({ restoredMaps: 0, skippedMaps: 2, restoredSoilSeeds: 0 });
+  const payload = decodeWorkspaceBackup(bytes);
+  payload.maps[0].document.nodes[parent.rootIds[0]].text = 'Updated';
+  const result = await restoreBackupPayload(payload, new Map([[parent.id, 'replace']]));
+  expect(result.replacedIds).toEqual([parent.id]);
+  const node = (await mapRepository.loadMapWithAssets(parent.id))!.document.nodes[parent.rootIds[0]];
+  expect(node.text).toBe('Updated');
+  expect(node.attachments.linkedMapId).toBe(child.id);
+  expect(await mapRepository.listSummaries()).toHaveLength(2);
 });

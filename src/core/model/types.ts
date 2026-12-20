@@ -724,8 +724,10 @@ export interface MapDocument {
     author?: string;
     createdAt: string;
     updatedAt: string;
+    importHash?: string;
     sourceImxVersion?: string;
     workspaceId?: string;
+    additionalWorkspaceIds?: string[];
     parentMapId?: string;
     parentNodeId?: string;
     /** Намерение, активная Цель и Горизонт возможностей данного пространства */
@@ -780,8 +782,10 @@ export interface MapSummary {
   createdAt: string;
   nodeCount: number;
   rootCount: number;
+  importHash?: string;
   sourceImxVersion?: string;
   workspaceId?: string;
+  additionalWorkspaceIds?: string[];
   parentMapId?: string;
   parentNodeId?: string;
   /** Текущий активный ориентир (выбранная Цель с Горизонта либо customGoal) */

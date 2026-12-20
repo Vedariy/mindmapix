@@ -245,3 +245,28 @@
     outline-offset: 5px;
   }
 }
+.backup-dialog .library-copies {
+  display: grid;
+  gap: 9px;
+  padding: 14px;
+  border: 1px solid var(--backup-line);
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+}
+.library-copies small { line-height: 1.45; color: var(--backup-muted); }
+.copy-warning {
+  position: fixed;
+  bottom: 4rem;
+  right: 1rem;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(380px, 90vw);
+  border: 1px solid #ffc98b70;
+  border-radius: 14px;
+  padding: 10px 14px;
+  background: #172131;
+  color: #ffd4aa;
+  cursor: pointer;
+}

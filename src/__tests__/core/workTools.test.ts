@@ -165,7 +165,7 @@ describe('Рабочие инструменты', () => {
       workspaces: [],
       maps: [{ document: doc, assetBlobs }],
     });
-    const r = await restoreWorkspaceBackupToRepository(b.bytes);
+    const r = await restoreWorkspaceBackupToRepository(b.bytes, 'copy');
     const restored = await mapRepository.loadMapWithAssets(r.firstMapId!);
     expect(restored?.document.id).not.toBe(doc.id);
     expect(cardOf(restored!.document.nodes[s])).toEqual(scene);

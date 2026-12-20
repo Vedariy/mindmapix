@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { libraryChanged } from './libraryChanges';
 export type Place = { x: number; y: number; sector: number };
 export type Layout = { places: Record<string, Place>; links: [string, string][] };
 export const layoutKey = 'mindmapix-universe-v1';
@@ -49,20 +50,24 @@ export function subsetLayout(ids: Set<string>): Layout {
 }
 
 // Keep the relative placement of imported stars without covering existing ones.
-export function mergeLayout(incoming: Layout, ids: Map<string, string>): boolean {
+export function mergeLayout(incoming: Layout, ids: Map<string, string>, keep: ReadonlySet<string> = new Set()): boolean {
   const current = readLayout();
   const offset = Object.values(current.places).reduce((n, p) => Math.max(n, p.sector + 1), 0);
   for (const [id, p] of Object.entries(incoming.places)) {
     const next = ids.get(id);
-    if (next) current.places[next] = { x: p.x, y: p.y, sector: p.sector + offset };
+    if (next && !keep.has(id)) current.places[next] = { x: p.x, y: p.y, sector: p.sector + offset };
   }
   for (const [a, b] of incoming.links) {
     const left = ids.get(a),
       right = ids.get(b);
-    if (left && right && left !== right) current.links.push([left, right]);
+    if (left && right && left !== right && !(keep.has(a) && keep.has(b)) &&
+        !current.links.some(([x, y]) => (x === left && y === right) || (x === right && y === left))) {
+      current.links.push([left, right]);
+    }
   }
   try {
     localStorage.setItem(layoutKey, JSON.stringify(current));
+    libraryChanged();
     return true;
   } catch {
     return false;

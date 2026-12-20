@@ -30,6 +30,8 @@ import {
 import { reserveFirstGuide } from '../../core/store/onboardingStore';
 import { appSettingsStore } from '../../core/store/appSettingsStore';
 import { type ImportedMapBundle, importImxArchive } from '../imx/imxImporter';
+import { remapThoughtLinks } from '../../core/model/thoughtSpace';
+import type { ImportChoice } from '../omx/workspaceBackupCodec';
 import { decodeOmxArchive } from '../omx/omxCodec';
 import { mapRepository } from '../storage/mapRepository';
 
@@ -154,17 +156,21 @@ export function createStarterShowcaseMap(): MapDocument {
   return doc;
 }
 
-export async function parseAnyMapFile(file: File): Promise<ImportedMapBundle> {
+export async function parseAnyMapFile(file: File, asCopy = false): Promise<ImportedMapBundle> {
   const buffer = await file.arrayBuffer();
   const pluginImporter = findMapImporterFor(file.name);
-  if (pluginImporter) {
-    return pluginImporter.importBuffer(buffer, file.name);
+  if (!pluginImporter && !file.name.toLowerCase().endsWith('.imx')) {
+    return decodeOmxArchive(buffer, asCopy);
   }
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith('.imx')) {
-    return importImxArchive(buffer, file.name);
+  const bundle = await (pluginImporter
+    ? pluginImporter.importBuffer(buffer, file.name)
+    : importImxArchive(buffer, file.name));
+  // External formats generate fresh IDs on every parse.
+  if (!asCopy && globalThis.crypto?.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', buffer);
+    bundle.document.meta.importHash = Array.from(new Uint8Array(digest), v => v.toString(16).padStart(2, '0')).join('');
   }
-  return decodeOmxArchive(buffer, true);
+  return bundle;
 }
 
 export type MapTemplateKind = 'empty' | 'starter' | (string & {});
@@ -337,18 +343,53 @@ export function useCreateMapMutation() {
   });
 }
 
-export function useImportMapFileMutation() {
+type ResolveImport = (local: MapDocument, incoming: MapDocument, active: boolean) => Promise<ImportChoice | null>;
+
+export async function importMapBundle(bundle: ImportedMapBundle, workspaceId: string | undefined,
+  choose: ResolveImport, activeId?: string) {
+  const doc = bundle.document;
+  if (!doc.id || typeof doc.id !== 'string') throw new Error('В файле нет идентификатора карты.');
+  const hash = doc.meta.importHash;
+  const local = await mapRepository.loadMapWithAssets(doc.id) ??
+    (hash ? await findImportedMap(hash) : null);
+  const choice = local ? await choose(local.document, doc, local.document.id === activeId) : 'new';
+  if (!choice) return null;
+  if (local && choice === 'keep') return local;
+  const replace = new Set<string>();
+  doc.meta.workspaceId = workspaceId ?? DEFAULT_WORKSPACE_ID;
+  delete doc.meta.additionalWorkspaceIds;
+  if (choice === 'copy') {
+    doc.id = createId({ entity: 'map', origin: 'import' });
+    doc.meta.updatedAt = new Date().toISOString();
+    delete doc.meta.importHash;
+  } else if (local && choice === 'replace') {
+    if (local.document.id === activeId) throw new Error('Закройте карту перед заменой.');
+    doc.id = local.document.id;
+    doc.meta.workspaceId = local.document.meta.workspaceId ?? DEFAULT_WORKSPACE_ID;
+    doc.meta.additionalWorkspaceIds = local.document.meta.additionalWorkspaceIds;
+    replace.add(doc.id);
+  }
+  remapThoughtLinks(doc, new Map());
+  await mapRepository.insertBackup([], [bundle], [], replace);
+  return bundle;
+}
+
+async function findImportedMap(hash: string) {
+  const match = (await mapRepository.listSummaries()).find(m => m.importHash === hash);
+  return match ? mapRepository.loadMapWithAssets(match.id) : null;
+}
+
+export function useImportMapFileMutation(choose: ResolveImport, activeId?: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (input: File | { file: File; workspaceId?: string }) => {
       const file = input instanceof File ? input : input.file;
       const workspaceId = input instanceof File ? undefined : input.workspaceId;
       const bundle = await parseAnyMapFile(file);
-      bundle.document.meta.workspaceId = workspaceId ?? DEFAULT_WORKSPACE_ID;
-      await mapRepository.saveMap(bundle.document, bundle.assetBlobs);
-      return bundle;
+      return importMapBundle(bundle, workspaceId, choose, activeId);
     },
     onSuccess: (bundle) => {
+      if (!bundle) return;
       queryClient.setQueryData(mapQueryKeys.detail(bundle.document.id), {
         document: bundle.document,
         assetBlobs: bundle.assetBlobs,
@@ -410,8 +451,8 @@ export function useDeleteWorkspaceMutation() {
 export function useMoveMapToWorkspaceMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (params: { mapId: string; workspaceId: string }) => {
-      await mapRepository.moveMapToWorkspace(params.mapId, params.workspaceId);
+    mutationFn: async (params: { mapId: string; workspaceId: string; additional?: string[] }) => {
+      await mapRepository.moveMapToWorkspace(params.mapId, params.workspaceId, params.additional);
       return params;
     },
     onSuccess: ({ mapId }) => {

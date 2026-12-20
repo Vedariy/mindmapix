@@ -1,4 +1,6 @@
 import { type IDBPDatabase, openDB } from 'idb';
+import { removeSpace, setMapSpaces } from '../../core/model/mapSpaces';
+import { libraryChanged } from './libraryChanges';
 import {
   createId,
   migrateLegacyStickyLeafletsInDocument,
@@ -270,6 +272,7 @@ export function buildMapSummary(doc: MapDocument): MapSummary {
 
   return {
     id: doc.id,
+    ...(doc.meta.importHash ? { importHash: doc.meta.importHash } : {}),
     title: resolveEffectiveMapTitle(doc),
     createdAt: doc.meta.createdAt,
     updatedAt: doc.meta.updatedAt,
@@ -277,6 +280,7 @@ export function buildMapSummary(doc: MapDocument): MapSummary {
     rootCount: doc.rootIds.length,
     sourceImxVersion: doc.meta.sourceImxVersion,
     workspaceId: doc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID,
+    additionalWorkspaceIds: doc.meta.additionalWorkspaceIds,
     parentMapId: doc.meta.parentMapId,
     parentNodeId: doc.meta.parentNodeId,
     ...(goal?.label ? { activeFocusLabel: goal.label } : {}),
@@ -301,6 +305,19 @@ export function buildMapSummary(doc: MapDocument): MapSummary {
   };
 }
 
+function clearMapAssetCache(mapId: string) {
+  for (const key of Array.from(objectUrlCache.keys())) {
+    if (key.startsWith(`${mapId}:`)) {
+      const url = objectUrlCache.get(key);
+      if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(url);
+      }
+      objectUrlCache.delete(key);
+      bytesCache.delete(key);
+    }
+  }
+}
+
 export const mapRepository = {
   // Validate summaries before the first write. add() also guards against a
   // concurrent import in another tab after the preview was opened.
@@ -308,9 +325,15 @@ export const mapRepository = {
     workspaces: Workspace[],
     maps: Array<{ document: MapDocument; assetBlobs: Record<string, Uint8Array> }>,
     seeds: SoilSeed[],
+    replace: ReadonlySet<string> = new Set(),
   ): Promise<void> {
     const summaries = maps.map(({ document }) => buildMapSummary(document));
     if (!hasIndexedDB()) {
+      for (const id of replace) {
+        clearMapAssetCache(id);
+        memoryYjsStates.delete(id);
+        for (const [key, asset] of memoryAssets) if (asset.mapId === id) memoryAssets.delete(key);
+      }
       for (const ws of workspaces) await this.saveWorkspace(ws);
       for (const { document, assetBlobs } of maps) await this.saveMap(document, assetBlobs);
       for (const seed of seeds) await this.saveSoilSeed(seed);
@@ -318,11 +341,18 @@ export const mapRepository = {
     }
 
     const db = await getDb();
-    const tx = db.transaction(['workspaces', 'maps', 'summaries', 'assets', 'soilSeeds'], 'readwrite');
+    const tx = db.transaction(['workspaces', 'maps', 'summaries', 'assets', 'soilSeeds', 'yjsStates'], 'readwrite');
     const writes: Promise<unknown>[] = [];
+    for (const id of replace) {
+      const assets = tx.objectStore('assets');
+      const keys = await assets.index('by-map').getAllKeys(id);
+      for (const key of keys) writes.push(assets.delete(key));
+      writes.push(tx.objectStore('yjsStates').delete(id));
+    }
     for (const ws of workspaces) writes.push(tx.objectStore('workspaces').add(ws));
     for (const [index, { document: doc, assetBlobs }] of maps.entries()) {
-      writes.push(tx.objectStore('maps').add(doc), tx.objectStore('summaries').add(summaries[index]));
+      const write = replace.has(doc.id) ? 'put' : 'add';
+      writes.push(tx.objectStore('maps')[write](doc), tx.objectStore('summaries')[write](summaries[index]));
       for (const [assetId, bytes] of Object.entries(assetBlobs)) {
         writes.push(tx.objectStore('assets').add({
           key: makeAssetKey(doc.id, assetId),
@@ -335,6 +365,8 @@ export const mapRepository = {
     }
     for (const seed of seeds) writes.push(tx.objectStore('soilSeeds').add(seed));
     await Promise.all([...writes, tx.done]);
+    libraryChanged();
+    for (const id of replace) clearMapAssetCache(id);
   },
 
   async listSummaries(): Promise<MapSummary[]> {
@@ -424,6 +456,7 @@ export const mapRepository = {
       }
     }
     await tx.done;
+    libraryChanged();
     return summary;
   },
 
@@ -443,6 +476,7 @@ export const mapRepository = {
 
     const db = await getDb();
     await db.put('assets', { key, mapId, assetId, mimeType, bytes });
+    libraryChanged();
     return url;
   },
 
@@ -484,17 +518,7 @@ export const mapRepository = {
   },
 
   async deleteMap(mapId: string): Promise<void> {
-    for (const key of Array.from(objectUrlCache.keys())) {
-      if (key.startsWith(`${mapId}:`)) {
-        const url = objectUrlCache.get(key);
-        if (url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-          URL.revokeObjectURL(url);
-        }
-        objectUrlCache.delete(key);
-        bytesCache.delete(key);
-      }
-    }
-
+    clearMapAssetCache(mapId);
     if (!hasIndexedDB()) {
       memoryMaps.delete(mapId);
       memoryFileHandles.delete(mapId);
@@ -529,6 +553,7 @@ export const mapRepository = {
       await snapStore.delete(sk);
     }
     await tx.done;
+    libraryChanged();
   },
 
   async saveYjsState(mapId: string, updateBytes: Uint8Array): Promise<void> {
@@ -591,6 +616,7 @@ export const mapRepository = {
     }
     const db = await getDb();
     await db.put('workspaces', next);
+    libraryChanged();
     return next;
   },
 
@@ -601,8 +627,8 @@ export const mapRepository = {
     if (!hasIndexedDB()) {
       memoryWorkspaces.delete(workspaceId);
       for (const [id, doc] of memoryMaps.entries()) {
-        if (doc.meta.workspaceId === workspaceId) {
-          doc.meta.workspaceId = DEFAULT_WORKSPACE_ID;
+        if (removeSpace(doc.meta, workspaceId)) {
+          doc.meta.updatedAt = new Date().toISOString();
           memorySummaries.set(id, buildMapSummary(doc));
         }
       }
@@ -614,21 +640,22 @@ export const mapRepository = {
     await tx.objectStore('workspaces').delete(workspaceId);
     const allMaps = await tx.objectStore('maps').getAll();
     for (const doc of allMaps) {
-      if (doc.meta.workspaceId === workspaceId) {
-        doc.meta.workspaceId = DEFAULT_WORKSPACE_ID;
+      if (removeSpace(doc.meta, workspaceId)) {
+        doc.meta.updatedAt = new Date().toISOString();
         await tx.objectStore('maps').put(doc);
         await tx.objectStore('summaries').put(buildMapSummary(doc));
       }
     }
     await tx.done;
+    libraryChanged();
   },
 
-  async moveMapToWorkspace(mapId: string, workspaceId: string): Promise<void> {
+  async moveMapToWorkspace(mapId: string, workspaceId: string, additional: string[] = []): Promise<void> {
     const targetWsId = workspaceId || DEFAULT_WORKSPACE_ID;
     if (!hasIndexedDB()) {
       const doc = memoryMaps.get(mapId);
       if (!doc) return;
-      doc.meta.workspaceId = targetWsId;
+      setMapSpaces(doc.meta, [targetWsId, ...additional]);
       doc.meta.updatedAt = new Date().toISOString();
       memorySummaries.set(mapId, buildMapSummary(doc));
       return;
@@ -638,12 +665,13 @@ export const mapRepository = {
     const tx = db.transaction(['maps', 'summaries'], 'readwrite');
     const doc = await tx.objectStore('maps').get(mapId);
     if (doc) {
-      doc.meta.workspaceId = targetWsId;
+      setMapSpaces(doc.meta, [targetWsId, ...additional]);
       doc.meta.updatedAt = new Date().toISOString();
       await tx.objectStore('maps').put(doc);
       await tx.objectStore('summaries').put(buildMapSummary(doc));
     }
     await tx.done;
+    libraryChanged();
   },
 
   async saveFileHandle(
@@ -824,6 +852,7 @@ export const mapRepository = {
     }
     const db = await getDb();
     await db.put('soilSeeds', next);
+    libraryChanged();
     return next;
   },
 
@@ -834,6 +863,7 @@ export const mapRepository = {
     }
     const db = await getDb();
     await db.delete('soilSeeds', seedId);
+    libraryChanged();
   },
 
   async clearSoilSeeds(): Promise<void> {
@@ -847,6 +877,7 @@ export const mapRepository = {
     await tx.objectStore('soilSeeds').clear();
     await tx.objectStore('valenceVectors').clear();
     await tx.done;
+    libraryChanged();
   },
 
   async saveValenceVector(params: {

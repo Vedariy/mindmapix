@@ -236,7 +236,7 @@ describe('Horizon, Contextual Projection & Root Lineage Architecture', () => {
 
     const backup = await buildWorkspaceBackupArchive({});
     // Восстанавливаем поверх уже существующих карт -> сработает коллизия ID и перелинковка mapIdRemap!
-    const restored = await restoreWorkspaceBackupToRepository(backup.bytes);
+    const restored = await restoreWorkspaceBackupToRepository(backup.bytes, 'copy');
     expect(restored.restoredMaps).toBeGreaterThanOrEqual(2);
 
     const summaries = await mapRepository.listSummaries();

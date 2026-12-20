@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
 import { DashboardView } from '../../components/dashboard/DashboardView';
 import { HistoryDrawer } from '../../components/history/HistoryDrawer';
-import { NodeInspector } from '../../components/inspector/NodeInspector';
+import { NodeInspector, type InspectorTab } from '../../components/inspector/NodeInspector';
 import { OutlineDrawer } from '../../components/outline/OutlineDrawer';
 import { PresentationOverlay } from '../../components/presentation/PresentationOverlay';
 import { AppSettingsModal } from '../../components/settings/AppSettingsModal';
@@ -202,7 +202,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     const queryClient = new QueryClient();
 
     const Wrapper: React.FC = () => {
-      const [tab, setTab] = React.useState<'style' | 'content'>('style');
+      const [tab, setTab] = React.useState<InspectorTab>('style');
       const [outlineOpen, setOutlineOpen] = React.useState(false);
       const [presenting, setPresenting] = React.useState(false);
       const viewMode = useStore(editor.store, (s) => s.doc.settings.viewMode ?? 'organic');
@@ -464,7 +464,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(relId).toBeTruthy();
 
     const Wrapper: React.FC = () => {
-      const [tab, setTab] = React.useState<'style' | 'content'>('style');
+      const [tab, setTab] = React.useState<InspectorTab>('style');
       return (
         <div className="editor-shell">
           <OutlineDrawer editor={editor} onClose={() => {}} />
@@ -674,7 +674,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     editor.selectNode(boxId);
 
     const Wrapper = () => {
-      const [tab, setTab] = React.useState<'style' | 'content'>('style');
+      const [tab, setTab] = React.useState<InspectorTab>('style');
       return (
         <NodeInspector
           editor={editor}
@@ -1182,7 +1182,7 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
 
     const Wrapper: React.FC = () => {
       const [inspectorOpen, setInspectorOpen] = React.useState(true);
-      const [inspectorTab, setInspectorTab] = React.useState<'style' | 'content'>('style');
+      const [inspectorTab, setInspectorTab] = React.useState<InspectorTab>('style');
       const [settingsOpen, setSettingsOpen] = React.useState(false);
       return (
         <div className="editor-map-pane">
@@ -4042,6 +4042,26 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     } finally {
       collabSession?.stopSession();
     }
+  });
+
+  it('отделяет мышление от контента узла в инспекторе', async () => {
+    registerBuiltinPlugins();
+    const editor = createEditorStore(createEmptyMapDocument('Тема'));
+    const Inspector = () => {
+      const [tab, setTab] = React.useState<InspectorTab>('content');
+      return <NodeInspector editor={editor} activeTab={tab} onTabChange={setTab} onClose={() => {}} />;
+    };
+    await act(async () => { root.render(<Inspector />); });
+    const tabs = container.querySelectorAll<HTMLButtonElement>('.inspector-tab');
+    expect(tabs).toHaveLength(3);
+    expect(container.querySelector('.inspector-body')?.textContent?.trim()).toMatch(/^ТИП КОНТЕНТА УЗЛА/);
+    expect(container.querySelector('.notes-rich-editor')).toBeTruthy();
+    expect(container.textContent).not.toContain('Создать развилку');
+    await act(async () => { tabs[2]!.click(); });
+    expect(container.textContent).toContain('Создать развилку');
+    expect(container.textContent).toContain('Сделать якорем');
+    expect(container.querySelector('.notes-rich-editor')).toBeNull();
+    expect(container.textContent).not.toContain('ТИП КОНТЕНТА УЗЛА');
   });
 
   it('отображает верхнюю ручку поворота у центральной идеи, применяет поворот на холсте, в инспекторе и в SVG-экспорте, и сбрасывает по двойному клику', async () => {

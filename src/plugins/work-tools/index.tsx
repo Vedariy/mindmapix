@@ -83,6 +83,7 @@ export const workToolsPlugin: MindMapixPlugin = {
   inspectorSections: [
     {
       id: 'work-tools.context',
+      nodeTab: 'thinking',
       renderNodeSection: ({ editor, node }) => (
         <button className="wt-entry" onClick={() => open(editor)}>
           <PencilRuler size={15} /> {cardOf(node) ? 'Открыть карточку' : 'Инструменты'}

@@ -195,6 +195,7 @@ export const aqalMethodologyPlugin: MindMapixPlugin = {
   inspectorSections: [
     {
       id: 'aqal-inspector-controls',
+      nodeTab: 'thinking',
       renderNodeSection: ({
         doc,
         editor,

@@ -2,6 +2,8 @@ import { useStore } from '@tanstack/react-store';
 import {
   ArrowLeftRight,
   Bold,
+  Brain,
+  Palette,
   Download,
   ExternalLink,
   Eye,
@@ -71,10 +73,12 @@ function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
 }
 
+export type InspectorTab = 'style' | 'content' | 'thinking';
+
 interface NodeInspectorProps {
   editor: EditorController;
-  activeTab: 'style' | 'content';
-  onTabChange: (tab: 'style' | 'content') => void;
+  activeTab: InspectorTab;
+  onTabChange: (tab: InspectorTab) => void;
   onClose: () => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
   availableMaps?: MapSummary[];
@@ -86,7 +90,7 @@ interface NodeInspectorProps {
 
 export const NodeInspector: React.FC<NodeInspectorProps> = ({
   editor,
-  activeTab,
+  activeTab: requestedTab,
   onTabChange,
   onClose,
   onOpenAttachedFiles,
@@ -263,6 +267,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
     return null;
   }
 
+  const hasThinking = !!selectedNode && pluginInspectorSections.some(
+    (section) => section.nodeTab === 'thinking' && section.renderNodeSection,
+  );
+  const activeTab = requestedTab === 'thinking' && !hasThinking ? 'style' : requestedTab;
+
   return (
     <aside className="floating-panel inspector-drawer" aria-label="Инспектор узла">
       <div className="inspector-header">
@@ -270,24 +279,36 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <button
             type="button"
             className={`inspector-tab ${activeTab === 'style' ? 'active' : ''}`}
+            aria-pressed={activeTab === 'style'}
             onClick={() => onTabChange('style')}
           >
-            Стиль
+            <Palette size={14} aria-hidden /> Стиль
           </button>
           <button
             type="button"
             className={`inspector-tab ${activeTab === 'content' ? 'active' : ''}`}
+            aria-pressed={activeTab === 'content'}
             onClick={() => onTabChange('content')}
           >
-            Контент
+            <span aria-hidden>📝</span> Контент
           </button>
+          {hasThinking && (
+            <button
+              type="button"
+              className={`inspector-tab ${activeTab === 'thinking' ? 'active' : ''}`}
+              aria-pressed={activeTab === 'thinking'}
+              onClick={() => onTabChange('thinking')}
+            >
+              <Brain size={14} aria-hidden /> Мышление
+            </button>
+          )}
         </div>
         <button type="button" className="icon-btn" onClick={onClose} title="Скрыть инспектор">
           <X size={16} />
         </button>
       </div>
 
-      <div className="inspector-body">
+      <div className="inspector-body" key={activeTab}>
         {!selectedNode ? (
           /* ======================== ИНСПЕКТОР СОЕДИНИТЕЛЬНОЙ ЛИНИИ (RELATIONSHIP) ======================== */
           (() => {
@@ -933,7 +954,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
           <>
             {selectedNode &&
               pluginInspectorSections.map((sec) =>
-                sec.renderNodeSection ? (
+                sec.renderNodeSection && (sec.nodeTab ?? 'content') === activeTab ? (
                   <React.Fragment key={`node-plugin-${sec.id}`}>
                     {sec.renderNodeSection({
                       doc,
@@ -1742,7 +1763,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               </div>
             )}
           </>
-        ) : (
+        ) : activeTab === 'content' && (
           /* ======================== КОНТЕНТ ВЕТКИ: ЗАМЕТКИ, ФАЙЛЫ, ССЫЛКИ, КАРТИНКИ ======================== */
           <>
             {isSingleLocked && (

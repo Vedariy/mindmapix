@@ -68,7 +68,11 @@ flowchart LR
 
 ## 3. Home, notes and library
 
+In InStream you can bookmark Home `/`, the library `/?view=library` and the sky `/?view=sky`. Use Back and Forward to move between them. A link such as `/map/<mapId>?focus=<nodeId>&view=library` opens a node and sets the library as the return destination. The map must be available in this browser. The link does not transfer its contents.
+
 ### Start with a thought
+
+With no maps or notes yet, type a topic directly in the field. **Не знаете, с чего начать?** offers seven prompts. Open **Гид** in the lower left to practise adding a branch or connecting two ideas. You can return to your draft after the exercise. Once you create a map, the editor has its own guide.
 
 | Home input | What happens in the current source build |
 | --- | --- |
@@ -84,7 +88,10 @@ With three or more notes on the field, type a topic and press **Enter** to make 
 
 - **Записи** opens saved notes. Restore a discarded note via **Корзина → Восстановить** on Home.
 - **Мои карты** shows the workspace stars. **Убрать с неба** hides a star and keeps the map in the library. Restore the star from Trash on Home. **Удалить карту** deletes the map, attachments and history.
-- **Мои карты → Найти карты на диске** searches files. **Мусор** hides a unique file. Removing a verified duplicate moves it to the system trash.
+- **Мои карты → Найти карты на диске** searches files. Temporary folders, builds and fixtures are skipped by default. **Показывать служебные файлы** includes them in the next search. **Мусор** hides a unique file. Removing a verified duplicate moves it to the system trash. Younger maps sit closer to the centre. Star size reflects node count. Recently edited maps glow blue and gradually turn red. Larger maps cool more slowly. The ≈ symbol marks an estimated age based on file dates. A gold α marks the map with the most nodes in each multi-map folder. The most recent edit breaks ties.
+  - Reopening shows the last completed search. **Обновить** repeats the search in the same scope. For a manually selected folder, choose it again when prompted. **Забыть список** removes the saved overview from the browser. The snapshot contains paths, titles and metadata and excludes file contents.
+  - **Контуры** shows all folders, the selected folder or no outlines. Drag a star onto another star or inside another folder outline. Review both paths before confirming. This moves the actual file on disk. Existing files are never overwritten.
+  - Moves require a local home or computer search and a single volume supporting hard links. Refresh the search to work with files after access expires (30 minutes after discovery), after a server restart or in a new session.
 - **Мои карты → Библиотека** opens workspaces, cards, topology and search. Press **/** to search. Home also offers **Шаблоны** and **Открыть файл**.
 
 - **Zero-Guilt `Impulses` Buffer & Global `Alt + Shift + S` (`⌥⇧S`) Quick Capture:**
@@ -387,7 +394,7 @@ Choose one workspace or **All workspaces**. Check the list of maps and the count
 
 **ZIP backups include the text of notes in Trash.** To share one map, review it and save an `.omx` file. Entries in “Только я” have their own private archive.
 
-Choose **Restore from file** or drop the ZIP into the window. Review the preview and confirm to add the contents. Matching IDs create separate copies. New archives include star positions and manual links between included maps. Version history stays in the original browser.
+Choose **Restore from file** or drop the ZIP into the window. Review the preview and confirm to add the contents. Matching IDs keep the local map by default. You can explicitly replace each match or create a copy. Reopening an .omx file offers the same choices. To replace the active map, return to the library. New archives include star positions and manual links between included maps. Version history stays in the original browser.
 
 | Format | Import | Export | Fidelity & Included Data |
 | :--- | :---: | :---: | :--- |

@@ -7,6 +7,7 @@ import { MapStorage, StorageLegend, storageHint } from './MapStorage';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  MoreHorizontal,
   Radar,
   ArrowLeft,
   ArrowRight,
@@ -22,6 +23,7 @@ import {
 import type { MapSummary } from '../../core/model/types';
 import {
   nearestSpot,
+  starPanelPosition,
   edgesFor,
   readLayout,
   reconcileLayout,
@@ -131,6 +133,7 @@ export function Universe({
   const [current, setCurrent] = useState(resume?.id ?? '');
   const [hover, setHover] = useState('');
   const [mode, setMode] = useState<'browse' | 'link' | 'move' | 'create' | 'delete'>('browse');
+  const [more, setMore] = useState(false);
   const [draft, setDraft] = useState('');
   const [point, setPoint] = useState<Place | null>(null);
   const [pending, setPending] = useState(false);
@@ -202,6 +205,7 @@ export function Universe({
     open(id);
   }
   function reset() {
+    setMore(false);
     setMode('browse');
     setPoint(null);
     setError('');
@@ -291,6 +295,7 @@ export function Universe({
     setError('');
     if (moving) moveStar(current, next);
     else {
+      setMore(false);
       setPoint(next);
       setMode('create');
     }
@@ -427,6 +432,7 @@ export function Universe({
   }
   function cancel() {
     if (pending) return;
+    if (more) { setMore(false); return; }
     if (drag.current) {
       suppressClick.current = true;
       stopDrag();
@@ -484,6 +490,18 @@ export function Universe({
       window.removeEventListener('blur', cancelMove);
     };
   }, [!!ghost]);
+  const panelOpen = expanded && selected && mode === 'browse' && !preview && !ghost;
+  const panelRef = useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const node = field.current;
+    if (!panel || !node || !selected) return;
+    const { left, top } = starPanelPosition(node.getBoundingClientRect(),
+      panel.getBoundingClientRect(), position(selected.id),
+      maps.filter(m => m.id !== selected.id).map(m => position(m.id)));
+    panel.style.left = left + 'px';
+    panel.style.top = top + 'px';
+  }, [frame, layout, maps, selected, mode, preview, ghost, more, related.length]);
   const stage = (
     <div
       className="uni-field"
@@ -499,6 +517,10 @@ export function Universe({
           mode === 'delete'
         )
           return;
+        if (mode === 'create') {
+          reset();
+          return;
+        }
         const box = e.currentTarget.getBoundingClientRect();
         place({
           x: ((e.clientX - box.left) * 100) / (box.width || 800),
@@ -586,6 +608,7 @@ export function Universe({
             aria-description={storageHint(m)}
             title={m.title + ' · ' + storageHint(m)}
             aria-pressed={expanded ? current === m.id : undefined}
+            data-panel={!!panelOpen && current === m.id}
             data-lit={showing === m.id}
             onMouseEnter={() => setHover(m.id)}
             onMouseLeave={() => setHover('')}
@@ -608,6 +631,120 @@ export function Universe({
           </button>
         );
       })}
+      {panelOpen && selected && (
+          <div className="uni-panel" ref={panelRef} role="group" aria-label={selected.title}
+            style={{ '--star-tint': tone(current) } as React.CSSProperties}
+            onClick={e => e.stopPropagation()}>
+            <div className="uni-detail">
+              <strong title={selected.title}>{selected.title}</strong>
+              <button aria-label="Снять выделение" title="Закрыть" onClick={() => {
+                setMore(false);
+                setCurrent('');
+              }}><X /></button>
+            </div>
+            {(selected.activeFocusLabel || selected.intentionLabel) &&
+              <div className="uni-focus">{selected.activeFocusLabel || selected.intentionLabel}</div>}
+            <div className="uni-facts">
+              <MapStorage map={selected} />
+              <span>Узлов · {selected.nodeCount}</span>
+              <time dateTime={selected.updatedAt} title="Последнее изменение">
+                {new Date(selected.updatedAt).toLocaleDateString('ru-RU', {
+                  day: 'numeric', month: 'short', year: 'numeric',
+                }).replace(/ г\.$/, '')}
+              </time>
+            </div>
+            <div className="uni-buttons">
+            {!more ? <>
+              <button className="uni-primary" onClick={() => visit(current)}>
+                Открыть <ArrowRight />
+              </button>
+              {maps.length > 1 && (
+                <button aria-label="Связать" onClick={() => setMode('link')}>
+                  <Link2 />
+                </button>
+              )}
+              {spaceAction?.(selected)}
+              <button aria-label="Ещё" onClick={() => setMore(true)}><MoreHorizontal /></button>
+            </> : <>
+              <button aria-label="Назад" onClick={() => setMore(false)}><ArrowLeft /></button>
+              <button onClick={() => { setMore(false); setMode('move'); }}>
+                <Move /> Выбрать место на поле
+              </button>
+              {stars && (
+                <button
+                  title="Убрать с неба, оставить в библиотеке"
+                  onClick={() => {
+                    const rect = field.current!.getBoundingClientRect();
+                    const p = position(current);
+                    if (
+                      stars.collapse(
+                        current,
+                        rect.left + (p.x * rect.width) / 100,
+                        rect.top + (p.y * rect.height) / 100,
+                        tone(current),
+                      )
+                    ) {
+                      setCurrent('');
+                      setHover('');
+                      reset();
+                    }
+                  }}
+                >
+                  <Archive />
+                  Убрать с неба
+                </button>
+              )}
+              <button className="uni-danger" aria-label="Удалить карту"
+                onClick={() => {
+                  setQuery('');
+                  setMore(false);
+                  setMode('delete');
+                }}>
+                <Trash2 /> Удалить
+              </button>
+            </>}
+            </div>
+            {related.length > 0 && (
+              <div className="uni-related">
+                {related.map(({ a, b, kind }) => {
+                  const id = current === a ? b : a;
+                  const name = maps.find((m) => m.id === id)?.title;
+                  return (
+                    <span key={id}>
+                      <button onClick={() => pick(id)}>
+                        {kind === 'Связано вручную'
+                          ? 'Связано вручную'
+                          : kind === 'Подкарта'
+                            ? a === current
+                              ? 'Подкарта'
+                              : 'Родительская карта'
+                            : a === current
+                              ? 'Из Горизонта'
+                              : 'Источник'}{' '}
+                        · {name}
+                      </button>
+                      {kind === 'Связано вручную' && (
+                        <button
+                          aria-label={'Снять связь с картой «' + name + '»'}
+                          onClick={() =>
+                            setSaved({
+                              ...layout,
+                              links: layout.links.filter(
+                                (pair) => !(pair[0] === a && pair[1] === b),
+                              ),
+                            })
+                          }
+                        >
+                          <Unlink />
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+      )}
       {point && (
         <>
           <div
@@ -757,116 +894,7 @@ export function Universe({
             </span>
             <button onClick={cancel}>Отменить</button>
           </div>
-        ) : selected ? (
-          <div className="uni-panel">
-            <div className="uni-detail">
-              <strong>{selected.title}</strong>
-              <MapStorage map={selected} view="detail" />
-              <small>
-                {selected.activeFocusLabel ||
-                  selected.intentionLabel ||
-                  'Узлов · ' + selected.nodeCount}{' '}
-                · {new Date(selected.updatedAt).toLocaleDateString('ru-RU')}
-              </small>
-            </div>
-            <div className="uni-buttons">
-              <button className="uni-primary" onClick={() => visit(current)}>
-                Открыть <ArrowRight />
-              </button>
-              {maps.length > 1 && (
-                <button onClick={() => setMode('link')}>
-                  <Link2 /> Связать
-                </button>
-              )}
-              {spaceAction?.(selected)}
-              {stars && (
-                <button
-                  title="Убрать с неба, оставить в библиотеке"
-                  onClick={() => {
-                    const rect = field.current!.getBoundingClientRect();
-                    const p = position(current);
-                    if (
-                      stars.collapse(
-                        current,
-                        rect.left + (p.x * rect.width) / 100,
-                        rect.top + (p.y * rect.height) / 100,
-                        tone(current),
-                      )
-                    ) {
-                      setCurrent('');
-                      setHover('');
-                      reset();
-                    }
-                  }}
-                >
-                  <Archive />
-                  Убрать с неба
-                </button>
-              )}
-              <button onClick={() => setMode('move')} title="Переместить" aria-label="Переместить">
-                <Move />
-              </button>
-              <button
-                className="uni-danger"
-                title="Удалить карту"
-                aria-label="Удалить карту"
-                onClick={() => {
-                  setQuery('');
-                  setMode('delete');
-                }}
-              >
-                <Trash2 />
-              </button>
-              <button
-                onClick={() => {
-                  setCurrent('');
-                }}
-                aria-label="Снять выделение"
-              >
-                <X />
-              </button>
-            </div>
-            {related.length > 0 && (
-              <div className="uni-related">
-                {related.map(({ a, b, kind }) => {
-                  const id = current === a ? b : a;
-                  const name = maps.find((m) => m.id === id)?.title;
-                  return (
-                    <span key={id}>
-                      <button onClick={() => pick(id)}>
-                        {kind === 'Связано вручную'
-                          ? 'Связано вручную'
-                          : kind === 'Подкарта'
-                            ? a === current
-                              ? 'Подкарта'
-                              : 'Родительская карта'
-                            : a === current
-                              ? 'Из Горизонта'
-                              : 'Источник'}{' '}
-                        · {name}
-                      </button>
-                      {kind === 'Связано вручную' && (
-                        <button
-                          aria-label={'Снять связь с картой «' + name + '»'}
-                          onClick={() =>
-                            setSaved({
-                              ...layout,
-                              links: layout.links.filter(
-                                (pair) => !(pair[0] === a && pair[1] === b),
-                              ),
-                            })
-                          }
-                        >
-                          <Unlink />
-                        </button>
-                      )}
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        ) : (
+        ) : selected ? null : (
           <div className="uni-action">
             <span>
               {maps.length

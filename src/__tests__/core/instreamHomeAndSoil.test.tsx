@@ -161,7 +161,7 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
       const toggleGarden = async () => {
         await act(async () => star().click());
         await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('.uni-buttons button'))
-          .find(button => button.textContent === 'Показать в…')!.click());
+          .find(button => button.getAttribute('aria-label') === 'Показать в…')!.click());
         const label = Array.from(container.querySelectorAll<HTMLLabelElement>('.map-spaces label'))
           .find(item => item.textContent === 'Личный сад')!;
         await act(async () => label.querySelector('input')!.click());

@@ -150,3 +150,32 @@ export function placeDiscoveries(layout: Layout, added: Map<string, string>) {
   const ids = new Set([...Object.keys(layout.places), ...added.keys()]);
   return { layout: singlePlane(layout, [...ids]) };
 }
+
+// Prefer the less crowded side of the selected star. On narrow displays
+// the panel can also sit above or below it, clear of its label.
+export function starPanelPosition(
+  field: { width: number; height: number },
+  panel: { width: number; height: number },
+  star: Place,
+  neighbours: Place[],
+) {
+  const x = field.width * star.x / 100;
+  const y = field.height * star.y / 100;
+  const { width, height } = panel;
+  const clamp = (n: number, max: number) => Math.max(0, Math.min(n, max));
+  const options = [
+    [x + 52, y - height / 2],
+    [x - 52 - width, y - height / 2],
+    [x - width / 2, y - height - (star.y > 81 ? 108 : 44)],
+    [x - width / 2, y + (star.y > 81 ? 44 : 108)],
+  ];
+  return options.map(([a,b]) => {
+    const left = clamp(a, field.width - width);
+    const top = clamp(b, field.height - height);
+    const covers = (px: number, py: number) =>
+      px > left - 28 && px < left + width + 28 && py > top - 28 && py < top + height + 28;
+    const blocked = neighbours.filter(p => covers(field.width * p.x / 100, field.height * p.y / 100)).length;
+    const score = (covers(x,y) ? neighbours.length + 1 : 0) + blocked + Math.hypot(left-a,top-b) / 1000;
+    return { left, top, score };
+  }).sort((a,b) => a.score - b.score)[0];
+}

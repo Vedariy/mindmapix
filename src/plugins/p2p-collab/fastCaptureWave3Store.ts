@@ -589,7 +589,7 @@ export function stopVoiceFastCapture(mapId: string): void {
 /**
  * Запускает потоковый голосовой посев:
  * 1) через браузерный `SpeechRecognition` (`$0 COGS`, работает офлайн/локально);
- * 2) либо через `MediaRecorder` + разрешённый `VoiceTranscriberContribution` с `acceptsAudioBytes: true` (например, `pro-edge` STT);
+ * 2) либо через `MediaRecorder` + разрешённый `VoiceTranscriberContribution` с `acceptsAudioBytes: true` (например, удалённый STT-сервис);
  * 3) либо открывает панель устного потока для системной диктовки ОС (`Fn Fn` / `Win+H`) и нарезки монолога.
  */
 export async function startVoiceFastCapture(params: {

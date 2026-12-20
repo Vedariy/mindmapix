@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { Layers } from 'lucide-react';
 import { mapSpaces } from '../../core/model/mapSpaces';
 import { MapSpacesDialog } from './MapSpacesDialog';
 import { libraryChanged } from '../../io/storage/libraryChanges';
@@ -1215,7 +1216,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
   const universe = (expanded: boolean) => (
     <Universe
       key={discoveryVersion + ':' + activeWorkspaceId}
-      spaceAction={map => <button onClick={() => setProjection(map)}>{t('Показать в…')}</button>}
+      spaceAction={map => <button aria-label={t('Показать в…')} onClick={() => setProjection(map)}><Layers /></button>}
       workspaceTools={expanded && !backup ? (
         <span className="sky-spaces">
           <select aria-label={t('Пространство')} value={activeWorkspaceId}

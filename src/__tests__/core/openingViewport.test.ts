@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { describe, expect, it } from 'vitest';
 import { createEmptyMapDocument } from '../../core/model/document';
 import { createEditorStore, resolveVisibleCanvasLocalRect } from '../../core/store/editorStore';

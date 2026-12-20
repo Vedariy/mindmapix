@@ -10,6 +10,7 @@ import {
   edgesFor,
   horizonZone,
   nearestSpot,
+  starPanelPosition,
   readLayout,
   reconcileLayout,
   returning,
@@ -93,7 +94,16 @@ it('links across sectors, follows a link, unlinks and remembers the open star', 
       ),
     );
     await click('[data-map-star="0"]');
+    expect(el.querySelector('.uni-field .uni-panel')).not.toBeNull();
+    await click('.uni-panel strong');
+    expect(el.querySelector('.uni-create')).toBeNull();
+    expect(el.querySelector('.uni-buttons')?.textContent).not.toContain('Выбрать место на поле');
+    await click('[aria-label="Ещё"]');
+    expect(el.querySelector('.uni-buttons button:nth-child(2)')?.textContent).toContain('Выбрать место на поле');
     await click('.uni-buttons button:nth-child(2)');
+    expect(el.querySelector('.uni-action')?.textContent).toContain('Укажите свободное место');
+    await click('.uni-action button');
+    await click('[aria-label="Связать"]');
     expect(el.querySelectorAll('[data-map-star]')).toHaveLength(8);
     await click('[data-map-star="7"]');
     expect(readLayout().links).toEqual([['0', '7']]);
@@ -189,9 +199,13 @@ it('moves stars with their links, cancels a drag, and requires confirmation befo
     await pointer('pointerup', 550);
     expect(readLayout().places['0'].x).toBe(55);
     expect(open).not.toHaveBeenCalled();
+    expect(el.querySelector('[aria-label="Удалить карту"]')).toBeNull();
+    await click('[aria-label="Ещё"]');
     await click('[aria-label="Удалить карту"]');
     await click('.uni-delete button');
     expect(remove).not.toHaveBeenCalled();
+    expect(el.querySelector('[aria-label="Удалить карту"]')).toBeNull();
+    await click('[aria-label="Ещё"]');
     await click('[aria-label="Удалить карту"]');
     await click('.uni-delete .uni-danger');
     expect(remove).toHaveBeenCalledExactlyOnceWith('0');
@@ -272,11 +286,20 @@ it('anchors the title to the new star and ignores clicks inside its form', async
     expect(form.style.top).toBe('40%');
     expect(form.dataset.above).toBe('false');
     await act(() => input.click());
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Черновик');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     expect(field.querySelector<HTMLElement>('.uni-new')!.style.left).toBe('35%');
     await place(982, 480);
-    expect(form.dataset.above).toBe('true');
-    expect(form.style.top).toBe(field.querySelector<HTMLElement>('.uni-new')!.style.top);
-    await act(() => form.querySelector<HTMLButtonElement>('[aria-label="Отменить"]')!.click());
+    expect(field.querySelector('form')).toBeNull();
+    expect(field.querySelector('.uni-new')).toBeNull();
+    await place(982, 480);
+    const reopened = field.querySelector('form')!;
+    expect(reopened.querySelector('input')!.value).toBe('Черновик');
+    expect(reopened.dataset.above).toBe('true');
+    expect(reopened.style.top).toBe(field.querySelector<HTMLElement>('.uni-new')!.style.top);
+    await act(() => reopened.querySelector<HTMLButtonElement>('[aria-label="Отменить"]')!.click());
     expect(field.querySelector('form')).toBeNull();
   } finally {
     await act(() => root.unmount());
@@ -377,4 +400,19 @@ it.each([
   const zone = horizonZone(w, h);
   expect(zone.x + 54).toBeCloseTo(right);
   expect(zone.y + 38 - h).toBe(12);
+});
+
+it('keeps the panel inside the sky and off the selected star at the edges', () => {
+  for (const width of [340, 1150]) {
+    const panel = { width: Math.min(width, 396), height: 180 };
+    for (const x of [5, 95]) for (const y of [5, 95]) {
+      const { left, top } = starPanelPosition({ width, height: 500 }, panel, { x, y, sector: 0 }, []);
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(left + panel.width).toBeLessThanOrEqual(width);
+      expect(top + panel.height).toBeLessThanOrEqual(500);
+      expect(x*width/100 < left || x*width/100 > left + panel.width ||
+        y*5 < top || y*5 > top + panel.height).toBe(true);
+    }
+  }
 });

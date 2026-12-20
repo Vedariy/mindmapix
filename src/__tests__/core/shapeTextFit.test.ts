@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { describe, expect, it } from 'vitest';
 import { BOX_SHAPES, CENTRAL_SHAPES } from '../../core/geometry/boxShapes';
 import {

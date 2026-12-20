@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';

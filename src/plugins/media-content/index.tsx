@@ -2,7 +2,7 @@
 
 import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
-import { Film, FolderOpen, Globe, ImageIcon, Type, Volume2, X } from 'lucide-react';
+import { FolderOpen, Globe, ImageIcon, Type, X } from 'lucide-react';
 import { requestWebResource, resourceAddress, webAddress } from '../../core/plugins/webResource';
 import React, { useEffect, useRef, useState } from 'react';
 import { BUILTIN_FALLBACK_ICON_SPECS } from '../../core/geometry/fallbackVisuals';
@@ -1179,6 +1179,7 @@ const MediaNodeInspectorSection: React.FC<{
 
   if (node.locked) return null;
   const content = getNodeContent(node);
+  const markdown = node.attachments.notesFormat === 'markdown';
 
   return (
     <div
@@ -1203,7 +1204,7 @@ const MediaNodeInspectorSection: React.FC<{
           className="badge"
           style={{ fontSize: 10.5, padding: '2px 7px', textTransform: 'uppercase' }}
         >
-          {content.type === 'link' ? 'Веб-ресурс' : content.type}
+          {markdown && content.type === 'text' ? 'MD' : content.type === 'link' ? 'Веб-ресурс' : content.type}
         </span>
       </div>
 
@@ -1252,8 +1253,6 @@ const MediaNodeInspectorSection: React.FC<{
           title="Задать картинку, аудио или видео основным контентом узла"
         >
           <ImageIcon size={13} />
-          <Volume2 size={13} />
-          <Film size={13} />
           <span>Медиа…</span>
         </button>
 
@@ -1271,6 +1270,16 @@ const MediaNodeInspectorSection: React.FC<{
         >
           <Globe size={13} />
           <span>{content.type === 'link' ? 'Изменить адрес' : 'Веб-ресурс'}</span>
+        </button>
+        <button
+          type="button"
+          className={markdown ? 'btn btn-primary' : 'btn'}
+          style={{ height: 28, padding: '0 8px', fontSize: 11.5 }}
+          aria-pressed={markdown}
+          title={markdown ? 'Вернуть обычный редактор заметки' : 'Открывать заметку как Markdown'}
+          onClick={() => editor.toggleMarkdownNote(node.id)}
+        >
+          MD
         </button>
       </div>
 

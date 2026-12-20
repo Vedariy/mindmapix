@@ -192,6 +192,7 @@ export interface MindNode {
   };
 
   attachments: {
+    notesFormat?: 'markdown';
     notesHtml?: string;
     links: NodeLink[];
     attachedFiles?: AttachedFile[];

@@ -62,6 +62,7 @@ import {
   getCachedAssetObjectUrl,
   mapRepository,
 } from '../../io/storage/mapRepository';
+import { markdownNoteHtml, markdownSource } from './markdownNote';
 import { RichNotesEditor } from './RichNotesEditor';
 
 const QUICK_ICONS = ['⭐', '💡', '🔥', '✅', '⚠️', '❗', '❓', '🎯', '📌', '❤️', '🚀', '📎'];
@@ -1783,12 +1784,26 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               </div>
             )}
 
+            {selectedNode.attachments.notesFormat === 'markdown' ? (
+              <label className="field-group">
+                <span className="field-label">Заметка · Markdown</span>
+                <textarea
+                  className="input"
+                  style={{ minHeight: 220, resize: 'vertical', fontFamily: 'monospace', lineHeight: 1.5 }}
+                  placeholder="Введите Markdown. Для просмотра нажмите 📝 на ветке."
+                  disabled={isSingleLocked}
+                  value={markdownSource(selectedNode.attachments.notesHtml)}
+                  onChange={(e) => editor.setNotesHtml(selectedNode.id, markdownNoteHtml(e.target.value))}
+                />
+              </label>
+            ) : (
             <RichNotesEditor
               nodeId={selectedNode!.id}
               notesHtml={selectedNode!.attachments.notesHtml}
               disabled={isSingleLocked}
               onChange={(html) => editor.setNotesHtml(selectedNode!.id, html)}
             />
+            )}
 
             {selectedNode.content?.type === 'image' &&
               (() => {

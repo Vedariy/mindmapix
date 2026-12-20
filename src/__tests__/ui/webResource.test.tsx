@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
-import { WebResourcePane } from '../../components/viewer/WebResourcePane';
+import { WebResourcePane, youtubePlayerUrl } from '../../components/viewer/WebResourcePane';
 import { createEmptyMapDocument } from '../../core/model/document';
 import {
   WEB_RESOURCE_EVENT,
@@ -97,6 +97,15 @@ describe('Веб-ресурс', () => {
       expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
       expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
       expect(el.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(url);
+      const source = 'https://www.youtube.com/watch?v=AYDfORjFaiA&t=1m23s&si=ignored';
+      await act(async () => {
+        root.render(<WebResourcePane request={{ ...calls[0], url: source }} widthPercent={46} onClose={close} />);
+      });
+      const player = el.querySelector('iframe')!;
+      expect(player.src).toBe('https://www.youtube-nocookie.com/embed/AYDfORjFaiA?start=83');
+      expect(player.getAttribute('referrerpolicy')).toBe('origin');
+      expect(player.hasAttribute('allowfullscreen')).toBe(true);
+      expect(el.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(source);
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
       expect(close).toHaveBeenCalledOnce();
     } finally {
@@ -125,4 +134,15 @@ describe('Веб-ресурс', () => {
       window.removeEventListener(WEB_RESOURCE_EVENT, listener);
     }
   });
+});
+
+it('распознаёт ссылки YouTube только на известных доменах и путях видео', () => {
+  for (const path of ['youtu.be/', 'm.youtube.com/shorts/', 'youtube.com/live/', 'www.youtube.com/embed/']) {
+    expect(youtubePlayerUrl('https://' + path + 'AYDfORjFaiA?t=90')).toBe(
+      'https://www.youtube-nocookie.com/embed/AYDfORjFaiA?start=90',
+    );
+  }
+  expect(youtubePlayerUrl('https://youtube.com.example.org/watch?v=AYDfORjFaiA')).toBeNull();
+  expect(youtubePlayerUrl('https://youtube.com/watch?v=bad')).toBeNull();
+  expect(youtubePlayerUrl('https://youtube.com/@AYDfORjFaiA')).toBeNull();
 });

@@ -568,6 +568,30 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
           editor.reorderSiblingNodes(activeIds, 'sort-ccw');
         },
       },
+      {
+        id: 'sibling-sort-created-cw',
+        label: 'По созданию ↻',
+        category: 'Ветки и структура',
+        whenHint: 'Появляется при выделении 2+ одноранговых сиблингов',
+        icon: <RotateCw size={16} />,
+        applicable: canReorderSiblingNodes(doc, activeIds),
+        disabled: !canReorderSiblingNodes(doc, activeIds),
+        onRun: () => {
+          editor.reorderSiblingNodes(activeIds, 'sort-created-cw');
+        },
+      },
+      {
+        id: 'sibling-sort-created-ccw',
+        label: 'По созданию ↺',
+        category: 'Ветки и структура',
+        whenHint: 'Появляется при выделении 2+ одноранговых сиблингов',
+        icon: <RotateCcw size={16} />,
+        applicable: canReorderSiblingNodes(doc, activeIds),
+        disabled: !canReorderSiblingNodes(doc, activeIds),
+        onRun: () => {
+          editor.reorderSiblingNodes(activeIds, 'sort-created-ccw');
+        },
+      },
 
       // Режимы и панели
       {
@@ -950,6 +974,22 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                   title="Отсортировать одноранговые ветки (А→Я / 1→9) против часовой стрелки (Alt + Shift + [)"
                 >
                   <span>А→Я ↺</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn dock-shelf-chip"
+                  onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-created-cw')}
+                  title="Отсортировать одноранговые ветки по очерёдности создания (по часовой стрелке)"
+                >
+                  <span>По созданию ↻</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn dock-shelf-chip"
+                  onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-created-ccw')}
+                  title="Отсортировать одноранговые ветки по очерёдности создания (против часовой стрелки)"
+                >
+                  <span>По созданию ↺</span>
                 </button>
               </>
             )}
@@ -1386,7 +1426,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       {isLeftDetached && showCoreStudioDock && (
         <div
           className="canvas-core-dock-anchor"
-          style={{ bottom: '14px' }}
+          style={{ '--dock-bottom-offset': '14px' } as React.CSSProperties}
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="dock-bar-with-shelf">
@@ -1432,10 +1472,14 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       {/* Постоянный DOM-узел fast-toolbar-anchor (бесшовно переключается между dock-bottom и dock-left) */}
       {showFastAnchor && (
         <div
-          className={`fast-toolbar-anchor dock-${dock} ${isLeftDetached ? 'vertical' : 'horizontal'}`}
-          style={{
-            bottom: !isLeftDetached ? bottomOffset : undefined,
-          }}
+          className={`fast-toolbar-anchor dock-${dock} ${isLeftDetached ? 'vertical' : 'horizontal'} ${
+            viewMode === 'capture' ? 'in-capture-mode' : ''
+          }`}
+          style={
+            !isLeftDetached
+              ? ({ '--dock-bottom-offset': bottomOffset } as React.CSSProperties)
+              : undefined
+          }
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className={!isLeftDetached ? 'dock-bar-with-shelf' : undefined}>

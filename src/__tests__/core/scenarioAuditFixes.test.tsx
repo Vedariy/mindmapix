@@ -504,6 +504,39 @@ describe('Scenario Audit Remediation Regressions', () => {
     expect(html).toContain('data-relative-href="../spec.md#s1"');
   });
 
+  it('10b. Markdown renderer preserves ordered list numbering across nested bullet sublists and start attributes', () => {
+    const md = [
+      '1. **Поднимите точную цитату:**',
+      '   - выделите фразу мышкой;',
+      '   - нажмите `Цитату в побег`.',
+      '2. **Подключите свой `.pdf` или `.md`.**',
+      '3. **Кентавр-инструменты:**',
+      '   - включите линзу;',
+      '   - [x] проверьте ветвь.',
+      '',
+      'Разделительный абзац.',
+      '',
+      '4. Продолжение со стартовым номером 4.',
+    ].join('\n');
+
+    const html = renderMarkdownToSafeHtml(md);
+    const wrap = document.createElement('div');
+    wrap.innerHTML = html;
+
+    const topOls = Array.from(wrap.children).filter((el) => el.tagName === 'OL');
+    expect(topOls).toHaveLength(2);
+
+    // Первый <ol> единый и содержит ровно 3 верхнеуровневых <li> (1, 2, 3), не распадаясь на 1, 1, 2
+    const firstOlItems = Array.from(topOls[0]!.children).filter((el) => el.tagName === 'LI');
+    expect(firstOlItems).toHaveLength(3);
+    expect(firstOlItems[0]!.querySelectorAll(':scope > ul > li')).toHaveLength(2);
+    expect(firstOlItems[2]!.querySelectorAll(':scope > ul > li')).toHaveLength(2);
+    expect(firstOlItems[2]!.querySelector('.fp-task-box.checked')).not.toBeNull();
+
+    // Второй <ol>, начинающийся с 4., сохраняет атрибут start="4" после DOMPurify
+    expect(topOls[1]!.getAttribute('start')).toBe('4');
+  });
+
   it('11. Offline 0-token Horizon Crystallize & SplitReader PDF Quote Fragment work without AI providers', async () => {
     const doc = createEmptyMapDocument('Offline Tools');
     doc.settings.aiAccessPolicy = 'air-gapped';

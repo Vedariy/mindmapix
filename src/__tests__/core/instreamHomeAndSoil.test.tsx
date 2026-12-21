@@ -120,42 +120,52 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
       });
       await vi.waitFor(() => expect(container.querySelector('.uni-expand')).not.toBeNull());
       await act(async () => container.querySelector<HTMLButtonElement>('.uni-expand')!.click());
-      await act(async () => container.querySelector<HTMLButtonElement>('.sky-spaces button')!.click());
+      await act(async () => container.querySelector<HTMLButtonElement>('.sky-spaces .sky-spaces-add')!.click());
       const name = container.querySelector<HTMLInputElement>('.sky-create input')!;
       await act(async () => { setNativeControlValue(name, 'Личный сад'); });
       await act(async () => container.querySelector<HTMLButtonElement>('.sky-create [type=submit]')!.click());
-      const picker = () => container.querySelector<HTMLSelectElement>('.sky-spaces select')!;
-      await vi.waitFor(() => expect(picker().selectedOptions[0]?.textContent).toBe('Личный сад'));
+      const skyPicker = () => container.querySelector<HTMLElement>('.sky-spaces .space-picker')!;
+      await vi.waitFor(() => expect(skyPicker().querySelector('.space-picker-label')?.textContent).toBe('Личный сад'));
       expect(container.querySelectorAll('[data-map-star]')).toHaveLength(0);
       await act(async () => container.querySelector<HTMLButtonElement>('.universe header button')!.click());
       expect(container.querySelector('.entry-scenes, .first-question, .first-guide-toggle')).toBeNull();
-      const homePicker = container.querySelector<HTMLSelectElement>('.thought-header .thought-workspace select')!;
-      expect(homePicker.selectedOptions[0]?.textContent).toBe('Личный сад');
+      const homePicker = () => container.querySelector<HTMLElement>('.thought-header .thought-workspace')!;
+      expect(homePicker().querySelector('.space-picker-label')?.textContent).toBe('Личный сад');
+      expect(homePicker().querySelector('select')).toBeNull();
       const draft = container.querySelector<HTMLTextAreaElement>('[data-testid="emergence-mouth-input"]')!;
       await act(async () => { setNativeControlValue(draft, 'Черновик мысли'); });
-      const homeGarden = homePicker.value;
-      const chooseHome = async (id: string) => act(async () => {
-        homePicker.value = id;
-        homePicker.dispatchEvent(new Event('change', { bubbles: true }));
+      const homeGarden = homePicker().dataset.spaceValue!;
+      const chooseFrom = async (rootEl: () => HTMLElement, id: string) => {
+        await act(async () => rootEl().querySelector<HTMLButtonElement>('.space-picker-trigger')!.click());
+        const option = rootEl().querySelector<HTMLButtonElement>(`[role="option"][data-space-id="${id}"]`)!;
+        await act(async () => option.click());
+      };
+      // Открываем меню на Home, проверяем счётчики и закрытие по Escape с возвратом фокуса на триггер
+      const homeTrigger = homePicker().querySelector<HTMLButtonElement>('.space-picker-trigger')!;
+      await act(async () => homeTrigger.click());
+      expect(homePicker().querySelector('[data-space-id="all"] .space-menu-count')?.textContent).toBe('1');
+      expect(homePicker().querySelector(`[data-space-id="${homeGarden}"] .space-menu-count`)?.textContent).toBe('0');
+      expect(homePicker().querySelector('.space-menu-create')).not.toBeNull();
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       });
-      await chooseHome('all');
+      expect(homePicker().querySelector('.space-menu')).toBeNull();
+      expect(document.activeElement).toBe(homeTrigger);
+      await chooseFrom(homePicker, 'all');
       expect(container.querySelectorAll('[data-map-star]')).toHaveLength(1);
-      await chooseHome(homeGarden);
+      await chooseFrom(homePicker, homeGarden);
       expect(draft.value).toBe('Черновик мысли');
       expect(document.activeElement).toBe(draft);
       expect(container.querySelector('.thought-intro h1')?.textContent).toContain('О чём вы');
       expect(container.querySelector('.uni-mini')).not.toBeNull();
       expect(container.querySelectorAll('[data-map-star]')).toHaveLength(0);
       await act(async () => container.querySelector<HTMLButtonElement>('.uni-expand')!.click());
-      expect(picker().selectedOptions[0]?.textContent).toBe('Личный сад');
-      const garden = picker().value;
-      const switchTo = async (id: string) => act(async () => {
-        picker().value = id;
-        picker().dispatchEvent(new Event('change', { bubbles: true }));
-      });
+      expect(skyPicker().querySelector('.space-picker-label')?.textContent).toBe('Личный сад');
+      const garden = skyPicker().dataset.spaceValue!;
+      const switchTo = async (id: string) => chooseFrom(skyPicker, id);
       await act(async () => container.querySelector<HTMLButtonElement>('.universe header button')!.click());
       await act(async () => container.querySelector<HTMLButtonElement>('.home-universe')!.click());
-      expect(picker().value).toBe('all');
+      expect(skyPicker().dataset.spaceValue).toBe('all');
       const star = () => container.querySelector<HTMLButtonElement>('[data-map-star]')!;
       const original = star().dataset.mapStar;
       const toggleGarden = async () => {
@@ -193,14 +203,12 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
       await act(async () => {
         root.render(<QueryClientProvider client={client}><DashboardView onOpenMap={vi.fn()} /></QueryClientProvider>);
       });
-      await vi.waitFor(() => expect(container.querySelector('.home-language select')).not.toBeNull());
+      await vi.waitFor(() => expect(container.querySelector('.home-language-trigger')).not.toBeNull());
       const input = container.querySelector<HTMLTextAreaElement>('[data-testid="emergence-mouth-input"]')!;
-      const select = container.querySelector<HTMLSelectElement>('.home-language select')!;
-      const choose = async (value: string) => act(async () => {
-        select.focus();
-        select.value = value;
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-      });
+      const choose = async (value: string) => {
+        await act(async () => container.querySelector<HTMLButtonElement>('.home-language-trigger')!.click());
+        await act(async () => container.querySelector<HTMLButtonElement>(`.home-language [role="option"][data-lang-id="${value}"]`)!.click());
+      };
       await choose('en');
       expect(container.textContent).toContain('Map view');
       expect(container.textContent).toContain('Guide');

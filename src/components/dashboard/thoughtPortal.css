@@ -127,6 +127,9 @@
   z-index: 2;
   color: #d4e0ef;
 }
+.thought-header {
+  z-index: 20;
+}
 .thought-logo {
   margin-right: auto;
   color: white;
@@ -207,30 +210,8 @@
   gap: inherit;
 }
 .thought-workspace {
-  position: relative;
-  display: flex;
-  align-items: center;
   justify-self: center;
-  gap: 10px;
-  min-height: 40px;
-  max-width: min(25vw, 320px);
-  padding: 0 12px;
-  border-radius: 18px;
-  font-size: 14px;
-  color: #dbeafa;
-}
-.thought-workspace span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.thought-workspace i {
-  flex: none;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: radial-gradient(circle, white 5%, var(--space-color) 65%, transparent 75%);
-  box-shadow: 0 0 9px var(--space-color), 0 0 22px var(--space-color);
+  max-width: min(28vw, 320px);
 }
 .thought-workspace::before {
   content: '';
@@ -239,17 +220,9 @@
   pointer-events: none;
   background: radial-gradient(ellipse at 50% 30%, var(--space-color), transparent 70%);
   opacity: .16;
+  transition: opacity 0.2s ease;
 }
-.thought-workspace:is(:hover, :focus-within)::before { opacity: .32; }
-.thought-workspace:focus-within { outline: 2px solid var(--tint); }
-.thought-workspace select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
+.thought-workspace:is(:hover, [data-open='true'])::before { opacity: .34; }
 @media (max-width: 1100px) {
   .home-head .thought-header { grid-template-columns: auto 1fr; }
   .home-controls { grid-column: 2; grid-row: 1; }
@@ -1145,25 +1118,6 @@
 .guide-option > svg:last-child { opacity: .55; }
 .first-guide button[aria-label="Исследование входа"] { color: var(--soft); }
 
-.home-language {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 14px;
-  font-size: 19px;
-}
-.home-language:hover { background: #acddff14; }
-.home-language:focus-within { outline: 2px solid var(--tint); }
-.home-language select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
 :lang(zh-CN) .first-question h1, :lang(zh-CN) .thought-intro h1 {
   letter-spacing: 0;
   line-height: 1.3;

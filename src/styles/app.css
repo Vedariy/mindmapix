@@ -4631,6 +4631,11 @@ textarea {
   margin: 0.3em 0;
 }
 
+.fp-markdown-article li > ul,
+.fp-markdown-article li > ol {
+  margin: 0.3em 0 0.25em;
+}
+
 .fp-markdown-article li.fp-task-item {
   list-style: none;
   margin-left: -1.35em;
@@ -4959,7 +4964,10 @@ textarea {
 .fast-toolbar-anchor.dock-bottom,
 .canvas-core-dock-anchor {
   left: 50%;
+  bottom: var(--dock-bottom-offset, 14px);
   transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
 }
 
 .fast-toolbar-anchor.dock-left {
@@ -5065,7 +5073,7 @@ textarea {
   z-index: 2;
   pointer-events: auto;
   width: max-content;
-  max-width: min(920px, calc(100vw - 28px));
+  max-width: min(920px, calc(100cqi - 28px));
   filter: drop-shadow(0 10px 24px rgba(2, 6, 23, 0.34));
 }
 
@@ -5198,7 +5206,45 @@ textarea {
   flex-direction: row;
   flex-wrap: wrap;
   justify-content: center;
-  max-width: min(860px, calc(100vw - 180px));
+  max-width: min(860px, calc(100cqi - 24px));
+}
+
+@container map-pane (max-width: 1080px) {
+  .fast-toolbar-anchor.dock-bottom:not(.in-capture-mode),
+  .canvas-core-dock-anchor:not(.in-capture-mode) {
+    left: 14px;
+    transform: none;
+    max-width: calc(100cqi - 266px);
+  }
+
+  .fast-toolbar-anchor.dock-bottom .fast-toolbar-bar.horizontal,
+  .canvas-core-dock-anchor .fast-toolbar-bar.horizontal {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .fast-toolbar-anchor.dock-bottom .fast-toolbar-bar.horizontal::-webkit-scrollbar,
+  .canvas-core-dock-anchor .fast-toolbar-bar.horizontal::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@container map-pane (max-width: 760px) {
+  .fast-toolbar-anchor.dock-bottom:not(.in-capture-mode),
+  .canvas-core-dock-anchor:not(.in-capture-mode) {
+    left: 50%;
+    bottom: 62px;
+    transform: translateX(-50%);
+    max-width: calc(100cqi - 24px);
+  }
+
+  .fast-toolbar-anchor.dock-bottom .fast-toolbar-bar.horizontal,
+  .canvas-core-dock-anchor .fast-toolbar-bar.horizontal {
+    justify-content: center;
+  }
 }
 
 .fast-toolbar-bar.vertical {
@@ -6394,6 +6440,26 @@ textarea {
   justify-content: space-between;
   gap: 8px;
   margin-top: 4px;
+}
+
+@container map-pane (max-width: 960px) {
+  .onboarding-hud-card,
+  .onboarding-hud-minimized-wrap,
+  .contextual-whisper-toast {
+    top: var(--editor-hud-bottom, 74px);
+    bottom: auto;
+    right: 14px;
+  }
+
+  .onboarding-hud-card {
+    max-height: calc(100% - 196px);
+    overflow-y: auto;
+  }
+
+  .onboarding-track-dropdown {
+    top: calc(100% + 6px);
+    bottom: auto;
+  }
 }
 
 .contextual-whisper-toast {

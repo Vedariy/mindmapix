@@ -1,4 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { EncryptedOmxError, isEncryptedOmx } from './encryptedOmx';
 import { remapThoughtLinks } from '../../core/model/thoughtSpace';
 import {
   type ContentPayload,
@@ -103,6 +104,9 @@ export function decodeOmxArchive(
   assignNewId = false,
 ): ImportedMapBundle {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (isEncryptedOmx(bytes)) {
+    throw new EncryptedOmxError();
+  }
 
   // Поддержка чистого .json файла документа
   const firstNonWs = bytes.find((b) => b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d);
@@ -124,7 +128,17 @@ export function decodeOmxArchive(
     return { document: doc, assetBlobs: {} };
   }
 
-  const files = unzipSync(bytes);
+  let totalUncompressed = 0;
+  let entryCount = 0;
+  const files = unzipSync(bytes, {
+    filter(entry) {
+      totalUncompressed += entry.originalSize;
+      if (++entryCount > 20000 || totalUncompressed > 256 * 1024 * 1024) {
+        throw new Error('Архив .omx превышает безопасные пределы распаковки.');
+      }
+      return true;
+    },
+  });
   const docJson = files['document.json'];
   if (!docJson) {
     throw new Error('Архив .omx не содержит document.json');

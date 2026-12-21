@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createRoute, useNavigate } from '@tanstack/react-router';
 import { useStore } from '@tanstack/react-store';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { KeyRound, LockKeyhole, LogOut, Save } from 'lucide-react';
 import { remember, returning } from '../components/dashboard/universeModel';
 import { MindMapCanvas } from '../components/canvas/MindMapCanvas';
 import { useRegisteredFileViewers } from '../core/plugins/registry';
@@ -74,9 +75,14 @@ import type {
 import {
   useAdminWorkbenchGlobalShortcut,
 } from '../core/store/adminTuningStore';
-import { useAppSettings, useResolvedUiDark } from '../core/store/appSettingsStore';
+import {
+  appSettingsStore,
+  useAppSettings,
+  useResolvedUiDark,
+} from '../core/store/appSettingsStore';
 import {
   createEditorStore,
+  getVisibleMapPaneSize,
   resolveVisibleCanvasLocalCenter,
 } from '../core/store/editorStore';
 import { exportDocumentToOpml } from '../io/exporters/opmlExporter';
@@ -84,8 +90,11 @@ import { printVectorMapToPdf, renderMapPdfBlob } from '../io/exporters/pdfExport
 import { renderHiDpiPngBlob, triggerFileDownload } from '../io/exporters/pngExporter';
 import { renderStandaloneSvg } from '../io/exporters/svgExporter';
 import { encodeOmxArchive } from '../io/omx/omxCodec';
+import { isEncryptedOmx } from '../io/omx/encryptedOmx';
 import { chooseMapImport } from '../components/dashboard/importConflict';
 import { CopyWarning, BackupDialog, type BackupRequest } from '../components/dashboard/BackupDialog';
+import { EncryptedMapDialog } from '../components/vault/EncryptedMapDialog';
+import { VaultLockOverlay } from '../components/vault/VaultLockOverlay';
 import { isWorkspaceBackupArchive, type BackupContents } from '../io/omx/workspaceBackupCodec';
 import {
   mapDetailQueryOptions,
@@ -97,7 +106,27 @@ import {
   useSproutProjectedMapMutation,
   workspacesListQueryOptions,
 } from '../io/queries/mapQueries';
-import { getLinkedLocalFileName, saveOmxToLocalFile } from '../io/storage/localFileSync';
+import {
+  closeEphemeralSession,
+  getEphemeralPlainOmxZip,
+  getEphemeralSnapshot,
+  isEphemeralMap,
+  loadEphemeralBundle,
+  lockEphemeralSession,
+  markEphemeralSaved,
+  openEphemeralSession,
+  prepareEphemeralSave,
+  subscribeEphemeralSession,
+  updateEphemeralDocument,
+  updateEphemeralKeys,
+} from '../io/storage/ephemeralVaultSession';
+import {
+  type WritableFileHandleLike,
+  getLinkedLocalFileName,
+  openLocalMapFileWithPicker,
+  saveBytesWithEphemeralHandle,
+  saveOmxToLocalFile,
+} from '../io/storage/localFileSync';
 import { getCachedAssetBytes, mapRepository } from '../io/storage/mapRepository';
 import { rootRoute } from './__root';
 
@@ -162,6 +191,28 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     void navigate({ to: '/', search: { view: search.view } });
   }, [navigate, search.view]);
   const queryClient = useQueryClient();
+  const isSafeMode = isEphemeralMap(mapId);
+  const subscribeSafe = useCallback(
+    (listener: () => void) => (isSafeMode ? subscribeEphemeralSession(mapId, listener) : () => {}),
+    [isSafeMode, mapId],
+  );
+  const getSafeSnap = useCallback(
+    () => (isSafeMode ? getEphemeralSnapshot(mapId) : null),
+    [isSafeMode, mapId],
+  );
+  const safeSession = useSyncExternalStore(subscribeSafe, getSafeSnap, () => null);
+  const [vaultDialog, setVaultDialog] = useState<
+    | null
+    | { mode: 'encrypt' }
+    | { mode: 'keys' }
+    | {
+        mode: 'unlock';
+        fileName: string;
+        encryptedBytes: Uint8Array;
+        fileHandle: WritableFileHandleLike | null;
+      }
+  >(null);
+  const pauseSafeAutoLockRef = useRef(false);
 
   const { data: bundle, isLoading } = useQuery(mapDetailQueryOptions(mapId));
   const { data: allMaps = [] } = useQuery(mapsListQueryOptions());
@@ -191,14 +242,14 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
 
   if (
     !collabRef.current ||
-    collabRef.current.providerId !== (collabProvider?.id ?? null) ||
+    collabRef.current.providerId !== (isSafeMode ? null : collabProvider?.id ?? null) ||
     collabRef.current.mapId !== mapId
   ) {
     collabRef.current?.session?.stopSession();
     collabRef.current = {
-      providerId: collabProvider?.id ?? null,
+      providerId: isSafeMode ? null : collabProvider?.id ?? null,
       mapId,
-      session: collabProvider ? collabProvider.createSession({ mapId, editor }) : null,
+      session: !isSafeMode && collabProvider ? collabProvider.createSession({ mapId, editor }) : null,
     };
   }
   const collabSession = collabRef.current.session;
@@ -508,7 +559,9 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     editor.loadDocument(bundle.document);
     const firstGuide = onboardingStore.state.firstGuideMapId === mapId;
     enterGuideCanvas(bundle.document);
-    if (search.overview && !search.focus && !firstGuide) editor.selectNode(null);
+    if ((search.overview || search.guide === '1') && !search.focus && !firstGuide) {
+      editor.selectNode(null);
+    }
 
     if (search.horizon === '1') {
       setHorizonOpen(true);
@@ -523,20 +576,37 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         handleOpenAttachedFiles(rootWithGuide.attachments.attachedFiles, 0, rootWithGuide.text);
       }
       requestAnimationFrame(() => {
-        const leftPaneW = Math.max(
-          360,
-          Math.round(window.innerWidth * (1 - splitWidthPct / 100)),
-        );
-        editor.fitToViewport(leftPaneW, window.innerHeight);
+        const pane = splitContainerRef.current?.querySelector<HTMLElement>('.editor-map-pane');
+        const leftPaneW =
+          pane && pane.clientWidth > 0
+            ? pane.clientWidth
+            : Math.max(360, Math.round(window.innerWidth * (1 - splitWidthPct / 100)));
+        const leftPaneH =
+          pane && pane.clientHeight > 0 ? pane.clientHeight : window.innerHeight;
+        editor.fitToViewport(leftPaneW, leftPaneH, 48);
+        const uiScale = Math.max(0.85, Math.min(1.6, appSettingsStore.state.uiControlScale ?? 1));
+        const minReadableGuideZoom = Math.min(0.85, Math.round(0.48 * uiScale * 100) / 100);
+        const curVp = editor.store.state.doc.viewport;
+        if (curVp.zoom < minReadableGuideZoom) {
+          const rootNode = bundle.document.nodes[bundle.document.rootIds[0] ?? ''];
+          const focusX = rootNode ? rootNode.geometry.x : 0;
+          const focusY = rootNode ? rootNode.geometry.y : 0;
+          editor.setViewport({
+            x: Math.round(leftPaneW / 2 - focusX * minReadableGuideZoom),
+            y: Math.round(leftPaneH / 2 - focusY * minReadableGuideZoom),
+            zoom: minReadableGuideZoom,
+          });
+        }
       });
     } else if (search.focus && bundle.document.nodes[search.focus]) {
       const targetNode = bundle.document.nodes[search.focus]!;
       editor.selectNode(search.focus);
       requestAnimationFrame(() => {
+        const pane = getVisibleMapPaneSize();
         const z = editor.store.state.doc.viewport.zoom || 1;
         editor.setViewport({
-          x: Math.round(window.innerWidth / 2 - targetNode.geometry.x * z),
-          y: Math.round(window.innerHeight / 2 - targetNode.geometry.y * z),
+          x: Math.round(pane.width / 2 - targetNode.geometry.x * z),
+          y: Math.round(pane.height / 2 - targetNode.geometry.y * z),
           zoom: z,
         });
       });
@@ -581,6 +651,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
 
   // Тихое сохранение позиции камеры (pan/zoom) без мигания индикатора «Не сохранено»
   useEffect(() => {
+    if (isSafeMode) return;
     const canPersist = Boolean(bundle) || syncedInitialDoc;
     if (!canPersist) return;
     const timer = window.setTimeout(() => {
@@ -588,10 +659,15 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       void mapRepository.saveMap(currentDoc);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [viewport.x, viewport.y, viewport.zoom, bundle, syncedInitialDoc, editor]);
+  }, [viewport.x, viewport.y, viewport.zoom, bundle, syncedInitialDoc, editor, isSafeMode]);
 
-  // Debounced автосохранение (400 мс) в IndexedDB (как для локальных, так и для входящих P2P правок)
+  // Debounced автосохранение (400 мс) в IndexedDB (или только в RAM для Сейф-режима)
   useEffect(() => {
+    if (isSafeMode) {
+      if (!safeSession || safeSession.locked || revision === 0) return;
+      updateEphemeralDocument(mapId, editor.store.state.doc, undefined, true);
+      return;
+    }
     const canPersist = Boolean(bundle) || syncedInitialDoc;
     if (!canPersist || revision === 0) return;
 
@@ -626,7 +702,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     }, appSettings.autoSaveDelayMs);
 
     return () => window.clearTimeout(timer);
-  }, [revision, bundle, syncedInitialDoc, editor, queryClient, appSettings.autoSaveDelayMs]);
+  }, [revision, bundle, syncedInitialDoc, editor, queryClient, appSettings.autoSaveDelayMs, isSafeMode, safeSession, mapId]);
 
   const collectAllAssetBlobs = useCallback((): Record<string, Uint8Array> => {
     const currentDoc = editor.store.state.doc;
@@ -640,6 +716,10 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
 
   const handleForkSnapshotAsMap = useCallback(
     async (snapshot: MapSnapshot) => {
+      if (isSafeMode) {
+        flashDiskFeedback('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)');
+        return;
+      }
       const blobs = collectAllAssetBlobs();
       const nowIso = new Date().toISOString();
       const forkedDoc = structuredClone(snapshot.document);
@@ -677,13 +757,22 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         return;
       }
       // Сохраняем текущую карту перед переходом во вложенную/соседнюю/корневую
-      await mapRepository.saveMap(currentDoc);
-      queryClient.setQueryData(
-        mapQueryKeys.detail(currentDoc.id),
-        (old: { document: typeof currentDoc; assetBlobs: Record<string, Uint8Array> } | undefined) =>
-          old ? { ...old, document: currentDoc } : old,
-      );
-      void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+      if (isSafeMode) {
+        if (
+          safeSession?.dirty &&
+          !window.confirm('Есть несохранённые правки в Сейф-режиме. Перейти к другой карте?')
+        ) {
+          return;
+        }
+      } else {
+        await mapRepository.saveMap(currentDoc);
+        queryClient.setQueryData(
+          mapQueryKeys.detail(currentDoc.id),
+          (old: { document: typeof currentDoc; assetBlobs: Record<string, Uint8Array> } | undefined) =>
+            old ? { ...old, document: currentDoc } : old,
+        );
+        void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+      }
       setFilePreview(null);
       setReferenceSplit(null);
       setHorizonOpen(false);
@@ -721,6 +810,10 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       targetWorkspaceId: string;
       plantingMode: SeedPlantingMode;
     }) => {
+      if (isSafeMode) {
+        flashDiskFeedback('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)');
+        return;
+      }
       const sourceDoc = editor.store.state.doc;
       const { document: sproutedDoc } = await sproutProjectedMapMutation.mutateAsync({
         sourceDoc,
@@ -751,6 +844,10 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
 
   const handleSproutForkVariant = useCallback(
     async (parentNodeId: string, variantId: string) => {
+      if (isSafeMode) {
+        flashDiskFeedback('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)');
+        return;
+      }
       const sourceDoc = editor.store.state.doc;
       const sourceBlobs = collectAllAssetBlobs();
       const { document: sproutedDoc, assetBlobs } = createForkSproutMap({
@@ -786,6 +883,10 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
 
   const handleExtractSubmap = useCallback(
     async (nodeId: string, clearChildren: boolean) => {
+      if (isSafeMode) {
+        flashDiskFeedback('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)');
+        return;
+      }
       const sourceDoc = editor.store.state.doc;
       const sourceBlobs = collectAllAssetBlobs();
       const subDoc = await extractSubmapMutation.mutateAsync({
@@ -825,9 +926,105 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     return rawDoc;
   }, [editor]);
 
+  const confirmPlainExport = useCallback(() => {
+    if (!isSafeMode) return true;
+    return window.confirm(
+      'Карта открыта в Сейф-режиме. Экспортируемый файл НЕ будет зашифрован. Продолжить?',
+    );
+  }, [isSafeMode]);
+
+  const handleLockSafeNow = useCallback(() => {
+    if (!isSafeMode) return;
+    const currentDoc = flushActiveEditAndGetDoc();
+    const blobs = collectAllAssetBlobs();
+    setFilePreview(null);
+    setReferenceSplit(null);
+    setWebResource(null);
+    setVaultDialog(null);
+    queryClient.removeQueries({ queryKey: mapQueryKeys.detail(mapId) });
+    void lockEphemeralSession(mapId, currentDoc, blobs);
+  }, [collectAllAssetBlobs, flushActiveEditAndGetDoc, isSafeMode, mapId, queryClient]);
+
+  // Автоблокировка и защита вкладки в Сейф-режиме (таймер 5 мин, visibilitychange, beforeprint, present, pagehide)
+  useEffect(() => {
+    if (!isSafeMode || !safeSession || safeSession.locked) return;
+    const prevTitle = document.title;
+    document.title = 'MindMapix · Сейф';
+    let idleTimer: number;
+    const resetIdle = () => {
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        if (!pauseSafeAutoLockRef.current && !vaultDialog) {
+          handleLockSafeNow();
+        }
+      }, 300_000);
+    };
+    resetIdle();
+    const onVisibility = () => {
+      if (document.hidden && !pauseSafeAutoLockRef.current && !vaultDialog) {
+        handleLockSafeNow();
+      }
+    };
+    const onForceLock = () => {
+      handleLockSafeNow();
+    };
+    const onPageHide = () => {
+      closeEphemeralSession(mapId);
+    };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (getEphemeralSnapshot(mapId)?.dirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('keydown', resetIdle, { passive: true });
+    window.addEventListener('pointerdown', resetIdle, { passive: true });
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('beforeprint', onForceLock);
+    window.addEventListener('mindmapix:present', onForceLock);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      document.title = prevTitle;
+      window.clearTimeout(idleTimer);
+      window.removeEventListener('keydown', resetIdle);
+      window.removeEventListener('pointerdown', resetIdle);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('beforeprint', onForceLock);
+      window.removeEventListener('mindmapix:present', onForceLock);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, [handleLockSafeNow, isSafeMode, mapId, safeSession, vaultDialog]);
+
   const handleSaveOmx = useCallback(
     async (forcePicker = false) => {
       const currentDoc = flushActiveEditAndGetDoc();
+      if (isSafeMode) {
+        const prepared = await prepareEphemeralSave(mapId, currentDoc, collectAllAssetBlobs());
+        if (!prepared) return;
+        pauseSafeAutoLockRef.current = true;
+        try {
+          const outcome = await saveBytesWithEphemeralHandle({
+            bytes: prepared.bytes,
+            suggestedFileName: prepared.fileName.endsWith('.omx')
+              ? prepared.fileName
+              : `${prepared.fileName}.omx`,
+            handle: prepared.fileHandle,
+            forcePicker,
+          });
+          if (outcome.mode === 'disk-handle') {
+            markEphemeralSaved(mapId, { fileName: outcome.fileName, fileHandle: outcome.handle });
+            flashDiskFeedback(`Зашифровано и сохранено: ${outcome.fileName}`);
+          } else if (outcome.mode === 'download') {
+            markEphemeralSaved(mapId, { fileName: outcome.fileName });
+            flashDiskFeedback(`Зашифрованный файл скачан · ${outcome.fileName}`);
+          }
+        } finally {
+          pauseSafeAutoLockRef.current = false;
+        }
+        return;
+      }
       await mapRepository.saveMap(currentDoc);
       const omxBytes = encodeOmxArchive(currentDoc, collectAllAssetBlobs());
       const suggestedFileName = `${sanitizeFileSlug(currentDoc.meta.title)}.omx`;
@@ -847,35 +1044,54 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         flashDiskFeedback(`Отправлено на скачивание · ${outcome.fileName}`);
       }
     },
-    [collectAllAssetBlobs, flashDiskFeedback, flushActiveEditAndGetDoc, queryClient],
+    [collectAllAssetBlobs, flashDiskFeedback, flushActiveEditAndGetDoc, isSafeMode, mapId, queryClient],
   );
 
   const handleExportPdf = useCallback(async () => {
+    if (!confirmPlainExport()) return;
     const currentDoc = flushActiveEditAndGetDoc();
     const pdfBlob = await renderMapPdfBlob(currentDoc, collectAllAssetBlobs(), 3);
     triggerFileDownload(pdfBlob, `${sanitizeFileSlug(currentDoc.meta.title)}.pdf`);
     flashDiskFeedback('PDF готов');
-  }, [collectAllAssetBlobs, flashDiskFeedback, flushActiveEditAndGetDoc]);
+  }, [collectAllAssetBlobs, confirmPlainExport, flashDiskFeedback, flushActiveEditAndGetDoc]);
 
   const handlePrintVectorPdf = useCallback(() => {
+    if (!confirmPlainExport()) return;
     const currentDoc = flushActiveEditAndGetDoc();
     printVectorMapToPdf(currentDoc, collectAllAssetBlobs());
-  }, [collectAllAssetBlobs, flushActiveEditAndGetDoc]);
+  }, [collectAllAssetBlobs, confirmPlainExport, flushActiveEditAndGetDoc]);
 
   const [backup, setBackup] = useState<{
     request: BackupRequest;
     currentMap: BackupContents['maps'][number];
   } | null>(null);
   const openBackup = useCallback((request: BackupRequest = 'export') => {
+    if (isSafeMode) {
+      flashDiskFeedback('Резервные копии библиотеки отключены в Сейф-режиме');
+      return;
+    }
     setBackup({
       request,
       currentMap: { document: flushActiveEditAndGetDoc(), assetBlobs: collectAllAssetBlobs() },
     });
-  }, [flushActiveEditAndGetDoc, collectAllAssetBlobs]);
+  }, [flushActiveEditAndGetDoc, collectAllAssetBlobs, isSafeMode, flashDiskFeedback]);
 
   const handleOpenOrRestoreFile = useCallback(
-    async (file: File) => {
+    async (file: File, pickedHandle: WritableFileHandleLike | null = null) => {
       const name = file.name.toLowerCase();
+      if (name.endsWith('.omx')) {
+        const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+        if (isEncryptedOmx(head)) {
+          const encryptedBytes = new Uint8Array(await file.arrayBuffer());
+          setVaultDialog({
+            mode: 'unlock',
+            fileName: file.name,
+            encryptedBytes,
+            fileHandle: pickedHandle,
+          });
+          return;
+        }
+      }
       if (name.endsWith('.mindmapix.zip') ||
         (name.endsWith('.zip') && isWorkspaceBackupArchive(await file.arrayBuffer()))) {
         openBackup(file);
@@ -895,28 +1111,47 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     [docWorkspaceId, importMapMutation, navigate, openBackup, mapId],
   );
 
+  const handleOpenFileDialog = useCallback(async () => {
+    pauseSafeAutoLockRef.current = true;
+    try {
+      const picked = await openLocalMapFileWithPicker();
+      if (picked === 'cancelled') return;
+      if (picked) {
+        await handleOpenOrRestoreFile(picked.file, picked.handle);
+        return;
+      }
+      fileInputRef.current?.click();
+    } finally {
+      pauseSafeAutoLockRef.current = false;
+    }
+  }, [handleOpenOrRestoreFile]);
+
   const handleExportSvg = useCallback(() => {
+    if (!confirmPlainExport()) return;
     const currentDoc = flushActiveEditAndGetDoc();
     const svg = renderStandaloneSvg(currentDoc, collectAllAssetBlobs());
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     triggerFileDownload(blob, `${sanitizeFileSlug(currentDoc.meta.title)}.svg`);
-  }, [collectAllAssetBlobs, flushActiveEditAndGetDoc]);
+  }, [collectAllAssetBlobs, confirmPlainExport, flushActiveEditAndGetDoc]);
 
   const handleExportPng = useCallback(async () => {
+    if (!confirmPlainExport()) return;
     const currentDoc = flushActiveEditAndGetDoc();
     const pngBlob = await renderHiDpiPngBlob(currentDoc, collectAllAssetBlobs(), 2);
     triggerFileDownload(pngBlob, `${sanitizeFileSlug(currentDoc.meta.title)}.png`);
-  }, [collectAllAssetBlobs, flushActiveEditAndGetDoc]);
+  }, [collectAllAssetBlobs, confirmPlainExport, flushActiveEditAndGetDoc]);
 
   const handleExportOpml = useCallback(() => {
+    if (!confirmPlainExport()) return;
     const currentDoc = flushActiveEditAndGetDoc();
     const opml = exportDocumentToOpml(currentDoc);
     const blob = new Blob([opml], { type: 'text/x-opml;charset=utf-8' });
     triggerFileDownload(blob, `${sanitizeFileSlug(currentDoc.meta.title)}.opml`);
-  }, [flushActiveEditAndGetDoc]);
+  }, [confirmPlainExport, flushActiveEditAndGetDoc]);
 
   const handleRunPluginExporter = useCallback(
     async (exporter: ExporterContribution) => {
+      if (!confirmPlainExport()) return;
       const currentDoc = flushActiveEditAndGetDoc();
       const result = await exporter.exportMap({
         doc: currentDoc,
@@ -977,7 +1212,8 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     };
 
     const hasBlockingModalDialogOpen = (): boolean => {
-      if (settingsOpen || guidesOpen || horizonOpen || quickSeedDropOpen) return true;
+      if (settingsOpen || guidesOpen || horizonOpen || quickSeedDropOpen || vaultDialog !== null)
+        return true;
       if (typeof document === 'undefined') return false;
       return Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
     };
@@ -998,7 +1234,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
 
       if (mod && e.code === 'KeyO') {
         e.preventDefault();
-        fileInputRef.current?.click();
+        void handleOpenFileDialog();
         return;
       }
 
@@ -1435,11 +1671,13 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     collabSession,
     editor,
     guidesOpen,
+    handleOpenFileDialog,
     handleSaveOmx,
     horizonOpen,
     presenting,
     quickSeedDropOpen,
     settingsOpen,
+    vaultDialog,
   ]);
 
   const hasInviteHash =
@@ -1480,6 +1718,62 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           },
         })}
       </>
+    );
+  }
+
+  if (isSafeMode && safeSession?.locked) {
+    return (
+      <VaultLockOverlay
+        session={safeSession}
+        dark={shellIsDark}
+        onUnlocked={() => {
+          const unlocked = loadEphemeralBundle(mapId);
+          if (unlocked) {
+            initializedMapIdRef.current = unlocked.document.id;
+            editor.loadDocument(unlocked.document);
+            queryClient.setQueryData(mapQueryKeys.detail(mapId), unlocked);
+          }
+        }}
+        onCloseVault={() => {
+          closeEphemeralSession(mapId);
+          queryClient.removeQueries({ queryKey: mapQueryKeys.detail(mapId) });
+          returnHome();
+        }}
+      />
+    );
+  }
+
+  if (isSafeMode && !safeSession) {
+    return (
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 14,
+          padding: 20,
+          textAlign: 'center',
+        }}
+      >
+        <LockKeyhole size={28} />
+        <div style={{ fontSize: 17, fontWeight: 650 }}>Сейф-сессия закрыта</div>
+        <div style={{ fontSize: 13, maxWidth: 420, opacity: 0.78 }}>
+          Зашифрованные карты живут только в оперативной памяти вкладки и автоматически очищаются
+          при перезагрузке. Откройте защищённый .omx файл заново.
+        </div>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void navigate({ to: '/', search: { view: search.view } })}
+          >
+            Вернуться в Мои карты
+          </button>
+        </div>
+      </div>
     );
   }
 
@@ -1582,12 +1876,18 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
                   return next;
                 })
               }
-              onToggleHistory={() =>
-                setHistoryOpen((v) => {
-                  const next = !v;
-                  if (next) setOutlineOpen(false);
-                  return next;
-                })
+              onToggleHistory={
+                isSafeMode
+                  ? () =>
+                      flashDiskFeedback(
+                        'Снимки истории отключены в Сейф-режиме (без записи в IndexedDB)',
+                      )
+                  : () =>
+                      setHistoryOpen((v) => {
+                        const next = !v;
+                        if (next) setOutlineOpen(false);
+                        return next;
+                      })
               }
               onToggleHorizon={() => {
                 setRootsPopoverOpen(false);
@@ -1621,12 +1921,15 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
                   search: ({ view }) => ({ view }),
                 });
               }}
-              onOpenFileDialog={() => fileInputRef.current?.click()}
+              onOpenFileDialog={() => void handleOpenFileDialog()}
               onSaveOmx={() => void handleSaveOmx(false)}
               onSaveOmxAs={() => void handleSaveOmx(true)}
-              linkedDiskFileName={linkedDiskFileName}
+              onSaveEncryptedOmx={() => setVaultDialog({ mode: 'encrypt' })}
+              isSafeMode={isSafeMode}
+              onManageSafeKeys={() => setVaultDialog({ mode: 'keys' })}
+              linkedDiskFileName={isSafeMode ? safeSession?.fileName ?? null : linkedDiskFileName}
               diskSaveFeedback={diskSaveFeedback}
-              onExportWorkspaceBackup={() => openBackup()}
+              onExportWorkspaceBackup={isSafeMode ? undefined : () => openBackup()}
               onExportPdf={() => void handleExportPdf()}
               onPrintVectorPdf={handlePrintVectorPdf}
               onExportSvg={handleExportSvg}
@@ -2062,7 +2365,167 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         </div>
       )}
 
-      {!backup && <CopyWarning open={() => openBackup()} />}
+      {!backup && !isSafeMode && <CopyWarning open={() => openBackup()} />}
+      {isSafeMode && safeSession && !safeSession.locked && !presenting && (
+        <div
+          className={'mm-safe-banner' + (shellIsDark ? ' dark' : '')}
+          role="region"
+          aria-label="Статус Сейф-режима"
+        >
+          <span className="mm-safe-banner-tag">
+            <LockKeyhole size={13} />
+            Сейф (RAM)
+          </span>
+          <span
+            className={'mm-safe-banner-status' + (safeSession.dirty ? ' dirty' : '')}
+            title={safeSession.fileName}
+          >
+            {safeSession.fileName} · {safeSession.dirty ? 'не сохранено' : 'сохранено'}
+          </span>
+          <button
+            type="button"
+            className={'mm-safe-pill-btn' + (safeSession.dirty ? ' primary' : '')}
+            onClick={() => void handleSaveOmx(false)}
+          >
+            <Save size={12} />
+            ⌘S
+          </button>
+          <button
+            type="button"
+            className="mm-safe-pill-btn"
+            onClick={() => setVaultDialog({ mode: 'keys' })}
+          >
+            <KeyRound size={12} />
+            Ключи
+          </button>
+          <button type="button" className="mm-safe-pill-btn" onClick={handleLockSafeNow}>
+            <LockKeyhole size={12} />
+            Блок
+          </button>
+          <button
+            type="button"
+            className="mm-safe-pill-btn"
+            title="Закрыть сейф и очистить память"
+            onClick={() => {
+              if (
+                safeSession.dirty &&
+                !window.confirm(
+                  'Есть несохранённые правки в Сейф-режиме. Закрыть и очистить память без сохранения?',
+                )
+              ) {
+                return;
+              }
+              closeEphemeralSession(mapId);
+              queryClient.removeQueries({ queryKey: mapQueryKeys.detail(mapId) });
+              returnHome();
+            }}
+          >
+            <LogOut size={12} />
+          </button>
+        </div>
+      )}
+      {vaultDialog?.mode === 'encrypt' && (
+        <EncryptedMapDialog
+          mode="encrypt"
+          dark={shellIsDark}
+          suggestedFileName={`${sanitizeFileSlug(flushActiveEditAndGetDoc().meta.title)}.omx`}
+          getOmxZipBytes={() => encodeOmxArchive(flushActiveEditAndGetDoc(), collectAllAssetBlobs())}
+          canOfferSafeMigration={!isSafeMode}
+          onClose={() => setVaultDialog(null)}
+          onEncryptedAndSaved={(saved) => {
+            flashDiskFeedback(`Зашифрованный файл сохранён: ${saved.fileName}`);
+          }}
+          onSwitchToSafeAndDeleteLocal={async (saved) => {
+            const sessionId = openEphemeralSession({
+              omxZipBytes: saved.omxZipBytes,
+              header: saved.header,
+              fileKey: saved.fileKey,
+              lockedBytes: saved.bytes,
+              fileName: saved.fileName,
+              fileHandle: saved.fileHandle,
+              dirty: false,
+            });
+            await mapRepository.deleteMap(mapId);
+            queryClient.removeQueries({ queryKey: mapQueryKeys.detail(mapId) });
+            void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+            void navigate({
+              to: '/map/$mapId',
+              params: { mapId: sessionId },
+              search: ({ view }) => ({ view }),
+            });
+          }}
+        />
+      )}
+      {vaultDialog?.mode === 'unlock' && (
+        <EncryptedMapDialog
+          mode="unlock"
+          dark={shellIsDark}
+          fileName={vaultDialog.fileName}
+          encryptedBytes={vaultDialog.encryptedBytes}
+          fileHandle={vaultDialog.fileHandle}
+          onClose={() => setVaultDialog(null)}
+          onUnlocked={(unlocked) => {
+            const sessionId = openEphemeralSession({
+              omxZipBytes: unlocked.omxZipBytes,
+              header: unlocked.header,
+              fileKey: unlocked.fileKey,
+              lockedBytes: unlocked.lockedBytes,
+              fileName: unlocked.fileName,
+              fileHandle: unlocked.fileHandle,
+              dirty: false,
+            });
+            setVaultDialog(null);
+            void navigate({
+              to: '/map/$mapId',
+              params: { mapId: sessionId },
+              search: ({ view }) => ({ view }),
+            });
+          }}
+        />
+      )}
+      {vaultDialog?.mode === 'keys' && isSafeMode && safeSession && (
+        <EncryptedMapDialog
+          mode="keys"
+          dark={shellIsDark}
+          fileName={safeSession.fileName}
+          header={safeSession.header}
+          getOmxZipBytes={() =>
+            getEphemeralPlainOmxZip(mapId, flushActiveEditAndGetDoc(), collectAllAssetBlobs())
+          }
+          onClose={() => setVaultDialog(null)}
+          onKeysUpdated={async (next) => {
+            updateEphemeralKeys(mapId, next);
+            pauseSafeAutoLockRef.current = true;
+            try {
+              const prepared = await prepareEphemeralSave(mapId);
+              if (prepared) {
+                const outcome = await saveBytesWithEphemeralHandle({
+                  bytes: prepared.bytes,
+                  suggestedFileName: safeSession.fileName.endsWith('.omx')
+                    ? safeSession.fileName
+                    : `${safeSession.fileName}.omx`,
+                  handle: prepared.fileHandle,
+                  forcePicker: false,
+                });
+                if (outcome.mode === 'disk-handle') {
+                  markEphemeralSaved(mapId, {
+                    fileName: outcome.fileName,
+                    fileHandle: outcome.handle,
+                  });
+                  flashDiskFeedback(`Ключи обновлены и сохранены: ${outcome.fileName}`);
+                } else if (outcome.mode === 'download') {
+                  markEphemeralSaved(mapId, { fileName: outcome.fileName });
+                  flashDiskFeedback(`Скачана копия с новыми ключами · ${outcome.fileName}`);
+                } else {
+                  flashDiskFeedback('Ключи обновлены в памяти — нажмите ⌘S для записи на диск');
+                }
+              }
+            } finally {
+              pauseSafeAutoLockRef.current = false;
+            }
+          }}
+        />
+      )}
       {backup && (
         <BackupDialog request={backup.request} currentMap={backup.currentMap} workspaceId={docWorkspaceId}
           maps={allMaps} workspaces={allWorkspaces} onClose={() => setBackup(null)} />

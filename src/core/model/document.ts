@@ -41,6 +41,18 @@ export {
   type IdGeneratorFn,
 };
 
+let lastMonotonicNodeTimestamp = 0;
+
+/**
+ * Возвращает строго возрастающий timestamp (Unix ms) для новых узлов карты,
+ * гарантируя однозначный порядок создания даже при массовом добавлении в пределах одной миллисекунды.
+ */
+export function nextMonotonicNodeTimestamp(nowMs = Date.now()): number {
+  const next = nowMs > lastMonotonicNodeTimestamp ? nowMs : lastMonotonicNodeTimestamp + 1;
+  lastMonotonicNodeTimestamp = next;
+  return next;
+}
+
 export function createId(hint?: EntityIdHint): string {
   return generateEntityId(hint);
 }
@@ -88,12 +100,15 @@ export function createCentralNode(params: {
   width?: number;
   height?: number;
   branchColor?: string;
+  createdAt?: number | null;
 }): MindNode {
   const color = params.branchColor ?? CLEAN_V4_PALETTE[0]!;
   const resolvedText = params.content
     ? resolveTextMirror(params.content, params.fallbackRepresentation)
     : (params.text ?? 'Центральная идея');
   const contentType = params.content?.type ?? 'text';
+  const createdAt =
+    params.createdAt === null ? undefined : (params.createdAt ?? nextMonotonicNodeTimestamp());
 
   return {
     id:
@@ -115,6 +130,7 @@ export function createCentralNode(params: {
       : {}),
     collapsed: false,
     pinned: false,
+    ...(createdAt !== undefined ? { createdAt } : {}),
     geometry: {
       x: params.x ?? 0,
       y: params.y ?? 0,
@@ -150,6 +166,7 @@ export function createChildNode(params: {
   y: number;
   branchColor?: string;
   boxShape?: BoxShape;
+  createdAt?: number | null;
 }): MindNode {
   const { doc, parentId, kind, x, y } = params;
   const parent = doc.nodes[parentId];
@@ -165,6 +182,8 @@ export function createChildNode(params: {
     ? resolveTextMirror(params.content, params.fallbackRepresentation)
     : (params.text ?? (kind === 'box' ? 'Новый блок' : 'Новая ветка'));
   const contentType = params.content?.type ?? 'text';
+  const createdAt =
+    params.createdAt === null ? undefined : (params.createdAt ?? nextMonotonicNodeTimestamp());
 
   return {
     id:
@@ -186,6 +205,7 @@ export function createChildNode(params: {
       : {}),
     collapsed: false,
     pinned: false,
+    ...(createdAt !== undefined ? { createdAt } : {}),
     geometry:
       kind === 'box'
         ? {
@@ -426,6 +446,7 @@ export function createFreeNode(params: {
       : {}),
     collapsed: false,
     pinned: false,
+    createdAt: nextMonotonicNodeTimestamp(),
     geometry: {
       x,
       y,

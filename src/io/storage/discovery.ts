@@ -12,6 +12,7 @@ export type FoundMap = MapInfo & {
   modified: number;
   ticket?: string;
   manageable?: boolean;
+  verifiedOnly?: boolean;
   file?: File;
 };
 export type ScanProgress = { checked: number; skipped: number; folders: number; done: boolean };
@@ -144,6 +145,40 @@ export async function scanMaps(
   }
   progress.done = true;
   update();
+}
+
+export type VerifyFoundResult =
+  | { status: 'unchanged' | 'changed'; file: FoundMap }
+  | { status: 'missing' | 'invalid' };
+
+export async function verifyFound(
+  map: FoundMap,
+  scope: 'home' | 'computer',
+  includeService: boolean,
+  signal?: AbortSignal,
+): Promise<VerifyFoundResult> {
+  const response = await fetch('/map-discovery/verify', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Mindmapix-Discovery': '1',
+    },
+    body: JSON.stringify({
+      path: map.path,
+      scope,
+      includeService,
+      ...(/^[a-f0-9]{64}$/.test(map.hash) ? { expectedHash: map.hash } : {}),
+    }),
+    signal,
+    cache: 'no-store',
+    redirect: 'error',
+  });
+  if (response.status === 200) {
+    return (await response.json()) as { status: 'unchanged' | 'changed'; file: FoundMap };
+  }
+  if (response.status === 404) return { status: 'missing' };
+  if (response.status === 409 || response.status === 403) return { status: 'invalid' };
+  throw new Error('Не удалось проверить файл на диске. Проверьте локальный сервер.');
 }
 
 export async function readFound(map: FoundMap, signal: AbortSignal) {

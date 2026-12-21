@@ -67,6 +67,8 @@ const NODE_FIELDS: Array<keyof MindNode> = [
   'collapsed',
   'pinned',
   'locked',
+  'createdAt',
+  'updatedAt',
   'geometry',
   'style',
   'attachments',
@@ -348,6 +350,12 @@ export function materializeMapDocumentFromYDoc(
       collapsed: Boolean(yNode.get('collapsed')),
       pinned: Boolean(yNode.get('pinned')),
       locked: Boolean(yNode.get('locked')) || undefined,
+      ...(typeof yNode.get('createdAt') === 'number'
+        ? { createdAt: yNode.get('createdAt') as number }
+        : {}),
+      ...(typeof yNode.get('updatedAt') === 'number'
+        ? { updatedAt: yNode.get('updatedAt') as number }
+        : {}),
       geometry: structuredClone(
         (yNode.get('geometry') as MindNode['geometry']) ?? { x: 0, y: 0 },
       ),

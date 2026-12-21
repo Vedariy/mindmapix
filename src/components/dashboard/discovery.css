@@ -746,3 +746,18 @@
 }
 .move-confirm::backdrop { background: #010916aa; }
 .move-confirm .discover-actions { margin: 20px 0 0; justify-content: flex-end; }
+.discover-detail .verify-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #a4bed8;
+}
+.discover-detail .verify-note.is-ok {
+  color: #9deeda;
+}
+.discover-detail .verify-note.is-changed {
+  color: #ffe2a4;
+}
+.discover-detail .verify-note.is-warn {
+  color: #ffb899;
+}

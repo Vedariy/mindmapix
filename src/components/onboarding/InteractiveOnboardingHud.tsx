@@ -30,7 +30,7 @@ import { isComfortErgonomicMode, useAppSettings } from '../../core/store/appSett
 import { useCoThinkingStudioState } from '../../core/store/coThinkingStudioStore';
 import { getFreeRootIds, getTreeVisibleNodeIds } from '../../core/model/document';
 import type { MapDocument } from '../../core/model/types';
-import type { EditorController } from '../../core/store/editorStore';
+import { type EditorController, getVisibleMapPaneSize } from '../../core/store/editorStore';
 import {
   ARCHIVE_MIGRATION_TRACK_ID,
   CORE_BASICS_TRACK_ID,
@@ -321,7 +321,8 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
     }
     if (!target) return;
     if (viewMode === 'radial' || viewMode === 'capture') editor.setViewMode('organic');
-    editor.focusNodeInViewport(target.id, window.innerWidth, window.innerHeight, doc.viewport.zoom);
+    const pane = getVisibleMapPaneSize();
+    editor.focusNodeInViewport(target.id, pane.width, pane.height, doc.viewport.zoom);
   };
 
   let instruction = comfortMode && currentStep?.comfortInstruction
@@ -336,7 +337,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
   }
   if (activeBeacon === 'capture-mode') {
     const label = appSettings.headerUxParadigm === 'instream' ? lex.surfaceCaptureLabel : 'Пузыри';
-    instruction = `Сверху по центру выберите «${label}» в переключателе режимов. Мысли появятся в виде пузырей, а внизу откроется панель с кнопкой «Голос».`;
+    instruction = `Выберите «${label}» в переключателе режимов сверху (подсвечен синим — в узком окне он свёрнут в кнопку) или нажмите «Показать где». Мысли появятся в виде пузырей, а внизу откроется панель с кнопкой «Голос».`;
   }
   if (activeBeacon === 'parallel-branch' && target) {
     if (!target.parentId) {

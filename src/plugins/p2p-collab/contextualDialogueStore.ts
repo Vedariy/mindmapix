@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Store } from '@tanstack/store';
+import { isEphemeralMap } from '../../io/storage/ephemeralVaultSession';
 import { createId } from '../../core/model/document';
 import type {
   CoThinkingAgentArchetype,
@@ -62,6 +63,7 @@ export interface ContextualDialogueStoreState {
 let activeDialogueAbort: AbortController | null = null;
 
 function loadPersistedThread(mapId: string): MapDialogueThreadState | null {
+  if (isEphemeralMap(mapId)) return null;
   if (typeof window === 'undefined' || !window.localStorage) return null;
   try {
     const raw = window.localStorage.getItem(`${DIALOGUE_STORAGE_PREFIX}${mapId}`);
@@ -92,6 +94,7 @@ function loadPersistedThread(mapId: string): MapDialogueThreadState | null {
 }
 
 function persistThread(thread: MapDialogueThreadState): void {
+  if (isEphemeralMap(thread.mapId)) return;
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     window.localStorage.setItem(

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { useLanguage, languages, setLanguage } from '../../core/model/interfaceLanguage';
+import { useLanguage, setLanguage } from '../../core/model/interfaceLanguage';
+import { LanguageMenu, SpaceMenu } from './SpaceMenu';
 import { readCopyStatus, subscribeCopies } from '../../io/storage/libraryCopies';
 import { FirstGuide } from './FirstGuide';
 import type { EntryVariant } from './entryVariant';
@@ -232,7 +233,10 @@ interface Props {
   recent?: MapSummary;
   workspace?: Workspace;
   workspaces: Workspace[];
+  workspaceMapCounts?: ReadonlyMap<string, number>;
+  totalMapCount?: number;
   selectWorkspace: (id: string) => void;
+  createWorkspace?: () => void;
   openMap: (id: string) => void;
   library: (view: 'maps' | 'search' | 'guides') => void;
   settings: () => void;
@@ -264,7 +268,7 @@ export function ThoughtPortal({
   expand,
   children,
   recent,
-  workspace, workspaces, selectWorkspace,
+  workspace, workspaces, workspaceMapCounts, totalMapCount, selectWorkspace, createWorkspace,
   openMap,
   library,
   settings,
@@ -421,22 +425,20 @@ export function ThoughtPortal({
           </span>
         </div>
         {!newcomer && (
-          <label className="thought-workspace"
-            style={{ '--space-color': workspace?.color || '#9cebdc' } as React.CSSProperties}>
-            <i aria-hidden="true" />
-            <span>{workspace?.name || t('Все пространства')}</span>
-            <ChevronDown size={14} aria-hidden="true" />
-            <select aria-label={t('Пространство')} value={workspace?.id ?? 'all'}
-              onChange={event => {
-                selectWorkspace(event.target.value);
-                setShowScenes(false);
-                setAnchor(undefined);
-                focusThought();
-              }}>
-              <option value="all">{t('Все пространства')}</option>
-              {workspaces.map(ws => <option key={ws.id} value={ws.id}>{ws.name}</option>)}
-            </select>
-          </label>
+          <SpaceMenu
+            variant="portal"
+            value={workspace?.id ?? 'all'}
+            workspaces={workspaces}
+            counts={workspaceMapCounts}
+            totalCount={totalMapCount}
+            onSelect={(id) => {
+              selectWorkspace(id);
+              setShowScenes(false);
+              setAnchor(undefined);
+              focusThought();
+            }}
+            onCreate={createWorkspace}
+          />
         )}
         <div className="home-controls">
         {writing && (
@@ -479,14 +481,13 @@ export function ThoughtPortal({
             <HardDrive />{copies.error && '!'}
           </button>
         )}
-        <label className="home-language" title={t('Язык интерфейса')}>
-          <span aria-hidden="true">{languages[lang].split(' ')[0]}</span>
-          <select aria-label={t('Язык интерфейса')} value={lang}
-            onChange={event => { setLanguage(event.target.value); focusThought(); }}>
-            {Object.entries(languages).map(([id, label]) =>
-              <option key={id} lang={id} value={id}>{label}</option>)}
-          </select>
-        </label>
+        <LanguageMenu
+          value={lang}
+          onSelect={(next) => {
+            setLanguage(next);
+            focusThought();
+          }}
+        />
         </div>
       </header>
       {!active && !seedMode && !returning && tools.shelf}

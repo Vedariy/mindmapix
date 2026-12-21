@@ -13,6 +13,7 @@ import {
   groupFiles,
   readFound,
   scanMaps,
+  verifyFound,
   type FoundMap,
   type ScanSource,
 } from '../../io/storage/discovery';
@@ -50,6 +51,7 @@ export function DiscoveryDialog({
   const ref = useRef<HTMLDialogElement>(null),
     picker = useRef<HTMLInputElement>(null);
   const run = useRef<AbortController | null>(null);
+  const verifyRun = useRef<AbortController | null>(null);
   const [snapshot, setSnapshot] = useState(() => {
     const saved = lastSearch();
     if (!saved) return;
@@ -70,6 +72,15 @@ export function DiscoveryDialog({
   });
   const [local, setLocal] = useState(false);
   const [scanned, setFiles] = useState<FoundMap[]>(snapshot?.files ?? []);
+  const scannedRef = useRef(scanned);
+  scannedRef.current = scanned;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const [verification, setVerification] = useState<
+    Record<string, 'checking' | 'unchanged' | 'changed' | 'missing' | 'invalid'>
+  >({});
+  const verificationRef = useRef(verification);
+  verificationRef.current = verification;
   const [preferences, setPreferences] = useState(readStarPreferences);
   const [collapsing, setCollapsing] = useState<string>();
   const [feedback, setFeedback] = useState('');
@@ -120,15 +131,86 @@ export function DiscoveryDialog({
   const file =
     group?.copies.find((c) => c.path === selectedPath && matching.has(c.path)) ??
     group?.copies.find((c) => matching.has(c.path));
-  const readOnly = !!file && !file.file && !file.ticket;
+  const canVerify = local && !!snapshot && snapshot.scope !== 'picker';
+  const hasFullScanTickets = status === 'done' && scanned.some((f) => f.ticket && !f.verifiedOnly);
+  const fileState = file ? verification[file.path] : undefined;
+  const verifying = fileState === 'checking';
+  const fileUnavailable = fileState === 'missing' || fileState === 'invalid';
+  const readOnly = !!file && !file.file && !file.ticket && (!canVerify || fileUnavailable);
   const primary = group?.copies.find((c) => preferences.primary[c.hash] === c.path);
-  const selectStar = useCallback((star: DiscoveryStar) => {
-    setSelectedPath(star.file.path);
-    const row = list.current?.querySelector<HTMLElement>('[data-hash="' + star.file.hash + '"]');
-    row?.scrollIntoView?.({ block: 'nearest' });
-  }, []);
-  const existing = file?.id ? maps.find((m) => m.id === file.id) : undefined;
   const busy = status === 'busy';
+  const setVerifyState = useCallback(
+    (path: string, next?: 'checking' | 'unchanged' | 'changed' | 'missing' | 'invalid') => {
+      setVerification((prev) => {
+        const copy = { ...prev };
+        if (next) copy[path] = next;
+        else delete copy[path];
+        verificationRef.current = copy;
+        return copy;
+      });
+    },
+    [],
+  );
+  const verifyStar = useCallback(
+    async (target: FoundMap, signal?: AbortSignal): Promise<FoundMap | null> => {
+      const snap = snapshotRef.current;
+      if (!snap || snap.scope === 'picker' || !local) return null;
+      setVerifyState(target.path, 'checking');
+      try {
+        const result = await verifyFound(target, snap.scope, snap.includeService, signal);
+        if (signal?.aborted) {
+          if (verificationRef.current[target.path] === 'checking') setVerifyState(target.path);
+          return null;
+        }
+        if (result.status === 'unchanged' || result.status === 'changed') {
+          const nextFiles = scannedRef.current.map((f) =>
+            f.path === target.path ? result.file : f,
+          );
+          scannedRef.current = nextFiles;
+          setFiles(nextFiles);
+          matches?.(nextFiles);
+          const nextSnap: Snapshot = { ...snap, files: nextFiles };
+          snapshotRef.current = nextSnap;
+          setSnapshot(nextSnap);
+          rememberSearch(nextSnap);
+          setVerifyState(target.path, result.status);
+          return result.file;
+        }
+        setVerifyState(target.path, result.status);
+        return null;
+      } catch {
+        if (signal?.aborted) {
+          if (verificationRef.current[target.path] === 'checking') setVerifyState(target.path);
+          return null;
+        }
+        setVerifyState(target.path, 'invalid');
+        return null;
+      }
+    },
+    [local, matches, setVerifyState],
+  );
+  const chooseFile = useCallback(
+    (target: FoundMap) => {
+      setSelectedPath(target.path);
+      const snap = snapshotRef.current;
+      if (!local || busy || target.file || target.ticket || !snap || snap.scope === 'picker')
+        return;
+      verifyRun.current?.abort();
+      const controller = new AbortController();
+      verifyRun.current = controller;
+      void verifyStar(target, controller.signal);
+    },
+    [local, busy, verifyStar],
+  );
+  const selectStar = useCallback(
+    (star: DiscoveryStar) => {
+      chooseFile(star.file);
+      const row = list.current?.querySelector<HTMLElement>('[data-hash="' + star.file.hash + '"]');
+      row?.scrollIntoView?.({ block: 'nearest' });
+    },
+    [chooseFile],
+  );
+  const existing = file?.id ? maps.find((m) => m.id === file.id) : undefined;
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal?.();
@@ -137,6 +219,7 @@ export function DiscoveryDialog({
     void canSearchComputer().then(setLocal);
     return () => {
       run.current?.abort();
+      verifyRun.current?.abort();
       dialog.close?.();
     };
   }, []);
@@ -190,11 +273,14 @@ export function DiscoveryDialog({
   }
   async function start(source: ScanSource) {
     run.current?.abort();
+    verifyRun.current?.abort();
     const controller = new AbortController();
     run.current = controller;
     setError('');
     setStatus('busy');
     setFiles([]);
+    setVerification({});
+    verificationRef.current = {};
     setSaved(new Map());
     setNotice('');
     matches?.([]);
@@ -314,10 +400,36 @@ export function DiscoveryDialog({
   }
   const dates = file && mapDates(file);
   const folder = file ? folderOf(file.path) : '';
-  const pending = groups.filter((g) => !saved.has(g.file.hash));
+  const pending = groups.filter((g) => !g.file.encrypted && !saved.has(g.file.hash));
   const cluster = pending.flatMap((g) => g.copies.find((c) => folderOf(c.path) === folder) ?? []);
+  async function readOrVerify(item: FoundMap, signal: AbortSignal): Promise<File> {
+    const current = scannedRef.current.find((f) => f.path === item.path) ?? item;
+    if (current.file) return current.file;
+    let ready = current;
+    if (!ready.ticket) {
+      if (!canVerify) throw new Error('Файл недоступен. Обновите поиск.');
+      const verified = await verifyStar(ready, signal);
+      if (!verified) {
+        throw new Error(
+          verificationRef.current[ready.path] === 'missing'
+            ? 'Файл не найден на диске. Обновите поиск.'
+            : 'Не удалось подтвердить файл. Обновите поиск.',
+        );
+      }
+      ready = verified;
+    }
+    try {
+      return await readFound(ready, signal);
+    } catch (err) {
+      if (!canVerify || signal.aborted) throw err;
+      const refreshed = await verifyStar(ready, signal);
+      if (!refreshed) throw err;
+      return await readFound(refreshed, signal);
+    }
+  }
   async function collect(items: FoundMap[]) {
     if (!saveCopy || !showCopies || importing || busy || !items.length) return;
+    verifyRun.current?.abort();
     const controller = new AbortController();
     run.current = controller;
     setImporting(true);
@@ -330,11 +442,12 @@ export function DiscoveryDialog({
         if (controller.signal.aborted) break;
         setNotice('Добавляю ' + (i + 1) + ' из ' + items.length);
         try {
-          const source = await readFound(item, controller.signal);
+          const source = await readOrVerify(item, controller.signal);
           if (controller.signal.aborted) break;
           const id = await saveCopy(source);
-          next.set(item.hash, id);
-          added.set(id, folderOf(item.path));
+          const fresh = scannedRef.current.find((f) => f.path === item.path) ?? item;
+          next.set(fresh.hash, id);
+          added.set(id, folderOf(fresh.path));
         } catch (e) {
           if (!controller.signal.aborted) failures.push(item.name + ' — ' + (e as Error).message);
         }
@@ -356,13 +469,14 @@ export function DiscoveryDialog({
   async function importCopy() {
     if (!file || importing) return;
     if (busy) stop();
+    verifyRun.current?.abort();
     setNotice('');
     setImporting(true);
     setError('');
     const controller = new AbortController();
     run.current = controller;
     try {
-      const item = await readFound(file, controller.signal);
+      const item = await readOrVerify(file, controller.signal);
       if (!controller.signal.aborted) await add(item);
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message);
@@ -464,8 +578,11 @@ export function DiscoveryDialog({
                       setError('Не удалось удалить снимок.');
                       return;
                     }
+                    verifyRun.current?.abort();
                     setSnapshot(undefined);
                     setFiles([]);
+                    setVerification({});
+                    verificationRef.current = {};
                     matches?.([]);
                     setStatus('idle');
                     setError('');
@@ -475,8 +592,12 @@ export function DiscoveryDialog({
                   Забыть список
                 </button>
               </div>
-              {scanned.length > 0 && !scanned[0].ticket && !scanned[0].file && (
-                <small>Сохранённый обзор. Для доступа к файлам обновите поиск.</small>
+              {scanned.length > 0 && !hasFullScanTickets && !scanned[0].file && (
+                <small>
+                  {canVerify
+                    ? 'Сохранённый обзор. При выборе звезды файл подтвердится автоматически; «Обновить» нужно для поиска новых карт и переноса.'
+                    : 'Сохранённый обзор. Для доступа к файлам обновите поиск.'}
+                </small>
               )}
             </div>
           )}
@@ -538,7 +659,7 @@ export function DiscoveryDialog({
                     onMouseLeave={() => setHighlight(undefined)}
                     onFocus={() => setHighlight(hit.path)}
                     onBlur={() => setHighlight(undefined)}
-                    onClick={() => setSelectedPath(hit.path)}
+                    onClick={() => chooseFile(hit)}
                   >
                     <strong>{hit.title}</strong>
                     <small>
@@ -587,14 +708,14 @@ export function DiscoveryDialog({
                   <option value="none">Без контуров</option>
                 </select>
               </label>
-              {status === 'done' && scanned[0]?.ticket && (
+              {hasFullScanTickets && (
                 <small>Потяните звезду в другую папку для переноса</small>
               )}
             </div>
           )}
           <DiscoveryGalaxy
             outlines={outlines}
-            canMove={status === 'done'}
+            canMove={hasFullScanTickets}
             propose={(source, anchor) => setProposal({ source, anchor })}
             stars={stars}
             primary={primary?.path}
@@ -647,6 +768,31 @@ export function DiscoveryDialog({
                   : 'Возраст неизвестен'}
                 {dates.updated && ' · Изменена ' + new Date(dates.updated).toLocaleString('ru-RU')}
               </small>
+              {fileState === 'checking' && (
+                <small className="verify-note" role="status">
+                  Проверяю файл на диске…
+                </small>
+              )}
+              {fileState === 'unchanged' && (
+                <small className="verify-note is-ok" role="status">
+                  Файл подтверждён на диске
+                </small>
+              )}
+              {fileState === 'changed' && (
+                <small className="verify-note is-changed" role="status">
+                  Файл изменился на диске — показаны актуальные данные
+                </small>
+              )}
+              {fileState === 'missing' && (
+                <small className="verify-note is-warn" role="alert">
+                  Файл не найден по прежнему пути. Обновите поиск, чтобы обновить галактику.
+                </small>
+              )}
+              {fileState === 'invalid' && (
+                <small className="verify-note is-warn" role="alert">
+                  Не удалось подтвердить файл. Обновите поиск на диске.
+                </small>
+              )}
               {existing && (
                 <p>
                   В библиотеке · {existing.title} ·{' '}
@@ -672,7 +818,7 @@ export function DiscoveryDialog({
                     data-current={c === file}
                     onClick={() => {
                       setQuery('');
-                      setSelectedPath(c.path);
+                      chooseFile(c);
                     }}
                   >
                     {primary === c ? '★ ' : ''}
@@ -680,7 +826,7 @@ export function DiscoveryDialog({
                   </button>
                 ))}
               </details>
-              {saveCopy && !busy && (
+              {saveCopy && !busy && !file.encrypted && (
                 <div className="discover-actions discover-batch">
                   {loadingCopy && notice ? (
                     <button onClick={() => run.current?.abort()}>Остановить добавление</button>
@@ -688,20 +834,20 @@ export function DiscoveryDialog({
                     <>
                       <button
                         className="discover-add"
-                        disabled={importing || readOnly || saved.has(file.hash)}
+                        disabled={importing || verifying || readOnly || saved.has(file.hash)}
                         onClick={() => void collect([file])}
                       >
                         {saved.has(file.hash) ? 'Уже добавлена' : 'Добавить карту'}
                       </button>
                       <button
                         title={folder || 'Корневая папка'}
-                        disabled={importing || readOnly || !cluster.length}
+                        disabled={importing || verifying || (readOnly && !canVerify) || !cluster.length}
                         onClick={() => void collect(cluster)}
                       >
                         Всю папку · {cluster.length}
                       </button>
                       <button
-                        disabled={importing || readOnly || !pending.length}
+                        disabled={importing || verifying || (readOnly && !canVerify) || !pending.length}
                         onClick={() => void collect(pending.map((g) => g.file))}
                       >
                         Все найденные · {pending.length}
@@ -712,18 +858,30 @@ export function DiscoveryDialog({
                   {saved.size > 0 && !importing && <button onClick={close}>К моим картам</button>}
                 </div>
               )}
+              {file.encrypted && (
+                <p role="note">
+                  🔒 Зашифрованный файл .omx. Откроется только в Сейф-режиме (RAM) без записи в
+                  библиотеку браузера.
+                </p>
+              )}
               <div className="discover-actions">
-                {existing && (
+                {existing && !file.encrypted && (
                   <button disabled={importing} onClick={() => open(existing.id)}>
                     Открыть свою
                   </button>
                 )}
                 <button
-                  className={!saveCopy || busy ? 'discover-add' : ''}
-                  disabled={importing || readOnly}
+                  className={!saveCopy || busy || file.encrypted ? 'discover-add' : ''}
+                  disabled={importing || verifying || readOnly}
                   onClick={() => void importCopy()}
                 >
-                  {loadingCopy ? 'Добавляю…' : 'Добавить копию и открыть'}
+                  {loadingCopy
+                    ? file.encrypted
+                      ? 'Читаю файл…'
+                      : 'Добавляю…'
+                    : file.encrypted
+                      ? 'Открыть в Сейф-режиме…'
+                      : 'Добавить копию и открыть'}
                 </button>
               </div>
             </div>

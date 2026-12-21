@@ -163,6 +163,10 @@ export interface MindNode {
   collapsed: boolean;
   pinned: boolean;
   locked?: boolean;
+  /** Монотонный timestamp создания узла (Unix ms) для сохранения очерёдности создания и хронологической сортировки */
+  createdAt?: number;
+  /** Timestamp последнего редактирования содержимого узла (Unix ms) */
+  updatedAt?: number;
 
   geometry: {
     x: number;

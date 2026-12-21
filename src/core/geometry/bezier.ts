@@ -446,6 +446,46 @@ export function resolveBranchSteepness(
   return Math.max(0, Math.min(1, raw));
 }
 
+function computeBoundedSubBranchElbow(
+  dAlong: number,
+  dPerp: number,
+  steep: number,
+): { c1Along: number; c1Perp: number; c2Along: number } {
+  // Плавное S-колено под-ветки: steep = 0 (пологий выход) .. 0.45 (баланс) .. 1.0 (крутое классическое колено)
+  const c1FactorX = 0.36 - 0.19 * steep;
+  const c1FactorY = 0.58 + 0.29 * steep;
+  const c2FactorX = 0.64 - 0.20 * steep;
+
+  const absAlong = Math.abs(dAlong);
+  const absPerp = Math.abs(dPerp);
+  const signAlong = dAlong >= 0 ? 1 : -1;
+
+  // Ограничиваем ширину колена на крутых и длинных ветвях, чтобы стартовый угол
+  // оставался монотонным по |dPerp| (без перекрестий коротких и длинных соседей),
+  // а избыток длины образовывал ровную горизонтальную полку под текст.
+  const elbowRef = 282 - 150 * steep;
+  const perpT = Math.max(0, Math.min(1, (absPerp - 28) / 84));
+  const perpWeight = perpT * perpT * (3 - 2 * perpT);
+
+  let effAlong = absAlong;
+  if (absAlong > elbowRef && perpWeight > 0) {
+    const excess = absAlong - elbowRef;
+    const capped = elbowRef + 24 * Math.tanh(excess / 160);
+    effAlong = absAlong + perpWeight * (capped - absAlong);
+  }
+
+  const c1Along = signAlong * c1FactorX * effAlong;
+  const c2Base = c2FactorX * effAlong;
+  const c2Trail = Math.max(0, absAlong - elbowRef) * 0.14 * perpWeight;
+  const c2Along = signAlong * Math.min(absAlong * 0.82, c2Base + c2Trail);
+
+  return {
+    c1Along,
+    c1Perp: c1FactorY * dPerp,
+    c2Along,
+  };
+}
+
 export function computeSubBranchBezierFromAnchors(
   p0: Point,
   p3: Point,
@@ -458,39 +498,37 @@ export function computeSubBranchBezierFromAnchors(
   const orgShift = organicness * 8;
   const steep = resolveBranchSteepness(branchSteepness);
 
-  // Плавное S-колено под-ветки: steep = 0 (пологий выход) .. 0.45 (баланс) .. 1.0 (крутое классическое колено)
-  const c1FactorX = 0.36 - 0.19 * steep;
-  const c1FactorY = 0.58 + 0.29 * steep;
-  const c2FactorX = 0.64 - 0.20 * steep;
-
   if (isNonHorizontalGrowthAngle(parentGrowthAngle)) {
     const ux = Math.cos(parentGrowthAngle!);
     const uy = Math.sin(parentGrowthAngle!);
     const dAlong = dx * ux + dy * uy;
     const dPerp = -dx * uy + dy * ux;
+    const { c1Along, c1Perp, c2Along } = computeBoundedSubBranchElbow(dAlong, dPerp, steep);
 
     return {
       p0,
       c1: {
-        x: p0.x + c1FactorX * dAlong * ux - c1FactorY * dPerp * uy,
-        y: p0.y + c1FactorX * dAlong * uy + c1FactorY * dPerp * ux - orgShift * 0.5,
+        x: p0.x + c1Along * ux - c1Perp * uy,
+        y: p0.y + c1Along * uy + c1Perp * ux - orgShift * 0.5,
       },
       c2: {
-        x: p0.x + c2FactorX * dAlong * ux - dPerp * uy,
-        y: p0.y + c2FactorX * dAlong * uy + dPerp * ux,
+        x: p0.x + c2Along * ux - dPerp * uy,
+        y: p0.y + c2Along * uy + dPerp * ux,
       },
       p3,
     };
   }
 
+  const { c1Along, c1Perp, c2Along } = computeBoundedSubBranchElbow(dx, dy, steep);
+
   return {
     p0,
     c1: {
-      x: p0.x + c1FactorX * dx,
-      y: p0.y + c1FactorY * dy - orgShift * 0.5,
+      x: p0.x + c1Along,
+      y: p0.y + c1Perp - orgShift * 0.5,
     },
     c2: {
-      x: p0.x + c2FactorX * dx,
+      x: p0.x + c2Along,
       y: p3.y,
     },
     p3,
@@ -577,7 +615,7 @@ function applyTargetCanopyArrivalBend(baseCurve: CubicBezier, node: MindNode): C
   const cosAlpha = ex * ux + ey * uy;
 
   const turnL2 = Math.min(260, dist * (0.27 + 0.13 * ((1 - cosAlpha) * 0.5)));
-  const finalL2 = (1 - w) * baseL2 + w * Math.max(0.85 * baseL2, turnL2);
+  const finalL2 = (1 - w) * baseL2 + w * Math.max(Math.min(260, 0.85 * baseL2), turnL2);
   const c2: Point = {
     x: p3.x - finalL2 * ux,
     y: p3.y - finalL2 * uy,
@@ -673,14 +711,34 @@ function computeBaseBranchCurve(
     const c1x = 0.40 - 0.09 * steep;
     const c1y = 0.46 + 0.18 * steep;
     const c2x = 0.68 - 0.06 * steep;
+
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
+    const signX = dx >= 0 ? 1 : -1;
+    const centralElbowRef = 380 - 110 * steep;
+    const perpT = Math.max(0, Math.min(1, (absDy - 75) / 115));
+    const perpWeight = perpT * perpT * (3 - 2 * perpT);
+
+    let effDx = absDx;
+    if (absDx > centralElbowRef && perpWeight > 0) {
+      const excess = absDx - centralElbowRef;
+      const capped = centralElbowRef + 34 * Math.tanh(excess / 190);
+      effDx = absDx + perpWeight * (capped - absDx);
+    }
+
+    const c1OffX = signX * c1x * effDx;
+    const c2Base = c2x * effDx;
+    const c2Trail = Math.max(0, absDx - centralElbowRef) * 0.18 * perpWeight;
+    const c2OffX = signX * Math.min(absDx * 0.84, c2Base + c2Trail);
+
     return {
       p0,
       c1: {
-        x: p0.x + c1x * dx,
+        x: p0.x + c1OffX,
         y: p0.y + c1y * dy - orgShift,
       },
       c2: {
-        x: p0.x + c2x * dx,
+        x: p0.x + c2OffX,
         y: p3.y + orgShift * 0.4,
       },
       p3,

@@ -54,6 +54,7 @@ import {
   useAppSettings,
   useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
+import { isEphemeralMap } from '../../io/storage/ephemeralVaultSession';
 import {
   CORE_BASICS_TRACK_ID,
   resetAllOnboardingProgress,
@@ -203,6 +204,21 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
           <Lock size={13} />
           <span>Доступ AI-сомыслителя к этой карте</span>
         </span>
+        {isEphemeralMap(editor.store.state.doc.id) ? (
+          <div
+            style={{
+              fontSize: 12,
+              lineHeight: 1.45,
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            🔒 Сейф-режим: принудительно включён <strong>Air-Gapped (Без AI)</strong>. Данные
+            зашифрованной карты не передаются локальным и облачным моделям и не попадают в «Почву».
+          </div>
+        ) : (
         <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
           {(
             [
@@ -239,6 +255,7 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
             );
           })}
         </div>
+        )}
       </div>
     </section>
   );

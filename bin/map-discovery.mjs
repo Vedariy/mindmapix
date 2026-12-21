@@ -210,6 +210,60 @@ async function moveMap(source, anchor, directory) {
   }
 }
 
+const blockedDirs = new Set(['/proc', '/sys', '/dev', '/run', '/System/Volumes/Data']);
+
+async function readJsonBody(req, maxBytes = 4096) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) throw Object.assign(new Error('Body too large'), { status: 413 });
+    chunks.push(chunk);
+  }
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid JSON');
+    return parsed;
+  } catch {
+    throw Object.assign(new Error('Invalid JSON'), { status: 400 });
+  }
+}
+
+async function isAllowedDiscoveryPath(filename, scope, includeService, getRoots) {
+  if (
+    typeof filename !== 'string' ||
+    !filename.length ||
+    filename.length > 4096 ||
+    filename.includes('\0') ||
+    !path.isAbsolute(filename) ||
+    path.normalize(filename) !== filename
+  ) {
+    return false;
+  }
+  const temp = path.resolve(os.tmpdir());
+  const rawRoots = getRoots(scope);
+  const resolvedRoots = await Promise.all(
+    rawRoots.map((r) => fs.realpath(r).catch(() => path.resolve(r))),
+  );
+  for (const root of resolvedRoots) {
+    const rel = path.relative(root, filename);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    const segments = rel.split(path.sep);
+    if (segments.some((seg) => !seg || seg === '.' || seg === '..' || seg.startsWith('.') || skip.has(seg))) {
+      return false;
+    }
+    let prefix = root;
+    for (let i = 0; i < segments.length - 1; i++) {
+      const seg = segments[i];
+      prefix = path.join(prefix, seg);
+      if (blockedDirs.has(prefix)) return false;
+      if (!includeService && (isServiceFolder(seg) || prefix === temp)) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 // Only server-issued tickets from the same scan can authorise a pair.
 export function createMapDiscovery(getRoots = roots, trash = systemTrash,
   directory = path.join(os.homedir(), '.mindmapix', 'links-v1')) {
@@ -246,6 +300,7 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash,
       if (
         !source ||
         !keep ||
+        !source.scan ||
         source.scan !== keep.scan ||
         (!moving && source.hash !== keep.hash) ||
         source.filename === keep.filename ||
@@ -285,6 +340,86 @@ export function createMapDiscovery(getRoots = roots, trash = systemTrash,
         );
       } finally {
         editing = false;
+      }
+    }
+    if (route === 'verify') {
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (error) {
+        return end(error.status || 400);
+      }
+      const { path: filename, scope, expectedHash } = body;
+      const includeService = body.includeService === true;
+      if (
+        !['home', 'computer'].includes(scope) ||
+        (expectedHash !== undefined &&
+          (typeof expectedHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedHash)))
+      ) {
+        return end(400);
+      }
+      const probe = await loadProbe().catch(() => null);
+      if (!probe) return end(503);
+      const { candidate, inspectMap, maxBytes } = probe;
+      if (
+        !(await isAllowedDiscoveryPath(filename, scope, includeService, getRoots)) ||
+        !candidate(path.basename(filename))
+      ) {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ status: 'invalid' }));
+      }
+      try {
+        const stat = await fs.lstat(filename);
+        if (!stat.isFile() || stat.size > maxBytes) {
+          res.writeHead(409, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ status: 'invalid' }));
+        }
+        const { bytes, hash, stat: opened } = await readSafe(filename, maxBytes);
+        const name = path.basename(filename);
+        const info = inspectMap(name, bytes);
+        if (!info) {
+          res.writeHead(409, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ status: 'invalid' }));
+        }
+        const version = [opened.ino, opened.size, opened.mtimeMs, opened.ctimeMs].join(':');
+        if (cache.size >= 20000) cache.delete(cache.keys().next().value);
+        cache.set(filename, { version, info, hash });
+        const ticket = randomUUID();
+        tickets.set(ticket, {
+          scan: null,
+          links: null,
+          dev: opened.dev,
+          ino: opened.ino,
+          filename,
+          size: opened.size,
+          hash,
+          expires: Date.now() + 1800000,
+        });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(
+          JSON.stringify({
+            status: expectedHash && hash !== expectedHash ? 'changed' : 'unchanged',
+            file: {
+              ...info,
+              ticket,
+              manageable: false,
+              verifiedOnly: true,
+              path: filename,
+              name,
+              size: opened.size,
+              birthtime: opened.birthtimeMs,
+              modified: opened.mtimeMs,
+              hash,
+            },
+          }),
+        );
+      } catch (error) {
+        if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ status: 'missing' }));
+        }
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ status: 'invalid' }));
       }
     }
     if (route.startsWith('file/')) {

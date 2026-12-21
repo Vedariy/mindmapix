@@ -22,6 +22,7 @@ import {
   getTargetCanopyArrivalTurnAngle,
   hasExplicitGrowthAngle,
   isNonHorizontalGrowthAngle,
+  resolveBranchSteepness,
 } from './bezier';
 import {
   getCalloutTailHeight,
@@ -186,9 +187,9 @@ export function computeOrganicTextGuide(
         const dy = curve.p3.y - curve.p0.y;
         const dLateral = Math.abs(-dx * uy + dy * ux);
         if (dLateral > 16) {
-          let shelfT = 0.48;
-          for (let step = 0; step <= 18; step++) {
-            const candT = 0.16 + (0.34 * step) / 18;
+          let shelfT = 0.58;
+          for (let step = 0; step <= 24; step++) {
+            const candT = 0.16 + (0.46 * step) / 24;
             const tan = evalCubicTangent(curve, candT);
             const tanAlong = Math.abs(tan.x * ux + tan.y * uy);
             const tanLateral = Math.abs(-tan.x * uy + tan.y * ux);
@@ -203,9 +204,9 @@ export function computeOrganicTextGuide(
       } else {
         const dy = Math.abs(curve.p3.y - curve.p0.y);
         if (dy > 16) {
-          let shelfT = 0.48;
-          for (let step = 0; step <= 18; step++) {
-            const candT = 0.16 + (0.34 * step) / 18;
+          let shelfT = 0.58;
+          for (let step = 0; step <= 24; step++) {
+            const candT = 0.16 + (0.46 * step) / 24;
             const tan = evalCubicTangent(curve, candT);
             const slope = Math.abs(tan.y) / Math.max(0.18, Math.abs(tan.x));
             if (slope <= 0.58) {
@@ -837,12 +838,26 @@ export function adjustOrganicBranchLengthForText(
   let requiredAlong: number;
   if (parent.kind === 'central') {
     const centralCoverX = computeCentralDimensions(parent).width * 0.5 + 16;
-    requiredAlong = Math.max(158, centralCoverX + textWidth + 36);
+    const centralSteepPad = lateralSpan > 160 ? Math.min(84, (lateralSpan - 160) * 0.24) : 0;
+    requiredAlong = Math.max(158, centralCoverX + textWidth + 36 + centralSteepPad);
   } else {
-    // Резервируем компактный продольный вылет под S-колено (точная длина полки ниже доверяется прямой проверке computeOrganicTextGuide),
-    // чтобы крайние короткие ветки широких вееров («AI», «Task», «Vote») не вытягивались в длинные «хлысты»
-    const elbowReserve = Math.min(82, lateralSpan * 0.24 + 18);
-    requiredAlong = Math.max(92, elbowReserve + textWidth + 30);
+    // Адаптивный продольный вылет под S-колено, согласованный с ограниченным коленом Безье и branchSteepness:
+    // компактный на невысоких веерах (чтобы короткие листья вроде «AI» не превращались в хлысты) и плавно
+    // раскрывающийся на высоких крутых ветвях, чтобы подпись ложилась на пологую верхнюю полку.
+    const steep = resolveBranchSteepness(doc.settings.branchSteepness);
+    const maxElbowReserve = 228 - 104 * steep;
+    const slopeK = 0.39 - 0.08 * steep;
+    const elbowReserve =
+      lateralSpan <= 16
+        ? 24
+        : Math.min(maxElbowReserve, 22 + lateralSpan * slopeK);
+    requiredAlong = Math.max(92, elbowReserve + textWidth + 28);
+    if (node.childrenIds.length > 0 && !node.collapsed && lateralSpan > 95) {
+      // Крутая ветвь с дочерней кроной выходит из узкого горла веера, чтобы её розетка и потомки
+      // не перекрывали восходящие стволы более высоких/низких соседей.
+      const parentThroatMin = Math.min(215, 120 + (lateralSpan - 95) * 0.55);
+      requiredAlong = Math.max(requiredAlong, parentThroatMin);
+    }
   }
 
   if (doc.settings.viewMode === 'speed') {
@@ -879,9 +894,10 @@ export function adjustOrganicBranchLengthForText(
   }
 
   // Прямая сверка с длиной видимой текстовой полки computeOrganicTextGuide:
-  // гарантирует, что при любом поперечном разносе весь текст умещается строго вдоль полки ветки
+  // гарантирует, что при любом поперечном разносе весь текст умещается строго вдоль пологой полки ветки
   if (doc.settings.viewMode !== 'speed' && !isNonTextContent(node.content) && effectiveTextWidth > 0) {
     const minShelfRequired = effectiveTextWidth + 16;
+    let totalGentleExtra = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
       const checkCurve = computeBranchCurve(
         node,
@@ -897,7 +913,47 @@ export function adjustOrganicBranchLengthForText(
         displayLabel,
         doc.nodes,
       );
-      const deficit = minShelfRequired - guide.shelfLength;
+      let deficit = minShelfRequired - guide.shelfLength;
+      // На крутых под-ветвях не позволяем длинному тексту сползать вниз на почти вертикальное колено:
+      // если пологая полка (где slope <= 0.68) короче текста, дотягиваем ветвь горизонтально.
+      if (
+        deficit <= 0.5 &&
+        parent.kind !== 'central' &&
+        lateralSpan > 130 &&
+        !node.geometry.controlPoints &&
+        totalGentleExtra < 160
+      ) {
+        const hasExpandedFoldAtTip = node.childrenIds.length > 0 && !node.collapsed;
+        const gentleTEnd = hasExpandedFoldAtTip ? 0.94 : 0.975;
+        let gentleTStart = 0.56;
+        for (let step = 0; step <= 20; step++) {
+          const candT = 0.20 + (0.36 * step) / 20;
+          const tan = evalCubicTangent(checkCurve, candT);
+          const tanAlong = Math.abs(tan.x * dirX + tan.y * dirY);
+          const tanLat = Math.abs(-tan.x * dirY + tan.y * dirX);
+          if (tanLat / Math.max(0.18, tanAlong) <= 0.68) {
+            gentleTStart = candT;
+            break;
+          }
+        }
+        let gentleLen = 0;
+        let prevPt = evalCubic(checkCurve, gentleTStart);
+        for (let k = 1; k <= 14; k++) {
+          const pt = evalCubic(checkCurve, gentleTStart + ((gentleTEnd - gentleTStart) * k) / 14);
+          gentleLen += Math.hypot(pt.x - prevPt.x, pt.y - prevPt.y);
+          prevPt = pt;
+        }
+        const gentleDeficit = effectiveTextWidth + 14 - gentleLen;
+        if (gentleDeficit > 2) {
+          const extra = Math.min(160 - totalGentleExtra, Math.ceil(gentleDeficit * 1.12 + 4));
+          if (extra > 0) {
+            node.geometry.x += dirX * extra;
+            node.geometry.y += dirY * extra;
+            totalGentleExtra += extra;
+            continue;
+          }
+        }
+      }
       if (deficit <= 0.5) break;
       const extraAlong = Math.ceil(deficit * 1.32 + 4);
       node.geometry.x += dirX * extraAlong;

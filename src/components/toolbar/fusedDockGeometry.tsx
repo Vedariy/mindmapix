@@ -200,12 +200,20 @@ export const FusedDockShelf: React.FC<{
       }
 
       const btnLeftInBar = btnRect.left - barRect.left;
-      const vw = typeof window !== 'undefined' ? window.innerWidth : 0;
+      const paneEl = barEl.closest<HTMLElement>('.editor-map-pane');
+      const paneRect = paneEl?.getBoundingClientRect();
+      const paneLeft = paneRect && paneRect.width > 0 ? paneRect.left : 0;
+      const vw =
+        paneRect && paneRect.width > 0
+          ? paneRect.width
+          : typeof window !== 'undefined'
+            ? window.innerWidth
+            : 0;
       const nextShelfLeft = computeShelfLeftOffset({
         btnLeftInBar,
         btnWidth: btnRect.width,
         shelfWidth: shelfW,
-        barLeftOnScreen: barRect.left,
+        barLeftOnScreen: barRect.left - paneLeft,
         viewportWidth: vw,
       });
 
@@ -247,6 +255,8 @@ export const FusedDockShelf: React.FC<{
       ro = new ResizeObserver(() => updateMeasurement());
       ro.observe(barEl);
       ro.observe(shelfEl);
+      const paneEl = barEl.closest<HTMLElement>('.editor-map-pane');
+      if (paneEl) ro.observe(paneEl);
     }
     window.addEventListener('resize', updateMeasurement);
 

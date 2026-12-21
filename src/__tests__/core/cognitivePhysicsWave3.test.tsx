@@ -4,11 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import { PresentationOverlay } from '../../components/presentation/PresentationOverlay';
 import { NarrativeThreadSplitPane } from '../../components/viewer/NarrativeThreadSplitPane';
+import { getNodeExitDirection, getOutwardGizmoAnchor } from '../../core/geometry/bezier';
 import { findCanvasObjectsInRect } from '../../core/geometry/hitTest';
 import { createEmptyMapDocument } from '../../core/model/document';
 import {
   computeGardenPulseTree,
   computeSubtreeDigest,
+  estimateCanopyCapsuleTextPx,
   resolveSemanticLodState,
   rollupSubmapPulse,
 } from '../../core/model/gardenPulseAndLod';
@@ -21,11 +23,16 @@ import type { MapSummary } from '../../core/model/types';
 import { getHorizonSpotlightNodeIds } from '../../core/plugins/registry';
 import { createEditorStore } from '../../core/store/editorStore';
 import { buildMapSummary } from '../../io/storage/mapRepository';
+import { GardenPulseAndNarrativeWorldOverlay } from '../../plugins/cognitive-physics/ui/GardenPulseAndNarrativeOverlays';
 import {
   glueLocalNarrativeThread,
   summarizeLocalCanopiesAndDrift,
   type LocalCoThinkerConfig,
 } from '../../plugins/local-cothinker/localLlmClient';
+import {
+  SCENARIO_GUIDE_SPECS,
+  buildScenarioGuideBundle,
+} from '../../plugins/scenario-guides/scenarioCatalog';
 import {
   materializeMapDocumentFromYDoc,
   writeMapDocumentIntoYDoc,
@@ -433,5 +440,141 @@ describe('Wave III Cognitive Physics: Semantic LOD, Garden Pulse & Narrative Thr
     );
     expect(glued).toEqual({ [childId]: 'Развивая эту опору дальше:' });
     expect(usedModels).toEqual(['qwen2.5:3b', 'qwen2.5:3b']);
+  });
+
+  it('разводит 4 капсулы крон без переполнения и перекрытий с центром, а пилюли ·N выносит наружу по направлению ветки и фокусирует по ширине .editor-map-pane', () => {
+    const spec = SCENARIO_GUIDE_SPECS.find((s) => s.id === 'guide-document-deep-reading')!;
+    const { document: guideDoc } = buildScenarioGuideBundle(spec, '');
+    const zoom = 0.36;
+    const uiControlScale = 1.15;
+    const lod = resolveSemanticLodState(guideDoc, { zoom, uiControlScale });
+
+    expect(lod.isLodActive).toBe(true);
+    expect(lod.isSatelliteCanopyZoom).toBe(true);
+    expect(lod.canopyCapsules).toHaveLength(4);
+
+    const root = guideDoc.nodes[guideDoc.rootIds[0]!]!;
+    const rootHalfW = (Math.max(root.geometry.width ?? 250, 260) * zoom) / 2;
+    const rootHalfH = (Math.max(root.geometry.height ?? 124, 180) * zoom) / 2;
+    const rootBox = {
+      minX: root.geometry.x * zoom - rootHalfW,
+      maxX: root.geometry.x * zoom + rootHalfW,
+      minY: root.geometry.y * zoom - rootHalfH,
+      maxY: root.geometry.y * zoom + rootHalfH,
+    };
+
+    const capsuleBoxes = lod.canopyCapsules.map((cap) => {
+      const textPx = estimateCanopyCapsuleTextPx(cap.displayText, 11.5 * uiControlScale);
+      expect(textPx).toBeLessThanOrEqual(cap.screenWidth - 20);
+      const cx = cap.worldX * zoom + cap.screenOffsetX;
+      const cy = cap.worldY * zoom + cap.screenOffsetY;
+      return {
+        id: cap.trunkNodeId,
+        minX: cx - cap.screenWidth / 2,
+        maxX: cx + cap.screenWidth / 2,
+        minY: cy - cap.screenHeight / 2,
+        maxY: cy + cap.screenHeight / 2,
+      };
+    });
+
+    const overlaps = (
+      a: { minX: number; maxX: number; minY: number; maxY: number },
+      b: { minX: number; maxX: number; minY: number; maxY: number },
+    ) => a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+
+    for (let i = 0; i < capsuleBoxes.length; i += 1) {
+      expect(overlaps(capsuleBoxes[i]!, rootBox)).toBe(false);
+      for (let j = i + 1; j < capsuleBoxes.length; j += 1) {
+        expect(overlaps(capsuleBoxes[i]!, capsuleBoxes[j]!)).toBe(false);
+      }
+    }
+
+    // Проверяем SVG-позиции пилюль ·N и клик в пределах узкой панели Split-Screen
+    guideDoc.viewport = { x: 340, y: 400, zoom };
+    const editor = createEditorStore(guideDoc);
+    editor.selectNode(null);
+
+    const pane = document.createElement('div');
+    pane.className = 'editor-map-pane';
+    Object.defineProperty(pane, 'getBoundingClientRect', {
+      value: () => ({ left: 0, top: 0, width: 680, height: 800, right: 680, bottom: 800 }),
+    });
+    const svgHost = document.createElement('div');
+    pane.appendChild(svgHost);
+    document.body.appendChild(pane);
+
+    const focusSpy = vi.spyOn(editor, 'focusNodeInViewport');
+    const reactRoot = ReactDOM.createRoot(svgHost);
+    try {
+      act(() => {
+        reactRoot.render(
+          <svg className="canvas-stage">
+            <GardenPulseAndNarrativeWorldOverlay
+              doc={editor.store.state.doc}
+              editor={editor}
+              isDark={true}
+              zoom={zoom}
+              availableMaps={[]}
+            />
+          </svg>,
+        );
+      });
+
+      const leftBoxTrunkId = root.childrenIds.find(
+        (id) => editor.store.state.doc.nodes[id]?.kind === 'box',
+      )!;
+      const rightOrgTrunkId = root.childrenIds.find(
+        (id) => editor.store.state.doc.nodes[id]?.kind === 'organic',
+      )!;
+
+      const leftEl = svgHost.querySelector(
+        `[data-testid="semantic-lod-membrane-${leftBoxTrunkId}"]`,
+      ) as SVGGElement | null;
+      const rightEl = svgHost.querySelector(
+        `[data-testid="semantic-lod-membrane-${rightOrgTrunkId}"]`,
+      ) as SVGGElement | null;
+      expect(leftEl).not.toBeNull();
+      expect(rightEl).not.toBeNull();
+
+      const parseTranslate = (el: Element) => {
+        const m = /translate\(([-\d.]+),\s*([-\d.]+)\)/.exec(el.getAttribute('transform') ?? '');
+        return { x: Number(m?.[1]), y: Number(m?.[2]) };
+      };
+
+      const leftNode = editor.store.state.doc.nodes[leftBoxTrunkId]!;
+      const leftAnchor = getOutwardGizmoAnchor(
+        leftNode,
+        root,
+        getNodeExitDirection(editor.store.state.doc, leftBoxTrunkId),
+      );
+      const rightNode = editor.store.state.doc.nodes[rightOrgTrunkId]!;
+      const rightAnchor = getOutwardGizmoAnchor(
+        rightNode,
+        root,
+        getNodeExitDirection(editor.store.state.doc, rightOrgTrunkId),
+      );
+
+      // Для левого блока пилюля ·2 вынесена СТРОГО влево за внешний край блока, а не внутрь блока
+      expect(parseTranslate(leftEl!).x).toBeLessThan(leftAnchor.x);
+      // Для правой органической ветки — СТРОГО вправо за её кончик
+      expect(parseTranslate(rightEl!).x).toBeGreaterThan(rightAnchor.x);
+
+      // Каждая капсула имеет страхующий clipPath
+      const firstCap = svgHost.querySelector(
+        `[data-testid="semantic-canopy-capsule-${lod.canopyCapsules[0]!.trunkNodeId}"]`,
+      );
+      expect(firstCap?.querySelector('clipPath')).not.toBeNull();
+
+      // Клик по пилюле ·2 фокусирует ветку по ширине .editor-map-pane (680), а не window.innerWidth
+      act(() => {
+        leftEl!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(focusSpy).toHaveBeenCalledWith(leftBoxTrunkId, 680, 800, 0.88);
+    } finally {
+      act(() => {
+        reactRoot.unmount();
+      });
+      pane.remove();
+    }
   });
 });

@@ -443,11 +443,76 @@ export interface SemanticCanopyCapsule {
   trunkNodeId: string;
   trunkTitle: string;
   summaryText: string;
+  /** Усечённый текст, гарантированно помещающийся внутрь `screenWidth` без переполнения */
+  displayText: string;
   worldX: number;
   worldY: number;
+  /** Сторона выноса относительно родительского корня (-1 влево, +1 вправо) */
+  side: -1 | 1;
+  /** Единая экранная ширина и высота капсулы (px) для declutter и SVG-рендера */
+  screenWidth: number;
+  screenHeight: number;
+  /** Экранный сдвиг центра капсулы относительно (worldX * zoom, worldY * zoom) */
+  screenOffsetX: number;
+  screenOffsetY: number;
   color: string;
   retractedLeafCount: number;
   heatScore: number;
+}
+
+/**
+ * Консервативная оценка экранной ширины полужирной подписи капсулы (fontWeight 650, кириллица + emoji),
+ * независимая от DOM/geometry, чтобы `core/model` не создавал циклических импортов с `core/geometry`.
+ */
+export function estimateCanopyCapsuleTextPx(text: string, fontSizePx: number): number {
+  let units = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (ch === ' ' || ch === '.' || ch === ',' || ch === ':' || ch === ';' || ch === '!' || ch === '·') {
+      units += 0.36;
+    } else if (ch === 'i' || ch === 'l' || ch === 'I' || ch === '1' || ch === '(' || ch === ')' || ch === '/' || ch === '-' || ch === '–') {
+      units += 0.42;
+    } else if (ch === '—' || ch === '…') {
+      units += 0.88;
+    } else if (cp > 0x2300) {
+      units += 1.18;
+    } else if (ch === 'w' || ch === 'm' || ch === 'W' || ch === 'M' || 'жшщюфымЖШЩЮФЫМ'.includes(ch)) {
+      units += 0.82;
+    } else if ((cp >= 0x41 && cp <= 0x5a) || (cp >= 0x410 && cp <= 0x42f) || cp === 0x401) {
+      units += 0.78;
+    } else {
+      units += 0.65;
+    }
+  }
+  return units * fontSizePx * 1.08;
+}
+
+function fitCanopyCapsuleDisplayText(
+  raw: string,
+  maxTextPx: number,
+  fontSizePx: number,
+): { displayText: string; textPx: number } {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  const fullPx = estimateCanopyCapsuleTextPx(clean, fontSizePx);
+  if (fullPx <= maxTextPx) {
+    return { displayText: clean, textPx: fullPx };
+  }
+  const chars = Array.from(clean);
+  const ellipsisPx = estimateCanopyCapsuleTextPx('…', fontSizePx);
+  const budget = Math.max(fontSizePx * 3, maxTextPx - ellipsisPx);
+  let cut = chars.length;
+  while (cut > 1) {
+    cut -= 1;
+    const candidate = chars.slice(0, cut).join('').replace(/[\s·,;:—–-]+$/u, '');
+    if (!candidate) break;
+    const w = estimateCanopyCapsuleTextPx(candidate, fontSizePx);
+    if (w <= budget) {
+      const displayText = `${candidate}…`;
+      return { displayText, textPx: w + ellipsisPx };
+    }
+  }
+  const fallback = `${chars[0] ?? ''}…`;
+  return { displayText: fallback, textPx: estimateCanopyCapsuleTextPx(fallback, fontSizePx) };
 }
 
 export interface ResolvedSemanticLodState {
@@ -467,8 +532,8 @@ export interface ResolvedSemanticLodState {
  * Локальный суверенный `Semantic LOD` камеры (`≠ node.collapsed`, `0 Undo`, `0 Yjs`):
  * 1. Масштабирует порог экранного кегля на `uiControlScale` (`13 px` в `1.0x` -> `~17.6 px` в `Comfort Mode 1.35x`).
  * 2. Оптически втягивает нечитаемо мелкую листву в мембрану родительских ветвей.
- * 3. На спутниковой высоте (`zoom < 0.40 * uiControlScale`) проявляет над стволами капсулы 1-фразовой
- *    сводки кроны с быстрым экранным bounding-box declutter по приоритету массы/тепла ветви.
+ * 3. На спутниковой высоте (`zoom < 0.40 * uiControlScale`) проявляет у стволов капсулы 1-фразовой
+ *    сводки кроны с выносом наружу от центра и точным экранным bounding-box declutter.
  */
 export function resolveSemanticLodState(
   doc: MapDocument,
@@ -560,11 +625,55 @@ export function resolveSemanticLodState(
     }
   }
 
-  // Строим капсулы 1-фразовой выжимки кроны на спутниковой высоте с экранным declutter
-  const rawCapsules: SemanticCanopyCapsule[] = [];
+  // Строим капсулы 1-фразовой выжимки кроны на спутниковой высоте с единой геометрией и экранным declutter
+  interface RawCapsuleCandidate {
+    trunkNodeId: string;
+    trunkTitle: string;
+    summaryText: string;
+    displayText: string;
+    worldX: number;
+    worldY: number;
+    rootScreenX: number;
+    rootScreenY: number;
+    rootHalfW: number;
+    trunkHalfH: number;
+    side: -1 | 1;
+    screenWidth: number;
+    screenHeight: number;
+    color: string;
+    retractedLeafCount: number;
+    heatScore: number;
+  }
+
+  const fontSizePx = 11.5 * scale;
+  const padX = 24 * scale;
+  const maxScreenW = 248 * scale;
+  const minScreenW = 110 * scale;
+  const capsuleScreenH = Math.round(26 * scale);
+
+  type ScreenBox = { minX: number; maxX: number; minY: number; maxY: number };
+  const boxesOverlap = (a: ScreenBox, b: ScreenBox) =>
+    a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+
+  const rootScreenBoxes: ScreenBox[] = [];
+  const rawCapsules: RawCapsuleCandidate[] = [];
+
   if (isSatelliteCanopyZoom) {
     const lodSet = new Set(lodVisibleNodeIds);
     for (const rootId of doc.rootIds) {
+      const root = doc.nodes[rootId];
+      if (!root) continue;
+      const rootScreenX = root.geometry.x * zoom;
+      const rootScreenY = root.geometry.y * zoom;
+      const rootHalfW = (Math.max(root.geometry.width ?? 250, 260) * zoom) / 2 + 12 * scale;
+      const rootHalfH = (Math.max(root.geometry.height ?? 124, 180) * zoom) / 2 + 10 * scale;
+      rootScreenBoxes.push({
+        minX: rootScreenX - rootHalfW,
+        maxX: rootScreenX + rootHalfW,
+        minY: rootScreenY - rootHalfH,
+        maxY: rootScreenY + rootHalfH,
+      });
+
       const trunks = getEffectiveVisibleChildrenIds(doc, rootId, {
         localPreviewByNodeId: options.localPreviewByNodeId,
       });
@@ -584,14 +693,36 @@ export function resolveSemanticLodState(
           buildDeterministicCanopySummary(doc, trunkId, options.localPreviewByNodeId);
         if (!summaryText) continue;
 
+        const { displayText, textPx } = fitCanopyCapsuleDisplayText(
+          summaryText,
+          maxScreenW - padX,
+          fontSizePx,
+        );
+        const screenWidth = Math.ceil(Math.max(minScreenW, Math.min(maxScreenW, textPx + padX)));
+
+        const side: -1 | 1 = trunk.geometry.x < root.geometry.x - 1 ? -1 : 1;
+        const estTrunkH =
+          trunk.kind === 'box'
+            ? Math.max(trunk.geometry.height ?? 68, 76)
+            : Math.max((trunk.style.fontSize || 16) * 2.2, 36);
+        const trunkHalfH = Math.max(12 * scale, (estTrunkH * zoom) / 2);
+
         const pulse = options.pulseByNodeId?.[trunkId];
         const heatScore = (pulse?.heatScore ?? 0) + retracted * 0.6 + visibleSubKids.length * 0.5;
         rawCapsules.push({
           trunkNodeId: trunkId,
           trunkTitle: trunk.text.trim() || 'Ветвь',
           summaryText,
+          displayText,
           worldX: trunk.geometry.x,
           worldY: trunk.geometry.y,
+          rootScreenX,
+          rootScreenY,
+          rootHalfW,
+          trunkHalfH,
+          side,
+          screenWidth,
+          screenHeight: capsuleScreenH,
           color: trunk.style.branchColor,
           retractedLeafCount: retracted,
           heatScore: Math.round(heatScore * 100) / 100,
@@ -600,28 +731,66 @@ export function resolveSemanticLodState(
     }
   }
 
-  // Экранный bounding-box declutter (приоритет по массе / теплу ветви)
+  // Экранный bounding-box declutter (приоритет по массе / теплу ветви) с защитой центральной идеи и выносом наружу
   rawCapsules.sort((a, b) => b.heatScore - a.heatScore);
-  const placedScreenBoxes: Array<{ minX: number; maxX: number; minY: number; maxY: number }> = [];
+  const placedCapsuleBoxes: ScreenBox[] = [];
   const canopyCapsules: SemanticCanopyCapsule[] = [];
 
-  const approxScreenH = 38 * scale;
   for (const cap of rawCapsules) {
     const sx = cap.worldX * zoom;
     const sy = cap.worldY * zoom;
-    const approxScreenW = Math.min(270, Math.max(128, cap.summaryText.length * 7.2)) * scale;
-    const box = {
-      minX: sx - approxScreenW / 2 - 6,
-      maxX: sx + approxScreenW / 2 + 6,
-      minY: sy - approxScreenH / 2 - 4,
-      maxY: sy + approxScreenH / 2 + 4,
+    const halfW = cap.screenWidth / 2;
+    const halfH = cap.screenHeight / 2;
+    const clearGapX = 8 * scale;
+    const clearGapY = 8 * scale;
+
+    // Горизонтальный центр капсулы: не позволяем капсуле пересекать область центральной идеи
+    let cx = sx;
+    if (cap.side === -1) {
+      const maxAllowedRight = cap.rootScreenX - cap.rootHalfW - clearGapX;
+      if (cx + halfW > maxAllowedRight) {
+        cx = maxAllowedRight - halfW;
+      }
+    } else {
+      const minAllowedLeft = cap.rootScreenX + cap.rootHalfW + clearGapX;
+      if (cx - halfW < minAllowedLeft) {
+        cx = minAllowedLeft + halfW;
+      }
+    }
+
+    // Вертикальное размещение: верхние стволы — над ветвью, явно нижние стволы (>= 12 screen px ниже корня) — под ветвью
+    const dyScreen = sy - cap.rootScreenY;
+    const isClearlyLower = dyScreen >= 12;
+    const vertShift = cap.trunkHalfH + halfH + clearGapY;
+    const cy = isClearlyLower ? sy + vertShift : sy - vertShift;
+
+    const box: ScreenBox = {
+      minX: cx - halfW - 5,
+      maxX: cx + halfW + 5,
+      minY: cy - halfH - 4,
+      maxY: cy + halfH + 4,
     };
-    const overlaps = placedScreenBoxes.some(
-      (b) => box.minX <= b.maxX && box.maxX >= b.minX && box.minY <= b.maxY && box.maxY >= b.minY,
-    );
-    if (!overlaps) {
-      placedScreenBoxes.push(box);
-      canopyCapsules.push(cap);
+
+    const overlapsCapsule = placedCapsuleBoxes.some((b) => boxesOverlap(box, b));
+    const overlapsRoot = rootScreenBoxes.some((b) => boxesOverlap(box, b));
+    if (!overlapsCapsule && !overlapsRoot) {
+      placedCapsuleBoxes.push(box);
+      canopyCapsules.push({
+        trunkNodeId: cap.trunkNodeId,
+        trunkTitle: cap.trunkTitle,
+        summaryText: cap.summaryText,
+        displayText: cap.displayText,
+        worldX: cap.worldX,
+        worldY: cap.worldY,
+        side: cap.side,
+        screenWidth: cap.screenWidth,
+        screenHeight: cap.screenHeight,
+        screenOffsetX: Math.round((cx - sx) * 10) / 10,
+        screenOffsetY: Math.round((cy - sy) * 10) / 10,
+        color: cap.color,
+        retractedLeafCount: cap.retractedLeafCount,
+        heatScore: cap.heatScore,
+      });
     }
   }
 

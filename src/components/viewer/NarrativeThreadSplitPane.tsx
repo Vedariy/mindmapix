@@ -29,7 +29,7 @@ import {
   useAllowedSystemOneProviders,
 } from '../../core/plugins/registry';
 import { useAppSettings } from '../../core/store/appSettingsStore';
-import type { EditorController } from '../../core/store/editorStore';
+import { type EditorController, getVisibleMapPaneSize } from '../../core/store/editorStore';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
 
 export interface NarrativeThreadSplitPaneProps {
@@ -142,7 +142,8 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
 
   const handleShowInGarden = (nodeId: string) => {
     editor.selectNode(nodeId);
-    editor.focusNodeInViewport(nodeId, window.innerWidth, window.innerHeight, 1.18);
+    const pane = getVisibleMapPaneSize();
+    editor.focusNodeInViewport(nodeId, pane.width, pane.height, 1.18);
     setHorizonSpotlightNodeIds([nodeId]);
   };
 

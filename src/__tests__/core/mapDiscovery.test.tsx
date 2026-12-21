@@ -467,3 +467,109 @@ it('restores the last completed search without scanning, keeps credentials tab-l
     vi.unstubAllGlobals();
   }
 });
+
+it('auto-verifies a selected star from a saved snapshot and adds it without rescanning the galaxy', async () => {
+  const hashA = 'a'.repeat(64);
+  const hashB = 'b'.repeat(64);
+  const hashC = 'c'.repeat(64);
+  const hashBNew = 'd'.repeat(64);
+  const starA = { ...row, path: '/MyMaps/A.omx', name: 'A.omx', title: 'Карта A', hash: hashA, ticket: undefined };
+  const starB = { ...row, path: '/MyMaps/B.omx', name: 'B.omx', title: 'Старое имя B', hash: hashB, ticket: undefined };
+  const starC = { ...row, path: '/MyMaps/C.omx', name: 'C.omx', title: 'Исчезнувшая C', hash: hashC, ticket: undefined };
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('available')) return new Response(null, { status: 204 });
+    if (url.endsWith('verify')) {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (body.path === starA.path) {
+        return new Response(
+          JSON.stringify({ status: 'unchanged', file: { ...starA, ticket: 'tok-a', verifiedOnly: true } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (body.path === starB.path) {
+        return new Response(
+          JSON.stringify({
+            status: 'changed',
+            file: { ...starB, title: 'Свежее имя B', hash: hashBNew, ticket: 'tok-b', verifiedOnly: true },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (body.path === starC.path) {
+        return new Response(JSON.stringify({ status: 'missing' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+    }
+    if (url.endsWith('file/tok-a')) return new Response(new Uint8Array(bytes), { status: 200 });
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const el = document.createElement('div');
+  const root = createRoot(el);
+  const saveCopy = vi.fn(async () => 'new-map-1');
+  const showCopies = vi.fn(async () => {});
+  try {
+    // Эмулируем старый снимок (старше 30 минут, без живых тикетов)
+    rememberSearch({
+      files: [starA, starB, starC],
+      time: Date.now() - 3600_000,
+      includeService: false,
+      scope: 'home',
+      progress: { done: true, folders: 172159, checked: 43686, skipped: 172 },
+    });
+    sessionStorage.removeItem('mindmapix-discovery-last-v1');
+    await act(async () => {
+      root.render(
+        <DiscoveryDialog
+          maps={[]}
+          accept=".omx"
+          close={vi.fn()}
+          open={vi.fn()}
+          add={vi.fn()}
+          saveCopy={saveCopy}
+          showCopies={showCopies}
+        />,
+      );
+    });
+    // При открытии сохранённого обзора не запускается ни полный скан, ни проверка файлов
+    expect(fetcher.mock.calls.map((c) => c[0])).toEqual(['/map-discovery/available']);
+    expect(el.textContent).not.toContain('Потяните звезду в другую папку');
+
+    // Выбор звезды A автоматически проверяет только её и разблокирует добавление карты
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>(`[data-hash="${hashA}"] button`)!.click();
+    });
+    expect(fetcher.mock.calls.some(([u]) => u === '/map-discovery/verify')).toBe(true);
+    expect(fetcher.mock.calls.some(([u]) => u === '/map-discovery/home')).toBe(false);
+    expect(el.querySelector('.verify-note.is-ok')?.textContent).toContain('Файл подтверждён');
+    const addBtn = () =>
+      Array.from(el.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+        b.textContent?.includes('Добавить карту'),
+      )!;
+    expect(addBtn().disabled).toBe(false);
+    await act(async () => addBtn().click());
+    expect(saveCopy).toHaveBeenCalledTimes(1);
+    expect(showCopies).toHaveBeenCalledWith(new Map([['new-map-1', '/MyMaps']]));
+
+    // Выбор изменившейся звезды B обновляет её данные на месте
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>(`[data-hash="${hashB}"] button`)!.click();
+    });
+    expect(el.querySelector('.discover-detail h3')?.textContent).toBe('Свежее имя B');
+    expect(el.querySelector('.verify-note.is-changed')?.textContent).toContain('Файл изменился');
+
+    // Выбор исчезнувшей звезды C предупреждает и отключает добавление
+    await act(async () => {
+      el.querySelector<HTMLButtonElement>(`[data-hash="${hashC}"] button`)!.click();
+    });
+    expect(el.querySelector('.verify-note.is-warn')?.textContent).toContain('Файл не найден');
+    expect(addBtn().disabled).toBe(true);
+  } finally {
+    await act(() => root.unmount());
+    forgetSearch();
+    vi.unstubAllGlobals();
+  }
+});

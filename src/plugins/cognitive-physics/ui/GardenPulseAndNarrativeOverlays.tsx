@@ -3,6 +3,11 @@
 import { useStore } from '@tanstack/react-store';
 import { Activity, Check, Eye, Sparkles, X } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  getEffectiveNodeGrowthAngle,
+  getNodeExitDirection,
+  getOutwardGizmoAnchor,
+} from '../../../core/geometry/bezier';
 import { getEffectiveVisibleChildrenIds } from '../../../core/model/decisionForks';
 import {
   computeGardenPulseTree,
@@ -15,6 +20,7 @@ import type { MapSummary, NodeThesisDriftDraft } from '../../../core/model/types
 import { useAllowedSystemOneProviders } from '../../../core/plugins/registry';
 import type { PluginEditorContext } from '../../../core/plugins/types';
 import { useAppSettings } from '../../../core/store/appSettingsStore';
+import { getVisibleMapPaneSize } from '../../../core/store/editorStore';
 
 export const GardenPulseAndNarrativeWorldOverlay: React.FC<
   PluginEditorContext & { zoom: number }
@@ -147,70 +153,119 @@ export const GardenPulseAndNarrativeWorldOverlay: React.FC<
         </g>
       )}
 
-      {/* 2. Мембранные счётчики оптически втянутой листвы Semantic LOD (`+N` без мутации node.collapsed) */}
+      {/* 2. Мембранные счётчики оптически втянутой листвы Semantic LOD (`·N` без мутации node.collapsed) */}
       {semanticLod.isLodActive &&
         Object.entries(semanticLod.retractedCountByHostId).map(([hostId, count]) => {
           if (count <= 0 || !visibleSet.has(hostId)) return null;
           const host = doc.nodes[hostId];
           if (!host) return null;
-          const s = Math.min(3.4, invZoom) * uiScale;
+          const parentNode = host.parentId ? doc.nodes[host.parentId] : undefined;
+          const exitDir: 1 | -1 = host.kind === 'central' ? 1 : getNodeExitDirection(doc, hostId);
+          const outAnchor = getOutwardGizmoAnchor(host, parentNode, exitDir);
+          const effAngle = getEffectiveNodeGrowthAngle(doc, hostId);
+          const ux = Math.cos(effAngle);
+          const uy = Math.sin(effAngle);
+          const s = Math.min(2.8, invZoom) * uiScale;
+          const pillW = count >= 100 ? 40 : count >= 10 ? 36 : 32;
+          const pillH = 18;
+          const gap = 7 * s;
+          const pillRadiusAlong = ((Math.abs(ux) * pillW + Math.abs(uy) * pillH) * s) / 2;
+          const badgeX = outAnchor.x + ux * (gap + pillRadiusAlong);
+          const badgeY = outAnchor.y + uy * (gap + pillRadiusAlong);
+          const stubToX = outAnchor.x + ux * gap;
+          const stubToY = outAnchor.y + uy * gap;
           return (
-            <g
-              key={`lod-membrane-${hostId}`}
-              data-testid={`semantic-lod-membrane-${hostId}`}
-              transform={`translate(${host.geometry.x + 56 * Math.min(1.8, invZoom)}, ${
-                host.geometry.y
-              })`}
-              pointerEvents="none"
-            >
-              <rect
-                x={-16 * s}
-                y={-8.5 * s}
-                width={32 * s}
-                height={17 * s}
-                rx={8.5 * s}
-                fill={isDark ? 'rgba(30, 41, 59, 0.9)' : 'rgba(241, 245, 249, 0.94)'}
-                stroke={host.style.branchColor}
-                strokeWidth={1.1 * s}
-              />
-              <text
-                x={0}
-                y={3.2 * s}
-                textAnchor="middle"
-                fontSize={9.5 * s}
-                fontWeight={700}
-                fill={isDark ? '#e2e8f0' : '#334155'}
+            <g key={`lod-membrane-wrap-${hostId}`}>
+              {host.kind !== 'central' && (
+                <line
+                  x1={outAnchor.x}
+                  y1={outAnchor.y}
+                  x2={stubToX}
+                  y2={stubToY}
+                  stroke={host.style.branchColor}
+                  strokeWidth={1.5 * s}
+                  strokeLinecap="round"
+                  pointerEvents="none"
+                />
+              )}
+              <g
+                data-testid={`semantic-lod-membrane-${hostId}`}
+                transform={`translate(${badgeX.toFixed(1)}, ${badgeY.toFixed(1)})`}
+                style={{ cursor: 'pointer' }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const pane = getVisibleMapPaneSize();
+                  editor.focusNodeInViewport(hostId, pane.width, pane.height, 0.88);
+                }}
               >
-                ·{count}
-              </text>
+                <rect
+                  x={(-pillW / 2) * s}
+                  y={(-pillH / 2) * s}
+                  width={pillW * s}
+                  height={pillH * s}
+                  rx={(pillH / 2) * s}
+                  fill={isDark ? 'rgba(30, 41, 59, 0.94)' : 'rgba(241, 245, 249, 0.96)'}
+                  stroke={host.style.branchColor}
+                  strokeWidth={1.25 * s}
+                />
+                <text
+                  x={0}
+                  y={3.4 * s}
+                  textAnchor="middle"
+                  fontSize={9.8 * s}
+                  fontWeight={700}
+                  fill={isDark ? '#e2e8f0' : '#334155'}
+                  pointerEvents="none"
+                >
+                  ·{count}
+                </text>
+                <title>
+                  Оптически скрыто веток: {count} (нажмите, чтобы приблизить и раскрыть)
+                </title>
+              </g>
             </g>
           );
         })}
 
-      {/* 3. Спутниковые капсулы 1-фразовой выжимки кроны (< 0.40x, с экранным declutter) */}
+      {/* 3. Спутниковые капсулы 1-фразовой выжимки кроны (< 0.40x, с единой геометрией и экранным declutter) */}
       {semanticLod.canopyCapsules.map((cap) => {
         const s = invZoom * uiScale;
-        const text =
-          cap.summaryText.length > 52 ? `${cap.summaryText.slice(0, 51)}…` : cap.summaryText;
-        const boxW = Math.min(276, Math.max(132, text.length * 6.8)) * s;
-        const boxH = 26 * s;
+        const boxW = cap.screenWidth * invZoom;
+        const boxH = cap.screenHeight * invZoom;
+        const worldPosX = cap.worldX + cap.screenOffsetX * invZoom;
+        const worldPosY = cap.worldY + cap.screenOffsetY * invZoom;
+        const clipId = `canopy-cap-clip-${cap.trunkNodeId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+        const padClip = 6 * invZoom;
         return (
           <g
             key={`canopy-cap-${cap.trunkNodeId}`}
             data-testid={`semantic-canopy-capsule-${cap.trunkNodeId}`}
-            transform={`translate(${cap.worldX}, ${cap.worldY - 30 * s})`}
+            transform={`translate(${worldPosX.toFixed(1)}, ${worldPosY.toFixed(1)})`}
             style={{ cursor: 'pointer' }}
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              editor.focusNodeInViewport(cap.trunkNodeId, window.innerWidth, window.innerHeight, 0.95);
+              const pane = getVisibleMapPaneSize();
+              editor.focusNodeInViewport(cap.trunkNodeId, pane.width, pane.height, 0.95);
             }}
           >
+            <defs>
+              <clipPath id={clipId}>
+                <rect
+                  x={-boxW / 2 + padClip}
+                  y={-boxH / 2}
+                  width={Math.max(1, boxW - padClip * 2)}
+                  height={boxH}
+                />
+              </clipPath>
+            </defs>
             <rect
               x={-boxW / 2}
               y={-boxH / 2}
               width={boxW}
               height={boxH}
-              rx={13 * s}
+              rx={boxH / 2}
               fill={isDark ? 'rgba(15, 23, 42, 0.95)' : 'rgba(255, 255, 255, 0.97)'}
               stroke={cap.color}
               strokeWidth={1.5 * s}
@@ -222,8 +277,10 @@ export const GardenPulseAndNarrativeWorldOverlay: React.FC<
               fontSize={11.5 * s}
               fontWeight={650}
               fill={isDark ? '#f8fafc' : '#0f172a'}
+              clipPath={`url(#${clipId})`}
+              pointerEvents="none"
             >
-              {text}
+              {cap.displayText}
             </text>
             <title>{`Крона «${cap.trunkTitle}»: ${cap.summaryText} (клик — приблизить)`}</title>
           </g>

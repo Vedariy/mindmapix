@@ -2,6 +2,7 @@
 import { Layers } from 'lucide-react';
 import { mapSpaces } from '../../core/model/mapSpaces';
 import { MapSpacesDialog } from './MapSpacesDialog';
+import { SpaceMenu } from './SpaceMenu';
 import { libraryChanged } from '../../io/storage/libraryChanges';
 
 import { useLanguage } from '../../core/model/interfaceLanguage';
@@ -88,6 +89,13 @@ import { DiscoveryDialog } from './DiscoveryDialog';
 import { chooseMapImport } from './importConflict';
 import { BackupDialog, type BackupRequest } from './BackupDialog';
 import { isWorkspaceBackupArchive } from '../../io/omx/workspaceBackupCodec';
+import { isEncryptedOmx } from '../../io/omx/encryptedOmx';
+import { openEphemeralSession } from '../../io/storage/ephemeralVaultSession';
+import {
+  type WritableFileHandleLike,
+  openLocalMapFileWithPicker,
+} from '../../io/storage/localFileSync';
+import { EncryptedMapDialog } from '../vault/EncryptedMapDialog';
 import {
   parseAnyMapFile,
   mapQueryKeys,
@@ -365,6 +373,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
   const [soilOpen, setSoilOpen] = useState(false);
   const [discovering, setDiscovering] = useState(false);
   const [backupQueue, setBackupQueue] = useState<BackupRequest[]>([]);
+  const [pendingUnlock, setPendingUnlock] = useState<{
+    fileName: string;
+    encryptedBytes: Uint8Array;
+    fileHandle: WritableFileHandleLike | null;
+  } | null>(null);
   const backup = backupQueue[0];
   const [highlight, setHighlight] = useState<Set<string> | null>(null);
   const [backupFocus, setBackupFocus] = useState<string | null>(null);
@@ -779,7 +792,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
   const expandNotes = isInStream && fieldNotes.length >= 3;
   const isHomeKineticTyping = emergenceFocused && emergenceText.trim().length > 0;
 
-  const handleFiles = async (files: FileList | File[] | null, mode: 'open' | 'migration' = 'open') => {
+  const openMapFilePicker = async () => {
+    const picked = await openLocalMapFileWithPicker();
+    if (picked === 'cancelled') return;
+    if (picked) {
+      await handleFiles([picked.file], 'open', picked.handle);
+      return;
+    }
+    fileInputRef.current?.click();
+  };
+
+  const handleFiles = async (
+    files: FileList | File[] | null,
+    mode: 'open' | 'migration' = 'open',
+    pickedHandle: WritableFileHandleLike | null = null,
+  ) => {
     if (!files || files.length === 0) return;
     setErrorMsg(null);
     try {
@@ -788,6 +815,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
       let lastId: string | null = null;
       for (const file of batch) {
         const name = file.name.toLowerCase();
+        if (name.endsWith('.omx')) {
+          const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+          if (isEncryptedOmx(head)) {
+            const encryptedBytes = new Uint8Array(await file.arrayBuffer());
+            setPendingUnlock({
+              fileName: file.name,
+              encryptedBytes,
+              fileHandle: batch.length === 1 ? pickedHandle : null,
+            });
+            return;
+          }
+        }
         if (name.endsWith('.mindmapix.zip') ||
           (name.endsWith('.zip') && isWorkspaceBackupArchive(await file.arrayBuffer()))) {
           archives.push(file);
@@ -1001,7 +1040,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
   };
 
   const spaceDialog = useRef<HTMLDialogElement>(null);
-  const skyCreation = creatingWorkspace && isInStream && surface === 'sky';
+  const skyCreation = creatingWorkspace && isInStream && surface !== 'library';
   useEffect(() => {
     const dialog = spaceDialog.current;
     if (!skyCreation || !dialog) return;
@@ -1219,12 +1258,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
       spaceAction={map => <button aria-label={t('Показать в…')} onClick={() => setProjection(map)}><Layers /></button>}
       workspaceTools={expanded && !backup ? (
         <span className="sky-spaces">
-          <select aria-label={t('Пространство')} value={activeWorkspaceId}
-            onChange={e => selectWorkspace(e.target.value)}>
-            <option value="all">{t('Все пространства')}</option>
-            {workspaces.map(ws => <option key={ws.id} value={ws.id}>{ws.name}</option>)}
-          </select>
-          <button type="button" aria-label={t('Создать пространство')} title={t('Создать пространство')}
+          <SpaceMenu
+            variant="sky"
+            value={activeWorkspaceId}
+            workspaces={workspaces}
+            counts={mapCountByWorkspace}
+            totalCount={maps.length}
+            onSelect={selectWorkspace}
+            onCreate={() => { setNewWsName(''); setCreatingWorkspace(true); }}
+          />
+          <button type="button" className="sky-spaces-add" aria-label={t('Создать пространство')} title={t('Создать пространство')}
             aria-haspopup="dialog" onClick={() => { setNewWsName(''); setCreatingWorkspace(true); }}>
             <Plus size={16} />
           </button>
@@ -1661,7 +1704,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
               <button
                 type="button"
                 className="dash-footer-action"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => void openMapFilePicker()}
                 disabled={importFileMutation.isPending}
               >
                 <EmergenceGlyph size={15} family={glyphFamily} />
@@ -1720,12 +1763,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
               glyphFamily={glyphFamily}
               workspace={activeWorkspace ?? undefined}
               workspaces={workspaces}
+              workspaceMapCounts={mapCountByWorkspace}
+              totalMapCount={maps.length}
               selectWorkspace={selectWorkspace}
+              createWorkspace={() => { setNewWsName(''); setCreatingWorkspace(true); }}
               recent={recent}
               openMap={id => { remember({ id, expanded: false }); onOpenMap(id); }}
               library={showLibrary}
               settings={() => setSettingsOpen(true)}
-              importFile={() => fileInputRef.current?.click()}
+              importFile={() => void openMapFilePicker()}
               recordCount={activeSoilSeeds.length}
               records={() => setSoilOpen(true)}
               notes={fieldNotes}
@@ -2948,7 +2994,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     <button
                       type="button"
                       className="btn"
-                      onClick={() => fileInputRef.current?.click()}
+                      onClick={() => void openMapFilePicker()}
                     >
                       <FileUp size={16} />
                       <span>Импортировать файл</span>
@@ -3264,6 +3310,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
       />
 
       <AppSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} onBackups={openBackup} />
+      {pendingUnlock && (
+        <EncryptedMapDialog
+          mode="unlock"
+          dark={uiIsDark}
+          fileName={pendingUnlock.fileName}
+          encryptedBytes={pendingUnlock.encryptedBytes}
+          fileHandle={pendingUnlock.fileHandle}
+          onClose={() => setPendingUnlock(null)}
+          onUnlocked={(unlocked) => {
+            const sessionId = openEphemeralSession({
+              omxZipBytes: unlocked.omxZipBytes,
+              header: unlocked.header,
+              fileKey: unlocked.fileKey,
+              lockedBytes: unlocked.lockedBytes,
+              fileName: unlocked.fileName,
+              fileHandle: unlocked.fileHandle,
+              dirty: false,
+            });
+            setPendingUnlock(null);
+            onOpenMap(sessionId);
+          }}
+        />
+      )}
       {discovering && (
         <DiscoveryDialog
           maps={maps}
@@ -3291,6 +3360,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
             setDiscoveryVersion(v => v + 1);
           }}
           add={async file => {
+            if (file.name.toLowerCase().endsWith('.omx')) {
+              const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+              if (isEncryptedOmx(head)) {
+                const encryptedBytes = new Uint8Array(await file.arrayBuffer());
+                setDiscovering(false);
+                setPendingUnlock({
+                  fileName: file.name,
+                  encryptedBytes,
+                  fileHandle: null,
+                });
+                return;
+              }
+            }
             const result = await importFileMutation.mutateAsync({ file, workspaceId: targetWorkspaceId });
             if (!result) return;
             const { document } = result;

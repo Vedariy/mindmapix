@@ -19,7 +19,9 @@ import {
   GraduationCap,
   Grid3X3,
   History,
+  KeyRound,
   ListTree,
+  LockKeyhole,
   Maximize2,
   Minus,
   Monitor,
@@ -73,7 +75,7 @@ import {
   openProductGuide,
   startOnboardingTrack,
 } from '../../core/store/onboardingStore';
-import type { EditorController } from '../../core/store/editorStore';
+import { type EditorController, getVisibleMapPaneSize } from '../../core/store/editorStore';
 import {
   EmergenceGlyph,
   HorizonCompassGlyph,
@@ -144,6 +146,9 @@ interface EditorToolbarsProps {
   onOpenFileDialog: () => void;
   onSaveOmx: () => void;
   onSaveOmxAs?: () => void;
+  onSaveEncryptedOmx?: () => void;
+  isSafeMode?: boolean;
+  onManageSafeKeys?: () => void;
   linkedDiskFileName?: string | null;
   diskSaveFeedback?: string | null;
   onExportWorkspaceBackup?: () => void;
@@ -186,6 +191,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   onCreateNewMap,
   onSaveOmx,
   onSaveOmxAs,
+  onSaveEncryptedOmx,
+  isSafeMode = false,
+  onManageSafeKeys,
   linkedDiskFileName,
   diskSaveFeedback,
   onExportWorkspaceBackup,
@@ -1156,7 +1164,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
                   {manifestMenuOpen && (
                     <div className="floating-panel dropdown-menu" style={{ minWidth: 300 }}>
-                      <div className="dropdown-section-caption">Сохранение среды</div>
+                      <div className="dropdown-section-caption">
+                        {isSafeMode ? 'Сейф-режим (зашифрованный .omx)' : 'Сохранение среды'}
+                      </div>
                       <button
                         type="button"
                         className="dropdown-item"
@@ -1166,10 +1176,18 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         }}
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <Download size={15} style={{ flexShrink: 0 }} />{' '}
-                          {linkedDiskFileName
-                            ? `Сохранить в ${linkedDiskFileName}`
-                            : 'Сохранить на диск (.omx)'}
+                          {isSafeMode ? (
+                            <LockKeyhole size={15} style={{ flexShrink: 0 }} />
+                          ) : (
+                            <Download size={15} style={{ flexShrink: 0 }} />
+                          )}{' '}
+                          {isSafeMode
+                            ? linkedDiskFileName
+                              ? `Сохранить зашифрованный ${linkedDiskFileName}`
+                              : 'Сохранить зашифрованный .omx'
+                            : linkedDiskFileName
+                              ? `Сохранить в ${linkedDiskFileName}`
+                              : 'Сохранить на диск (.omx)'}
                         </span>
                         <span className="dropdown-shortcut">⌘S</span>
                       </button>
@@ -1182,11 +1200,43 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             onSaveOmxAs();
                           }}
                         >
-                          <span>Сохранить как (.omx)…</span>
+                          <span>
+                            {isSafeMode ? 'Сохранить зашифрованный как…' : 'Сохранить как (.omx)…'}
+                          </span>
                           <span className="dropdown-shortcut">⇧⌘S</span>
                         </button>
                       )}
-                      {onExportWorkspaceBackup && (
+                      {!isSafeMode && onSaveEncryptedOmx && (
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            onSaveEncryptedOmx();
+                          }}
+                        >
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <LockKeyhole size={15} style={{ flexShrink: 0 }} />
+                            Сохранить с шифрованием (.omx)…
+                          </span>
+                        </button>
+                      )}
+                      {isSafeMode && onManageSafeKeys && (
+                        <button
+                          type="button"
+                          className="dropdown-item"
+                          onClick={() => {
+                            setManifestMenuOpen(false);
+                            onManageSafeKeys();
+                          }}
+                        >
+                          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <KeyRound size={15} style={{ flexShrink: 0 }} />
+                            Ключи шифрования и Passkey…
+                          </span>
+                        </button>
+                      )}
+                      {!isSafeMode && onExportWorkspaceBackup && (
                         <button
                           type="button"
                           className="dropdown-item"
@@ -1952,7 +2002,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         )}
 
                         <div className="dropdown-divider" />
-                        <div className="dropdown-section-caption">Сохранение среды</div>
+                        <div className="dropdown-section-caption">
+                          {isSafeMode ? 'Сейф-режим (зашифрованный .omx)' : 'Сохранение среды'}
+                        </div>
                         <button
                           type="button"
                           className="dropdown-item"
@@ -1962,10 +2014,18 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           }}
                         >
                           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <Download size={15} style={{ flexShrink: 0 }} />{' '}
-                            {linkedDiskFileName
-                              ? `Сохранить в ${linkedDiskFileName}`
-                              : 'Сохранить на диск (.omx)'}
+                            {isSafeMode ? (
+                              <LockKeyhole size={15} style={{ flexShrink: 0 }} />
+                            ) : (
+                              <Download size={15} style={{ flexShrink: 0 }} />
+                            )}{' '}
+                            {isSafeMode
+                              ? linkedDiskFileName
+                                ? `Сохранить зашифрованный ${linkedDiskFileName}`
+                                : 'Сохранить зашифрованный .omx'
+                              : linkedDiskFileName
+                                ? `Сохранить в ${linkedDiskFileName}`
+                                : 'Сохранить на диск (.omx)'}
                           </span>
                           <span className="dropdown-shortcut">⌘S</span>
                         </button>
@@ -1978,11 +2038,45 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                               onSaveOmxAs();
                             }}
                           >
-                            <span>Сохранить как (.omx)…</span>
+                            <span>
+                              {isSafeMode
+                                ? 'Сохранить зашифрованный как…'
+                                : 'Сохранить как (.omx)…'}
+                            </span>
                             <span className="dropdown-shortcut">⇧⌘S</span>
                           </button>
                         )}
-                        {onExportWorkspaceBackup && (
+                        {!isSafeMode && onSaveEncryptedOmx && (
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setManifestMenuOpen(false);
+                              onSaveEncryptedOmx();
+                            }}
+                          >
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <LockKeyhole size={15} style={{ flexShrink: 0 }} />
+                              Сохранить с шифрованием (.omx)…
+                            </span>
+                          </button>
+                        )}
+                        {isSafeMode && onManageSafeKeys && (
+                          <button
+                            type="button"
+                            className="dropdown-item"
+                            onClick={() => {
+                              setManifestMenuOpen(false);
+                              onManageSafeKeys();
+                            }}
+                          >
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <KeyRound size={15} style={{ flexShrink: 0 }} />
+                              Ключи шифрования и Passkey…
+                            </span>
+                          </button>
+                        )}
+                        {!isSafeMode && onExportWorkspaceBackup && (
                           <button
                             type="button"
                             className="dropdown-item"
@@ -2277,9 +2371,10 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           <button
             type="button"
             className="icon-btn"
-            onClick={() =>
-              editor.zoomAtScreenPoint(0.84, window.innerWidth / 2, window.innerHeight / 2)
-            }
+            onClick={() => {
+              const pane = getVisibleMapPaneSize();
+              editor.zoomAtScreenPoint(0.84, pane.width / 2, pane.height / 2);
+            }}
             title="Уменьшить масштаб"
           >
             <Minus size={15} />
@@ -2302,9 +2397,10 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
           <button
             type="button"
             className="icon-btn"
-            onClick={() =>
-              editor.zoomAtScreenPoint(1.18, window.innerWidth / 2, window.innerHeight / 2)
-            }
+            onClick={() => {
+              const pane = getVisibleMapPaneSize();
+              editor.zoomAtScreenPoint(1.18, pane.width / 2, pane.height / 2);
+            }}
             title="Увеличить масштаб"
           >
             <Plus size={15} />

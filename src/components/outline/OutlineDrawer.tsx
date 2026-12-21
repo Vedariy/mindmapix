@@ -25,7 +25,7 @@ import {
 } from '../../core/model/document';
 import type { MapDocument, MindNode } from '../../core/model/types';
 import { useRegisteredOutlineFilters } from '../../core/plugins/registry';
-import type { EditorController } from '../../core/store/editorStore';
+import { type EditorController, getVisibleMapPaneSize } from '../../core/store/editorStore';
 
 interface OutlineDrawerProps {
   editor: EditorController;
@@ -215,7 +215,8 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
               editor.toggleNodeSelection(nodeId);
               return;
             }
-            editor.focusNodeInViewport(nodeId, window.innerWidth, window.innerHeight);
+            const pane = getVisibleMapPaneSize();
+            editor.focusNodeInViewport(nodeId, pane.width, pane.height);
           }}
         >
           {hasChildren ? (
@@ -485,11 +486,8 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
                       editor.selectRelationship(rel.id, true);
                       return;
                     }
-                    editor.focusRelationshipInViewport(
-                      rel.id,
-                      window.innerWidth,
-                      window.innerHeight,
-                    );
+                    const pane = getVisibleMapPaneSize();
+                    editor.focusRelationshipInViewport(rel.id, pane.width, pane.height);
                   }}
                 >
                   <span

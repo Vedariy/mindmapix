@@ -307,7 +307,9 @@ export function resolveAdaptiveNodeGizmoModel(
 
   const profile = resolveNodeInteractionProfile(doc, node);
   const isClassicProfile = isClassicMindMapProfile(profile);
-  const invScale = (1 / Math.max(0.2, zoom)) * controlScale;
+  const lowZoomDamp =
+    zoom < 0.65 ? Math.max(0.72, 0.72 + ((Math.max(0.25, zoom) - 0.25) / 0.4) * 0.28) : 1;
+  const invScale = (1 / Math.max(0.2, zoom)) * controlScale * lowZoomDamp;
   const basis = computeGizmoLocalBasis(direction, growthAngleRad);
   const hubWorld: Point = {
     x: anchor.x + basis.ux * 6 * invScale,

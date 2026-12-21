@@ -2,6 +2,7 @@ import {
   type CubicBezier,
   evalCubic,
   evalCubicTangent,
+  getNaturalNodeGrowthAngle,
   getNodeExitDirection,
   getOutwardGizmoAnchor,
   hasExplicitGrowthAngle,
@@ -15,6 +16,7 @@ import {
   computeBoxDimensions,
   computeCentralDimensions,
   computeDisplayBranchCurve,
+  computeOrganicTextGuide,
   computeSpeedPillMetrics,
   estimateTextWidth,
   resolveOrganicTextLeftSide,
@@ -142,146 +144,115 @@ function computeHorizontalSpan(doc: MapDocument, node: MindNode, depth: number):
   return Math.max(depth === 1 ? 185 : 132, textW + basePadding);
 }
 
-function sortNodeIdsByVisualY(doc: MapDocument, ids: string[], referenceOrder: string[]): string[] {
+/**
+ * Определяет порядок дочерних ветвей для автоформатирования:
+ * - Для новых узлов с `createdAt` опирается на единый логический порядок `referenceOrder` (`parent.childrenIds`),
+ *   который отражает очерёдность создания (Tab), явную вставку рядом (Enter / Shift+Enter), вторичное
+ *   ручное перемещение по соседству листа и явные сортировки.
+ * - Для старых/импортированных карт без `createdAt` бережно сохраняет текущий визуальный порядок.
+ * - Для смешанных вееров сохраняет визуальный порядок старых узлов и встраивает новые на их места из `referenceOrder`.
+ */
+function resolveSiblingOrderForLayout(
+  doc: MapDocument,
+  ids: string[],
+  referenceOrder: string[],
+  getVisualLat: (id: string) => number,
+): string[] {
   if (ids.length < 2) return [...ids];
   const indexMap = new Map(referenceOrder.map((id, idx) => [id, idx]));
-  const ys = ids.map((id) => doc.nodes[id]?.geometry.y ?? 0);
-  const hasDistinctY = Math.max(...ys) - Math.min(...ys) > 2;
-  if (!hasDistinctY) return [...ids];
+  const byRef = [...ids].sort((a, b) => (indexMap.get(a) ?? 0) - (indexMap.get(b) ?? 0));
 
-  return [...ids].sort((a, b) => {
-    const ay = doc.nodes[a]?.geometry.y ?? 0;
-    const by = doc.nodes[b]?.geometry.y ?? 0;
-    const dy = ay - by;
-    if (Math.abs(dy) > 1.5) return dy;
-    return (indexMap.get(a) ?? 0) - (indexMap.get(b) ?? 0);
-  });
-}
+  const hasCreatedAt = (id: string) => typeof doc.nodes[id]?.createdAt === 'number';
+  const legacyIds = byRef.filter((id) => !hasCreatedAt(id));
+  const trackedIds = byRef.filter((id) => hasCreatedAt(id));
 
-function layoutSubtreeSide(
-  doc: MapDocument,
-  nodeId: string,
-  anchorX: number,
-  centerY: number,
-  direction: 1 | -1,
-  depth: number,
-  verticalGap: number,
-): void {
-  const node = doc.nodes[nodeId];
-  if (!node) return;
-
-  const oldX = node.geometry.x;
-  const oldY = node.geometry.y;
-  const oldDir: 1 | -1 = node.parentId ? getNodeExitDirection(doc, nodeId) : direction;
-
-  const span = computeHorizontalSpan(doc, node, depth);
-  let outboundX = anchorX + direction * span;
-
-  if (!node.pinned && !node.locked) {
-    if (node.kind === 'box') {
-      const dims = computeBoxDimensions(node, doc);
-      const leadLength = depth === 1 ? 145 : 92;
-      const boxCenterX = Math.round(anchorX + direction * (leadLength + dims.width / 2));
-      node.geometry.x = boxCenterX;
-      node.geometry.y = Math.round(centerY);
-      node.geometry.width = dims.width;
-      node.geometry.height = dims.height;
-      outboundX = boxCenterX + direction * (dims.width / 2);
-    } else {
-      node.geometry.x = Math.round(anchorX + direction * span);
-      node.geometry.y = Math.round(centerY);
-      node.geometry.controlPoints = undefined;
-      adjustOrganicBranchLengthForText(doc, nodeId, { moveDescendants: false });
-      outboundX = node.geometry.x;
-    }
-    node.geometry.controlPoints = undefined;
-    if (oldDir !== direction) {
-      mirrorNodeOwnAttachmentsAndCurve(node);
-    }
-  } else {
-    const pinnedDir = getNodeExitDirection(doc, nodeId);
-    if (node.kind === 'box') {
-      const dims = computeBoxDimensions(node, doc);
-      outboundX = node.geometry.x + pinnedDir * (dims.width / 2);
-    } else {
-      outboundX = node.geometry.x;
-    }
-    direction = pinnedDir;
+  // Все ветви имеют метку создания -> используем единый логический порядок (создание + ручные перестановки)
+  if (legacyIds.length === 0) {
+    return byRef;
   }
 
-  if (node.collapsed || node.childrenIds.length === 0) {
-    // Если поддерево свёрнуто (+N), переносим скрытых потомков синхронно вместе с родителем
-    if (node.collapsed && node.childrenIds.length > 0) {
-      const dx = node.geometry.x - oldX;
-      const dy = node.geometry.y - oldY;
-      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-        for (const descId of getSubtreeIds(doc, nodeId, false)) {
-          const desc = doc.nodes[descId];
-          if (desc && !desc.locked) {
-            desc.geometry.x = Math.round(desc.geometry.x + dx);
-            desc.geometry.y = Math.round(desc.geometry.y + dy);
-          }
+  const sortVisually = (subset: string[]): string[] => {
+    if (subset.length < 2) return [...subset];
+    const lats = subset.map((id) => getVisualLat(id));
+    if (Math.max(...lats) - Math.min(...lats) <= 2) {
+      return [...subset];
+    }
+    return [...subset]
+      .map((id, idx) => ({ id, lat: lats[idx]!, origIdx: indexMap.get(id) ?? idx }))
+      .sort((a, b) => {
+        const d = a.lat - b.lat;
+        if (Math.abs(d) > 1.5) return d;
+        return a.origIdx - b.origIdx;
+      })
+      .map((it) => it.id);
+  };
+
+  // Все ветви старые (без createdAt) -> бережно сохраняем их текущий визуальный порядок
+  if (trackedIds.length === 0) {
+    return sortVisually(byRef);
+  }
+
+  // Смешанный веер: старые узлы сохраняют визуальный порядок, новые встраиваются по своей позиции в referenceOrder
+  const result = sortVisually(legacyIds);
+  const legacyRefIndices = legacyIds.map((id) => indexMap.get(id) ?? 0);
+  const minLegacyRefIdx = Math.min(...legacyRefIndices);
+  const maxLegacyRefIdx = Math.max(...legacyRefIndices);
+
+  for (const id of trackedIds) {
+    const refIdx = indexMap.get(id) ?? Number.MAX_SAFE_INTEGER;
+    if (refIdx > maxLegacyRefIdx) {
+      result.push(id);
+      continue;
+    }
+    if (refIdx < minLegacyRefIdx) {
+      let insertAt = 0;
+      while (insertAt < result.length) {
+        const curId = result[insertAt]!;
+        if (!hasCreatedAt(curId) || (indexMap.get(curId) ?? 0) > refIdx) break;
+        insertAt += 1;
+      }
+      result.splice(insertAt, 0, id);
+      continue;
+    }
+
+    let placed = false;
+    for (let k = refIdx - 1; k >= 0; k--) {
+      const prevId = referenceOrder[k];
+      if (!prevId) continue;
+      const pos = result.indexOf(prevId);
+      if (pos !== -1) {
+        result.splice(pos + 1, 0, id);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      for (let k = refIdx + 1; k < referenceOrder.length; k++) {
+        const nextId = referenceOrder[k];
+        if (!nextId) continue;
+        const pos = result.indexOf(nextId);
+        if (pos !== -1) {
+          result.splice(pos, 0, id);
+          placed = true;
+          break;
         }
       }
-      if (oldDir !== direction) {
-        alignSubtreeToExitDirection(doc, nodeId);
-      }
     }
-    return;
-  }
-
-  // Если у ветки задан явный поворот кроны (growthAngle), переносим повернутую крону как единое целое, не распрямляя её обратно в горизонталь
-  if (hasExplicitGrowthAngle(node.geometry.growthAngle)) {
-    const dx = node.geometry.x - oldX;
-    const dy = node.geometry.y - oldY;
-    for (const descId of getSubtreeIds(doc, nodeId, false)) {
-      const desc = doc.nodes[descId];
-      if (!desc || desc.locked) continue;
-      desc.geometry.x = Math.round(desc.geometry.x + dx);
-      desc.geometry.y = Math.round(desc.geometry.y + dy);
-      if (oldDir !== direction) {
-        desc.geometry.x = Math.round(2 * node.geometry.x - desc.geometry.x);
-        mirrorNodeOwnAttachmentsAndCurve(desc);
-      }
+    if (!placed) {
+      result.push(id);
     }
-    return;
   }
 
-  const effectiveChildren = getEffectiveVisibleChildrenIds(doc, nodeId);
-  const orderedChildren = sortNodeIdsByVisualY(doc, effectiveChildren, effectiveChildren);
-  const childHeights = orderedChildren.map((cid) => computeSubtreeHeight(doc, cid, verticalGap));
-  const totalChildrenHeight =
-    childHeights.reduce((acc, h) => acc + h, 0) +
-    Math.max(0, orderedChildren.length - 1) * verticalGap;
+  return result;
+}
 
-  let cursorY = node.geometry.y - totalChildrenHeight / 2;
-  for (let i = 0; i < orderedChildren.length; i++) {
-    const childId = orderedChildren[i]!;
-    const h = childHeights[i]!;
-    const childCenterY = cursorY + h / 2;
-    layoutSubtreeSide(
-      doc,
-      childId,
-      outboundX,
-      childCenterY,
-      direction,
-      depth + 1,
-      Math.max(16, verticalGap - 4),
-    );
-    cursorY += h + verticalGap;
-  }
-
-  if (
-    orderedChildren.some((cid) =>
-      Boolean(
-        doc.nodes[cid]?.pinned ||
-          doc.nodes[cid]?.locked ||
-          hasExplicitGrowthAngle(doc.nodes[cid]?.geometry.growthAngle),
-      ),
-    )
-  ) {
-    separateVerticalSiblingGroup(doc, orderedChildren, null, verticalGap);
-  }
+function sortNodeIdsByVisualY(doc: MapDocument, ids: string[], referenceOrder: string[]): string[] {
+  return resolveSiblingOrderForLayout(
+    doc,
+    ids,
+    referenceOrder,
+    (id) => doc.nodes[id]?.geometry.y ?? 0,
+  );
 }
 
 export interface WorldBounds2D {
@@ -614,25 +585,6 @@ export function canonicalLateralAxis(angleRad: number): Point {
     return { x: -vx, y: -vy };
   }
   return { x: vx, y: vy };
-}
-
-function subtreeHasCustomGeometry(doc: MapDocument, rootId: string): boolean {
-  const visited = new Set<string>();
-  const walk = (nid: string): boolean => {
-    if (visited.has(nid)) return false;
-    visited.add(nid);
-    const n = doc.nodes[nid];
-    if (!n) return false;
-    if (n.pinned || n.locked || hasExplicitGrowthAngle(n.geometry.growthAngle)) {
-      return true;
-    }
-    if (n.collapsed) return false;
-    for (const cid of n.childrenIds) {
-      if (walk(cid)) return true;
-    }
-    return false;
-  };
-  return walk(rootId);
 }
 
 function subtreeHasImmovableNode(doc: MapDocument, rootId: string): boolean {
@@ -1440,6 +1392,122 @@ function computeSkylineRequiredPairSeparation(
   return reqLowerShift;
 }
 
+/**
+ * Точная проверка зазора (без AABB-лестничного раздувания бакетов) между реальными глифами
+ * `<textPath>` одной органической ветки и кривой Безье соседнего сиблинга в общих координатах u.
+ */
+function computeAdjacentOrganicTextShelfClearance(
+  doc: MapDocument,
+  upperId: string,
+  upperShift: number,
+  lowerId: string,
+  origin: Point,
+  uAxis: Point,
+  vAxis: Point,
+): number {
+  if (doc.settings.viewMode === 'speed') return -Infinity;
+  const upperNode = doc.nodes[upperId];
+  const lowerNode = doc.nodes[lowerId];
+  if (!upperNode || !lowerNode) return -Infinity;
+  if (upperNode.kind !== 'organic' || lowerNode.kind !== 'organic') return -Infinity;
+  if (!upperNode.parentId || upperNode.parentId !== lowerNode.parentId) return -Infinity;
+  const parent = doc.nodes[upperNode.parentId];
+  if (!parent) return -Infinity;
+
+  const upperCurve = computeDisplayBranchCurve(doc, upperNode, parent);
+  const lowerCurve = computeDisplayBranchCurve(doc, lowerNode, parent);
+  const parentGrowthAngle = parent.kind !== 'central' ? parent.geometry.growthAngle : undefined;
+
+  const projectCurveUv = (curve: CubicBezier): Array<{ u: number; v: number }> => {
+    const pts: Array<{ u: number; v: number }> = [];
+    for (let k = 0; k <= 16; k++) {
+      const t = 0.16 + (0.84 * k) / 16;
+      const pt = evalCubic(curve, t);
+      const dx = pt.x - origin.x;
+      const dy = pt.y - origin.y;
+      pts.push({
+        u: dx * uAxis.x + dy * uAxis.y,
+        v: dx * vAxis.x + dy * vAxis.y,
+      });
+    }
+    return pts;
+  };
+
+  const evalCurveVAtU = (pts: Array<{ u: number; v: number }>, targetU: number): number | null => {
+    for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1]!;
+      const b = pts[k]!;
+      const minU = Math.min(a.u, b.u);
+      const maxU = Math.max(a.u, b.u);
+      if (targetU >= minU - 0.5 && targetU <= maxU + 0.5) {
+        const span = b.u - a.u;
+        const alpha = Math.abs(span) > 1e-4 ? Math.max(0, Math.min(1, (targetU - a.u) / span)) : 0.5;
+        return a.v + (b.v - a.v) * alpha;
+      }
+    }
+    return null;
+  };
+
+  const upperUv = projectCurveUv(upperCurve);
+  const lowerUv = projectCurveUv(lowerCurve);
+  const stemClear = 7 + 8; // половина толщины соседнего ствола + чистый зрительный воздух (8px)
+  let req = -Infinity;
+
+  const checkTextAgainstNeighbor = (
+    textNode: MindNode,
+    textCurve: CubicBezier,
+    neighborUv: Array<{ u: number; v: number }>,
+    isLowerText: boolean,
+  ) => {
+    if (!textNode.text.trim()) return;
+    const guide = computeOrganicTextGuide(
+      textNode,
+      parent,
+      textCurve,
+      doc.settings.branchThickness,
+      textNode.text,
+      doc.nodes,
+    );
+    const t0 = Math.max(0.28, guide.tStart);
+    const t1 = Math.max(t0 + 0.04, Math.min(0.98, guide.tEnd));
+    const midTan = evalCubicTangent(textCurve, (t0 + t1) * 0.5);
+    const leftSide = resolveOrganicTextLeftSide(textCurve, midTan, parentGrowthAngle);
+    const capReach = 7 + Math.max(12, textNode.style.fontSize * 0.92);
+
+    for (let k = 0; k <= 8; k++) {
+      const t = t0 + ((t1 - t0) * k) / 8;
+      const basePt = evalCubic(textCurve, t);
+      const tan = evalCubicTangent(textCurve, t);
+      const readTx = leftSide ? -tan.x : tan.x;
+      const readTy = leftSide ? -tan.y : tan.y;
+      const upX = readTy;
+      const upY = -readTx;
+      const upDotV = upX * vAxis.x + upY * vAxis.y;
+
+      if (isLowerText && upDotV >= -0.15) continue;
+      if (!isLowerText && upDotV <= 0.15) continue;
+
+      const capX = basePt.x + upX * capReach;
+      const capY = basePt.y + upY * capReach;
+      const capU = (capX - origin.x) * uAxis.x + (capY - origin.y) * uAxis.y;
+      const capV = (capX - origin.x) * vAxis.x + (capY - origin.y) * vAxis.y;
+      const neighborV = evalCurveVAtU(neighborUv, capU);
+      if (neighborV === null) continue;
+
+      const cand = isLowerText
+        ? neighborV + upperShift + stemClear - capV
+        : capV + upperShift + stemClear - neighborV;
+      if (cand > req) {
+        req = cand;
+      }
+    }
+  };
+
+  checkTextAgainstNeighbor(lowerNode, lowerCurve, upperUv, true);
+  checkTextAgainstNeighbor(upperNode, upperCurve, lowerUv, false);
+  return req;
+}
+
 function sortChildrenAlongLateralAxis(
   doc: MapDocument,
   childrenIds: string[],
@@ -1448,23 +1516,10 @@ function sortChildrenAlongLateralAxis(
   vAxis: Point,
   prevCoords: Map<string, Point>,
 ): string[] {
-  if (childrenIds.length < 2) return [...childrenIds];
-  const indexMap = new Map(referenceOrder.map((id, idx) => [id, idx]));
-  const lats = childrenIds.map((cid) => {
+  return resolveSiblingOrderForLayout(doc, childrenIds, referenceOrder, (cid) => {
     const p = prevCoords.get(cid) ?? doc.nodes[cid]?.geometry ?? parentRefPos;
     return (p.x - parentRefPos.x) * vAxis.x + (p.y - parentRefPos.y) * vAxis.y;
   });
-  const spread = Math.max(...lats) - Math.min(...lats);
-  if (spread <= 2) return [...childrenIds];
-
-  return [...childrenIds]
-    .map((id, idx) => ({ id, lat: lats[idx]!, origIdx: indexMap.get(id) ?? idx }))
-    .sort((a, b) => {
-      const d = a.lat - b.lat;
-      if (Math.abs(d) > 1.5) return d;
-      return a.origIdx - b.origIdx;
-    })
-    .map((it) => it.id);
 }
 
 interface PackLateralOptions {
@@ -1603,12 +1658,13 @@ function packChildrenAlongLateralAxis2D(
       const cid = orderedChildren[i]!;
       const s = pass1Shifts[i]!;
       const childNode = doc.nodes[cid];
-      // Мягкая скруглённая дуга букета для крайних листьев широкого веера (вместо вытянутых наружу «хлыстов»)
+      // Мягкая скруглённая дуга букета только для компактных листовых вееров (|s| <= 235px);
+      // на высоких крутых ветвях не подтягиваем кончики назад, чтобы сохранялась пологая полка под текст
       const isLeafOrganic =
         Boolean(childNode && childNode.kind === 'organic' && childNode.childrenIds.length === 0);
       const bouquetPullback =
-        isLeafOrganic && orderedChildren.length >= 3
-          ? -Math.min(30, Math.max(0, (Math.abs(s) - 44) * 0.16))
+        isLeafOrganic && orderedChildren.length >= 3 && Math.abs(s) <= 235
+          ? -Math.min(26, Math.max(0, (Math.abs(s) - 44) * 0.14))
           : 0;
       translateSubtreeByVectorInPlace(
         doc,
@@ -1634,13 +1690,33 @@ function packChildrenAlongLateralAxis2D(
       if (fixedFlags[i]) continue;
       let deficit = 0;
       for (let j = 0; j < i; j++) {
-        const req = computeSkylineRequiredPairSeparation(
+        // Адаптивный вертикальный ритм: компактный на пологих веерах (<= 240px)
+        // и плавно раскрывающийся на высоких крутых ветвях (~60–75px), чтобы дуги и подписи дышали свободно
+        const maxAbsTipV = Math.max(
+          Math.abs(pass2Skylines[j]!.tipV),
+          Math.abs(pass2Skylines[i]!.tipV),
+        );
+        const steepTipBonus =
+          maxAbsTipV > 240 ? Math.min(22, Math.round((maxAbsTipV - 240) * 0.095)) : 0;
+        let req = computeSkylineRequiredPairSeparation(
           pass2Skylines[j]!,
           extraShifts[j]!,
           pass2Skylines[i]!,
           gap,
-          j === i - 1 ? minTipGap : 12,
+          j === i - 1 ? minTipGap + steepTipBonus : 12,
         );
+        if (j === i - 1) {
+          const textReq = computeAdjacentOrganicTextShelfClearance(
+            doc,
+            orderedChildren[j]!,
+            extraShifts[j]!,
+            orderedChildren[i]!,
+            origin,
+            uAxis,
+            vAxis,
+          );
+          if (textReq > req) req = textReq;
+        }
         if (req > deficit) deficit = req;
       }
       if (deficit > 0.5) {
@@ -1650,20 +1726,34 @@ function packChildrenAlongLateralAxis2D(
     }
 
     if (adjusted) {
-      if (
-        !hasAnyFixed &&
-        options?.clampMaxV === undefined &&
-        options?.clampMinV === undefined
-      ) {
-        const halfSpread = extraShifts[orderedChildren.length - 1]! * 0.5;
-        for (let i = 0; i < extraShifts.length; i++) {
-          extraShifts[i]! -= halfSpread;
+      if (!hasAnyFixed) {
+        if (options?.clampMaxV !== undefined) {
+          const totalShift = extraShifts[orderedChildren.length - 1]!;
+          for (let i = 0; i < extraShifts.length; i++) {
+            extraShifts[i]! -= totalShift;
+          }
+        } else if (options?.clampMinV === undefined) {
+          const halfSpread = extraShifts[orderedChildren.length - 1]! * 0.5;
+          for (let i = 0; i < extraShifts.length; i++) {
+            extraShifts[i]! -= halfSpread;
+          }
         }
       }
       for (let i = 0; i < orderedChildren.length; i++) {
         if (fixedFlags[i] || Math.abs(extraShifts[i]!) < 0.5) continue;
+        const cid = orderedChildren[i]!;
         const s = extraShifts[i]!;
-        translateSubtreeByVectorInPlace(doc, orderedChildren[i]!, vAxis.x * s, vAxis.y * s);
+        translateSubtreeByVectorInPlace(doc, cid, vAxis.x * s, vAxis.y * s);
+        const childNode = doc.nodes[cid];
+        if (
+          Math.abs(s) >= 8 &&
+          childNode &&
+          childNode.kind === 'organic' &&
+          !childNode.pinned &&
+          !childNode.locked
+        ) {
+          adjustOrganicBranchLengthForText(doc, cid, { moveDescendants: true });
+        }
       }
     }
   }
@@ -1685,7 +1775,7 @@ function packChildrenAlongLateralAxis2D(
       let overlapMinV = Infinity;
       let overlapMaxV = -Infinity;
       for (let b = bMin; b <= bMax; b++) {
-        const r = sk.bodyBuckets.get(b) ?? sk.rootStemBuckets.get(b);
+        const r = sk.bodyBuckets.get(b);
         if (!r) continue;
         if (r.maxV > obsMinV && r.minV < obsMaxV) {
           overlapMinV = Math.min(overlapMinV, r.minV);
@@ -2024,7 +2114,6 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
 
     const rootDims = computeCentralDimensions(root);
     const rootHalfSpanX = Math.max(80, rootDims.width * 0.5 - 8);
-    const treeHasCustomGeometry = subtreeHasCustomGeometry(doc, rootId);
 
     const rootEffectiveChildren = getEffectiveVisibleChildrenIds(doc, rootId);
     const hasQuadrantSlots = rootEffectiveChildren.some(
@@ -2057,142 +2146,90 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
       const quadrantAxisGap = Math.max(76, Math.round(rootDims.height * 0.34));
       const siblingGap = verticalGap + 12;
 
-      if (treeHasCustomGeometry) {
-        reconcileSiblingGroupCanopyAnglesInPlace(
-          doc,
-          [...buckets.ne, ...buckets.se],
-          0,
-          0,
-          prevTreeNodeCoords,
-        );
-        reconcileSiblingGroupCanopyAnglesInPlace(
-          doc,
-          [...buckets.nw, ...buckets.sw],
-          Math.PI,
-          Math.PI,
-          prevTreeNodeCoords,
-        );
+      reconcileSiblingGroupCanopyAnglesInPlace(
+        doc,
+        [...buckets.ne, ...buckets.se],
+        0,
+        0,
+        prevTreeNodeCoords,
+      );
+      reconcileSiblingGroupCanopyAnglesInPlace(
+        doc,
+        [...buckets.nw, ...buckets.sw],
+        Math.PI,
+        Math.PI,
+        prevTreeNodeCoords,
+      );
 
-        const placeQuadrantColumn2D = (
-          topIds: string[],
-          bottomIds: string[],
-          direction: 1 | -1,
-        ) => {
-          const flowAngle = direction === 1 ? 0 : Math.PI;
-          const uAxis: Point = { x: direction, y: 0 };
-          const vAxis: Point = { x: 0, y: 1 };
-          const rootEdge: Point = {
-            x: root.geometry.x + direction * rootHalfSpanX,
-            y: root.geometry.y,
-          };
-
-          if (topIds.length > 0) {
-            for (const id of topIds) {
-              layoutSubtreeInBasis(
-                doc,
-                id,
-                rootEdge,
-                flowAngle,
-                flowAngle,
-                1,
-                verticalGap,
-                prevTreeNodeCoords,
-              );
-            }
-            packChildrenAlongLateralAxis2D(doc, topIds, rootEdge, uAxis, vAxis, siblingGap, {
-              clampMaxV: -quadrantAxisGap / 2,
-              centralObstacle: {
-                halfW: rootDims.width * 0.5,
-                halfH: rootDims.height * 0.5,
-                centerOffsetU: -rootHalfSpanX,
-              },
-            });
-          }
-
-          if (bottomIds.length > 0) {
-            for (const id of bottomIds) {
-              layoutSubtreeInBasis(
-                doc,
-                id,
-                rootEdge,
-                flowAngle,
-                flowAngle,
-                1,
-                verticalGap,
-                prevTreeNodeCoords,
-              );
-            }
-            packChildrenAlongLateralAxis2D(doc, bottomIds, rootEdge, uAxis, vAxis, siblingGap, {
-              clampMinV: quadrantAxisGap / 2,
-              centralObstacle: {
-                halfW: rootDims.width * 0.5,
-                halfH: rootDims.height * 0.5,
-                centerOffsetU: -rootHalfSpanX,
-              },
-            });
-          }
-        };
-
-        placeQuadrantColumn2D(buckets.ne, buckets.se, 1);
-        placeQuadrantColumn2D(buckets.nw, buckets.sw, -1);
-        resolveCrossHemisphereCanopyOverlaps(
-          doc,
-          [...buckets.ne, ...buckets.se],
-          [...buckets.nw, ...buckets.sw],
-          root.geometry,
-          siblingGap,
-        );
-        continue;
-      }
-
-      const placeQuadrantColumn = (
+      const placeQuadrantColumn2D = (
         topIds: string[],
         bottomIds: string[],
         direction: 1 | -1,
       ) => {
-        const rootEdgeX = root.geometry.x + direction * rootHalfSpanX;
+        const flowAngle = direction === 1 ? 0 : Math.PI;
+        const uAxis: Point = { x: direction, y: 0 };
+        const vAxis: Point = { x: 0, y: 1 };
+        const rootEdge: Point = {
+          x: root.geometry.x + direction * rootHalfSpanX,
+          y: root.geometry.y,
+        };
+
         if (topIds.length > 0) {
-          const topHeights = topIds.map((id) => computeSubtreeHeight(doc, id, verticalGap));
-          const totalTopH =
-            topHeights.reduce((acc, h) => acc + h, 0) +
-            Math.max(0, topIds.length - 1) * siblingGap;
-          let cursorY = root.geometry.y - quadrantAxisGap / 2 - totalTopH;
-          for (let i = 0; i < topIds.length; i++) {
-            const h = topHeights[i]!;
-            layoutSubtreeSide(
+          for (const id of topIds) {
+            layoutSubtreeInBasis(
               doc,
-              topIds[i]!,
-              rootEdgeX,
-              cursorY + h / 2,
-              direction,
+              id,
+              rootEdge,
+              flowAngle,
+              flowAngle,
               1,
               verticalGap,
+              prevTreeNodeCoords,
             );
-            cursorY += h + siblingGap;
           }
+          packChildrenAlongLateralAxis2D(doc, topIds, rootEdge, uAxis, vAxis, siblingGap, {
+            clampMaxV: -quadrantAxisGap / 2,
+            centralObstacle: {
+              halfW: rootDims.width * 0.5,
+              halfH: rootDims.height * 0.5,
+              centerOffsetU: -rootHalfSpanX,
+            },
+          });
         }
 
         if (bottomIds.length > 0) {
-          const botHeights = bottomIds.map((id) => computeSubtreeHeight(doc, id, verticalGap));
-          let cursorY = root.geometry.y + quadrantAxisGap / 2;
-          for (let i = 0; i < bottomIds.length; i++) {
-            const h = botHeights[i]!;
-            layoutSubtreeSide(
+          for (const id of bottomIds) {
+            layoutSubtreeInBasis(
               doc,
-              bottomIds[i]!,
-              rootEdgeX,
-              cursorY + h / 2,
-              direction,
+              id,
+              rootEdge,
+              flowAngle,
+              flowAngle,
               1,
               verticalGap,
+              prevTreeNodeCoords,
             );
-            cursorY += h + siblingGap;
           }
+          packChildrenAlongLateralAxis2D(doc, bottomIds, rootEdge, uAxis, vAxis, siblingGap, {
+            clampMinV: quadrantAxisGap / 2,
+            centralObstacle: {
+              halfW: rootDims.width * 0.5,
+              halfH: rootDims.height * 0.5,
+              centerOffsetU: -rootHalfSpanX,
+            },
+          });
         }
       };
 
-      placeQuadrantColumn(buckets.ne, buckets.se, 1);
-      placeQuadrantColumn(buckets.nw, buckets.sw, -1);
+      placeQuadrantColumn2D(buckets.ne, buckets.se, 1);
+      placeQuadrantColumn2D(buckets.nw, buckets.sw, -1);
+      resolveCrossHemisphereCanopyOverlaps(
+        doc,
+        [...buckets.ne, ...buckets.se],
+        [...buckets.nw, ...buckets.sw],
+        root.geometry,
+        siblingGap,
+      );
       continue;
     }
 
@@ -2277,115 +2314,36 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
     const sortedRightIds = sortNodeIdsByVisualY(doc, rightIds, root.childrenIds);
     const sortedLeftIds = sortNodeIdsByVisualY(doc, leftIds, root.childrenIds);
 
-    if (treeHasCustomGeometry) {
-      reconcileSiblingGroupCanopyAnglesInPlace(
-        doc,
-        sortedRightIds,
-        0,
-        0,
-        prevTreeNodeCoords,
-      );
-      reconcileSiblingGroupCanopyAnglesInPlace(
-        doc,
-        sortedLeftIds,
-        Math.PI,
-        Math.PI,
-        prevTreeNodeCoords,
-      );
+    reconcileSiblingGroupCanopyAnglesInPlace(
+      doc,
+      sortedRightIds,
+      0,
+      0,
+      prevTreeNodeCoords,
+    );
+    reconcileSiblingGroupCanopyAnglesInPlace(
+      doc,
+      sortedLeftIds,
+      Math.PI,
+      Math.PI,
+      prevTreeNodeCoords,
+    );
 
-      const siblingGap = verticalGap + 12;
-      const placeHemisphere2D = (ids: string[], direction: 1 | -1) => {
-        if (ids.length === 0) return;
-        const flowAngle = direction === 1 ? 0 : Math.PI;
-        const uAxis: Point = { x: direction, y: 0 };
-        const vAxis: Point = { x: 0, y: 1 };
-        const rootEdge: Point = {
-          x: root.geometry.x + direction * rootHalfSpanX,
-          y: root.geometry.y,
-        };
-
-        if (ids.length === 1) {
-          const loneId = ids[0]!;
-          const lone = doc.nodes[loneId];
-          let archOffset = 0;
-          if (
-            lone &&
-            !lone.pinned &&
-            !lone.locked &&
-            (lone.childrenIds.length === 0 || lone.collapsed) &&
-            doc.settings.viewMode !== 'speed'
-          ) {
-            const origOffsetY = lone.geometry.y - root.geometry.y;
-            if (Math.abs(origOffsetY) >= 36) {
-              archOffset =
-                Math.sign(origOffsetY) *
-                Math.round(Math.min(54, Math.max(36, Math.abs(origOffsetY) * 0.32)));
-            }
-          }
-          layoutSubtreeInBasis(
-            doc,
-            loneId,
-            rootEdge,
-            flowAngle,
-            flowAngle,
-            1,
-            verticalGap,
-            prevTreeNodeCoords,
-            archOffset,
-          );
-          packChildrenAlongLateralAxis2D(doc, ids, rootEdge, uAxis, vAxis, siblingGap, {
-            centralObstacle: {
-              halfW: rootDims.width * 0.5,
-              halfH: rootDims.height * 0.5,
-              centerOffsetU: -rootHalfSpanX,
-            },
-          });
-          return;
-        }
-
-        for (const id of ids) {
-          layoutSubtreeInBasis(
-            doc,
-            id,
-            rootEdge,
-            flowAngle,
-            flowAngle,
-            1,
-            verticalGap,
-            prevTreeNodeCoords,
-            0,
-          );
-        }
-
-        packChildrenAlongLateralAxis2D(doc, ids, rootEdge, uAxis, vAxis, siblingGap, {
-          centralObstacle: {
-            halfW: rootDims.width * 0.5,
-            halfH: rootDims.height * 0.5,
-            centerOffsetU: -rootHalfSpanX,
-          },
-        });
-      };
-
-      placeHemisphere2D(sortedRightIds, 1);
-      placeHemisphere2D(sortedLeftIds, -1);
-      resolveCrossHemisphereCanopyOverlaps(
-        doc,
-        sortedRightIds,
-        sortedLeftIds,
-        root.geometry,
-        siblingGap,
-      );
-      continue;
-    }
-
-    const placeHemisphere = (ids: string[], direction: 1 | -1) => {
+    const siblingGap = verticalGap + 12;
+    const placeHemisphere2D = (ids: string[], direction: 1 | -1) => {
       if (ids.length === 0) return;
-      const rootEdgeX = root.geometry.x + direction * rootHalfSpanX;
+      const flowAngle = direction === 1 ? 0 : Math.PI;
+      const uAxis: Point = { x: direction, y: 0 };
+      const vAxis: Point = { x: 0, y: 1 };
+      const rootEdge: Point = {
+        x: root.geometry.x + direction * rootHalfSpanX,
+        y: root.geometry.y,
+      };
 
       if (ids.length === 1) {
         const loneId = ids[0]!;
         const lone = doc.nodes[loneId];
-        let targetCenterY = root.geometry.y;
+        let archOffset = 0;
         if (
           lone &&
           !lone.pinned &&
@@ -2395,34 +2353,64 @@ export function applySmartLayoutInPlace(doc: MapDocument): void {
         ) {
           const origOffsetY = lone.geometry.y - root.geometry.y;
           if (Math.abs(origOffsetY) >= 36) {
-            // Сохраняем естественную органическую дугу одиночной ветки вместо плоского горизонтального «копья»
-            const archOffset =
+            archOffset =
               Math.sign(origOffsetY) *
               Math.round(Math.min(54, Math.max(36, Math.abs(origOffsetY) * 0.32)));
-            targetCenterY = root.geometry.y + archOffset;
           }
         }
-        layoutSubtreeSide(doc, loneId, rootEdgeX, targetCenterY, direction, 1, verticalGap);
+        layoutSubtreeInBasis(
+          doc,
+          loneId,
+          rootEdge,
+          flowAngle,
+          flowAngle,
+          1,
+          verticalGap,
+          prevTreeNodeCoords,
+          archOffset,
+        );
+        packChildrenAlongLateralAxis2D(doc, ids, rootEdge, uAxis, vAxis, siblingGap, {
+          centralObstacle: {
+            halfW: rootDims.width * 0.5,
+            halfH: rootDims.height * 0.5,
+            centerOffsetU: -rootHalfSpanX,
+          },
+        });
         return;
       }
 
-      const heights = ids.map((id) => computeSubtreeHeight(doc, id, verticalGap));
-      const siblingGap = verticalGap + 12;
-      const totalH =
-        heights.reduce((acc, h) => acc + h, 0) + Math.max(0, ids.length - 1) * siblingGap;
-      let cursorY = root.geometry.y - totalH / 2;
-
-      for (let i = 0; i < ids.length; i++) {
-        const id = ids[i]!;
-        const h = heights[i]!;
-        const centerY = cursorY + h / 2;
-        layoutSubtreeSide(doc, id, rootEdgeX, centerY, direction, 1, verticalGap);
-        cursorY += h + siblingGap;
+      for (const id of ids) {
+        layoutSubtreeInBasis(
+          doc,
+          id,
+          rootEdge,
+          flowAngle,
+          flowAngle,
+          1,
+          verticalGap,
+          prevTreeNodeCoords,
+          0,
+        );
       }
+
+      packChildrenAlongLateralAxis2D(doc, ids, rootEdge, uAxis, vAxis, siblingGap, {
+        centralObstacle: {
+          halfW: rootDims.width * 0.5,
+          halfH: rootDims.height * 0.5,
+          centerOffsetU: -rootHalfSpanX,
+        },
+      });
     };
 
-    placeHemisphere(sortedRightIds, 1);
-    placeHemisphere(sortedLeftIds, -1);
+    placeHemisphere2D(sortedRightIds, 1);
+    placeHemisphere2D(sortedLeftIds, -1);
+    resolveCrossHemisphereCanopyOverlaps(
+      doc,
+      sortedRightIds,
+      sortedLeftIds,
+      root.geometry,
+      siblingGap,
+    );
   }
 
   // Фаза 2: разведение независимых деревьев (MultiMaps) на общем холсте без пересечения их 2D-территорий
@@ -3081,12 +3069,24 @@ export function rebalanceSimpleLeafSiblingsFan(doc: MapDocument, parentId: strin
     const vy = ux;
     const grandParent = parent.parentId ? doc.nodes[parent.parentId] : undefined;
     const anchor = getOutwardGizmoAnchor(parent, grandParent);
+    const orderedRotIds = resolveSiblingOrderForLayout(
+      doc,
+      children.map((c) => c.id),
+      parent.childrenIds,
+      (cid) => {
+        const n = doc.nodes[cid];
+        return n ? (n.geometry.x - anchor.x) * vx + (n.geometry.y - anchor.y) * vy : 0;
+      },
+    );
+    const orderedChildren = orderedRotIds
+      .map((cid) => doc.nodes[cid])
+      .filter((c): c is MindNode => Boolean(c));
     const step = hasBoxes ? 96 : 62;
-    const totalSpan = (children.length - 1) * step;
+    const totalSpan = (orderedChildren.length - 1) * step;
     const startLat = -totalSpan / 2;
 
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i]!;
+    for (let i = 0; i < orderedChildren.length; i++) {
+      const child = orderedChildren[i]!;
       const relX = child.geometry.x - anchor.x;
       const relY = child.geometry.y - anchor.y;
       const along = Math.max(child.kind === 'box' ? 160 : 120, relX * ux + relY * uy);
@@ -3100,13 +3100,25 @@ export function rebalanceSimpleLeafSiblingsFan(doc: MapDocument, parentId: strin
     return;
   }
 
-  const maxLeafHeight = Math.max(...children.map((c) => computeNodeVerticalBounds(doc, c).height));
+  const orderedHorizIds = resolveSiblingOrderForLayout(
+    doc,
+    children.map((c) => c.id),
+    parent.childrenIds,
+    (cid) => doc.nodes[cid]?.geometry.y ?? 0,
+  );
+  const orderedChildren = orderedHorizIds
+    .map((cid) => doc.nodes[cid])
+    .filter((c): c is MindNode => Boolean(c));
+
+  const maxLeafHeight = Math.max(
+    ...orderedChildren.map((c) => computeNodeVerticalBounds(doc, c).height),
+  );
   const step = Math.max(hasBoxes ? 68 : 54, Math.ceil(maxLeafHeight + 14));
-  const totalSpan = (children.length - 1) * step;
+  const totalSpan = (orderedChildren.length - 1) * step;
   const startY = parent.geometry.y - totalSpan / 2;
 
-  for (let i = 0; i < children.length; i++) {
-    const child = children[i]!;
+  for (let i = 0; i < orderedChildren.length; i++) {
+    const child = orderedChildren[i]!;
     child.geometry.y = Math.round(startY + i * step);
     if (child.kind === 'organic' && !doc.meta.sourceImxVersion) {
       adjustOrganicBranchLengthForText(doc, child.id);
@@ -3114,7 +3126,143 @@ export function rebalanceSimpleLeafSiblingsFan(doc: MapDocument, parentId: strin
   }
 }
 
-export type SiblingReorderMode = 'rotate-cw' | 'rotate-ccw' | 'sort-cw' | 'sort-ccw';
+export type SiblingReorderMode =
+  | 'rotate-cw'
+  | 'rotate-ccw'
+  | 'sort-cw'
+  | 'sort-ccw'
+  | 'sort-created-cw'
+  | 'sort-created-ccw';
+
+/**
+ * При вторичном ручном перемещении ветви `movedNodeId` (или её переподвешивании через Alt+Drag)
+ * вычисляет нового соседа по 2D-близости кончика/листа ветви (`geometry.x, geometry.y`) к кончикам
+ * прямых сиблингов в том же полушарии/кроне и обновляет логический порядок в `parent.childrenIds`.
+ *
+ * Чисто горизонтальное удлинение/укорочение ветви (`|Δv| < 16px` без пересечения соседей и смены полушария)
+ * не меняет порядок сиблингов, если не передан флаг `force: true`.
+ */
+export function reorderMovedSiblingByLeafNeighborInPlace(
+  doc: MapDocument,
+  movedNodeId: string,
+  startPos: Point,
+  options?: { force?: boolean; referencePos?: Point },
+): boolean {
+  const movedNode = doc.nodes[movedNodeId];
+  if (!movedNode || movedNode.locked || !movedNode.parentId) return false;
+  const parent = doc.nodes[movedNode.parentId];
+  if (!parent || parent.childrenIds.length < 2) return false;
+
+  const targetPos: Point = options?.referencePos ?? movedNode.geometry;
+  const origin: Point = { x: parent.geometry.x, y: parent.geometry.y };
+  let vAxis: Point;
+  let sameGroupSiblingIds: string[];
+  let sideChanged = false;
+
+  if (parent.kind === 'central') {
+    vAxis = { x: 0, y: 1 };
+    const startSide: 1 | -1 = startPos.x < origin.x - 1 ? -1 : 1;
+    const endSide: 1 | -1 = targetPos.x < origin.x - 1 ? -1 : 1;
+    if (movedNode.geometry.quadrantSlot !== undefined) {
+      const startSlot = resolveCartesianQuadrant(startPos, origin);
+      const endSlot = movedNode.geometry.quadrantSlot;
+      sideChanged = startSlot !== endSlot;
+      sameGroupSiblingIds = parent.childrenIds.filter((cid) => {
+        if (cid === movedNodeId) return false;
+        const sib = doc.nodes[cid];
+        if (!sib) return false;
+        const slot = sib.geometry.quadrantSlot ?? resolveCartesianQuadrant(sib.geometry, origin);
+        return slot === endSlot;
+      });
+    } else {
+      sideChanged = startSide !== endSide;
+      sameGroupSiblingIds = parent.childrenIds.filter((cid) => {
+        if (cid === movedNodeId) return false;
+        const sib = doc.nodes[cid];
+        if (!sib) return false;
+        const sibSide: 1 | -1 = sib.geometry.x < origin.x - 1 ? -1 : 1;
+        return sibSide === endSide;
+      });
+    }
+  } else {
+    const flowAngle = hasExplicitGrowthAngle(parent.geometry.growthAngle)
+      ? normalizeAngleRad(parent.geometry.growthAngle)
+      : getNaturalNodeGrowthAngle(doc, parent.id);
+    vAxis = canonicalLateralAxis(flowAngle);
+    sameGroupSiblingIds = parent.childrenIds.filter(
+      (cid) => cid !== movedNodeId && Boolean(doc.nodes[cid]),
+    );
+  }
+
+  if (sameGroupSiblingIds.length === 0) return false;
+
+  const latOf = (pt: Point) => (pt.x - origin.x) * vAxis.x + (pt.y - origin.y) * vAxis.y;
+  const startLat = latOf(startPos);
+  const endLat = latOf(targetPos);
+  const deltaLat = Math.abs(endLat - startLat);
+
+  const candidates = sameGroupSiblingIds
+    .map((id) => {
+      const n = doc.nodes[id]!;
+      const lat = latOf(n.geometry);
+      const dist = Math.hypot(targetPos.x - n.geometry.x, targetPos.y - n.geometry.y);
+      return { id, lat, dist };
+    });
+
+  const crossedAnySibling = candidates.some(
+    (c) => (startLat - c.lat) * (endLat - c.lat) <= 0 && Math.abs(endLat - startLat) > 1,
+  );
+
+  if (!options?.force && !sideChanged && !crossedAnySibling && deltaLat < 16) {
+    return false;
+  }
+
+  // Находим крайние сиблинги по поперечной оси и ближайшего соседа по 2D-расстоянию между кончиками (листьями)
+  let topSib = candidates[0]!;
+  let bottomSib = candidates[0]!;
+  let nearestSib = candidates[0]!;
+
+  for (const cand of candidates) {
+    if (cand.lat < topSib.lat) topSib = cand;
+    if (cand.lat > bottomSib.lat) bottomSib = cand;
+    if (
+      cand.dist < nearestSib.dist - 0.5 ||
+      (Math.abs(cand.dist - nearestSib.dist) <= 0.5 &&
+        Math.abs(endLat - cand.lat) < Math.abs(endLat - nearestSib.lat))
+    ) {
+      nearestSib = cand;
+    }
+  }
+
+  let anchorId: string;
+  let placement: 'before' | 'after';
+  if (endLat < topSib.lat - 4) {
+    anchorId = topSib.id;
+    placement = 'before';
+  } else if (endLat > bottomSib.lat + 4) {
+    anchorId = bottomSib.id;
+    placement = 'after';
+  } else {
+    anchorId = nearestSib.id;
+    placement = endLat < nearestSib.lat ? 'before' : 'after';
+  }
+
+  const prevIdx = parent.childrenIds.indexOf(movedNodeId);
+  if (prevIdx === -1) return false;
+
+  const withoutMoved = parent.childrenIds.filter((id) => id !== movedNodeId);
+  const anchorIdx = withoutMoved.indexOf(anchorId);
+  if (anchorIdx === -1) return false;
+
+  const insertIdx = placement === 'before' ? anchorIdx : anchorIdx + 1;
+  withoutMoved.splice(insertIdx, 0, movedNodeId);
+
+  const changed = withoutMoved.some((id, i) => parent.childrenIds[i] !== id);
+  if (!changed) return false;
+
+  parent.childrenIds = withoutMoved;
+  return true;
+}
 
 const NATURAL_NODE_COLLATOR = new Intl.Collator(['ru', 'en'], {
   numeric: true,
@@ -3277,6 +3425,19 @@ export function reorderSiblingNodesInPlace(
       nextCwNodes = [cwCurrentNodes[k - 1]!, ...cwCurrentNodes.slice(0, k - 1)];
     } else if (mode === 'rotate-ccw') {
       nextCwNodes = [...cwCurrentNodes.slice(1), cwCurrentNodes[0]!];
+    } else if (mode === 'sort-created-cw' || mode === 'sort-created-ccw') {
+      const currentOrderIndex = new Map(cwCurrentNodes.map((n, idx) => [n.id, idx]));
+      const sorted = [...cwCurrentNodes].sort((a, b) => {
+        // Старые узлы без createdAt считаем созданными раньше новых, с fallback на исходный индекс в childrenIds
+        const ta = typeof a.createdAt === 'number' ? a.createdAt : Number.NEGATIVE_INFINITY;
+        const tb = typeof b.createdAt === 'number' ? b.createdAt : Number.NEGATIVE_INFINITY;
+        if (ta !== tb) return ta - tb;
+        const idxA = treeIndexOf(a.id);
+        const idxB = treeIndexOf(b.id);
+        if (idxA !== idxB) return idxA - idxB;
+        return (currentOrderIndex.get(a.id) ?? 0) - (currentOrderIndex.get(b.id) ?? 0);
+      });
+      nextCwNodes = mode === 'sort-created-cw' ? sorted : sorted.reverse();
     } else {
       const currentOrderIndex = new Map(cwCurrentNodes.map((n, idx) => [n.id, idx]));
       const sorted = [...cwCurrentNodes].sort((a, b) => {
@@ -3296,9 +3457,14 @@ export function reorderSiblingNodesInPlace(
       }
     }
 
+    // В левом полушарии (когда все выделенные сиблинги строго слева) часовой обход идёт снизу вверх,
+    // а логический порядок в parent.childrenIds хранится сверху вниз для согласованности с автовыравниванием.
+    const isPureLeftSideGroup = !isRadialMode && cwSlots.every((s) => s.side === -1);
+    const nextTreeNodes = isPureLeftSideGroup ? [...nextCwNodes].reverse() : nextCwNodes;
+
     const sameSlotAssignment = nextCwNodes.every((n, i) => n.id === cwCurrentNodes[i]!.id);
     const sameTreeOrder = occupiedIndices.every(
-      (arrIdx, i) => childrenArray[arrIdx] === nextCwNodes[i]?.id,
+      (arrIdx, i) => childrenArray[arrIdx] === nextTreeNodes[i]?.id,
     );
     if (sameSlotAssignment && sameTreeOrder) {
       continue;
@@ -3401,9 +3567,9 @@ export function reorderSiblingNodesInPlace(
       }
     }
 
-    // Синхронизируем порядок в parent.childrenIds / doc.rootIds строго по часовой стрелке
-    for (let i = 0; i < occupiedIndices.length && i < nextCwNodes.length; i++) {
-      childrenArray[occupiedIndices[i]!] = nextCwNodes[i]!.id;
+    // Синхронизируем порядок в parent.childrenIds / doc.rootIds
+    for (let i = 0; i < occupiedIndices.length && i < nextTreeNodes.length; i++) {
+      childrenArray[occupiedIndices[i]!] = nextTreeNodes[i]!.id;
     }
   }
 

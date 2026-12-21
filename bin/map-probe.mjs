@@ -8,10 +8,33 @@ export function candidate(name) {
   return /\.(omx|imx|mmap|mytx|json|zip)$/i.test(name) && !/\.mindmapix\.zip$/i.test(name);
 }
 
+const MMXE_MAGIC = [0x4d, 0x4d, 0x58, 0x45, 0x01, 0x00];
+
+function isEncryptedOmxBytes(bytes) {
+  if (bytes.length < 12) return false;
+  for (let i = 0; i < MMXE_MAGIC.length; i++) {
+    if (bytes[i] !== MMXE_MAGIC[i]) return false;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const headerLen = view.getUint32(6, false);
+  if (headerLen < 2 || headerLen > 64 * 1024 || 10 + headerLen + 16 > bytes.length) return false;
+  try {
+    const header = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(10, 10 + headerLen)),
+    );
+    return header?.format === 'mindmapix-omx-encrypted-1';
+  } catch {
+    return false;
+  }
+}
+
 // Only inflate the map manifest. Generic JSON and ZIP files must have a native map schema.
 export function inspectMap(name, bytes) {
   const ext = name.split('.').pop().toLowerCase();
   if (!candidate(name) || !bytes.length || bytes.length > maxBytes) return null;
+  if (ext === 'omx' && isEncryptedOmxBytes(bytes)) {
+    return { title: name.slice(0, -ext.length - 1) || name, encrypted: true };
+  }
   const xml = { imx: 'data.xml', mmap: 'document.xml', mytx: 'mapdata.xml' }[ext];
   let manifest = bytes;
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {

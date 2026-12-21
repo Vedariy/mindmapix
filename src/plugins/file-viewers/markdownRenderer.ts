@@ -51,6 +51,136 @@ function splitTableCells(line: string): string[] {
   return trimmed.split('|').map((cell) => cell.trim());
 }
 
+function measureIndent(line: string): number {
+  let indent = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (ch === ' ') indent += 1;
+    else if (ch === '\t') indent += 2;
+    else break;
+  }
+  return indent;
+}
+
+interface ParsedListLine {
+  indent: number;
+  type: 'ul' | 'ol';
+  start: number;
+  content: string;
+}
+
+function matchListLine(line: string): ParsedListLine | null {
+  const ulMatch = /^([ \t]*)[-*+]\s+(.*)$/.exec(line);
+  if (ulMatch) {
+    return {
+      indent: measureIndent(ulMatch[1]!),
+      type: 'ul',
+      start: 1,
+      content: ulMatch[2]!,
+    };
+  }
+  const olMatch = /^([ \t]*)(\d+)[.)]\s+(.*)$/.exec(line);
+  if (olMatch) {
+    return {
+      indent: measureIndent(olMatch[1]!),
+      type: 'ol',
+      start: Number.parseInt(olMatch[2]!, 10) || 1,
+      content: olMatch[3]!,
+    };
+  }
+  return null;
+}
+
+function parseListBlock(
+  lines: string[],
+  startIndex: number,
+): { html: string; nextIndex: number } {
+  const first = matchListLine(lines[startIndex]!)!;
+  const listType = first.type;
+  const baseIndent = first.indent;
+  const startAttr = listType === 'ol' && first.start > 1 ? ` start="${first.start}"` : '';
+  const items: string[] = [];
+  let i = startIndex;
+
+  while (i < lines.length) {
+    let look = i;
+    while (look < lines.length && lines[look]!.trim() === '') {
+      look += 1;
+    }
+    if (look >= lines.length) break;
+
+    const cur = matchListLine(lines[look]!);
+    if (!cur || cur.indent < baseIndent || (cur.indent === baseIndent && cur.type !== listType)) {
+      break;
+    }
+    if (cur.indent > baseIndent) {
+      break;
+    }
+
+    i = look + 1;
+    let isTaskItem = false;
+    let itemBody: string;
+    if (listType === 'ul') {
+      const taskMatch = /^\[( |x|X)\]\s+(.*)$/.exec(cur.content);
+      if (taskMatch) {
+        isTaskItem = true;
+        const checked = taskMatch[1]!.toLowerCase() === 'x';
+        itemBody = `<span class="fp-task-box ${checked ? 'checked' : ''}">${
+          checked ? '✓' : ''
+        }</span><span>${renderInlineMarkdown(taskMatch[2]!)}</span>`;
+      } else {
+        itemBody = renderInlineMarkdown(cur.content);
+      }
+    } else {
+      itemBody = renderInlineMarkdown(cur.content);
+    }
+
+    const nestedParts: string[] = [];
+    while (i < lines.length) {
+      let childLook = i;
+      while (childLook < lines.length && lines[childLook]!.trim() === '') {
+        childLook += 1;
+      }
+      if (childLook >= lines.length) break;
+
+      const nextLine = lines[childLook]!;
+      const nextList = matchListLine(nextLine);
+      if (nextList) {
+        if (nextList.indent > baseIndent) {
+          const nested = parseListBlock(lines, childLook);
+          nestedParts.push(nested.html);
+          i = nested.nextIndex;
+          continue;
+        }
+        break;
+      }
+
+      const nextIndent = measureIndent(nextLine);
+      const nextTrim = nextLine.trim();
+      if (
+        nextIndent > baseIndent &&
+        !nextTrim.startsWith('```') &&
+        !/^#{1,6}\s+/.test(nextTrim) &&
+        !nextTrim.startsWith('>') &&
+        !/^(-{3,}|\*{3,}|_{3,})$/.test(nextTrim)
+      ) {
+        nestedParts.push(`<br />${renderInlineMarkdown(nextTrim)}`);
+        i = childLook + 1;
+        continue;
+      }
+      break;
+    }
+
+    const liClass = isTaskItem ? ' class="fp-task-item"' : '';
+    items.push(`<li${liClass}>${itemBody}${nestedParts.join('')}</li>`);
+  }
+
+  return {
+    html: `<${listType}${startAttr}>${items.join('')}</${listType}>`,
+    nextIndex: i,
+  };
+}
+
 /**
  * Преобразует GitHub-Flavored Markdown в безопасный HTML для split-screen просмотрщика.
  */
@@ -137,39 +267,11 @@ export function renderMarkdownToSafeHtml(markdown: string): string {
       continue;
     }
 
-    // Unordered list (including task checkboxes)
-    if (/^\s*[-*+]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i]!)) {
-        const rawItem = lines[i]!.replace(/^\s*[-*+]\s+/, '');
-        const taskMatch = /^\[( |x|X)\]\s+(.*)$/.exec(rawItem);
-        if (taskMatch) {
-          const checked = taskMatch[1]!.toLowerCase() === 'x';
-          items.push(
-            `<li class="fp-task-item"><span class="fp-task-box ${
-              checked ? 'checked' : ''
-            }">${checked ? '✓' : ''}</span><span>${renderInlineMarkdown(
-              taskMatch[2]!,
-            )}</span></li>`,
-          );
-        } else {
-          items.push(`<li>${renderInlineMarkdown(rawItem)}</li>`);
-        }
-        i += 1;
-      }
-      out.push(`<ul>${items.join('')}</ul>`);
-      continue;
-    }
-
-    // Ordered list
-    if (/^\s*\d+[.)]\s+/.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i]!)) {
-        const rawItem = lines[i]!.replace(/^\s*\d+[.)]\s+/, '');
-        items.push(`<li>${renderInlineMarkdown(rawItem)}</li>`);
-        i += 1;
-      }
-      out.push(`<ol>${items.join('')}</ol>`);
+    // Ordered or unordered list (with nested sublists & preserved numbering)
+    if (matchListLine(line)) {
+      const parsed = parseListBlock(lines, i);
+      out.push(parsed.html);
+      i = parsed.nextIndex;
       continue;
     }
 
@@ -181,8 +283,7 @@ export function renderMarkdownToSafeHtml(markdown: string): string {
       !lines[i]!.trim().startsWith('```') &&
       !/^#{1,6}\s+/.test(lines[i]!.trim()) &&
       !lines[i]!.trim().startsWith('>') &&
-      !/^\s*[-*+]\s+/.test(lines[i]!) &&
-      !/^\s*\d+[.)]\s+/.test(lines[i]!) &&
+      !matchListLine(lines[i]!) &&
       !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[i]!.trim())
     ) {
       paraLines.push(lines[i]!.trim());
@@ -192,6 +293,6 @@ export function renderMarkdownToSafeHtml(markdown: string): string {
   }
 
   return DOMPurify.sanitize(out.join('\n'), {
-    ADD_ATTR: ['target', 'rel', 'data-lang', 'data-relative-href'],
+    ADD_ATTR: ['target', 'rel', 'data-lang', 'data-relative-href', 'start'],
   });
 }

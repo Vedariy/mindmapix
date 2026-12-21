@@ -220,3 +220,96 @@ test('moves only within a verified scan, protects links and never overwrites a p
   assert.equal((await post('file/' + moved.ticket)).status,200);
   assert.equal((await move()).status,409);
 });
+
+test('verifies a single map without scanning, detects changes/missing files and keeps tickets read-only', async (t) => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'map-verify-')));
+  const outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'map-outside-')));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  t.after(() => fs.rm(outside, { recursive: true, force: true }));
+  const mapsDir = path.join(root, 'MyMaps');
+  const hiddenDir = path.join(root, '.secret');
+  const serviceDir = path.join(root, 'tmp');
+  await fs.mkdir(mapsDir);
+  await fs.mkdir(hiddenDir);
+  await fs.mkdir(serviceDir);
+  const sample = await fs.readFile(new URL('../docs/examples/garden.omx', import.meta.url));
+  const target = path.join(mapsDir, 'map.omx');
+  const second = path.join(mapsDir, 'second.omx');
+  const hiddenMap = path.join(hiddenDir, 'hidden.omx');
+  const serviceMap = path.join(serviceDir, 'svc.omx');
+  const outsideMap = path.join(outside, 'ext.omx');
+  const notMap = path.join(mapsDir, 'notes.json');
+  const symlinkMap = path.join(mapsDir, 'link.omx');
+  for (const f of [target, second, hiddenMap, serviceMap, outsideMap]) await fs.writeFile(f, sample);
+  await fs.writeFile(notMap, '{"hello":"world"}');
+  await fs.symlink(target, symlinkMap);
+
+  const handler = createMapDiscovery(() => [root], async () => {}, path.join(root, '.links'));
+  const server = http.createServer((req, res) => handler(req, res, req.url.slice(1)));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const verify = (body) =>
+    fetch(origin + '/verify', {
+      method: 'POST',
+      headers: { origin, 'x-mindmapix-discovery': '1', 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const post = (route) =>
+    fetch(origin + '/' + route, {
+      method: 'POST',
+      headers: { origin, 'x-mindmapix-discovery': '1' },
+    });
+
+  // 1. Confirms a valid map and issues a readable ticket without full scan
+  const firstRes = await verify({ path: target, scope: 'home', includeService: false });
+  assert.equal(firstRes.status, 200);
+  const first = await firstRes.json();
+  assert.equal(first.status, 'unchanged');
+  assert.equal(first.file.verifiedOnly, true);
+  assert.equal(first.file.manageable, false);
+  assert.deepEqual(Buffer.from(await (await post('file/' + first.file.ticket)).arrayBuffer()), sample);
+
+  // 2. Confirms expectedHash match -> unchanged
+  const matched = await (await verify({
+    path: target, scope: 'home', expectedHash: first.file.hash, includeService: false,
+  })).json();
+  assert.equal(matched.status, 'unchanged');
+
+  // 3. Read-only verify tickets can NEVER authorize trash/symlink/move
+  const secondVerified = await (await verify({ path: second, scope: 'home' })).json();
+  for (const op of ['trash', 'symlink', 'move']) {
+    assert.equal((await post([op, first.file.ticket, secondVerified.file.ticket].join('/'))).status, 409);
+  }
+
+  // 4. Detects modified map on disk and returns updated metadata + fresh ticket
+  const updatedDoc = JSON.stringify({
+    schemaVersion: 1, id: 'updated-map', meta: { title: 'Обновлённая карта' },
+    nodes: { r: { id: 'r', text: 'Обновлённая карта' } }, rootIds: ['r'],
+  });
+  await fs.writeFile(target, updatedDoc);
+  const changedRes = await verify({
+    path: target, scope: 'home', expectedHash: first.file.hash, includeService: false,
+  });
+  assert.equal(changedRes.status, 200);
+  const changed = await changedRes.json();
+  assert.equal(changed.status, 'changed');
+  assert.equal(changed.file.title, 'Обновлённая карта');
+  assert.notEqual(changed.file.hash, first.file.hash);
+  assert.equal((await post('file/' + first.file.ticket)).status, 409);
+  assert.equal((await post('file/' + changed.file.ticket)).status, 200);
+
+  // 5. Rejects hidden folders, outside-root paths, symlinks, non-maps, and service dirs when disabled
+  assert.equal((await verify({ path: hiddenMap, scope: 'home' })).status, 409);
+  assert.equal((await verify({ path: outsideMap, scope: 'home' })).status, 409);
+  assert.equal((await verify({ path: symlinkMap, scope: 'home' })).status, 409);
+  assert.equal((await verify({ path: notMap, scope: 'home' })).status, 409);
+  assert.equal((await verify({ path: serviceMap, scope: 'home', includeService: false })).status, 409);
+  assert.equal((await verify({ path: serviceMap, scope: 'home', includeService: true })).status, 200);
+
+  // 6. Reports missing files with 404
+  await fs.unlink(target);
+  const missing = await verify({ path: target, scope: 'home' });
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).status, 'missing');
+});

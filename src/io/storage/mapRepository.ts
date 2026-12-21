@@ -1,5 +1,12 @@
 import { type IDBPDatabase, openDB } from 'idb';
 import { removeSpace, setMapSpaces } from '../../core/model/mapSpaces';
+import {
+  isEphemeralMap,
+  loadEphemeralBundle,
+  putEphemeralAsset,
+  registerEphemeralCacheHooks,
+  updateEphemeralDocument,
+} from './ephemeralVaultSession';
 import { libraryChanged } from './libraryChanges';
 import {
   createId,
@@ -305,7 +312,7 @@ export function buildMapSummary(doc: MapDocument): MapSummary {
   };
 }
 
-function clearMapAssetCache(mapId: string) {
+export function clearMapAssetCache(mapId: string) {
   for (const key of Array.from(objectUrlCache.keys())) {
     if (key.startsWith(`${mapId}:`)) {
       const url = objectUrlCache.get(key);
@@ -317,6 +324,11 @@ function clearMapAssetCache(mapId: string) {
     }
   }
 }
+
+registerEphemeralCacheHooks({
+  registerAsset: registerAssetInMemoryCache,
+  clearAssets: clearMapAssetCache,
+});
 
 export const mapRepository = {
   // Validate summaries before the first write. add() also guards against a
@@ -406,6 +418,10 @@ export const mapRepository = {
     doc: MapDocument,
     newAssets?: Record<string, Uint8Array>,
   ): Promise<MapSummary> {
+    if (isEphemeralMap(doc.id)) {
+      updateEphemeralDocument(doc.id, doc, newAssets, false);
+      return buildMapSummary(doc);
+    }
     const effectiveTitle = resolveEffectiveMapTitle(doc);
     const docToSave: MapDocument =
       !doc.meta.titleCustomized && !doc.meta.sourceImxVersion && doc.meta.title !== effectiveTitle
@@ -466,6 +482,9 @@ export const mapRepository = {
     bytes: Uint8Array,
     mimeType: string,
   ): Promise<string> {
+    if (isEphemeralMap(mapId)) {
+      return putEphemeralAsset(mapId, assetId, bytes, mimeType);
+    }
     const url = registerAssetInMemoryCache(mapId, assetId, bytes, mimeType);
     const key = makeAssetKey(mapId, assetId);
 
@@ -484,6 +503,9 @@ export const mapRepository = {
     document: MapDocument;
     assetBlobs: Record<string, Uint8Array>;
   } | null> {
+    if (isEphemeralMap(mapId)) {
+      return loadEphemeralBundle(mapId);
+    }
     if (!hasIndexedDB()) {
       const doc = memoryMaps.get(mapId);
       if (!doc) return null;
@@ -518,6 +540,10 @@ export const mapRepository = {
   },
 
   async deleteMap(mapId: string): Promise<void> {
+    if (isEphemeralMap(mapId)) {
+      clearMapAssetCache(mapId);
+      return;
+    }
     clearMapAssetCache(mapId);
     if (!hasIndexedDB()) {
       memoryMaps.delete(mapId);
@@ -557,6 +583,7 @@ export const mapRepository = {
   },
 
   async saveYjsState(mapId: string, updateBytes: Uint8Array): Promise<void> {
+    if (isEphemeralMap(mapId)) return;
     const rec: StoredYjsRecord = {
       mapId,
       updateBytes,
@@ -571,6 +598,7 @@ export const mapRepository = {
   },
 
   async loadYjsState(mapId: string): Promise<Uint8Array | null> {
+    if (isEphemeralMap(mapId)) return null;
     if (!hasIndexedDB()) {
       return memoryYjsStates.get(mapId)?.updateBytes ?? null;
     }
@@ -651,6 +679,7 @@ export const mapRepository = {
   },
 
   async moveMapToWorkspace(mapId: string, workspaceId: string, additional: string[] = []): Promise<void> {
+    if (isEphemeralMap(mapId)) return;
     const targetWsId = workspaceId || DEFAULT_WORKSPACE_ID;
     if (!hasIndexedDB()) {
       const doc = memoryMaps.get(mapId);
@@ -677,6 +706,7 @@ export const mapRepository = {
   async saveFileHandle(
     mapId: string, handle: unknown, fileName: string, documentUpdatedAt?: string,
   ): Promise<void> {
+    if (isEphemeralMap(mapId)) return;
     const rec: StoredFileHandleRecord = {
       mapId,
       handle,
@@ -695,6 +725,7 @@ export const mapRepository = {
   async loadFileHandle(
     mapId: string,
   ): Promise<{ handle: unknown; fileName: string } | null> {
+    if (isEphemeralMap(mapId)) return null;
     if (!hasIndexedDB()) {
       const rec = memoryFileHandles.get(mapId);
       return rec?.handle ? { handle: rec.handle, fileName: rec.fileName } : null;
@@ -705,6 +736,7 @@ export const mapRepository = {
   },
 
   async clearFileHandle(mapId: string): Promise<void> {
+    if (isEphemeralMap(mapId)) return;
     if (!hasIndexedDB()) {
       memoryFileHandles.delete(mapId);
       return;
@@ -714,6 +746,7 @@ export const mapRepository = {
   },
 
   async listSnapshots(mapId: string): Promise<MapSnapshot[]> {
+    if (isEphemeralMap(mapId)) return [];
     if (!hasIndexedDB()) {
       return Array.from(memorySnapshots.values())
         .filter((s) => s.mapId === mapId)
@@ -729,6 +762,19 @@ export const mapRepository = {
     doc: MapDocument,
     options?: { label?: string; kind?: MapSnapshotKind },
   ): Promise<MapSnapshot> {
+    if (isEphemeralMap(doc.id)) {
+      return {
+        id: createId({ entity: 'snapshot', origin: 'system' }),
+        mapId: doc.id,
+        label: options?.label?.trim() || 'Сейф-режим',
+        kind: options?.kind ?? 'manual',
+        createdAt: new Date().toISOString(),
+        nodeCount: Object.keys(doc.nodes).length,
+        relCount: doc.relationships?.length ?? 0,
+        previewSvg: '',
+        document: doc,
+      };
+    }
     const kind: MapSnapshotKind = options?.kind ?? 'manual';
     const createdAt = new Date().toISOString();
     const cleanedLabel = options?.label?.trim();
@@ -842,6 +888,9 @@ export const mapRepository = {
   },
 
   async saveSoilSeed(seed: SoilSeed): Promise<SoilSeed> {
+    if (seed.originMapId && isEphemeralMap(seed.originMapId)) {
+      return seed;
+    }
     const next: SoilSeed = {
       ...structuredClone(seed),
       updatedAt: seed.updatedAt || new Date().toISOString(),

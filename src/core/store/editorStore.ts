@@ -49,6 +49,7 @@ import {
   measureVisibleSubtreeLateralBounds,
   mirrorSubtreeAcrossX,
   rebalanceSimpleLeafSiblingsFan,
+  reorderMovedSiblingByLeafNeighborInPlace,
   reorderSiblingNodesInPlace,
   resolveCartesianQuadrant,
   resolveTreeOverlapsFromNode,
@@ -89,6 +90,7 @@ import {
   isFreeRootNode,
   isInFreeSubtree,
   migrateLegacyStickyLeafletsInDocument,
+  nextMonotonicNodeTimestamp,
   normalizeSingleLineTitle,
 } from '../model/document';
 import {
@@ -314,6 +316,29 @@ export interface VisibleCanvasLocalRect {
   height: number;
   centerX: number;
   centerY: number;
+}
+
+export function getVisibleMapPaneSize(): { width: number; height: number } {
+  if (typeof document !== 'undefined') {
+    const candidates = [
+      document.querySelector<SVGSVGElement>('svg.canvas-stage'),
+      document.querySelector<HTMLElement>('.editor-map-pane'),
+    ];
+    for (const el of candidates) {
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return { width: rect.width, height: rect.height };
+      }
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        return { width: el.clientWidth, height: el.clientHeight };
+      }
+    }
+  }
+  if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+    return { width: window.innerWidth, height: window.innerHeight };
+  }
+  return { width: 1280, height: 800 };
 }
 
 export function resolveVisibleCanvasLocalRect(): VisibleCanvasLocalRect {
@@ -788,6 +813,7 @@ function cloneSubtreeInDraft(params: {
         : {}),
       collapsed: sn.collapsed,
       pinned: sn.pinned,
+      createdAt: nextMonotonicNodeTimestamp(),
       geometry: {
         ...clonePlainValue(sn.geometry),
         x: round1(sn.geometry.x + deltaX),
@@ -957,6 +983,30 @@ export function createEditorStore(
         lastChangeOrigin: 'local',
       };
     });
+  };
+
+  let txMovedNodeStarts: Map<string, Point> | null = null;
+
+  const applyLeafNeighborReorderingForStarts = (
+    draft: MapDocument,
+    starts: Map<string, Point>,
+  ) => {
+    if (starts.size === 0) return;
+    const byParent = new Map<string, Array<{ id: string; startPos: Point }>>();
+    for (const [id, startPos] of starts.entries()) {
+      const node = draft.nodes[id];
+      if (!node || !node.parentId || node.locked) continue;
+      const list = byParent.get(node.parentId);
+      if (list) list.push({ id, startPos });
+      else byParent.set(node.parentId, [{ id, startPos }]);
+    }
+    for (const items of byParent.values()) {
+      // Перестраиваем по соседству листа только когда двигалась отдельная ветвь родителя
+      // (групповой сдвиг нескольких сиблингов вместе сохраняет их взаимный порядок)
+      if (items.length !== 1) continue;
+      const item = items[0]!;
+      reorderMovedSiblingByLeafNeighborInPlace(draft, item.id, item.startPos);
+    }
   };
 
   let viewportAnimFrameId: number | null = null;
@@ -1661,6 +1711,9 @@ export function createEditorStore(
       if ((activeNodeDraft?.dirty || activeRelDraft?.dirty) && !store.state.activeTransaction) {
         this.commitActiveEditing();
       }
+      if (!store.state.activeTransaction) {
+        txMovedNodeStarts = new Map();
+      }
       store.setState((prev) => ({
         ...prev,
         activeTransaction: prev.activeTransaction ?? {
@@ -1672,6 +1725,19 @@ export function createEditorStore(
     },
 
     commitTransaction(overrideLabel?: string) {
+      if (txMovedNodeStarts && txMovedNodeStarts.size > 0 && store.state.activeTransaction) {
+        const starts = txMovedNodeStarts;
+        txMovedNodeStarts = null;
+        applyDocRecipe(
+          store.state.activeTransaction.label,
+          (draft) => {
+            applyLeafNeighborReorderingForStarts(draft, starts);
+          },
+          { inTransaction: true },
+        );
+      } else {
+        txMovedNodeStarts = null;
+      }
       externalUndoAdapter?.stopCapturing?.();
       store.setState((prev) => {
         const tx = prev.activeTransaction;
@@ -1701,6 +1767,7 @@ export function createEditorStore(
     },
 
     cancelTransaction() {
+      txMovedNodeStarts = null;
       externalUndoAdapter?.stopCapturing?.();
       store.setState((prev) => {
         const tx = prev.activeTransaction;
@@ -2998,6 +3065,7 @@ export function createEditorStore(
       applyDocRecipe('Изменение текста узла', (draft) => {
         const node = draft.nodes[nodeId];
         if (!node || node.locked) return;
+        const prevText = node.text;
         const dims = node.kind !== 'organic' && !isNonTextContent(node.content) && text !== node.text
           ? computeTextEditDimensions(node, text, draft)
           : null;
@@ -3015,6 +3083,9 @@ export function createEditorStore(
           if (node.content?.type === 'text') {
             node.content = { type: 'text', text };
           }
+        }
+        if (node.text !== prevText) {
+          node.updatedAt = Date.now();
         }
         if (!draft.meta.titleCustomized && !draft.meta.sourceImxVersion && draft.rootIds[0] === nodeId) {
           const derivedTitle = getFirstCentralNodeTitle(draft);
@@ -3061,6 +3132,7 @@ export function createEditorStore(
           ? clonePlainValue(options.fallbackRepresentation)
           : undefined;
         node.text = resolveTextMirror(content, options?.fallbackRepresentation);
+        node.updatedAt = Date.now();
 
         if (!draft.meta.titleCustomized && !draft.meta.sourceImxVersion && draft.rootIds[0] === nodeId) {
           const derivedTitle = getFirstCentralNodeTitle(draft);
@@ -3166,7 +3238,11 @@ export function createEditorStore(
             ? 'Сдвиг одноранговых ветвей против часовой стрелки'
             : mode === 'sort-cw'
               ? 'Сортировка одноранговых ветвей по часовой стрелке'
-              : 'Сортировка одноранговых ветвей против часовой стрелки';
+              : mode === 'sort-ccw'
+                ? 'Сортировка одноранговых ветвей против часовой стрелки'
+                : mode === 'sort-created-cw'
+                  ? 'Сортировка ветвей по очерёдности создания по часовой стрелке'
+                  : 'Сортировка ветвей по очерёдности создания против часовой стрелки';
       let changed = false;
       applyDocRecipe(label, (draft) => {
         changed = reorderSiblingNodesInPlace(draft, nodeIds, mode);
@@ -3869,6 +3945,7 @@ export function createEditorStore(
                 ? getNextPaletteColor(draft, targetParent.id)
                 : targetParent.style.branchColor;
 
+            const dropPos: Point = { x: targetNode.geometry.x, y: targetNode.geometry.y };
             if (options?.arrangeOnCanvas) {
               let desiredPos: Point | null = null;
 
@@ -3955,12 +4032,19 @@ export function createEditorStore(
 
             targetParent.childrenIds.push(nodeId);
             targetNode.parentId = newParentId;
+            txMovedNodeStarts?.delete(nodeId);
             targetNode.geometry.capturePos = undefined;
             targetNode.geometry.controlPoints = undefined;
             targetNode.geometry.quadrantSlot =
               targetParent.kind === 'central'
                 ? resolveCartesianQuadrant(targetNode.geometry, targetParent.geometry)
                 : undefined;
+            if (orderedIds.length === 1 && targetParent.childrenIds.length >= 2) {
+              reorderMovedSiblingByLeafNeighborInPlace(draft, nodeId, dropPos, {
+                force: true,
+                referencePos: dropPos,
+              });
+            }
 
             for (const sid of getSubtreeIds(draft, nodeId, true)) {
               const sub = draft.nodes[sid];
@@ -4034,6 +4118,7 @@ export function createEditorStore(
           const topIds = getMinimalTopLevelNodeIds(draft, nodeIds);
           const movedTreeNodeIds = new Set<string>();
           const directlyMovedFreeRoots = new Set<string>();
+          const localMovedStarts = new Map<string, Point>();
 
           for (const rootId of topIds) {
             const target = draft.nodes[rootId];
@@ -4043,6 +4128,15 @@ export function createEditorStore(
             const inFreeSub = isFreeRoot || isInFreeSubtree(draft, rootId);
             if (isFreeRoot) {
               directlyMovedFreeRoots.add(rootId);
+            } else if (target.parentId) {
+              if (inTransaction && store.state.activeTransaction) {
+                if (!txMovedNodeStarts) txMovedNodeStarts = new Map();
+                if (!txMovedNodeStarts.has(rootId)) {
+                  txMovedNodeStarts.set(rootId, { x: target.geometry.x, y: target.geometry.y });
+                }
+              } else {
+                localMovedStarts.set(rootId, { x: target.geometry.x, y: target.geometry.y });
+              }
             }
 
             const parent = target.parentId ? draft.nodes[target.parentId] : undefined;
@@ -4101,6 +4195,10 @@ export function createEditorStore(
 
           if (directlyMovedFreeRoots.size > 0) {
             reanchorFreeNodesInDraft(draft, { targetIds: directlyMovedFreeRoots });
+          }
+
+          if (localMovedStarts.size > 0) {
+            applyLeafNeighborReorderingForStarts(draft, localMovedStarts);
           }
         },
         { inTransaction },
@@ -4980,13 +5078,18 @@ export function createEditorStore(
 
     focusNodeInViewport(
       nodeId: string,
-      canvasWidth: number,
-      canvasHeight: number,
+      canvasWidth?: number,
+      canvasHeight?: number,
       targetZoom?: number,
     ) {
       const node = store.state.doc.nodes[nodeId];
       if (!node) return;
       this.selectNode(nodeId);
+
+      const pane = getVisibleMapPaneSize();
+      const effWidth = typeof canvasWidth === 'number' && canvasWidth > 0 ? canvasWidth : pane.width;
+      const effHeight =
+        typeof canvasHeight === 'number' && canvasHeight > 0 ? canvasHeight : pane.height;
 
       // Разворачиваем свёрнутых предков, чтобы узел точно стал видимым
       const ancestorsToExpand: string[] = [];
@@ -5009,8 +5112,8 @@ export function createEditorStore(
 
       const startVp = { ...store.state.doc.viewport };
       const endZoom = targetZoom ?? Math.max(0.95, Math.min(1.4, startVp.zoom));
-      const endX = canvasWidth / 2 - node.geometry.x * endZoom;
-      const endY = canvasHeight / 2 - node.geometry.y * endZoom;
+      const endX = effWidth / 2 - node.geometry.x * endZoom;
+      const endY = effHeight / 2 - node.geometry.y * endZoom;
 
       if (
         typeof window === 'undefined' ||
@@ -5040,8 +5143,8 @@ export function createEditorStore(
 
     focusRelationshipInViewport(
       relId: string,
-      canvasWidth: number,
-      canvasHeight: number,
+      canvasWidth?: number,
+      canvasHeight?: number,
       targetZoom?: number,
     ) {
       const rel = store.state.doc.relationships?.find((r) => r.id === relId);
@@ -5049,6 +5152,11 @@ export function createEditorStore(
       const src = store.state.doc.nodes[rel.sourceNodeId];
       const tgt = store.state.doc.nodes[rel.targetNodeId];
       if (!src || !tgt) return;
+
+      const pane = getVisibleMapPaneSize();
+      const effWidth = typeof canvasWidth === 'number' && canvasWidth > 0 ? canvasWidth : pane.width;
+      const effHeight =
+        typeof canvasHeight === 'number' && canvasHeight > 0 ? canvasHeight : pane.height;
 
       this.selectRelationship(relId);
 
@@ -5076,8 +5184,8 @@ export function createEditorStore(
       const { midPoint } = computeRelationshipCurve(src, tgt, rel.curvatureOffset ?? -60);
       const startVp = { ...store.state.doc.viewport };
       const endZoom = targetZoom ?? Math.max(0.95, Math.min(1.4, startVp.zoom));
-      const endX = canvasWidth / 2 - midPoint.x * endZoom;
-      const endY = canvasHeight / 2 - midPoint.y * endZoom;
+      const endX = effWidth / 2 - midPoint.x * endZoom;
+      const endY = effHeight / 2 - midPoint.y * endZoom;
 
       if (
         typeof window === 'undefined' ||

@@ -37,6 +37,7 @@ import {
   FREE_NOTE_TONE_PALETTE,
   type FreeNoteTone,
   createId,
+  getEffectiveVisibleChildrenIds,
   isCentralRootNode,
   isFramelessPresentationNode,
   isFreeRootNode,
@@ -1092,6 +1093,26 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       >
                         <span>Сорт. А→Я ↺</span>
                       </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
+                        disabled={allLocked}
+                        onClick={() => editor.reorderSiblingNodes(targetIds, 'sort-created-cw')}
+                        title="Отсортировать одноранговые ветки по очерёдности создания (по часовой стрелке)"
+                      >
+                        <span>По созданию ↻</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
+                        disabled={allLocked}
+                        onClick={() => editor.reorderSiblingNodes(targetIds, 'sort-created-ccw')}
+                        title="Отсортировать одноранговые ветки по очерёдности создания (против часовой стрелки)"
+                      >
+                        <span>По созданию ↺</span>
+                      </button>
                     </div>
                   </div>
                 )}
@@ -1212,6 +1233,79 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     onChange={(e) => editor.updateNodeText(selectedNode.id, e.target.value)}
                   />
                 </div>
+
+                {(() => {
+                  const childIds = getEffectiveVisibleChildrenIds(doc, selectedNode.id);
+                  if (!canReorderSiblingNodes(doc, childIds)) return null;
+                  return (
+                    <div
+                      className="field-group"
+                      data-testid="parent-children-order-section"
+                    >
+                      <span className="field-label">
+                        Порядок дочерних ветвей ({childIds.length})
+                      </span>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
+                          onClick={() => editor.reorderSiblingNodes(childIds, 'rotate-ccw')}
+                          title="Сдвинуть дочерние ветви против часовой стрелки"
+                        >
+                          <RotateCcw size={13} />
+                          <span>Сдвиг ↺</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
+                          onClick={() => editor.reorderSiblingNodes(childIds, 'rotate-cw')}
+                          title="Сдвинуть дочерние ветви по часовой стрелке"
+                        >
+                          <RotateCw size={13} />
+                          <span>Сдвиг ↻</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
+                          onClick={() => editor.reorderSiblingNodes(childIds, 'sort-cw')}
+                          title="Отсортировать дочерние ветви (А→Я / 1→9) по часовой стрелке"
+                        >
+                          <span>А→Я ↻</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
+                          onClick={() => editor.reorderSiblingNodes(childIds, 'sort-ccw')}
+                          title="Отсортировать дочерние ветви (А→Я / 1→9) против часовой стрелки"
+                        >
+                          <span>А→Я ↺</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
+                          onClick={() => editor.reorderSiblingNodes(childIds, 'sort-created-cw')}
+                          title="Отсортировать дочерние ветви по очерёдности создания (по часовой стрелке)"
+                        >
+                          <span>По созданию ↻</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
+                          onClick={() => editor.reorderSiblingNodes(childIds, 'sort-created-ccw')}
+                          title="Отсортировать дочерние ветви по очерёдности создания (против часовой стрелки)"
+                        >
+                          <span>По созданию ↺</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </>
             )}
 

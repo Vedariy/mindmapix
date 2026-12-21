@@ -744,6 +744,22 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
               >
                 А→Я ↺
               </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-created-cw')}
+                title="Отсортировать сектора по очерёдности создания (по часовой стрелке)"
+              >
+                По созданию ↻
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-created-ccw')}
+                title="Отсортировать сектора по очерёдности создания (против часовой стрелки)"
+              >
+                По созданию ↺
+              </button>
             </>
           )}
         </div>

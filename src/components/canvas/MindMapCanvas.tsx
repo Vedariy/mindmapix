@@ -3626,8 +3626,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
                     // Узел развёрнут и имеет дочерние ветки:
                     // по умолчанию на развилке отображается спокойный нейтральный символ пульта (микро-розетка из 4 точек),
-                    // а при зажатом Alt он сменяется на инструмент сворачивания «−»
-                    if (node.kind === 'central' || isGizmoHost) {
+                    // а при зажатом Alt он сменяется на инструмент сворачивания «−».
+                    // Если Semantic LOD оптически втянул дочернюю листву, на этом же внешнем якоре уже стоит мембрана «·N».
+                    if (
+                      node.kind === 'central' ||
+                      isGizmoHost ||
+                      (semanticLod.retractedCountByHostId[id] ?? 0) > 0
+                    ) {
                       return null;
                     }
 

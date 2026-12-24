@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { Check, ChevronDown, Plus, Sparkles } from 'lucide-react';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { languages, useLanguage } from '../../core/model/interfaceLanguage';
+import { languages, setLanguage, useLanguage } from '../../core/model/interfaceLanguage';
 import type { Workspace } from '../../core/model/types';
 import './spaceMenu.css';
 
@@ -257,12 +257,14 @@ export function SpaceMenu({
 }
 
 export interface LanguageMenuProps {
-  value: keyof typeof languages;
-  onSelect: (lang: string) => void;
+  value?: keyof typeof languages;
+  onSelect?: (lang: string) => void;
+  variant?: 'portal' | 'toolbar';
 }
 
-export function LanguageMenu({ value, onSelect }: LanguageMenuProps) {
-  const { t } = useLanguage();
+export function LanguageMenu({ value, onSelect, variant = 'portal' }: LanguageMenuProps) {
+  const { lang, t } = useLanguage();
+  const activeValue = value ?? lang;
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -279,15 +281,16 @@ export function LanguageMenu({ value, onSelect }: LanguageMenuProps) {
 
   const choose = (id: string) => {
     setOpen(false);
-    onSelect(id);
+    if (onSelect) onSelect(id);
+    else setLanguage(id);
   };
 
   return (
     <div
       ref={rootRef}
-      className="home-language"
+      className={variant === 'toolbar' ? 'home-language is-toolbar' : 'home-language'}
       data-open={open || undefined}
-      data-language={value}
+      data-language={activeValue}
     >
       <button
         ref={triggerRef}
@@ -301,13 +304,13 @@ export function LanguageMenu({ value, onSelect }: LanguageMenuProps) {
         onClick={() => setOpen((prev) => !prev)}
         onKeyDown={onTriggerKeyDown}
       >
-        <span aria-hidden="true">{languages[value].split(' ')[0]}</span>
+        <span aria-hidden="true">{languages[activeValue].split(' ')[0]}</span>
       </button>
 
       {open && (
         <div
           ref={menuRef}
-          className="space-menu space-menu-lang"
+          className={`space-menu space-menu-lang${variant === 'toolbar' ? ' is-toolbar' : ''}`}
           data-align="end"
           onKeyDown={onMenuKeyDown}
         >
@@ -318,7 +321,7 @@ export function LanguageMenu({ value, onSelect }: LanguageMenuProps) {
             aria-label={t('Язык интерфейса')}
           >
             {Object.entries(languages).map(([id, label]) => {
-              const selected = value === id;
+              const selected = activeValue === id;
               const [flag, ...rest] = label.split(' ');
               return (
                 <button

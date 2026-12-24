@@ -19,6 +19,7 @@ import type {
 } from '../../core/gizmo';
 import type { AttachedFile, MapDocument, MindNode } from '../../core/model/types';
 import { useRegisteredInspectorSections } from '../../core/plugins/registry';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 
@@ -49,8 +50,9 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
   onOpenInspectorTab,
   onOpenAttachedFiles,
 }) => {
+  const { t, format } = useLanguage();
   const [subPanel, setSubPanel] = useState<'none' | 'brush' | 'attachments'>('none');
-  const [hoverHint, setHoverHint] = useState<string>('Выберите действие с узлом');
+  const [hoverHint, setHoverHint] = useState<string>(() => t('Выберите действие с узлом'));
   const pluginSections = useRegisteredInspectorSections();
   const uiDark = useResolvedUiDark();
   const isDark =
@@ -94,7 +96,9 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
     >
       <div className="popup-node-caption" title={node.text}>
         <span style={{ backgroundColor: node.style.branchColor }} aria-hidden="true" />
-        <strong>{node.text.trim() || (isCentral ? 'Центральная идея' : 'Узел без названия')}</strong>
+        <strong>
+          {node.text.trim() || (isCentral ? t('Центральная идея') : t('Узел без названия'))}
+        </strong>
       </div>
       <div className="popup-grid-3x3">
         {/* (1,1) Жёлтая: Конвертация Органическая ветка <-> Блок Box (для центра/свободного узла — дочерний блок или рамка) */}
@@ -105,14 +109,14 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
           onMouseEnter={() =>
             setHoverHint(
               isLocked
-                ? 'Узел заблокирован — снимите замок (🔒) в Кисти или Инспекторе'
+                ? t('Узел заблокирован — снимите замок (🔒) в Кисти или Инспекторе')
                 : isCentral || isFreeRoot
                   ? isFreeRoot && isFrameless
-                    ? 'Обернуть в рамку блока (Box)'
-                    : 'Добавить дочерний блок (Box)'
+                    ? t('Обернуть в рамку блока (Box)')
+                    : t('Добавить дочерний блок (Box)')
                   : node.kind === 'box'
-                    ? 'Преобразовать в органическую ветку'
-                    : 'Преобразовать в ветку-блок (Box)',
+                    ? t('Преобразовать в органическую ветку')
+                    : t('Преобразовать в ветку-блок (Box)'),
             )
           }
           onClick={() => {
@@ -152,7 +156,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
         <button
           type="button"
           className="popup-tile tile-lime"
-          onMouseEnter={() => setHoverHint('Провести стрелку связи (Relationship)')}
+          onMouseEnter={() => setHoverHint(t('Провести стрелку связи (Relationship)'))}
           onClick={() => {
             onStartConnectRelationship(node.id);
             onClose();
@@ -183,8 +187,8 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
           onMouseEnter={() =>
             setHoverHint(
               doc.settings.controlPointsVisible
-                ? 'Скрыть контрольные точки кривых'
-                : 'Настроить изгиб (контрольные точки)',
+                ? t('Скрыть контрольные точки кривых')
+                : t('Настроить изгиб (контрольные точки)'),
             )
           }
           onClick={() => {
@@ -216,7 +220,11 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
           className="popup-tile tile-red"
           disabled={!canDelete}
           onMouseEnter={() =>
-            setHoverHint(canDelete ? 'Удалить узел с поддеревом (Delete)' : 'Единственный центр нельзя удалить')
+            setHoverHint(
+              canDelete
+                ? t('Удалить узел с поддеревом (Delete)')
+                : t('Единственный центр нельзя удалить'),
+            )
           }
           onClick={() => {
             if (!canDelete) return;
@@ -246,12 +254,12 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
           onMouseEnter={() =>
             setHoverHint(
               !isCentral && isLocked
-                ? 'Узел заблокирован — снимите замок (🔒) в Кисти или Инспекторе'
+                ? t('Узел заблокирован — снимите замок (🔒) в Кисти или Инспекторе')
                 : isCentral
-                  ? 'Авто-выравнивание веток карты (Clean Up)'
+                  ? t('Авто-выравнивание веток карты (Clean Up)')
                   : isFreeRoot
-                    ? 'Сделать новой центральной идеей карты'
-                    : 'Вставить промежуточную родительскую ветку',
+                    ? t('Сделать новой центральной идеей карты')
+                    : t('Вставить промежуточную родительскую ветку'),
             )
           }
           onClick={() => {
@@ -281,8 +289,8 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
           onMouseEnter={() =>
             setHoverHint(
               hasBoundary
-                ? 'Убрать облачную границу поддерева'
-                : 'Обвести поддерево облачной границей (Boundary)',
+                ? t('Убрать облачную границу поддерева')
+                : t('Обвести поддерево облачной границей (Boundary)'),
             )
           }
           onClick={() => {
@@ -312,8 +320,8 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
           onMouseEnter={() =>
             setHoverHint(
               isLocked
-                ? 'Узел заблокирован — снимите замок (🔒) в Кисти или Инспекторе'
-                : 'Редактировать текст узла (F2)',
+                ? t('Узел заблокирован — снимите замок (🔒) в Кисти или Инспекторе')
+                : t('Редактировать текст узла (F2)'),
             )
           }
           onClick={() => {
@@ -335,7 +343,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
         <button
           type="button"
           className={`popup-tile tile-brown ${subPanel === 'brush' ? 'active-ring' : ''}`}
-          onMouseEnter={() => setHoverHint('Цвет ветки, шрифт и свёрнутость')}
+          onMouseEnter={() => setHoverHint(t('Цвет ветки, шрифт и свёрнутость'))}
           onClick={() => setSubPanel((p) => (p === 'brush' ? 'none' : 'brush'))}
         >
           <svg width="34" height="22" viewBox="0 0 34 22" fill="none">
@@ -354,7 +362,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
         <button
           type="button"
           className={`popup-tile tile-pink ${subPanel === 'attachments' ? 'active-ring' : ''}`}
-          onMouseEnter={() => setHoverHint('Иконки, заметки, ссылки и картинки')}
+          onMouseEnter={() => setHoverHint(t('Иконки, заметки, ссылки и картинки'))}
           onClick={() => setSubPanel((p) => (p === 'attachments' ? 'none' : 'attachments'))}
         >
           <svg width="34" height="22" viewBox="0 0 34 22" fill="none">
@@ -390,12 +398,12 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
                   if (isLocked) return;
                   editor.setBranchColor(node.id, hex);
                 }}
-                title={isLocked ? 'Узел заблокирован' : hex}
+                title={isLocked ? t('Узел заблокирован') : hex}
               />
             ))}
           </div>
           {isCentral && (
-            <div className="popup-central-shape-strip" role="group" aria-label="Форма центральной идеи">
+            <div className="popup-central-shape-strip" role="group" aria-label={t('Форма центральной идеи')}>
               {CENTRAL_SHAPES.map((meta) => {
                 const active = resolveCentralShape(node.style.centralShape) === meta.id;
                 const geom = buildCentralShapeGeometry(meta.id, 2.5, 2, 23, 14, 0);
@@ -405,8 +413,8 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
                     type="button"
                     disabled={isLocked}
                     className={`popup-shape-btn ${active ? 'active' : ''}`}
-                    title={`${meta.label} — ${meta.purpose}`}
-                    onMouseEnter={() => setHoverHint(`${meta.label}: ${meta.purpose}`)}
+                    title={`${t(meta.label)} — ${t(meta.purpose)}`}
+                    onMouseEnter={() => setHoverHint(`${t(meta.label)}: ${t(meta.purpose)}`)}
                     onClick={() => editor.setCentralShape(node.id, meta.id)}
                   >
                     <svg width="28" height="18" viewBox="0 0 28 18" fill="none" aria-hidden="true">
@@ -424,7 +432,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
             </div>
           )}
           {!isCentral && node.kind === 'box' && (
-            <div className="popup-shape-strip" role="group" aria-label="Фигура блока">
+            <div className="popup-shape-strip" role="group" aria-label={t('Фигура блока')}>
               {BOX_SHAPES.map((meta) => {
                 const active = resolveBoxShape(node.style.boxShape) === meta.id;
                 const geom = buildBoxShapeGeometry(meta.id, 2.5, 2, 23, 14, 0);
@@ -434,8 +442,8 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
                     type="button"
                     disabled={isLocked}
                     className={`popup-shape-btn ${active ? 'active' : ''}`}
-                    title={`${meta.label} — ${meta.purpose}`}
-                    onMouseEnter={() => setHoverHint(`${meta.label}: ${meta.purpose}`)}
+                    title={`${t(meta.label)} — ${t(meta.purpose)}`}
+                    onMouseEnter={() => setHoverHint(`${t(meta.label)}: ${t(meta.purpose)}`)}
                     onClick={() => editor.setBoxShape(node.id, meta.id)}
                   >
                     <svg width="28" height="18" viewBox="0 0 28 18" fill="none" aria-hidden="true">
@@ -480,30 +488,30 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
               <button
                 type="button"
                 className={`popup-chip ${node.collapsed ? 'active' : ''}`}
-                title="⌘/ · Alt+Клик — рекурсивно всё поддерево"
+                title={t('⌘/ · Alt+Клик — рекурсивно всё поддерево')}
                 onClick={(e) => editor.toggleCollapse(node.id, { recursive: e.altKey })}
               >
                 {node.collapsed
-                  ? `Развернуть (+${getDescendantCount(doc, node.id)})`
-                  : 'Свернуть'}
+                  ? format('Развернуть (+{count})', { count: getDescendantCount(doc, node.id) })
+                  : t('Свернуть')}
               </button>
             )}
             <button
               type="button"
               className={`popup-chip ${node.pinned ? 'active' : ''}`}
               disabled={isLocked}
-              title="Защищает ветку от авто-выравнивания Clean Up (Alt+P)"
+              title={t('Защищает ветку от авто-выравнивания Clean Up (Alt+P)')}
               onClick={() => editor.togglePin(node.id)}
             >
-              📌 {node.pinned ? 'Закреп.' : 'Pin'}
+              {node.pinned ? t('📌 Закреп.') : t('📌 Pin')}
             </button>
             <button
               type="button"
               className={`popup-chip ${isLocked ? 'active' : ''}`}
-              title="Блокирует любые ручные изменения узла (Alt+L)"
+              title={t('Блокирует любые ручные изменения узла (Alt+L)')}
               onClick={() => editor.toggleLock(node.id)}
             >
-              {isLocked ? '🔒 Заблок.' : '🔓 Lock'}
+              {isLocked ? t('🔒 Заблок.') : t('🔓 Lock')}
             </button>
             <button
               type="button"
@@ -513,7 +521,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
                 onClose();
               }}
             >
-              Ещё…
+              {t('Ещё…')}
             </button>
           </div>
         </div>
@@ -550,7 +558,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
                 onClose();
               }}
             >
-              📝 Заметка / 🔗 Ссылка / 🖼️ Картинка
+              {t('📝 Заметка / 🔗 Ссылка / 🖼️ Картинка')}
             </button>
           </div>
         </div>
@@ -569,7 +577,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
               marginBottom: 5,
             }}
           >
-            Дополнительные действия пульта
+            {t('Дополнительные действия пульта')}
           </div>
           <div className="popup-mini-actions">
             {overflowGizmoIntents.map((intent) => (
@@ -579,7 +587,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
                 className="popup-chip"
                 data-gizmo-overflow-action={intent.id}
                 disabled={Boolean(intent.disabled || !intent.onExecute)}
-                onMouseEnter={() => setHoverHint(intent.tooltip || intent.label)}
+                onMouseEnter={() => setHoverHint(t(intent.tooltip || intent.label))}
                 onClick={(e) => {
                   intent.onExecute?.(gizmoContext, {
                     shiftKey: e.shiftKey,
@@ -589,7 +597,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
                   });
                 }}
               >
-                {intent.label}
+                {t(intent.label)}
               </button>
             ))}
           </div>
@@ -623,14 +631,14 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
                 type="button"
                 className="popup-chip"
                 onMouseEnter={() =>
-                  setHoverHint('Превратить свободный узел в самостоятельную центральную идею')
+                  setHoverHint(t('Превратить свободный узел в самостоятельную центральную идею'))
                 }
                 onClick={() => {
                   editor.promoteFreeNodeToCentralIdea(node.id);
                   onClose();
                 }}
               >
-                ⭐ Сделать центральной идеей
+                {t('⭐ Сделать центральной идеей')}
               </button>
             )}
             {isCentral && doc.rootIds.length > 1 && (
@@ -638,14 +646,14 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
                 type="button"
                 className="popup-chip"
                 onMouseEnter={() =>
-                  setHoverHint('Сделать эту центральную идею свободным узлом на холсте')
+                  setHoverHint(t('Сделать эту центральную идею свободным узлом на холсте'))
                 }
                 onClick={() => {
                   editor.demoteCentralIdeaToFreeNode(node.id);
                   onClose();
                 }}
               >
-                🗒 Сделать свободным узлом
+                {t('🗒 Сделать свободным узлом')}
               </button>
             )}
           </div>

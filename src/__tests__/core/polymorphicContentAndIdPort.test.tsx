@@ -534,4 +534,339 @@ describe('Polymorphic Content (ContentPayload + FallbackRepresentation) & IdGene
     });
     container.remove();
   });
+
+  it('отражает размер и стиль шрифта узла на подписях изображений, медиа-узлов и FallbackRepresentation (холст и SVG-экспорт)', async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const doc = createEmptyMapDocument('Типографика медиа-подписей');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 1]);
+    await mapRepository.saveSingleAsset(doc.id, 'img-donate-1', pngBytes, 'image/png');
+
+    // 1. Безрамочный медиа-узел с картинкой на ветке (как на скриншоте пользователя)
+    const imgNodeId = editor.addChildNode(rootId, 'box', {
+      content: { type: 'image', assetId: 'img-donate-1', width: 220, height: 240 },
+      fallbackRepresentation: {
+        visual: { kind: 'asset', assetId: 'img-donate-1' },
+        text: 'Оформление страницы доната',
+      },
+      presentation: 'frameless-media',
+      assetMetas: [
+        {
+          id: 'img-donate-1',
+          mimeType: 'image/png',
+          byteSize: pngBytes.byteLength,
+          width: 220,
+          height: 240,
+        },
+      ],
+      startEdit: false,
+    })!;
+
+    // 2. Файловый и аудио-узел для проверки inline-подписей
+    const fileNodeId = editor.addChildNode(rootId, 'box', {
+      content: { type: 'file', assetId: 'file-spec-1', fileName: 'spec.pdf', mimeType: 'application/pdf' },
+      fallbackRepresentation: { visual: { kind: 'icon', icon: 'file' }, text: 'Спецификация' },
+      presentation: 'box',
+      startEdit: false,
+    })!;
+
+    editor.updateNodeStyle(imgNodeId, {
+      fontSize: 20,
+      fontFamily: 'Georgia',
+      bold: true,
+      italic: true,
+    });
+    editor.updateNodeStyle(fileNodeId, { fontSize: 18, bold: true });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(MindMapCanvas, {
+          editor,
+          spacePressed: false,
+          onOpenInspectorTab: () => {},
+        }),
+      );
+    });
+
+    // Проверяем безрамочную картинку: font-size=20, bold, italic, Georgia, подпись ниже картинки без наложения
+    const framelessImgGroup = container.querySelector(
+      `g[data-node-id="${imgNodeId}"] .media-image-widget`,
+    )!;
+    expect(framelessImgGroup).not.toBeNull();
+    const imgCaption = framelessImgGroup.querySelector('text')!;
+    expect(imgCaption).not.toBeNull();
+    expect(imgCaption.getAttribute('font-size')).toBe('20');
+    expect(imgCaption.getAttribute('font-weight')).toBe('700');
+    expect(imgCaption.getAttribute('font-style')).toBe('italic');
+    expect(imgCaption.getAttribute('font-family')).toBe('Georgia, sans-serif');
+    expect(imgCaption.textContent).toContain('Оформление');
+
+    const imgEl = framelessImgGroup.querySelector('image')!;
+    const imgBottom = Number(imgEl.getAttribute('y')) + Number(imgEl.getAttribute('height'));
+    const firstLineY = Number(
+      imgCaption.querySelector('tspan')?.getAttribute('y') ?? imgCaption.getAttribute('y'),
+    );
+    expect(firstLineY - 20 * 0.82).toBeGreaterThanOrEqual(imgBottom - 0.5);
+
+    // Проверяем файловый узел в рамке блока
+    const fileText = container.querySelector(
+      `g[data-node-id="${fileNodeId}"] .media-file-widget text`,
+    )!;
+    expect(fileText).not.toBeNull();
+    expect(fileText.getAttribute('font-size')).toBe('18');
+    expect(fileText.getAttribute('font-weight')).toBe('700');
+
+    // Проверяем SVG-экспорт безрамочного изображения
+    const standaloneFrameless = renderStandaloneSvg(editor.store.state.doc, {
+      'img-donate-1': pngBytes,
+    });
+    expect(standaloneFrameless).toContain('font-size="20"');
+    expect(standaloneFrameless).toContain('font-family="Georgia, sans-serif"');
+    expect(standaloneFrameless).toContain('font-style="italic"');
+
+    // Переключаем картинку в рамку блока («В рамке блока») и увеличиваем кегль до 26 px
+    await act(async () => {
+      editor.setNodesPresentation([imgNodeId], 'box');
+      editor.updateNodeStyle(imgNodeId, { fontSize: 26, bold: false, italic: false });
+    });
+    const boxedCaption = container.querySelector(
+      `g[data-node-id="${imgNodeId}"] .media-image-widget text`,
+    )!;
+    expect(boxedCaption.getAttribute('font-size')).toBe('26');
+    expect(boxedCaption.getAttribute('font-weight')).toBe('500');
+    expect(boxedCaption.getAttribute('font-style')).toBe('normal');
+
+    // Выключаем плагин media-content -> FallbackRepresentation также использует fontSize 26
+    await act(async () => {
+      setPluginEnabled('media-content', false);
+    });
+    const fallbackCaption = container.querySelector(
+      `g[data-node-id="${imgNodeId}"] .fallback-asset-rep text`,
+    )!;
+    expect(fallbackCaption).not.toBeNull();
+    expect(fallbackCaption.getAttribute('font-size')).toBe('26');
+    const standaloneFallback = renderStandaloneSvg(editor.store.state.doc, {
+      'img-donate-1': pngBytes,
+    });
+    expect(standaloneFallback).toContain('font-size="26"');
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('при вставке картинки из буфера прямо в открытый InlineEditor новой ветки (после Enter) превращает её в узел-картинку и сохраняет пользовательскую подпись', async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const doc = createEmptyMapDocument('Вставка картинки в редактируемую ветку');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+
+    const parentBoxId = editor.addChildNode(rootId, 'box', {
+      text: 'ссылка на виджет',
+      startEdit: false,
+    })!;
+    const firstBranchId = editor.addChildNode(parentBoxId, 'organic', {
+      text: 'https://example.com/widget',
+      startEdit: false,
+    })!;
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(MindMapCanvas, {
+          editor,
+          spacePressed: false,
+          onOpenInspectorTab: () => {},
+        }),
+      );
+    });
+
+    // 1. Пользователь нажимает Enter -> создаётся новая одноранговая органическая ветка с открытым InlineEditor
+    let siblingId = '';
+    await act(async () => {
+      siblingId = editor.addSiblingNode(firstBranchId)!;
+    });
+    expect(siblingId).toBeTruthy();
+    expect(editor.store.state.editingNodeId).toBe(siblingId);
+    expect(editor.store.state.doc.nodes[siblingId]!.kind).toBe('organic');
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.inline-editor-textarea')!;
+    expect(textarea).not.toBeNull();
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    const clipboardImage = new File([pngBytes], 'image.png', { type: 'image/png' });
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        files: [clipboardImage],
+        items: [],
+        getData: () => '',
+      },
+    });
+
+    await act(async () => {
+      textarea.dispatchEvent(pasteEvent);
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    const convertedNode = editor.store.state.doc.nodes[siblingId]!;
+    expect(convertedNode).toBeDefined();
+    expect(editor.store.state.editingNodeId).toBeNull();
+    expect(convertedNode.parentId).toBe(parentBoxId);
+    expect(convertedNode.kind).toBe('box');
+    expect(convertedNode.presentation).toBe('frameless-media');
+    expect(convertedNode.content?.type).toBe('image');
+    expect(convertedNode.fallbackRepresentation?.text).toBeUndefined();
+    expect(
+      container.querySelector(`g[data-node-id="${siblingId}"] .media-image-widget`),
+    ).not.toBeNull();
+
+    // 2. Если пользователь успел ввести свою подпись в InlineEditor и вставил картинку — подпись сохраняется!
+    let captionedSiblingId = '';
+    await act(async () => {
+      captionedSiblingId = editor.addSiblingNode(firstBranchId)!;
+    });
+    const textarea2 = container.querySelector<HTMLTextAreaElement>('textarea.inline-editor-textarea')!;
+    expect(textarea2).not.toBeNull();
+    const nativeValueSetter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )!.set!;
+    await act(async () => {
+      nativeValueSetter.call(textarea2, 'Скриншот виджета');
+      textarea2.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const pasteEvent2 = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent2, 'clipboardData', {
+      value: {
+        files: [new File([pngBytes], 'image.png', { type: 'image/png' })],
+        items: [],
+        getData: () => '',
+      },
+    });
+    await act(async () => {
+      textarea2.dispatchEvent(pasteEvent2);
+      await new Promise((r) => setTimeout(r, 80));
+    });
+
+    const captionedNode = editor.store.state.doc.nodes[captionedSiblingId]!;
+    expect(captionedNode.kind).toBe('box');
+    expect(captionedNode.presentation).toBe('frameless-media');
+    expect(captionedNode.content?.type).toBe('image');
+    expect(captionedNode.fallbackRepresentation?.text).toBe('Скриншот виджета');
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it('показывает пульт стиля прямо у InlineEditor при редактировании подписи картинки и меняет кегль/начертание/цвет без потери фокуса', async () => {
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+    const doc = createEmptyMapDocument('Пульт стиля в InlineEditor');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    await mapRepository.saveSingleAsset(doc.id, 'img-progress-1', pngBytes, 'image/png');
+
+    const imgNodeId = editor.addChildNode(rootId, 'box', {
+      content: { type: 'image', assetId: 'img-progress-1', width: 240, height: 200 },
+      fallbackRepresentation: {
+        visual: { kind: 'asset', assetId: 'img-progress-1' },
+        text: 'Прогресс-бар',
+      },
+      presentation: 'frameless-media',
+      assetMetas: [
+        {
+          id: 'img-progress-1',
+          mimeType: 'image/png',
+          byteSize: pngBytes.byteLength,
+          width: 240,
+          height: 200,
+        },
+      ],
+      startEdit: false,
+    })!;
+
+    editor.updateNodeStyle(imgNodeId, { fontSize: 16, bold: false, italic: false });
+    editor.startEditing(imgNodeId);
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = ReactDOM.createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(MindMapCanvas, {
+          editor,
+          spacePressed: false,
+          onOpenInspectorTab: () => {},
+        }),
+      );
+    });
+
+    const textarea = container.querySelector<HTMLTextAreaElement>('textarea.inline-editor-textarea')!;
+    const styleToolbar = container.querySelector<HTMLElement>('[data-testid="inline-style-toolbar"]')!;
+    expect(textarea).not.toBeNull();
+    expect(styleToolbar).not.toBeNull();
+    expect(styleToolbar.querySelector('[data-testid="inline-style-font-size"]')?.textContent).toBe(
+      '16 px',
+    );
+
+    const incBtn = styleToolbar.querySelector<HTMLButtonElement>('button[aria-label="Увеличить шрифт"]')!;
+    const boldBtn = styleToolbar.querySelector<HTMLButtonElement>('button[aria-label="Жирный"]')!;
+    const italicBtn = styleToolbar.querySelector<HTMLButtonElement>('button[aria-label="Курсив"]')!;
+    const textColorTrigger = styleToolbar.querySelector<HTMLButtonElement>(
+      'button[aria-label="Цвет текста"]',
+    )!;
+    const branchColorBtn = styleToolbar.querySelector<HTMLButtonElement>(
+      '[aria-label="Цвет ветки"] button.color-swatch:not(.selected)',
+    )!;
+
+    await act(async () => {
+      incBtn.click();
+    });
+    await act(async () => {
+      incBtn.click();
+      boldBtn.click();
+      italicBtn.click();
+      branchColorBtn.click();
+      textColorTrigger.click();
+    });
+
+    const textColorSwatch = styleToolbar.querySelector<HTMLButtonElement>(
+      '[aria-label="Цвет текста"] button[aria-label="Цвет текста #38bdf8"]',
+    )!;
+    expect(textColorSwatch).not.toBeNull();
+    await act(async () => {
+      textColorSwatch.click();
+    });
+
+    // Редактирование остаётся активным, а стиль применился вживую на узле и SVG-подписи
+    expect(editor.store.state.editingNodeId).toBe(imgNodeId);
+    const styledNode = editor.store.state.doc.nodes[imgNodeId]!;
+    expect(styledNode.style.fontSize).toBe(20);
+    expect(styledNode.style.bold).toBe(true);
+    expect(styledNode.style.italic).toBe(true);
+    expect(styledNode.style.textColor).toBe('#38bdf8');
+    expect(
+      container.querySelector(`g[data-node-id="${imgNodeId}"] .media-image-widget text`)?.getAttribute('font-size'),
+    ).toBe('20');
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });

@@ -2,6 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
 import { RotateCcw, X } from 'lucide-react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import {
   horizonField,
   horizonLanding,
@@ -35,6 +36,7 @@ export function useNoteTools(
   visible: boolean,
   externalDrag?: { light: number; over: boolean },
 ) {
+  const { t, format, locale } = useLanguage();
   const measureZone = () => horizonZone(window.innerWidth, window.innerHeight);
   const [zone, setZone] = useState(measureZone);
   useLayoutEffect(() => {
@@ -295,7 +297,7 @@ export function useNoteTools(
       setFall(undefined);
       closing.current = false;
       editor.current?.focus();
-      setError(action === 'map' ? 'Не удалось создать карту. Попробуйте ещё раз.' : 'Не удалось сохранить изменения. Попробуйте ещё раз.');
+      setError(action === 'map' ? t('Не удалось создать карту. Попробуйте ещё раз.') : t('Не удалось сохранить изменения. Попробуйте ещё раз.'));
     } finally {
       setBusy(false);
     }
@@ -373,14 +375,14 @@ export function useNoteTools(
         note.text +
         (fromEdge && noteTime(note)
           ? ' · ' +
-            new Date(noteTime(note)).toLocaleString('ru-RU', {
+            new Date(noteTime(note)).toLocaleString(locale, {
               dateStyle: 'medium',
               timeStyle: 'short',
             })
           : '') +
-        ' · Изменить — двойной клик или F2 · ' +
-        (fromEdge ? 'К центру' : 'К краю') +
-        ' — пробел',
+        ' · ' + t('Изменить — двойной клик или F2') + ' · ' +
+        (fromEdge ? t('К центру') : t('К краю')) +
+        ' — ' + t('пробел'),
       onPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
         if (!e.isPrimary || e.button !== 0 || busy) return;
         const button = e.currentTarget;
@@ -478,10 +480,10 @@ export function useNoteTools(
         className="note-horizon"
         title={
           stars
-            ? 'Корзина · Перетащите заметку или звезду. Карта останется в библиотеке.'
-            : 'Корзина · Перетащите сюда заметку'
+            ? t('Корзина · Перетащите заметку или звезду. Карта останется в библиотеке.')
+            : t('Корзина · Перетащите сюда заметку')
         }
-        aria-label={`Корзина · ${total}`}
+        aria-label={`${t('Корзина')} · ${total}`}
         onClick={() => {
           setError('');
           setPanel('trash');
@@ -495,7 +497,7 @@ export function useNoteTools(
     </>
   );
   const shelf = peripheral && (
-    <div ref={shore} className="note-shore" role="region" aria-label="Прежние заметки">
+    <div ref={shore} className="note-shore" role="region" aria-label={t('Прежние заметки')}>
       <div>
         {previous
           .filter((n) => slots.has(n.id))
@@ -606,10 +608,10 @@ export function useNoteTools(
           </svg>
           <textarea
             ref={editor}
-            aria-label="Текст заметки"
+            aria-label={t('Текст заметки')}
             value={text}
             readOnly={!editing || busy}
-            title={editing ? undefined : 'Изменить — двойной клик или F2'}
+            title={editing ? undefined : t('Изменить — двойной клик или F2')}
             rows={4}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -629,8 +631,8 @@ export function useNoteTools(
               <button
                 type="button"
                 className="pebble-map"
-                title="Сделать картой"
-                aria-label="Сделать картой"
+                title={t('Сделать картой')}
+                aria-label={t('Сделать картой')}
                 disabled={busy || !text.trim()}
                 onClick={() => void change(panel.note, 'map')}
               >
@@ -645,7 +647,7 @@ export function useNoteTools(
         <dialog
           ref={modal}
           className="note-editor"
-          aria-label="Корзина"
+          aria-label={t('Корзина')}
           onCancel={(e) => {
             e.preventDefault();
             if (!busy) setPanel(undefined);
@@ -653,33 +655,32 @@ export function useNoteTools(
           onKeyDown={(e) => e.stopPropagation()}
         >
           <header>
-            Корзина
-            <button aria-label="Закрыть" disabled={busy} onClick={() => setPanel(undefined)}>
+            {t('Корзина')}
+            <button aria-label={t('Закрыть')} disabled={busy} onClick={() => setPanel(undefined)}>
               <X />
             </button>
           </header>
           {stars?.error && <p role="alert">{stars.error}</p>}
           {stars && (stars.visible.length > 0 || stars.archived.length > 0) && (
-            <p>Перетащите звезду в кольцо, чтобы убрать её с неба. Карта останется в библиотеке.</p>
+            <p>{t('Перетащите звезду в кольцо, чтобы убрать её с неба. Карта останется в библиотеке.')}</p>
           )}
           {stars?.archived.map((m) => (
             <div key={m.id} className="note-restore">
-              <span>Карта · {m.title}</span>
+              <span>{format('Карта · {title}', { title: m.title })}</span>
               <button
-                aria-label={'Восстановить карту «' + m.title + '»'}
+                aria-label={format('Восстановить карту «{title}»', { title: m.title })}
                 onClick={() => {
                   if (stars.restore(m.id) && total === 1) setPanel(undefined);
                 }}
               >
                 <RotateCcw />
-                Восстановить
+                {t('Восстановить')}
               </button>
             </div>
           ))}
           {!total && (
             <p>
-              Перетащите заметку к тёмному кольцу, чтобы убрать её с поля. Здесь её можно будет
-              восстановить.
+              {t('Перетащите заметку к тёмному кольцу, чтобы убрать её с поля. Здесь её можно будет восстановить.')}
             </p>
           )}
           {trash.map((n) => (
@@ -687,11 +688,11 @@ export function useNoteTools(
               <span>{n.text}</span>
               <button
                 disabled={busy}
-                aria-label={'Восстановить «' + n.text + '»'}
+                aria-label={format('Восстановить «{text}»', { text: n.text })}
                 onClick={() => void change(n, 'restore')}
               >
                 <RotateCcw />
-                Восстановить
+                {t('Восстановить')}
               </button>
             </div>
           ))}

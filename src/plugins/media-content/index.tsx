@@ -5,7 +5,13 @@ import { Store } from '@tanstack/store';
 import { FolderOpen, Globe, ImageIcon, Type, X } from 'lucide-react';
 import { requestWebResource, resourceAddress, webAddress } from '../../core/plugins/webResource';
 import React, { useEffect, useRef, useState } from 'react';
-import { BUILTIN_FALLBACK_ICON_SPECS } from '../../core/geometry/fallbackVisuals';
+import {
+  BUILTIN_FALLBACK_ICON_SPECS,
+  type ContentCaptionLayout,
+  fitSingleLineText,
+  layoutContentCaption,
+  resolveContentTypography,
+} from '../../core/geometry/fallbackVisuals';
 import {
   computeBoxDimensions,
   estimateTextWidth,
@@ -27,7 +33,7 @@ import {
   isFreeRootNode,
 } from '../../core/model/document';
 import type { AssetMeta, AttachedFile, MapDocument, MindNode, Point } from '../../core/model/types';
-import type { MindMapixPlugin } from '../../core/plugins/types';
+import type { ContentTextStyle, MindMapixPlugin } from '../../core/plugins/types';
 import type { EditorController } from '../../core/store/editorStore';
 import {
   getCachedAssetObjectUrl,
@@ -104,22 +110,44 @@ function stripFileExtension(name: string): string {
   return name.replace(/\.[a-z0-9]{1,6}$/i, '').trim();
 }
 
-/**
- * Компактно сокращает длинное имя файла по середине, сохраняя расширение (`.zip`, `.pdf`, `.mp3`).
- */
-function formatCompactFileName(rawName: string, maxChars = 22): string {
-  const trimmed = rawName.trim();
-  if (trimmed.length <= maxChars) return trimmed;
-  const dotIdx = trimmed.lastIndexOf('.');
-  if (dotIdx > 0 && trimmed.length - dotIdx <= 7) {
-    const ext = trimmed.slice(dotIdx); // например ".zip"
-    const stem = trimmed.slice(0, dotIdx);
-    const budget = Math.max(6, maxChars - ext.length - 1);
-    const head = Math.ceil(budget * 0.65);
-    const tail = Math.max(2, budget - head);
-    return `${stem.slice(0, head)}…${stem.slice(-tail)}${ext}`;
-  }
-  return `${trimmed.slice(0, maxChars - 1)}…`;
+function renderCaptionWorldSvg(cap: ContentCaptionLayout, textColor: string): React.ReactNode {
+  return (
+    <text
+      x={0}
+      y={cap.lines.length === 1 ? cap.firstBaselineY : undefined}
+      textAnchor="middle"
+      fontFamily={`${cap.fontFamily}, sans-serif`}
+      fontSize={cap.fontSize}
+      fontWeight={cap.fontWeight}
+      fontStyle={cap.fontStyle}
+      fill={textColor}
+      fillOpacity={cap.opacity}
+      pointerEvents="none"
+    >
+      {cap.lines.length === 1
+        ? cap.lines[0]
+        : cap.lines.map((ln, idx) => (
+            <tspan key={idx} x={0} y={cap.firstBaselineY + idx * cap.lineHeight}>
+              {ln}
+            </tspan>
+          ))}
+    </text>
+  );
+}
+
+function buildCaptionStandaloneSvg(cap: ContentCaptionLayout | null, textColor: string): string {
+  if (!cap) return '';
+  const inner =
+    cap.lines.length === 1
+      ? escapeXml(cap.lines[0]!)
+      : cap.lines
+          .map(
+            (ln, idx) =>
+              `<tspan x="0" y="${(cap.firstBaselineY + idx * cap.lineHeight).toFixed(1)}">${escapeXml(ln)}</tspan>`,
+          )
+          .join('');
+  const yAttr = cap.lines.length === 1 ? ` y="${cap.firstBaselineY.toFixed(1)}"` : '';
+  return `<text x="0"${yAttr} text-anchor="middle" font-family="${escapeXml(cap.fontFamily)}, sans-serif" font-size="${cap.fontSize}" font-weight="${cap.fontWeight}" font-style="${cap.fontStyle}" fill="${escapeXml(textColor)}">${inner}</text>`;
 }
 
 function isRealBrowserMediaDecoderAvailable(): boolean {
@@ -507,16 +535,35 @@ export async function ingestFileToContentUnit(
  * Компактный медальон векторного глифа (с опциональным именем файла под иконкой, без внешней рамки в покое)
  * для нетекстового «Свободного узла», не представимого в виде картинки (динамик, видео без кадра, zip-архив, файл, таблица, код).
  */
-function measureFreeGlyphDimensions(rawLabel?: string): { width: number; height: number } {
+function measureFreeGlyphDimensions(
+  rawLabel?: string,
+  textStyle?: ContentTextStyle,
+): { width: number; height: number } {
   const clean = rawLabel?.trim() ?? '';
   if (!clean) {
     return { width: 56, height: 56 };
   }
-  const shortLabel = formatCompactFileName(clean, 24);
-  const lw = estimateTextWidth(shortLabel, 11.5, 'Inter', true);
+  const typo = resolveContentTypography(textStyle, 11.5);
+  const lw = estimateTextWidth(
+    clean,
+    typo.fontSize,
+    typo.fontFamily,
+    typo.fontWeight,
+    typo.fontStyle === 'italic',
+  );
+  const width = Math.max(68, Math.min(280, Math.ceil(lw + 16)));
+  const cap = layoutContentCaption({
+    text: clean,
+    maxWidth: width - 8,
+    containerHeight: 1000,
+    minVisualHeight: 0,
+    bottomPad: 5,
+    textStyle,
+    defaultFontSize: 11.5,
+  });
   return {
-    width: Math.max(68, Math.min(184, Math.ceil(lw + 16))),
-    height: 74,
+    width,
+    height: Math.max(74, 50 + (cap ? cap.bandHeight : 22)),
   };
 }
 
@@ -528,25 +575,35 @@ const FreeNodeGlyphMedallionSvg: React.FC<{
   label?: string;
   accentColor: string;
   textColor: string;
+  textStyle?: ContentTextStyle;
   isDark: boolean;
   isActive?: boolean;
   onActivate?: () => void;
 }> = ({
   widgetKind,
   icon,
+  width,
   height,
   label,
   accentColor,
   textColor,
+  textStyle,
   isDark,
   isActive = false,
   onActivate,
 }) => {
   const downRef = useRef<{ x: number; y: number } | null>(null);
   const spec = BUILTIN_FALLBACK_ICON_SPECS[icon] ?? BUILTIN_FALLBACK_ICON_SPECS.file;
-  const cleanLabel = label?.trim() ?? '';
-  const hasLabel = cleanLabel.length > 0;
-  const shortLabel = hasLabel ? formatCompactFileName(cleanLabel, 24) : '';
+  const cap = layoutContentCaption({
+    text: label,
+    maxWidth: Math.max(44, width - 8),
+    containerHeight: height,
+    minVisualHeight: Math.min(48, Math.round(height * 0.52)),
+    bottomPad: 5,
+    textStyle,
+    defaultFontSize: 11.5,
+  });
+  const hasLabel = Boolean(cap);
 
   const badgeSize = hasLabel ? 46 : 52;
   const badgeCy = hasLabel ? -height / 2 + badgeSize / 2 + 2 : 0;
@@ -613,20 +670,7 @@ const FreeNodeGlyphMedallionSvg: React.FC<{
           />
         ))}
       </g>
-      {hasLabel && (
-        <text
-          x={0}
-          y={height / 2 - 5}
-          textAnchor="middle"
-          fontFamily="Inter, sans-serif"
-          fontSize={11.5}
-          fontWeight={600}
-          fill={textColor}
-          pointerEvents="none"
-        >
-          {shortLabel}
-        </text>
-      )}
+      {cap && renderCaptionWorldSvg(cap, textColor)}
     </g>
   );
 };
@@ -640,8 +684,9 @@ const FreeNodeAudioGlyphSvg: React.FC<{
   height: number;
   accentColor: string;
   textColor: string;
+  textStyle?: ContentTextStyle;
   isDark: boolean;
-}> = ({ doc, ownerId, assetId, label, width, height, accentColor, textColor, isDark }) => {
+}> = ({ doc, ownerId, assetId, label, width, height, accentColor, textColor, textStyle, isDark }) => {
   const playingOwnerId = useStore(mediaPlaybackStore, (s) => s.playingAudioOwnerId);
   const isPlaying = playingOwnerId === ownerId;
   const hasLocalBlob = Boolean(getCachedAssetObjectUrl(doc.id, assetId));
@@ -655,6 +700,7 @@ const FreeNodeAudioGlyphSvg: React.FC<{
       label={label}
       accentColor={accentColor}
       textColor={textColor}
+      textStyle={textStyle}
       isDark={isDark}
       isActive={isPlaying}
       onActivate={
@@ -674,6 +720,7 @@ const FreeNodeVideoFrameSvg: React.FC<{
   width: number;
   height: number;
   textColor: string;
+  textStyle?: ContentTextStyle;
   isDark: boolean;
 }> = ({
   doc,
@@ -685,15 +732,23 @@ const FreeNodeVideoFrameSvg: React.FC<{
   width,
   height,
   textColor,
+  textStyle,
   isDark,
 }) => {
   const downRef = useRef<{ x: number; y: number } | null>(null);
   const hasVideoBlob = Boolean(getCachedAssetObjectUrl(doc.id, assetId));
   const durBadge = formatMediaDuration(durationSec);
   const cleanLabel = label?.trim() ?? '';
-  const hasCaption = cleanLabel.length > 0;
+  const cap = layoutContentCaption({
+    text: cleanLabel,
+    maxWidth: Math.max(44, width - 8),
+    containerHeight: height,
+    bottomPad: 4,
+    textStyle,
+    defaultFontSize: 11,
+  });
   const frameW = width;
-  const frameH = Math.max(40, height - (hasCaption ? 20 : 0));
+  const frameH = Math.max(40, height - (cap ? cap.bandHeight : 0));
   const frameY = -height / 2;
   const clipId = `free-vid-clip-${ownerId}`;
 
@@ -776,20 +831,7 @@ const FreeNodeVideoFrameSvg: React.FC<{
           </text>
         </g>
       )}
-      {hasCaption && (
-        <text
-          x={0}
-          y={height / 2 - 4}
-          textAnchor="middle"
-          fontFamily="Inter, sans-serif"
-          fontSize={11}
-          fontWeight={600}
-          fill={textColor}
-          pointerEvents="none"
-        >
-          {formatCompactFileName(cleanLabel, 26)}
-        </text>
-      )}
+      {cap && renderCaptionWorldSvg(cap, textColor)}
     </g>
   );
 };
@@ -803,22 +845,33 @@ const AudioWidgetWorldSvg: React.FC<{
   width: number;
   accentColor: string;
   textColor: string;
+  textStyle?: ContentTextStyle;
   isDark: boolean;
-}> = ({ doc, ownerId, assetId, durationSec, label, width, accentColor, textColor, isDark }) => {
+}> = ({ doc, ownerId, assetId, durationSec, label, width, accentColor, textColor, textStyle, isDark }) => {
   const playingOwnerId = useStore(mediaPlaybackStore, (s) => s.playingAudioOwnerId);
   const isPlaying = playingOwnerId === ownerId;
   const hasLocalBlob = Boolean(getCachedAssetObjectUrl(doc.id, assetId));
+  const typo = resolveContentTypography(textStyle, 11.5);
 
   const durText = formatMediaDuration(durationSec);
   const displayCaption =
     label && durText && label !== durText
       ? `${durText} · ${label}`
       : label || durText || 'Аудио';
-  const clipped = displayCaption.length > 20 ? `${displayCaption.slice(0, 19)}…` : displayCaption;
 
   const btnCx = -width / 2 + 18;
   const barsStart = btnCx + 20;
   const barHeights = [7, 13, 18, 10, 16, 11, 6];
+  const textX = barsStart + barHeights.length * 4.5 + 5;
+  const availTextW = Math.max(24, width / 2 - textX - 4);
+  const clipped = fitSingleLineText(
+    displayCaption,
+    availTextW,
+    typo.fontSize,
+    typo.fontFamily,
+    typo.fontWeight,
+    typo.fontStyle === 'italic',
+  );
 
   return (
     <g className="media-audio-widget" data-media-widget="audio">
@@ -880,13 +933,15 @@ const AudioWidgetWorldSvg: React.FC<{
       ))}
 
       <text
-        x={barsStart + barHeights.length * 4.5 + 5}
-        y={4}
+        x={textX}
+        y={Math.round(typo.fontSize * 0.35 * 10) / 10}
         textAnchor="start"
-        fontFamily="Inter, sans-serif"
-        fontSize={11.5}
-        fontWeight={600}
+        fontFamily={`${typo.fontFamily}, sans-serif`}
+        fontSize={typo.fontSize}
+        fontWeight={typo.fontWeight}
+        fontStyle={typo.fontStyle}
         fill={textColor}
+        fillOpacity={typo.opacity}
         pointerEvents="none"
       >
         {clipped}
@@ -906,6 +961,7 @@ const VideoWidgetWorldSvg: React.FC<{
   height: number;
   accentColor: string;
   textColor: string;
+  textStyle?: ContentTextStyle;
   isDark: boolean;
 }> = ({
   doc,
@@ -918,15 +974,23 @@ const VideoWidgetWorldSvg: React.FC<{
   height,
   accentColor,
   textColor,
+  textStyle,
   isDark,
 }) => {
   const posterUrl = posterAssetId ? getCachedAssetObjectUrl(doc.id, posterAssetId) : null;
   const hasVideoBlob = Boolean(getCachedAssetObjectUrl(doc.id, assetId));
   const durBadge = formatMediaDuration(durationSec);
-  const hasCaption = Boolean(label?.trim());
+  const cap = layoutContentCaption({
+    text: label,
+    maxWidth: Math.max(44, width - 8),
+    containerHeight: height,
+    bottomPad: 4,
+    textStyle,
+    defaultFontSize: 11,
+  });
   const frameW = Math.max(64, width - 8);
-  const frameH = Math.max(40, height - (hasCaption ? 22 : 6));
-  const frameY = hasCaption ? -height / 2 + 3 : -frameH / 2;
+  const frameH = Math.max(40, height - (cap ? cap.bandHeight + 3 : 6));
+  const frameY = cap ? -height / 2 + 3 : -frameH / 2;
 
   return (
     <g className="media-video-widget" data-media-widget="video">
@@ -1005,20 +1069,7 @@ const VideoWidgetWorldSvg: React.FC<{
         </g>
       )}
 
-      {hasCaption && (
-        <text
-          x={0}
-          y={height / 2 - 4}
-          textAnchor="middle"
-          fontFamily="Inter, sans-serif"
-          fontSize={11}
-          fontWeight={600}
-          fill={textColor}
-          pointerEvents="none"
-        >
-          {label!.length > 22 ? `${label!.slice(0, 21)}…` : label}
-        </text>
-      )}
+      {cap && renderCaptionWorldSvg(cap, textColor)}
     </g>
   );
 };
@@ -1339,13 +1390,21 @@ function buildStandaloneFreeNodeGlyphSvg(params: {
   label?: string;
   accentColor: string;
   textColor: string;
+  textStyle?: ContentTextStyle;
   isDark: boolean;
 }): string {
-  const { cssClass, icon, height, label, accentColor, textColor, isDark } = params;
+  const { cssClass, icon, width, height, label, accentColor, textColor, textStyle, isDark } = params;
   const spec = BUILTIN_FALLBACK_ICON_SPECS[icon] ?? BUILTIN_FALLBACK_ICON_SPECS.file;
-  const cleanLabel = label?.trim() ?? '';
-  const hasLabel = cleanLabel.length > 0;
-  const shortLabel = hasLabel ? formatCompactFileName(cleanLabel, 24) : '';
+  const cap = layoutContentCaption({
+    text: label,
+    maxWidth: Math.max(44, width - 8),
+    containerHeight: height,
+    minVisualHeight: Math.min(48, Math.round(height * 0.52)),
+    bottomPad: 5,
+    textStyle,
+    defaultFontSize: 11.5,
+  });
+  const hasLabel = Boolean(cap);
   const badgeSize = hasLabel ? 46 : 52;
   const badgeCy = hasLabel ? -height / 2 + badgeSize / 2 + 2 : 0;
   const iconScale = hasLabel ? 1.04 : 1.16;
@@ -1360,9 +1419,7 @@ function buildStandaloneFreeNodeGlyphSvg(params: {
       `<path d="${d}" fill="none" stroke="${escapeXml(accentColor)}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />`,
     );
   }
-  const labelSvg = hasLabel
-    ? `<text x="0" y="${(height / 2 - 5).toFixed(1)}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="${escapeXml(textColor)}">${escapeXml(shortLabel)}</text>`
-    : '';
+  const labelSvg = buildCaptionStandaloneSvg(cap, textColor);
   return `<g class="${cssClass}" data-free-node-glyph="${icon}"><rect x="${(-badgeSize / 2).toFixed(1)}" y="${(badgeCy - badgeSize / 2).toFixed(1)}" width="${badgeSize}" height="${badgeSize}" rx="14" fill="${bg}" stroke="${escapeXml(accentColor)}" stroke-width="1.6" /><g transform="translate(0, ${badgeCy.toFixed(1)}) scale(${iconScale})">${iconParts.join('')}</g>${labelSvg}</g>`;
 }
 
@@ -1372,10 +1429,17 @@ export async function ingestExternalFilesOntoCanvas(params: {
   files: File[];
   worldPoint: Point;
   targetNodeId: string | null;
+  replaceNodeId?: string | null;
+  captionOverride?: string;
   source: 'drop' | 'paste' | 'picker';
 }): Promise<boolean> {
-  const { doc, editor, files, worldPoint, targetNodeId, source } = params;
+  const { doc, editor, files, worldPoint, targetNodeId, replaceNodeId, captionOverride, source } =
+    params;
   let handledCount = 0;
+  let pendingReplaceNodeId =
+    replaceNodeId && doc.nodes[replaceNodeId] && !doc.nodes[replaceNodeId]!.locked
+      ? replaceNodeId
+      : null;
   const canAttachToTargetTreeNode = Boolean(
     targetNodeId &&
       doc.nodes[targetNodeId] &&
@@ -1425,6 +1489,30 @@ export async function ingestExternalFilesOntoCanvas(params: {
       unit.fallbackRepresentation,
       false,
     );
+
+    if (pendingReplaceNodeId) {
+      const targetId = pendingReplaceNodeId;
+      pendingReplaceNodeId = null;
+      const existingNode = editor.store.state.doc.nodes[targetId];
+      if (existingNode && !existingNode.locked) {
+        const trimmedCaption = captionOverride?.trim();
+        const mergedFallback: FallbackRepresentation = trimmedCaption
+          ? { ...unit.fallbackRepresentation, text: trimmedCaption }
+          : unit.fallbackRepresentation;
+        editor.setNodeContent(targetId, unit.content, {
+          fallbackRepresentation: mergedFallback,
+          assetMetas: allAssetMetas,
+          kind: existingNode.kind === 'central' ? undefined : 'box',
+          presentation: existingNode.kind === 'central' ? undefined : presentation,
+          attachedFiles,
+        });
+        editor.selectNode(targetId);
+        if (isFreeRootNode(editor.store.state.doc, targetId)) {
+          lastCreatedFreeId = targetId;
+        }
+        continue;
+      }
+    }
 
     if (canAttachToTargetTreeNode && targetNodeId) {
       editor.addChildNode(targetNodeId, 'box', {
@@ -1580,14 +1668,24 @@ export const mediaContentPlugin: MindMapixPlugin = {
     {
       id: 'builtin-media-content-handler',
       contentTypes: ['image', 'audio', 'video', 'file', 'link'],
-      measure: ({ doc, content, fallback, surface }) => {
+      measure: ({ doc, content, fallback, surface, textStyle }) => {
         const isFreeSurface = surface === 'sticky-leaflet';
         const caption = fallback.text?.trim() ?? '';
-        const captionW = caption ? estimateTextWidth(caption, 11.5, 'Inter', true) : 0;
+        const capTypo = resolveContentTypography(textStyle, 11);
+        const capItalic = capTypo.fontStyle === 'italic';
+        const captionW = caption
+          ? estimateTextWidth(
+              caption,
+              capTypo.fontSize,
+              capTypo.fontFamily,
+              capTypo.fontWeight,
+              capItalic,
+            )
+          : 0;
 
         if (content.type === 'image') {
           if (isFreeSurface && !getCachedAssetObjectUrl(doc.id, content.assetId)) {
-            return measureFreeGlyphDimensions(caption);
+            return measureFreeGlyphDimensions(caption, textStyle);
           }
           const meta = doc.assets[content.assetId];
           const rawW = content.width ?? meta?.width ?? 160;
@@ -1598,29 +1696,59 @@ export const mediaContentPlugin: MindMapixPlugin = {
           const imgW = Math.max(56, Math.round(rawW * scale));
           const imgH = Math.max(44, Math.round(rawH * scale));
           if (isFreeSurface) {
-            const shortCap = caption ? formatCompactFileName(caption, 26) : '';
-            const shortCapW = shortCap ? estimateTextWidth(shortCap, 11, 'Inter', true) : 0;
+            if (!caption) {
+              return { width: imgW, height: imgH };
+            }
+            const width = Math.max(imgW, Math.min(Math.max(260, imgW, 340), Math.ceil(captionW + 16)));
+            const cap = layoutContentCaption({
+              text: caption,
+              maxWidth: width - 8,
+              containerHeight: 1000,
+              minVisualHeight: 0,
+              bottomPad: 4,
+              textStyle,
+              defaultFontSize: 11,
+            });
             return {
-              width: shortCap ? Math.max(imgW, Math.min(228, Math.ceil(shortCapW + 16))) : imgW,
-              height: imgH + (shortCap ? 20 : 0),
+              width,
+              height: imgH + (cap ? cap.bandHeight : 0),
             };
           }
+          const maxBoxCapW = surface === 'node-organic' ? 220 : Math.max(imgW + 10, 320);
+          const width = Math.max(imgW + 10, Math.min(maxBoxCapW, Math.ceil(captionW + 22)));
+          const cap = layoutContentCaption({
+            text: caption,
+            maxWidth: width - 8,
+            containerHeight: 1000,
+            minVisualHeight: 0,
+            bottomPad: 5,
+            textStyle,
+            defaultFontSize: 11,
+          });
           return {
-            width: Math.max(imgW + 10, Math.min(196, Math.ceil(captionW + 22))),
-            height: imgH + (caption ? 24 : 8),
+            width,
+            height: imgH + (cap ? cap.bandHeight + 4 : 8),
           };
         }
 
         if (content.type === 'audio') {
           if (isFreeSurface) {
-            return measureFreeGlyphDimensions(caption);
+            return measureFreeGlyphDimensions(caption, textStyle);
           }
+          const typo = resolveContentTypography(textStyle, 11.5);
           const dur = formatMediaDuration(content.durationSec);
           const display = caption || dur || 'Аудио';
-          const textW = estimateTextWidth(display, 11.5, 'Inter', true);
+          const textW = estimateTextWidth(
+            display,
+            typo.fontSize,
+            typo.fontFamily,
+            typo.fontWeight,
+            typo.fontStyle === 'italic',
+          );
+          const baseH = surface === 'node-organic' ? 38 : 44;
           return {
-            width: Math.max(138, Math.min(210, Math.ceil(78 + textW + 16))),
-            height: surface === 'node-organic' ? 38 : 44,
+            width: Math.max(138, Math.min(340, Math.ceil(78 + textW + 16))),
+            height: Math.max(baseH, Math.ceil(typo.fontSize * 1.5 + 16)),
           };
         }
 
@@ -1630,7 +1758,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
               content.posterAssetId && getCachedAssetObjectUrl(doc.id, content.posterAssetId),
             );
             if (!hasPoster) {
-              return measureFreeGlyphDimensions(caption);
+              return measureFreeGlyphDimensions(caption, textStyle);
             }
             const pMeta = content.posterAssetId ? doc.assets[content.posterAssetId] : undefined;
             const rawW = content.width ?? pMeta?.width ?? 176;
@@ -1638,39 +1766,76 @@ export const mediaContentPlugin: MindMapixPlugin = {
             const scale = Math.min(1, 236 / Math.max(1, rawW), 176 / Math.max(1, rawH));
             const frameW = Math.max(88, Math.round(rawW * scale));
             const frameH = Math.max(56, Math.round(rawH * scale));
-            const shortCap = caption ? formatCompactFileName(caption, 26) : '';
-            const shortCapW = shortCap ? estimateTextWidth(shortCap, 11, 'Inter', true) : 0;
+            if (!caption) {
+              return { width: frameW, height: frameH };
+            }
+            const width = Math.max(frameW, Math.min(Math.max(260, frameW, 340), Math.ceil(captionW + 16)));
+            const cap = layoutContentCaption({
+              text: caption,
+              maxWidth: width - 8,
+              containerHeight: 1000,
+              minVisualHeight: 0,
+              bottomPad: 4,
+              textStyle,
+              defaultFontSize: 11,
+            });
             return {
-              width: shortCap ? Math.max(frameW, Math.min(228, Math.ceil(shortCapW + 16))) : frameW,
-              height: frameH + (shortCap ? 20 : 0),
+              width,
+              height: frameH + (cap ? cap.bandHeight : 0),
             };
           }
           const baseW = surface === 'node-organic' ? 132 : 154;
           const baseH = surface === 'node-organic' ? 76 : 88;
+          const maxBoxCapW = surface === 'node-organic' ? 220 : 320;
+          const width = Math.max(baseW, Math.min(maxBoxCapW, Math.ceil(captionW + 20)));
+          const cap = layoutContentCaption({
+            text: caption,
+            maxWidth: width - 8,
+            containerHeight: 1000,
+            minVisualHeight: 0,
+            bottomPad: 4,
+            textStyle,
+            defaultFontSize: 11,
+          });
           return {
-            width: Math.max(baseW, Math.min(196, Math.ceil(captionW + 20))),
-            height: baseH + (caption ? 20 : 6),
+            width,
+            height: baseH + (cap ? cap.bandHeight + 3 : 6),
           };
         }
 
         if (content.type === 'file') {
           if (isFreeSurface) {
-            return measureFreeGlyphDimensions(caption);
+            return measureFreeGlyphDimensions(caption, textStyle);
           }
+          const typo = resolveContentTypography(textStyle, 11.8);
           const label = caption || content.fileName || 'Файл';
-          const lw = estimateTextWidth(label.slice(0, 26), 12, 'Inter', true);
+          const lw = estimateTextWidth(
+            label,
+            typo.fontSize,
+            typo.fontFamily,
+            typo.fontWeight,
+            typo.fontStyle === 'italic',
+          );
           return {
-            width: Math.max(116, Math.min(210, Math.ceil(lw + 52))),
-            height: 38,
+            width: Math.max(116, Math.min(340, Math.ceil(lw + 52))),
+            height: Math.max(38, Math.ceil(typo.fontSize * 1.5 + 16)),
           };
         }
 
         if (content.type === 'link') {
+          const typo = resolveContentTypography(textStyle, 11.8);
           const label = caption || content.previewTitle || content.url;
-          const lw = estimateTextWidth(label.slice(0, 28), 12, 'Inter', true);
+          const lw = estimateTextWidth(
+            label,
+            typo.fontSize,
+            typo.fontFamily,
+            typo.fontWeight,
+            typo.fontStyle === 'italic',
+          );
+          const baseH = isFreeSurface ? 44 : 38;
           return {
-            width: Math.max(122, Math.min(210, Math.ceil(lw + 52))),
-            height: isFreeSurface ? 44 : 38,
+            width: Math.max(122, Math.min(340, Math.ceil(lw + 52))),
+            height: Math.max(baseH, Math.ceil(typo.fontSize * 1.5 + 18)),
           };
         }
 
@@ -1686,6 +1851,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
         height,
         accentColor,
         textColor,
+        textStyle,
         isDark,
         surface,
         onOpenAttachedFiles,
@@ -1699,8 +1865,16 @@ export const mediaContentPlugin: MindMapixPlugin = {
           const caption = fallback.text?.trim();
 
           if (isFreeSurface) {
+            const cap = layoutContentCaption({
+              text: caption,
+              maxWidth: Math.max(40, width - 8),
+              containerHeight: height,
+              bottomPad: 4,
+              textStyle,
+              defaultFontSize: 11,
+            });
             const imgW = width;
-            const imgH = Math.max(32, height - (caption ? 20 : 0));
+            const imgH = Math.max(32, height - (cap ? cap.bandHeight : 0));
             const imgY = -height / 2;
             const clipId = `free-img-clip-${ownerId}`;
 
@@ -1731,27 +1905,22 @@ export const mediaContentPlugin: MindMapixPlugin = {
                   clipPath={`url(#${clipId})`}
                   pointerEvents="none"
                 />
-                {caption && (
-                  <text
-                    x={0}
-                    y={height / 2 - 4}
-                    textAnchor="middle"
-                    fontFamily="Inter, sans-serif"
-                    fontSize={11}
-                    fontWeight={600}
-                    fill={textColor}
-                    pointerEvents="none"
-                  >
-                    {formatCompactFileName(caption, 26)}
-                  </text>
-                )}
+                {cap && renderCaptionWorldSvg(cap, textColor)}
               </g>
             );
           }
 
+          const cap = layoutContentCaption({
+            text: caption,
+            maxWidth: Math.max(40, width - 8),
+            containerHeight: height,
+            bottomPad: 5,
+            textStyle,
+            defaultFontSize: 11,
+          });
           const imgW = Math.max(44, width - 8);
-          const imgH = Math.max(32, height - (caption ? 24 : 6));
-          const imgY = caption ? -height / 2 + 3 : -imgH / 2;
+          const imgH = Math.max(32, height - (cap ? cap.bandHeight + 3 : 6));
+          const imgY = cap ? -height / 2 + 3 : -imgH / 2;
 
           return (
             <g className="media-image-widget" data-media-widget="image">
@@ -1764,20 +1933,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
                 preserveAspectRatio="xMidYMid meet"
                 pointerEvents="none"
               />
-              {caption && (
-                <text
-                  x={0}
-                  y={height / 2 - 5}
-                  textAnchor="middle"
-                  fontFamily="Inter, sans-serif"
-                  fontSize={11}
-                  fontWeight={600}
-                  fill={textColor}
-                  pointerEvents="none"
-                >
-                  {caption.length > 24 ? `${caption.slice(0, 23)}…` : caption}
-                </text>
-              )}
+              {cap && renderCaptionWorldSvg(cap, textColor)}
             </g>
           );
         }
@@ -1794,6 +1950,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
                 height={height}
                 accentColor={accentColor}
                 textColor={textColor}
+                textStyle={textStyle}
                 isDark={isDark}
               />
             );
@@ -1808,6 +1965,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
               width={width}
               accentColor={accentColor}
               textColor={textColor}
+              textStyle={textStyle}
               isDark={isDark}
             />
           );
@@ -1830,6 +1988,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
                   width={width}
                   height={height}
                   textColor={textColor}
+                  textStyle={textStyle}
                   isDark={isDark}
                 />
               );
@@ -1844,6 +2003,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
                 label={fallback.text}
                 accentColor={accentColor}
                 textColor={textColor}
+                textStyle={textStyle}
                 isDark={isDark}
                 onActivate={
                   hasVideoBlob
@@ -1876,6 +2036,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
               height={height}
               accentColor={accentColor}
               textColor={textColor}
+              textStyle={textStyle}
               isDark={isDark}
             />
           );
@@ -1914,6 +2075,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
                 label={fallback.text}
                 accentColor={accentColor}
                 textColor={textColor}
+                textStyle={textStyle}
                 isDark={isDark}
                 onActivate={canActivate ? handleActivateFile : undefined}
               />
@@ -1921,9 +2083,18 @@ export const mediaContentPlugin: MindMapixPlugin = {
           }
 
           const spec = BUILTIN_FALLBACK_ICON_SPECS[icon] ?? BUILTIN_FALLBACK_ICON_SPECS.file;
+          const typo = resolveContentTypography(textStyle, 11.8);
           const label = fallback.text || content.fileName || 'Файл';
-          const clipped = label.length > 24 ? `${label.slice(0, 23)}…` : label;
           const iconCx = -width / 2 + 18;
+          const textX = iconCx + 19;
+          const clipped = fitSingleLineText(
+            label,
+            Math.max(24, width / 2 - textX - 4),
+            typo.fontSize,
+            typo.fontFamily,
+            typo.fontWeight,
+            typo.fontStyle === 'italic',
+          );
           return (
             <g
               className="media-file-widget"
@@ -1961,12 +2132,13 @@ export const mediaContentPlugin: MindMapixPlugin = {
                 ))}
               </g>
               <text
-                x={iconCx + 19}
-                y={4}
+                x={textX}
+                y={Math.round(typo.fontSize * 0.35 * 10) / 10}
                 textAnchor="start"
-                fontFamily="Inter, sans-serif"
-                fontSize={11.8}
-                fontWeight={600}
+                fontFamily={`${typo.fontFamily}, sans-serif`}
+                fontSize={typo.fontSize}
+                fontWeight={typo.fontWeight}
+                fontStyle={typo.fontStyle}
                 fill={textColor}
                 pointerEvents="none"
               >
@@ -1978,9 +2150,18 @@ export const mediaContentPlugin: MindMapixPlugin = {
 
         if (content.type === 'link') {
           const resolvedFb = resolveFallbackRepresentation(content, fallback);
+          const typo = resolveContentTypography(textStyle, 11.8);
           const label = resolvedFb.text || content.url;
-          const clipped = label.length > 24 ? `${label.slice(0, 23)}…` : label;
           const iconCx = -width / 2 + 18;
+          const textX = iconCx + 19;
+          const clipped = fitSingleLineText(
+            label,
+            Math.max(24, width / 2 - textX - 4),
+            typo.fontSize,
+            typo.fontFamily,
+            typo.fontWeight,
+            typo.fontStyle === 'italic',
+          );
 
           return (
             <g
@@ -2033,13 +2214,15 @@ export const mediaContentPlugin: MindMapixPlugin = {
                 🔗
               </text>
               <text
-                x={iconCx + 19}
-                y={4}
+                x={textX}
+                y={Math.round(typo.fontSize * 0.35 * 10) / 10}
                 textAnchor="start"
-                fontFamily="Inter, sans-serif"
-                fontSize={11.8}
-                fontWeight={600}
+                fontFamily={`${typo.fontFamily}, sans-serif`}
+                fontSize={typo.fontSize}
+                fontWeight={typo.fontWeight}
+                fontStyle={typo.fontStyle}
                 fill={accentColor}
+                fillOpacity={typo.opacity}
                 textDecoration="underline"
                 pointerEvents="all"
               >
@@ -2058,6 +2241,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
         height,
         accentColor,
         textColor,
+        textStyle,
         isDark,
         surface,
         resolveAssetDataUrl,
@@ -2068,14 +2252,20 @@ export const mediaContentPlugin: MindMapixPlugin = {
           const href = resolveAssetDataUrl(content.assetId);
           if (!href) return null;
           const caption = fallback.text?.trim();
+          const cap = layoutContentCaption({
+            text: caption,
+            maxWidth: Math.max(40, width - 8),
+            containerHeight: height,
+            bottomPad: isFreeSurface ? 4 : 5,
+            textStyle,
+            defaultFontSize: 11,
+          });
           const imgW = isFreeSurface ? width : Math.max(44, width - 8);
           const imgH = isFreeSurface
-            ? Math.max(32, height - (caption ? 22 : 0))
-            : Math.max(32, height - (caption ? 24 : 6));
-          const imgY = isFreeSurface ? -height / 2 : caption ? -height / 2 + 3 : -imgH / 2;
-          const capSvg = caption
-            ? `<text x="0" y="${(height / 2 - (isFreeSurface ? 4 : 5)).toFixed(1)}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="${escapeXml(textColor)}">${escapeXml(caption.slice(0, 24))}</text>`
-            : '';
+            ? Math.max(32, height - (cap ? cap.bandHeight : 0))
+            : Math.max(32, height - (cap ? cap.bandHeight + 3 : 6));
+          const imgY = isFreeSurface ? -height / 2 : cap ? -height / 2 + 3 : -imgH / 2;
+          const capSvg = buildCaptionStandaloneSvg(cap, textColor);
           return `<g class="exp-media-image"><image href="${href}" x="${(-imgW / 2).toFixed(1)}" y="${imgY.toFixed(1)}" width="${imgW.toFixed(1)}" height="${imgH.toFixed(1)}" preserveAspectRatio="xMidYMid meet" />${capSvg}</g>`;
         }
 
@@ -2089,21 +2279,32 @@ export const mediaContentPlugin: MindMapixPlugin = {
               label: fallback.text,
               accentColor,
               textColor,
+              textStyle,
               isDark,
             });
           }
+          const typo = resolveContentTypography(textStyle, 11.5);
           const btnCx = -width / 2 + 18;
           const barsStart = btnCx + 20;
           const barHeights = [7, 13, 18, 10, 16, 11, 6];
           const durText = formatMediaDuration(content.durationSec);
           const label = fallback.text || content.transcript || durText || 'Аудио';
+          const textX = barsStart + barHeights.length * 4.5 + 5;
+          const clipped = fitSingleLineText(
+            label,
+            Math.max(24, width / 2 - textX - 4),
+            typo.fontSize,
+            typo.fontFamily,
+            typo.fontWeight,
+            typo.fontStyle === 'italic',
+          );
           const barsSvg = barHeights
             .map(
               (bh, i) =>
                 `<rect x="${(barsStart + i * 4.5).toFixed(1)}" y="${(-bh / 2).toFixed(1)}" width="2.6" height="${bh}" rx="1.3" fill="${escapeXml(accentColor)}" opacity="0.55" />`,
             )
             .join('');
-          return `<g class="exp-media-audio"><circle cx="${btnCx.toFixed(1)}" cy="0" r="13" fill="rgba(15,23,42,0.07)" stroke="${escapeXml(accentColor)}" stroke-width="1.5" /><g transform="translate(${btnCx.toFixed(1)}, 0) scale(0.72)"><path d="M -8 -3.5 L -3.5 -3.5 L 1.5 -8 L 1.5 8 L -3.5 3.5 L -8 3.5 Z" fill="${escapeXml(accentColor)}" /></g>${barsSvg}<text x="${(barsStart + barHeights.length * 4.5 + 5).toFixed(1)}" y="4" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="${escapeXml(textColor)}">${escapeXml(label.slice(0, 20))}</text></g>`;
+          return `<g class="exp-media-audio"><circle cx="${btnCx.toFixed(1)}" cy="0" r="13" fill="rgba(15,23,42,0.07)" stroke="${escapeXml(accentColor)}" stroke-width="1.5" /><g transform="translate(${btnCx.toFixed(1)}, 0) scale(0.72)"><path d="M -8 -3.5 L -3.5 -3.5 L 1.5 -8 L 1.5 8 L -3.5 3.5 L -8 3.5 Z" fill="${escapeXml(accentColor)}" /></g>${barsSvg}<text x="${textX.toFixed(1)}" y="${(typo.fontSize * 0.35).toFixed(1)}" font-family="${escapeXml(typo.fontFamily)}, sans-serif" font-size="${typo.fontSize}" font-weight="${typo.fontWeight}" font-style="${typo.fontStyle}" fill="${escapeXml(textColor)}">${escapeXml(clipped)}</text></g>`;
         }
 
         if (content.type === 'video') {
@@ -2118,20 +2319,27 @@ export const mediaContentPlugin: MindMapixPlugin = {
               label: caption,
               accentColor,
               textColor,
+              textStyle,
               isDark,
             });
           }
+          const cap = layoutContentCaption({
+            text: caption,
+            maxWidth: Math.max(40, width - 8),
+            containerHeight: height,
+            bottomPad: 4,
+            textStyle,
+            defaultFontSize: 11,
+          });
           const frameW = isFreeSurface ? width : Math.max(64, width - 8);
           const frameH = isFreeSurface
-            ? Math.max(40, height - (caption ? 22 : 0))
-            : Math.max(40, height - (caption ? 22 : 6));
-          const frameY = isFreeSurface ? -height / 2 : caption ? -height / 2 + 3 : -frameH / 2;
+            ? Math.max(40, height - (cap ? cap.bandHeight : 0))
+            : Math.max(40, height - (cap ? cap.bandHeight + 3 : 6));
+          const frameY = isFreeSurface ? -height / 2 : cap ? -height / 2 + 3 : -frameH / 2;
           const posterSvg = posterHref
             ? `<image href="${posterHref}" x="${(-frameW / 2 + (isFreeSurface ? 0 : 1)).toFixed(1)}" y="${(frameY + (isFreeSurface ? 0 : 1)).toFixed(1)}" width="${(frameW - (isFreeSurface ? 0 : 2)).toFixed(1)}" height="${(frameH - (isFreeSurface ? 0 : 2)).toFixed(1)}" preserveAspectRatio="xMidYMid slice" />`
             : `<rect x="${(-frameW / 2).toFixed(1)}" y="${frameY.toFixed(1)}" width="${frameW.toFixed(1)}" height="${frameH.toFixed(1)}" rx="8" fill="#1e293b" />`;
-          const capSvg = caption
-            ? `<text x="0" y="${(height / 2 - 4).toFixed(1)}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11" font-weight="600" fill="${escapeXml(textColor)}">${escapeXml(caption.slice(0, 22))}</text>`
-            : '';
+          const capSvg = buildCaptionStandaloneSvg(cap, textColor);
           return `<g class="exp-media-video">${posterSvg}<g transform="translate(0, ${(frameY + frameH / 2).toFixed(1)})"><circle cx="0" cy="0" r="14" fill="rgba(15,23,42,0.78)" stroke="#ffffff" stroke-width="1.5" /><path d="M -3.2 -5.4 L 6.4 0 L -3.2 5.4 Z" fill="#ffffff" /></g>${capSvg}</g>`;
         }
 
@@ -2149,6 +2357,7 @@ export const mediaContentPlugin: MindMapixPlugin = {
               label: fallback.text,
               accentColor,
               textColor,
+              textStyle,
               isDark,
             });
           }
@@ -2227,6 +2436,8 @@ export const mediaContentPlugin: MindMapixPlugin = {
         files,
         worldPoint,
         targetNodeId,
+        replaceNodeId,
+        captionOverride,
         source,
       }) =>
         ingestExternalFilesOntoCanvas({
@@ -2235,6 +2446,8 @@ export const mediaContentPlugin: MindMapixPlugin = {
           files,
           worldPoint,
           targetNodeId,
+          replaceNodeId,
+          captionOverride,
           source,
         }),
     },

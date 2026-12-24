@@ -62,6 +62,7 @@ import type {
   FastCaptureStageOverlayContext,
 } from '../../core/plugins/types';
 import { appSettingsStore, useResolvedUiDark } from '../../core/store/appSettingsStore';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import type { EditorController } from '../../core/store/editorStore';
 
 export interface BubbleNodeLayout {
@@ -680,6 +681,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
   collabSession,
   spacePressed = false,
 }) => {
+  const { t, format } = useLanguage();
   const doc = useStore(editor.store, (s) => s.doc);
   const forceCapturePanMode = spacePressed;
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
@@ -1665,7 +1667,10 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                 </text>
 
                 <title>
-                  {b.node.text} (клик — выбрать целью потока, двойной клик — изменить, перетащить на другой пузырь — сменить группу)
+                  {format(
+                    '{text} (клик — выбрать целью потока, двойной клик — изменить, перетащить на другой пузырь — сменить группу)',
+                    { text: b.node.text },
+                  )}
                 </title>
               </g>
             );
@@ -1705,7 +1710,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                 >
                   ✎
                 </text>
-                <title>Редактировать текст пузыря</title>
+                <title>{t('Редактировать текст пузыря')}</title>
               </g>
 
               {/* Отметить звездой */}
@@ -1729,7 +1734,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                 <text x={0} y={4} textAnchor="middle" fontSize={11}>
                   ⭐
                 </text>
-                <title>Пометить ключевую идею (⭐)</title>
+                <title>{t('Пометить ключевую идею (⭐)')}</title>
               </g>
 
               {/* Удалить пузырь */}
@@ -1764,7 +1769,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                   >
                     ×
                   </text>
-                  <title>Удалить пузырь</title>
+                  <title>{t('Удалить пузырь')}</title>
                 </g>
               )}
             </g>
@@ -1776,7 +1781,9 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
       {draggingBubble?.dropTargetId && doc.nodes[draggingBubble.dropTargetId] && (
         <div className="connecting-banner" style={{ bottom: 108, background: '#059669' }}>
           <span>
-            Отпустите, чтобы перенести в группу «{doc.nodes[draggingBubble.dropTargetId]!.text}»
+            {format('Отпустите, чтобы перенести в группу «{text}»', {
+              text: doc.nodes[draggingBubble.dropTargetId]!.text,
+            })}
           </span>
         </div>
       )}
@@ -1800,7 +1807,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
             }}
           >
             <div style={{ fontSize: 12, fontWeight: 650, color: 'var(--text-secondary)' }}>
-              Редактирование пузыря
+              {t('Редактирование пузыря')}
             </div>
             <input
               type="text"
@@ -1844,7 +1851,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                 style={{ height: 30, fontSize: 12 }}
                 onClick={() => commitEditingBubble(true)}
               >
-                Готово
+                {t('Готово')}
               </button>
             </div>
           </div>
@@ -1876,17 +1883,17 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <Waves size={14} color="var(--accent)" />
-              <strong style={{ fontSize: 12.5 }}>Осадок потока</strong>
+              <strong style={{ fontSize: 12.5 }}>{t('Осадок потока')}</strong>
               <span className="badge" style={{ fontSize: 10.5 }}>
                 {sedimentBusy
-                  ? 'System 1 уточняет…'
+                  ? t('System 1 уточняет…')
                   : sedimentDraft.assistedBy === 'system1'
                     ? 'System 1'
-                    : 'Локальный разбор'}
+                    : t('Локальный разбор')}
               </span>
               {sedimentDraft.links.length > 0 && (
                 <span className="badge" style={{ fontSize: 10.5 }}>
-                  Связок: {sedimentDraft.links.length}
+                  {format('Связок: {count}', { count: sedimentDraft.links.length })}
                 </span>
               )}
             </div>
@@ -1900,14 +1907,14 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                 onClick={commitSedimentDraft}
               >
                 <Check size={13} />
-                <span>Укоренить ({sedimentDraft.seeds.length})</span>
+                <span>{format('Укоренить ({count})', { count: sedimentDraft.seeds.length })}</span>
               </button>
               <button
                 type="button"
                 data-testid="stream-sediment-cancel-btn"
                 className="icon-btn"
                 style={{ width: 28, height: 28 }}
-                title="Отменить осадок"
+                title={t('Отменить осадок')}
                 onClick={cancelSedimentation}
               >
                 <X size={14} />
@@ -1959,9 +1966,11 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                   <span
                     className="badge"
                     style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}
-                    title={`Усилит существующий узел «${seed.matchedExistingNodeText ?? ''}»`}
+                    title={format('Усилит существующий узел «{text}»', {
+                      text: seed.matchedExistingNodeText ?? '',
+                    })}
                   >
-                    ×+ повтор
+                    {t('×+ повтор')}
                   </span>
                 )}
                 {seed.mergedFacets && seed.mergedFacets.length > 0 && (
@@ -1974,7 +1983,7 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                   data-testid={`sediment-tier-toggle-${seed.tempId}`}
                   className={`popup-chip ${seed.tier === 'core' ? 'active' : ''}`}
                   style={{ fontSize: 10.5, padding: '2px 7px', whiteSpace: 'nowrap' }}
-                  title="Переключить слой укоренения: в крону дерева или свободным семенем в почву"
+                  title={t('Переключить слой укоренения: в крону дерева или свободным семенем в почву')}
                   onClick={() => {
                     sedimentEditedManuallyRef.current = true;
                     setSedimentDraft((prev) =>
@@ -1991,13 +2000,13 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                     );
                   }}
                 >
-                  {seed.tier === 'core' ? 'В крону' : 'В почву'}
+                  {seed.tier === 'core' ? t('В крону') : t('В почву')}
                 </button>
                 <button
                   type="button"
                   className="icon-btn"
                   style={{ width: 24, height: 24 }}
-                  title="Убрать из осадка"
+                  title={t('Убрать из осадка')}
                   onClick={() => {
                     sedimentEditedManuallyRef.current = true;
                     setSedimentDraft((prev) =>
@@ -2071,8 +2080,8 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
             ref={captureInputRef}
             type="text"
             className="fast-capture-input"
-            placeholder="Быстрая мысль…"
-            aria-label="Быстрая мысль"
+            placeholder={t('Быстрая мысль…')}
+            aria-label={t('Быстрая мысль')}
             aria-describedby="capture-destination"
             value={draftIdea}
             onChange={(e) => setDraftIdea(e.target.value)}
@@ -2119,12 +2128,12 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
               type="button"
               data-testid="fast-capture-sediment-btn"
               className="capture-action capture-split"
-              aria-label="Разобрать мысль на части"
-              title="Разобрать текст на отдельные мысли перед добавлением"
+              aria-label={t('Разобрать мысль на части')}
+              title={t('Разобрать текст на отдельные мысли перед добавлением')}
               onClick={() => openStreamSedimentation(draftIdea)}
             >
               <Waves size={17} />
-              <span>Разобрать</span>
+              <span>{t('Разобрать')}</span>
             </button>
           )}
           {fastCaptureAddons.map((addon) => addon.renderInputControl && (
@@ -2133,8 +2142,8 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
           <button
             type="button"
             className="fast-capture-send-btn"
-            aria-label="Добавить мысль"
-            title="Добавить мысль (Enter)"
+            aria-label={t('Добавить мысль')}
+            title={t('Добавить мысль (Enter)')}
             disabled={!draftIdea.trim()}
             onClick={() => submitCapturedIdea(false)}
           >
@@ -2145,15 +2154,16 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
         <div className="capture-context">
           <div className="capture-target-pill" id="capture-destination" aria-live="polite">
             <span className="outline-dot" style={{ backgroundColor: targetNode?.style.branchColor }} />
-            <span className="capture-destination-name" title={targetNode?.text || 'Центр'}>
-              <span className="capture-destination-prefix">В ветку </span>«{targetNode?.text || 'Центр'}»
+            <span className="capture-destination-name" title={targetNode?.text || t('Центр')}>
+              <span className="capture-destination-prefix">{t('В ветку ')}</span>«
+              {targetNode?.text || t('Центр')}»
             </span>
             {targetNode?.parentId && (
               <button
                 type="button"
                 className="capture-action capture-up-btn"
-                title="На уровень выше (Shift + Tab)"
-                aria-label="На уровень выше"
+                title={t('На уровень выше (Shift + Tab)')}
+                aria-label={t('На уровень выше')}
                 onClick={() => {
                   setCaptureTargetId(targetNode.parentId!);
                   editor.selectNode(targetNode.parentId!);
@@ -2183,12 +2193,12 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
               className="capture-action capture-tools-trigger"
               aria-expanded={toolsOpen}
               aria-controls="capture-tools-panel"
-              aria-label="Инструменты потока"
-              title="Инструменты потока и горячие клавиши"
+              aria-label={t('Инструменты потока')}
+              title={t('Инструменты потока и горячие клавиши')}
               onClick={() => setToolsOpen((open) => !open)}
             >
               <SlidersHorizontal size={16} />
-              <span>Инструменты</span>
+              <span>{t('Инструменты')}</span>
               {(focusFlowMode || coresAndTensionsOnly) && (
                 <strong>{Number(focusFlowMode) + Number(coresAndTensionsOnly)}</strong>
               )}
@@ -2202,18 +2212,18 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                   className="popup-chip"
                   aria-pressed={coresAndTensionsOnly}
                   onClick={() => setCoresAndTensionsOnly((v) => !v)}
-                  title="Показать только повторяющиеся мысли, вопросы и противоречия"
+                  title={t('Показать только повторяющиеся мысли, вопросы и противоречия')}
                 >
-                  <Filter size={16} /> Ядра и трения
+                  <Filter size={16} /> {t('Ядра и трения')}
                 </button>
                 <button
                   type="button"
                   className="popup-chip"
                   aria-pressed={focusFlowMode}
                   onClick={() => setFocusFlowMode((v) => !v)}
-                  title="Приглушить соседние ветки"
+                  title={t('Приглушить соседние ветки')}
                 >
-                  <Eye size={16} /> Фокус потока
+                  <Eye size={16} /> {t('Фокус потока')}
                 </button>
                 <button
                   type="button"
@@ -2223,18 +2233,18 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
                     window.setTimeout(() => fitBubbleConstellation(), 0);
                     captureInputRef.current?.focus();
                   }}
-                  title="Автоматически расположить мысли на холсте"
+                  title={t('Автоматически расположить мысли на холсте')}
                 >
-                  <RefreshCw size={16} /> Упорядочить
+                  <RefreshCw size={16} /> {t('Упорядочить')}
                 </button>
                 {fastCaptureAddons.map((addon) => (
                   <React.Fragment key={addon.id}>{addon.renderDockControl(addonCtx)}</React.Fragment>
                 ))}
               </div>
               <div className="capture-shortcuts">
-                <span>Добавить мысль</span><kbd>Enter</kbd>
-                <span>Перейти внутрь</span><kbd>Tab</kbd>
-                <span>На уровень выше</span><kbd>Shift + Tab</kbd>
+                <span>{t('Добавить мысль')}</span><kbd>Enter</kbd>
+                <span>{t('Перейти внутрь')}</span><kbd>Tab</kbd>
+                <span>{t('На уровень выше')}</span><kbd>Shift + Tab</kbd>
               </div>
             </div>
           </div>
@@ -2245,9 +2255,9 @@ export const FastCaptureView: React.FC<FastCaptureViewProps> = ({
               editor.cleanUpLayout();
               editor.setViewMode('organic');
             }}
-            title="Разложить мысли в органическую карту"
+            title={t('Разложить мысли в органическую карту')}
           >
-            В карту <ArrowRight size={15} />
+            {t('В карту')} <ArrowRight size={15} />
           </button>
         </div>
       </div>

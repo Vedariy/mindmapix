@@ -33,6 +33,7 @@ import {
 } from '../../core/model/palettes';
 import type { MapSummary, MindNode } from '../../core/model/types';
 import { useResolvedCanvasAttentionMask } from '../../core/plugins/registry';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { appSettingsStore, useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 
@@ -106,6 +107,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
   availableMaps = [],
   spacePressed = false,
 }) => {
+  const { t, format } = useLanguage();
   const doc = useStore(editor.store, (s) => s.doc);
   const forceCapturePanMode = spacePressed;
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
@@ -455,7 +457,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
               style={{ height: 28, fontSize: 12 }}
               onClick={() => setFocusRootId(centerNode.parentId!)}
             >
-              <RotateCcw size={13} /> На уровень выше
+              <RotateCcw size={13} /> {t('На уровень выше')}
             </button>
           )}
           {doc.rootIds.map((rid) => {
@@ -468,7 +470,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
                 className={`popup-chip ${focusRootId === rid ? 'active' : ''}`}
                 onClick={() => setFocusRootId(rid)}
               >
-                {rNode.text || 'Центр'}
+                {rNode.text || t('Центр')}
               </button>
             );
           })}
@@ -707,7 +709,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
           }}
         >
           <span style={{ fontSize: 12.5, fontWeight: 650, padding: '0 4px' }}>
-            Секторов: {selectedNodeIds.length}
+            {format('Секторов: {count}', { count: selectedNodeIds.length })}
           </span>
           {canReorderSiblingNodes(doc, selectedNodeIds) && (
             <>
@@ -716,49 +718,49 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
                 type="button"
                 className="icon-btn"
                 onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'rotate-ccw')}
-                title="Сдвинуть сектора против часовой стрелки (Alt + [)"
+                title={t('Сдвинуть сектора против часовой стрелки (Alt + [)')}
               >
-                <RotateCcw size={15} /> Против час.
+                <RotateCcw size={15} /> {t('Против час.')}
               </button>
               <button
                 type="button"
                 className="icon-btn"
                 onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'rotate-cw')}
-                title="Сдвинуть сектора по часовой стрелке (Alt + ])"
+                title={t('Сдвинуть сектора по часовой стрелке (Alt + ])')}
               >
-                <RotateCw size={15} /> По часовой
+                <RotateCw size={15} /> {t('По часовой')}
               </button>
               <button
                 type="button"
                 className="icon-btn"
                 onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-cw')}
-                title="Отсортировать сектора (А→Я / 1→9) по часовой стрелке"
+                title={t('Отсортировать сектора (А→Я / 1→9) по часовой стрелке')}
               >
-                А→Я ↻
+                {t('А→Я ↻')}
               </button>
               <button
                 type="button"
                 className="icon-btn"
                 onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-ccw')}
-                title="Отсортировать сектора (А→Я / 1→9) против часовой стрелки"
+                title={t('Отсортировать сектора (А→Я / 1→9) против часовой стрелки')}
               >
-                А→Я ↺
+                {t('А→Я ↺')}
               </button>
               <button
                 type="button"
                 className="icon-btn"
                 onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-created-cw')}
-                title="Отсортировать сектора по очерёдности создания (по часовой стрелке)"
+                title={t('Отсортировать сектора по очерёдности создания (по часовой стрелке)')}
               >
-                По созданию ↻
+                {t('По созданию ↻')}
               </button>
               <button
                 type="button"
                 className="icon-btn"
                 onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-created-ccw')}
-                title="Отсортировать сектора по очерёдности создания (против часовой стрелки)"
+                title={t('Отсортировать сектора по очерёдности создания (против часовой стрелки)')}
               >
-                По созданию ↺
+                {t('По созданию ↺')}
               </button>
             </>
           )}
@@ -790,7 +792,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
               padding: '0 6px',
             }}
           >
-            {selectedNode.text || '(без текста)'}
+            {selectedNode.text || t('(без текста)')}
           </span>
           <div className="toolbar-divider" />
           <button
@@ -798,22 +800,25 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
             className="icon-btn"
             onClick={() => editor.addChildNode(selectedNode.id, 'organic')}
           >
-            <Plus size={15} /> Сектор
+            <Plus size={15} /> {t('Сектор')}
           </button>
           {selectedNode.childrenIds.length > 0 && (
             <button
               type="button"
               className={`icon-btn ${selectedNode.collapsed ? 'active' : ''}`}
-              title="Свернуть / развернуть дочерние кольца (⌘/ · Alt+Клик — всё поддерево)"
+              title={t('Свернуть / развернуть дочерние кольца (⌘/ · Alt+Клик — всё поддерево)')}
               onClick={(e) => editor.toggleCollapse(selectedNode.id, { recursive: e.altKey })}
             >
               {selectedNode.collapsed ? (
                 <>
-                  <ChevronsUpDown size={15} /> Развернуть (+{getDescendantCount(doc, selectedNode.id)})
+                  <ChevronsUpDown size={15} />{' '}
+                  {format('Развернуть (+{count})', {
+                    count: getDescendantCount(doc, selectedNode.id),
+                  })}
                 </>
               ) : (
                 <>
-                  <ChevronsDownUp size={15} /> Свернуть
+                  <ChevronsDownUp size={15} /> {t('Свернуть')}
                 </>
               )}
             </button>
@@ -824,7 +829,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
               className="icon-btn"
               onClick={() => setFocusRootId(selectedNode.id)}
             >
-              <Crosshair size={15} /> Фокус внутрь
+              <Crosshair size={15} /> {t('Фокус внутрь')}
             </button>
           )}
           <button
@@ -832,7 +837,7 @@ export const RadialMapView: React.FC<RadialMapViewProps> = ({
             className="icon-btn"
             onClick={() => beginRadialNodeEdit(selectedNode.id)}
           >
-            <Edit3 size={15} /> Текст
+            <Edit3 size={15} /> {t('Текст')}
           </button>
           {(selectedNode.kind !== 'central' || doc.rootIds.length > 1) && (
             <button

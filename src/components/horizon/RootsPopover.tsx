@@ -5,6 +5,7 @@ import { ArrowUpRight, Columns2, Plus, Sprout, Trash2, X } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
 import { buildRootOriginLink } from '../../core/model/horizon';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import type { MapDocument, MapSummary } from '../../core/model/types';
 import type { EditorController } from '../../core/store/editorStore';
 import { mapRepository } from '../../io/storage/mapRepository';
@@ -13,6 +14,12 @@ export interface ReferenceMapSplitRequest {
   sourceMapId: string;
   sourceMapTitle?: string;
   highlightNodeIds: string[];
+  /** Режим отображения панели: корни пространства (по умолчанию) или портал подкарты */
+  mode?: 'roots' | 'portal';
+  /** Название звезды целевой карты (для межзвёздных порталов) */
+  workspaceName?: string;
+  /** Цвет звезды целевой карты */
+  workspaceColor?: string;
 }
 
 export interface RootsPopoverProps {
@@ -30,6 +37,7 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
   onOpenReferenceSplit,
   onClose,
 }) => {
+  const { t, format } = useLanguage();
   const doc = useStore(editor.store, (s) => s.doc);
   const rootOrigins = doc.meta.rootOrigins ?? [];
 
@@ -82,7 +90,7 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
         const text =
           resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation)
             .replace(/\s+/g, ' ')
-            .trim() || 'Узел';
+            .trim() || t('Узел');
         return {
           id: node.id,
           text,
@@ -108,14 +116,14 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
   return (
     <aside
       className="floating-panel horizon-roots-popover"
-      aria-label="Питающие корни пространства"
+      aria-label={t('Питающие корни пространства')}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <header className="horizon-sheet-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
           <Sprout size={15} style={{ color: '#10b981' }} />
           <span style={{ fontSize: 13, fontWeight: 700 }}>
-            Корни пространства ({rootOrigins.length})
+            {format('Корни пространства ({count})', { count: rootOrigins.length })}
           </span>
         </div>
         <button
@@ -123,8 +131,8 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
           className="icon-btn"
           style={{ height: 26, minWidth: 26, padding: '0 5px' }}
           onClick={onClose}
-          title="Закрыть"
-          aria-label="Закрыть поповер корней"
+          title={t('Закрыть')}
+          aria-label={t('Закрыть поповер корней')}
         >
           <X size={14} />
         </button>
@@ -133,7 +141,7 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
       <div className="horizon-sheet-body" style={{ maxHeight: 420 }}>
         {rootOrigins.length === 0 ? (
           <div style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '6px 2px 10px' }}>
-            У этой карты пока нет привитых корней из других интеллектуальных пространств.
+            {t('У этой карты пока нет привитых корней из других интеллектуальных пространств.')}
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 10 }}>
@@ -192,7 +200,7 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
                             );
                           }}
                         >
-                          <span>Перейти к корням</span>
+                          <span>{t('Перейти к корням')}</span>
                           <ArrowUpRight size={11} />
                         </button>
                         <button
@@ -209,12 +217,12 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
                           }}
                         >
                           <Columns2 size={11} />
-                          <span>Справа в Split-Screen</span>
+                          <span>{t('Справа в Split-Screen')}</span>
                         </button>
                       </>
                     ) : (
                       <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                        Слепок корней сохранён автономно в .omx
+                        {t('Слепок корней сохранён автономно в .omx')}
                       </span>
                     )}
 
@@ -222,7 +230,7 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
                       type="button"
                       className="icon-btn"
                       style={{ marginLeft: 'auto', height: 24, minWidth: 24, padding: '0 4px' }}
-                      title="Отсоединить корень"
+                      title={t('Отсоединить корень')}
                       onClick={() => editor.removeRootOriginLink(origin.id)}
                     >
                       <Trash2 size={12} />
@@ -244,15 +252,15 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
                 onClick={() => setGraftOpen(true)}
               >
                 <Plus size={13} />
-                <span>Привить корни из другой карты…</span>
+                <span>{t('Привить корни из другой карты…')}</span>
               </button>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div className="horizon-field-label" style={{ margin: 0 }}>
-                  Карта-источник знаний
+                  {t('Карта-источник знаний')}
                 </div>
                 <select
-                  aria-label="Карта-источник корней"
+                  aria-label={t('Карта-источник корней')}
                   className="horizon-input"
                   value={selectedSourceMapId}
                   onChange={(e) => setSelectedSourceMapId(e.target.value)}
@@ -267,7 +275,7 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
                 <input
                   type="text"
                   className="horizon-input"
-                  placeholder="Линза контекста (необязательно)…"
+                  placeholder={t('Линза контекста (необязательно)…')}
                   value={graftContext}
                   onChange={(e) => setGraftContext(e.target.value)}
                 />
@@ -328,7 +336,7 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
                     disabled={!loadedSourceDoc}
                     onClick={handleConfirmGraft}
                   >
-                    Привить корень
+                    {t('Привить корень')}
                   </button>
                   {rootOrigins.length > 0 && (
                     <button
@@ -337,7 +345,7 @@ export const RootsPopover: React.FC<RootsPopoverProps> = ({
                       style={{ height: 30, fontSize: 12 }}
                       onClick={() => setGraftOpen(false)}
                     >
-                      Отмена
+                      {t('Отмена')}
                     </button>
                   )}
                 </div>

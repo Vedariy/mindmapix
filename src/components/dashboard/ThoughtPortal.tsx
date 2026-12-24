@@ -294,7 +294,7 @@ export function ThoughtPortal({
   const active = selected !== null;
   const [showScenes, setShowScenes] = useState(false);
   const copies = React.useSyncExternalStore(subscribeCopies, readCopyStatus);
-  const { lang, t } = useLanguage();
+  const { lang, t, format } = useLanguage();
   const [help, setHelp] = useState(false);
   const [prompt, setPrompt] = useState<string[]>();
   const welcome = newcomer && !showScenes;
@@ -380,12 +380,12 @@ export function ThoughtPortal({
       await growMap(
         idea.trim(),
         indices.map((i) => ({
-          name: fragments[i].name,
+          name: t(fragments[i].name),
           color: fragments[i].color,
-          caption: fragments[i].captions[lens],
-          observation: fragments[i].lines[lens],
+          caption: t(fragments[i].captions[lens]),
+          observation: t(fragments[i].lines[lens]),
         })),
-        phrase,
+        t(phrase),
       );
       study.record(path.current, 'created');
     } catch {
@@ -497,7 +497,7 @@ export function ThoughtPortal({
       <SeedSpace active={seedMode} exit={close} grow={growMap} record={event=>study.record('seed',event)} />
       {paradox && <TrustSpace initial={trust} exit={close} replay={()=>study.record('pause')} grow={async()=>{
         study.record('pause');
-        await growMap('Доверие',concepts.map(({name})=>({name,caption:'',observation:'',color:'#a57bff'})),'');
+        await growMap(t('Доверие'),concepts.map(({name})=>({name: t(name),caption:'',observation:'',color:'#a57bff'})),'');
         study.record('pause','created');
       }}/>}
       <div className={field ? 'note-body' : landing ? 'entry-body' : 'thought-body'} hidden={seedMode||paradox}>
@@ -556,39 +556,39 @@ export function ThoughtPortal({
         {active && !paradox && (
           <div className="thought-example">
             <button autoFocus className="thought-back" onClick={close}>
-              <ArrowLeft />К началу
+              <ArrowLeft />{t('К началу')}
             </button>
-            <div className="thought-connect" role="group" aria-label="Связать с">
-              <span className="thought-context">Пример · {fragments[selected].name}</span>
+            <div className="thought-connect" role="group" aria-label={t('Связать с')}>
+              <span className="thought-context">{format('Пример · {name}', { name: t(fragments[selected].name) })}</span>
               {indices.slice(1).map((i) => (
                 <button
                   key={i}
-                  aria-label={`Убрать связь с темой «${fragments[i].name}»`}
+                  aria-label={format('Убрать связь с темой «{name}»', { name: t(fragments[i].name) })}
                   onClick={() => connect(i)}
                 >
-                  <ArrowRight /> {fragments[i].name} <X />
+                  <ArrowRight /> {t(fragments[i].name)} <X />
                 </button>
               ))}
               {remaining.length > 0 && (
                 <span className="thought-choices" data-muted={indices.length > 1}>
-                  Связать с
+                  {t('Связать с')}
                   {remaining.map((i) => (
                     <button
                       key={i}
-                      aria-label={`Связать с темой «${fragments[i].name}»`}
+                      aria-label={format('Связать с темой «{name}»', { name: t(fragments[i].name) })}
                       onClick={() => connect(i)}
                     >
-                      <Plus /> {fragments[i].name}
+                      <Plus /> {t(fragments[i].name)}
                     </button>
                   ))}
                 </span>
               )}
             </div>
-            <h2 aria-live="polite">{phrase}</h2>
-            <div className="thought-lenses" role="group" aria-label="Ракурс">
+            <h2 aria-live="polite">{t(phrase)}</h2>
+            <div className="thought-lenses" role="group" aria-label={t('Ракурс')}>
               {perspectives.map((name, i) => (
                 <button key={name} aria-pressed={lens === i} onClick={() => {study.record(path.current); setLens(i);}}>
-                  {name}
+                  {t(name)}
                 </button>
               ))}
             </div>
@@ -601,8 +601,8 @@ export function ThoughtPortal({
             >
               <input
                 ref={ideaField}
-                aria-label="Своя ассоциация"
-                placeholder="Своя ассоциация…"
+                aria-label={t('Своя ассоциация')}
+                placeholder={t('Своя ассоциация…')}
                 value={idea}
                 onChange={(e) => {
                   setIdea(e.target.value);
@@ -613,12 +613,12 @@ export function ThoughtPortal({
               />
               {idea.trim() && (
                 <button disabled={saving}>
-                  {saving ? 'Сохраняем…' : 'На карту'}
+                  {saving ? t('Сохраняем…') : t('На карту')}
                   <ArrowRight />
                 </button>
               )}
             </form>
-            {failed && <p role="alert">Не удалось сохранить карту. Попробуйте ещё раз.</p>}
+            {failed && <p role="alert">{t('Не удалось сохранить карту. Попробуйте ещё раз.')}</p>}
             {idea.trim() ? (
               <div className="thought-reserve" aria-hidden="true" />
             ) : (
@@ -627,11 +627,11 @@ export function ThoughtPortal({
                 onClick={() => {
                   setSelected(null);
                   study.record(path.current);
-                  useIdea(phrase);
+                  useIdea(t(phrase));
                 }}
               >
                 <PenLine />
-                Продолжить своими словами
+                {t('Продолжить своими словами')}
               </button>
             )}
           </div>
@@ -640,7 +640,7 @@ export function ThoughtPortal({
           className={personal ? 'thought-field personal' : 'thought-field'}
           data-perspective={active ? lens : undefined}
           role="group"
-          aria-label={personal ? t('Мои карты') : 'Исследовать пример'}
+          aria-label={personal ? t('Мои карты') : t('Исследовать пример')}
         >
           {personal ? compact : <Threads lens={active ? lens : 0} muted={muted} />}
           {active && (indices.length > 1 || thought) && (
@@ -660,7 +660,7 @@ export function ThoughtPortal({
           ) : !personal ? (
             <button
               className="thought-core"
-              aria-label={active ? 'Сменить ракурс' : 'Открыть пример'}
+              aria-label={active ? t('Сменить ракурс') : t('Открыть пример')}
               onClick={() => { study.record(path.current); setLens((lens + 1) % perspectives.length); }}
             />
           ) : null}
@@ -671,7 +671,7 @@ export function ThoughtPortal({
                 className="thought-point"
                 data-topic={name}
                 data-muted={i === muted}
-                aria-label={name}
+                aria-label={t(name)}
                 aria-pressed={indices.includes(i)}
                 draggable
                 onDragStart={(e) =>
@@ -698,7 +698,7 @@ export function ThoughtPortal({
                 style={{ left: x + '%', top: y + '%', color }}
                 onClick={() => choose(i)}
               >
-                <span>{name}</span>
+                <span>{t(name)}</span>
               </button>
             ))}
         </div>}

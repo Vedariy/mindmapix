@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, RotateCcw } from 'lucide-react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 
 export const concepts = [
   { name: 'Взаимность', x: 220, y: 32, w: 154 },
@@ -172,6 +173,7 @@ export function TrustArt({
   clock: TrustClock | null;
   expanded?: boolean;
 }) {
+  const { t: tr } = useLanguage();
   const id = useId();
   const [time, setTime] = useState(0);
   const grains = useRef<SVGGElement>(null);
@@ -207,8 +209,8 @@ export function TrustArt({
       aria-hidden={!expanded}
       role="img"
       aria-label={
-        concepts.map((c) => c.name).join(', ') +
-        (t >= reveal ? ' — Доверие' : '')
+        concepts.map((c) => tr(c.name)).join(', ') +
+        (t >= reveal ? ` — ${tr('Доверие')}` : '')
       }
     >
       <defs>
@@ -265,7 +267,7 @@ export function TrustArt({
                 fill="#fff"
                 opacity={ease(t, reveal, duration)}
               >
-                ДОВЕРИЕ
+                {tr('ДОВЕРИЕ')}
               </text>
             )}
           </>
@@ -301,7 +303,7 @@ export function TrustArt({
                 fontWeight="500"
                 y="5"
               >
-                {name}
+                {tr(name)}
               </text>
             </g>
           </g>
@@ -322,6 +324,7 @@ export function TrustSpace({
   grow: () => Promise<void>;
   replay: () => void;
 }) {
+  const { t } = useLanguage();
   const [clock, setClock] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
@@ -337,7 +340,7 @@ export function TrustSpace({
   return (
     <div className="trust-space">
       <button autoFocus onClick={exit}>
-        <ArrowLeft />К началу
+        <ArrowLeft />{t('К началу')}
       </button>
       <TrustArt clock={clock} expanded />
       <div className="trust-tools">
@@ -350,7 +353,7 @@ export function TrustSpace({
           }}
         >
           <RotateCcw />
-          Ещё раз
+          {t('Ещё раз')}
         </button>
         {ready && (
           <button
@@ -367,12 +370,12 @@ export function TrustSpace({
               }
             }}
           >
-            На карту <ArrowRight />
+            {t('На карту')} <ArrowRight />
           </button>
         )}
       </div>
       {error && (
-        <p role="alert">Не удалось создать карту. Попробуйте ещё раз.</p>
+        <p role="alert">{t('Не удалось создать карту. Попробуйте ещё раз.')}</p>
       )}
     </div>
   );

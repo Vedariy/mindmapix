@@ -1,42 +1,102 @@
 // SPDX-License-Identifier: MIT
 import { useSyncExternalStore } from 'react';
+import { dashboardMessages } from './translations/dashboard';
+import { dialogMessages } from './translations/dialogs';
+import { editorMessages } from './translations/editor';
+import { editorPanelsMessages } from './translations/editorPanels';
+import { lexiconMessages, type TranslationPair } from './translations/lexicon';
+import { settingsMessages } from './translations/settings';
 
 export const languages = {
   ru: '🇷🇺 Русский',
   en: '🇬🇧 English',
   'zh-CN': '🇨🇳 简体中文',
 } as const;
-type Language = keyof typeof languages;
-const key = 'mindmapix:ui-language';
-const valid = (value: string | null): value is Language =>
+
+export type Language = keyof typeof languages;
+export type { TranslationPair };
+
+const STORAGE_KEY = 'mindmapix:ui-language';
+
+const valid = (value: string | null | undefined): value is Language =>
   value === 'ru' || value === 'en' || value === 'zh-CN';
-function read(): Language {
+
+function readStoredLanguage(): Language {
   try {
-    const value = localStorage.getItem(key);
+    const value = localStorage.getItem(STORAGE_KEY);
     if (valid(value)) return value;
-  } catch { /* Session only */ }
+  } catch { /* localStorage unavailable */ }
+  try {
+    const fallback = sessionStorage.getItem(STORAGE_KEY);
+    if (valid(fallback)) return fallback;
+  } catch { /* sessionStorage unavailable */ }
   return 'ru';
 }
-let language = read();
-if (typeof document !== 'undefined') document.documentElement.lang = language;
+
+let language: Language = readStoredLanguage();
+
+function applyDocumentLanguage(next: Language): void {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = next;
+  }
+}
+
+applyDocumentLanguage(language);
+
 const listeners = new Set<() => void>();
+
+function notify(): void {
+  listeners.forEach((fn) => fn());
+}
+
 function subscribe(fn: () => void) {
   listeners.add(fn);
-  return () => { listeners.delete(fn); };
+  return () => {
+    listeners.delete(fn);
+  };
 }
+
+// Keep language synchronized across tabs/windows and after browser back/forward cache restore.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== STORAGE_KEY) return;
+    const next = valid(event.newValue) ? event.newValue : readStoredLanguage();
+    if (next !== language) {
+      language = next;
+      applyDocumentLanguage(next);
+      notify();
+    }
+  });
+}
+
+export function getLanguage(): Language {
+  return language;
+}
+
+export function getLocaleTag(lang: Language = language): string {
+  if (lang === 'en') return 'en-US';
+  if (lang === 'zh-CN') return 'zh-CN';
+  return 'ru-RU';
+}
+
 export function setLanguage(value: string) {
   if (!valid(value)) return;
   language = value;
-  document.documentElement.lang = value;
-  try { localStorage.setItem(key, value); } catch { /* Session only */ }
-  listeners.forEach(fn => fn());
+  applyDocumentLanguage(value);
+  let persistedToLocal = false;
+  try {
+    localStorage.setItem(STORAGE_KEY, value);
+    persistedToLocal = true;
+  } catch { /* fallback below */ }
+  if (!persistedToLocal) {
+    try {
+      sessionStorage.setItem(STORAGE_KEY, value);
+    } catch { /* session memory only */ }
+  }
+  notify();
 }
-export function useLanguage() {
-  const lang = useSyncExternalStore(subscribe, () => language);
-  const t = (label: string) => lang === 'ru' ? label : messages[label]?.[lang === 'en' ? 0 : 1] ?? label;
-  return { lang, t };
-}
-const messages: Record<string, [string, string]> = {
+
+const baseMessages: Record<string, TranslationPair> = {
   "Резервные копии": ["Backups", "备份"],
   "Пространство": ["Space", "空间"],
   "Открыть все пространства": ["Open all spaces", "打开所有空间"],
@@ -174,3 +234,51 @@ const messages: Record<string, [string, string]> = {
   "Горизонт 7.83 Гц": ["Horizon 7.83 Hz", "地平线 7.83 Hz"],
   "Дождь в кроне сада": ["Rain in the treetops", "树梢雨声"],
 };
+
+const messages: Record<string, TranslationPair> = {
+  ...lexiconMessages,
+  ...dashboardMessages,
+  ...dialogMessages,
+  ...settingsMessages,
+  ...editorMessages,
+  ...editorPanelsMessages,
+  ...baseMessages,
+};
+
+export function registerTranslations(bundle: Record<string, TranslationPair>): void {
+  Object.assign(messages, bundle);
+}
+
+export function getAllTranslationKeys(): string[] {
+  return Object.keys(messages);
+}
+
+export function hasTranslation(label: string): boolean {
+  return Object.prototype.hasOwnProperty.call(messages, label);
+}
+
+export function translate(label: string, lang: Language = language): string {
+  if (lang === 'ru') return label;
+  const entry = messages[label];
+  if (!entry) return label;
+  return entry[lang === 'en' ? 0 : 1] ?? label;
+}
+
+export function formatMessage(
+  label: string,
+  params: Record<string, string | number>,
+  lang: Language = language,
+): string {
+  return translate(label, lang).replace(/\{(\w+)\}/g, (_, k: string) =>
+    Object.prototype.hasOwnProperty.call(params, k) ? String(params[k]) : `{${k}}`,
+  );
+}
+
+export function useLanguage() {
+  const lang = useSyncExternalStore(subscribe, () => language, () => language);
+  const t = (label: string) => translate(label, lang);
+  const format = (label: string, params: Record<string, string | number>) =>
+    formatMessage(label, params, lang);
+  const locale = getLocaleTag(lang);
+  return { lang, t, format, locale };
+}

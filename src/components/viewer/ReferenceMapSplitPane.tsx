@@ -7,7 +7,9 @@ import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/c
 import { getVisibleNodeIds, resolveEffectiveMapTitle } from '../../core/model/document';
 import type { MapDocument, MindNode } from '../../core/model/types';
 import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { mapRepository } from '../../io/storage/mapRepository';
+import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
 import type { ReferenceMapSplitRequest } from '../horizon/RootsPopover';
 
 export interface ReferenceMapSplitPaneProps {
@@ -45,6 +47,7 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
   onOpenFullMap,
   onClose,
 }) => {
+  const { t, format } = useLanguage();
   const [loading, setLoading] = useState(true);
   const [sourceDoc, setSourceDoc] = useState<MapDocument | null>(null);
   const [assetBlobs, setAssetBlobs] = useState<Record<string, Uint8Array>>({});
@@ -125,9 +128,9 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
     return (
       resolveContentDisplaySummary(getNodeContent(selectedNode), selectedNode.fallbackRepresentation)
         .replace(/\s+/g, ' ')
-        .trim() || 'Узел без текста'
+        .trim() || t('Узел без текста')
     );
-  }, [selectedNode]);
+  }, [selectedNode, t]);
 
   const resetView = useCallback(() => {
     setZoom(1);
@@ -140,24 +143,31 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
       text: selectedNodeText,
       notesHtml: selectedNode.attachments.notesHtml,
     });
-    setPlantedFeedback(`Высажено: «${selectedNodeText.slice(0, 32)}»`);
+    setPlantedFeedback(format('Высажено: «{text}»', { text: selectedNodeText.slice(0, 32) }));
     window.setTimeout(() => setPlantedFeedback(null), 2200);
   };
 
+  const isPortalMode = request.mode === 'portal';
   const title = sourceDoc
     ? resolveEffectiveMapTitle(sourceDoc)
-    : (request.sourceMapTitle ?? 'Карта-источник');
+    : (request.sourceMapTitle ?? (isPortalMode ? t('Подкарта') : t('Карта-источник')));
 
   return (
     <aside
       className="file-preview-split-pane reference-map-split-pane"
+      data-testid="reference-map-split-pane"
+      data-split-mode={isPortalMode ? 'portal' : 'roots'}
       style={{ width: `${widthPercent}%` }}
-      aria-label={`Справочный просмотр карты ${title}`}
+      aria-label={
+        isPortalMode
+          ? format('Просмотр подкарты {title}', { title })
+          : format('Справочный просмотр карты {title}', { title })
+      }
     >
       <header className="fp-header">
         <div className="fp-header-main">
           <div className="fp-header-icon" style={{ color: '#10b981' }}>
-            <Sprout size={16} />
+            {isPortalMode ? <MindMapixBrandMark size={18} /> : <Sprout size={16} />}
           </div>
           <div className="fp-header-titles">
             <div className="fp-header-filename" title={title}>
@@ -165,10 +175,25 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
             </div>
             <div className="fp-header-meta">
               <span className="badge" style={{ background: 'rgba(16,185,129,0.14)', color: '#10b981' }}>
-                Корни · Read-Only
+                {isPortalMode ? t('Портал · Просмотр') : t('Корни · Read-Only')}
               </span>
+              {request.workspaceName && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span
+                    className="workspace-color-dot"
+                    style={{
+                      background: request.workspaceColor ?? '#38bdf8',
+                      width: 6,
+                      height: 6,
+                    }}
+                  />
+                  <span>{request.workspaceName}</span>
+                </span>
+              )}
               {request.highlightNodeIds.length > 0 && (
-                <span>Питающих узлов: {request.highlightNodeIds.length}</span>
+                <span>
+                  {format('Питающих узлов: {count}', { count: request.highlightNodeIds.length })}
+                </span>
               )}
             </div>
           </div>
@@ -179,7 +204,7 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
             type="button"
             className="icon-btn"
             onClick={() => setZoom((z) => Math.max(0.45, Math.round((z - 0.2) * 100) / 100))}
-            title="Отдалить"
+            title={t('Отдалить')}
           >
             <Minus size={14} />
           </button>
@@ -187,7 +212,7 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
             type="button"
             className="icon-btn"
             onClick={() => setZoom((z) => Math.min(3.5, Math.round((z + 0.2) * 100) / 100))}
-            title="Приблизить"
+            title={t('Приблизить')}
           >
             <Plus size={14} />
           </button>
@@ -195,7 +220,7 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
             type="button"
             className="icon-btn"
             onClick={resetView}
-            title="Вписать карту в панель"
+            title={t('Вписать карту в панель')}
           >
             <Maximize2 size={14} />
           </button>
@@ -203,7 +228,7 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
             type="button"
             className="icon-btn"
             onClick={() => onOpenFullMap(request.sourceMapId, selectedNodeId ?? undefined)}
-            title="Открыть эту карту целиком"
+            title={t('Открыть эту карту целиком')}
           >
             <ArrowUpRight size={15} />
           </button>
@@ -211,8 +236,10 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
             type="button"
             className="icon-btn"
             onClick={onClose}
-            title="Закрыть панель корней"
-            aria-label="Закрыть справочный просмотр карты"
+            title={isPortalMode ? t('Закрыть просмотр подкарты') : t('Закрыть панель корней')}
+            aria-label={
+              isPortalMode ? t('Закрыть просмотр подкарты') : t('Закрыть справочный просмотр карты')
+            }
           >
             <X size={16} />
           </button>
@@ -230,9 +257,11 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
         }}
       >
         {loading ? (
-          <div className="fp-viewer-empty">Загрузка карты-источника…</div>
+          <div className="fp-viewer-empty">{t('Загрузка карты-источника…')}</div>
         ) : !sourceDoc || !rendered ? (
-          <div className="fp-viewer-empty">Карта-источник не найдена в локальной библиотеке.</div>
+          <div className="fp-viewer-empty">
+            {t('Карта-источник не найдена в локальной библиотеке.')}
+          </div>
         ) : (
           <>
             <div
@@ -405,7 +434,7 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
                           flexShrink: 0,
                         }}
                       >
-                        Питающий корень
+                        {t('Питающий корень')}
                       </span>
                     )}
                   </div>
@@ -424,7 +453,7 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
                   data-testid="plant-reference-seed-btn"
                 >
                   <Sprout size={13} />
-                  <span>Высадить семенем в карту</span>
+                  <span>{t('Высадить семенем в карту')}</span>
                 </button>
               </div>
             )}

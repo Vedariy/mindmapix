@@ -22,6 +22,7 @@ import {
   KeyRound,
   ListTree,
   LockKeyhole,
+  Map as MapIcon,
   Maximize2,
   Minus,
   Monitor,
@@ -42,8 +43,14 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  doesMapOverflowViewport,
+  resolveNextMinimapModeOnToggle,
+  shouldShowMinimap,
+} from '../../core/geometry/minimap';
 import { estimateTextWidth } from '../../core/geometry/textLayout';
 import { applyAppUpdate, useAppUpdateState } from '../../io/appUpdate';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { resolveActiveGoalLabel } from '../../core/model/horizon';
 import {
   MAP_THEME_PRESETS,
@@ -81,7 +88,9 @@ import {
   HorizonCompassGlyph,
   PreserveProjectGlyph,
 } from '../common/IntentionGlyphs';
+import type { PortalOriginCrumb } from '../../core/model/submap';
 import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
+import { LanguageMenu } from '../dashboard/SpaceMenu';
 import { FastToolbar } from './FastToolbar';
 
 const VIEW_MODE_ITEMS: Array<{
@@ -121,6 +130,8 @@ interface EditorToolbarsProps {
   collabToolbarSlot?: React.ReactNode;
   contextStrip?: React.ReactNode;
   breadcrumbs?: Array<{ id: string; title: string }>;
+  portalOrigin?: PortalOriginCrumb | null;
+  onReturnToPortalOrigin?: () => void;
   currentWorkspace?: { id: string; name: string; icon: string; color: string } | null;
   workspaceMaps?: Array<{ id: string; title: string; parentMapId?: string }>;
   currentMapId?: string;
@@ -167,6 +178,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   collabToolbarSlot,
   contextStrip,
   breadcrumbs = [],
+  portalOrigin = null,
+  onReturnToPortalOrigin,
   currentWorkspace,
   workspaceMaps = [],
   currentMapId,
@@ -207,6 +220,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   onOpenSettings,
   onOpenGuides,
 }) => {
+  const { lang, t, format } = useLanguage();
   const appUpdate = useAppUpdateState();
   const [emergenceMenuOpen, setEmergenceMenuOpen] = useState(false);
   const [manifestMenuOpen, setManifestMenuOpen] = useState(false);
@@ -234,6 +248,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   const appSettings = useAppSettings();
   const lex = useActiveUiLexicon();
   const adminTuning = useAdminTuningState();
+  const zoomOpticsMode = useStore(editor.store, (s) => s.zoomOpticsMode);
+  const adaptiveZoomLayoutEnabled = useStore(editor.store, (s) => s.adaptiveZoomLayoutEnabled);
   const isInStream = appSettings.headerUxParadigm === 'instream';
 
   const resolveInstreamSurfaceLabel = useCallback(
@@ -424,16 +440,16 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
   // Автоматическая ширина поля заголовка карты (с плавным сжатием через CSS flex при нехватке места)
   const titleWidthPx = useMemo(() => {
-    const measured = estimateTextWidth(title || 'Без названия', 14, 'Inter', true);
+    const measured = estimateTextWidth(title || t('Без названия'), 14, 'Inter', true);
     return Math.max(112, Math.min(330, Math.ceil(measured + 24)));
-  }, [title]);
+  }, [title, lang]);
 
   const saveTooltip =
     saveStatus === 'saving'
-      ? 'Сохранение изменений в локальную базу IndexedDB…'
+      ? t('Сохранение изменений в локальную базу IndexedDB…')
       : saveStatus === 'unsaved'
-        ? 'Есть несохранённые изменения…'
-        : 'Все изменения сохранены локально в браузере';
+        ? t('Есть несохранённые изменения…')
+        : t('Все изменения сохранены локально в браузере');
 
   const autoHideEnabled = appSettings.mainToolbarAutoHide;
   const keepOpenForInteraction =
@@ -480,7 +496,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   const activeViewMeta =
     VIEW_MODE_ITEMS.find((item) => item.id === viewMode) ?? VIEW_MODE_ITEMS[0]!;
   const modeLabel = (item: typeof activeViewMeta) =>
-    isInStream ? resolveInstreamSurfaceLabel(item.id, item.instreamLabel) : item.label;
+    isInStream ? resolveInstreamSurfaceLabel(item.id, t(item.instreamLabel)) : t(item.label);
   const parentBreadcrumb =
     breadcrumbs.length > 1 ? breadcrumbs[breadcrumbs.length - 2] : undefined;
   const fullBreadcrumbPath =
@@ -534,8 +550,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               type="button"
               className="brand-logo-btn"
               onClick={() => updateAppSettings({ mainToolbarAutoHide: false })}
-              title="Наведите, чтобы показать шапку · Кликните, чтобы закрепить шапку постоянно"
-              aria-label="Показать или закрепить основной тулбар"
+              title={t('Наведите, чтобы показать шапку · Кликните, чтобы закрепить шапку постоянно')}
+              aria-label={t('Показать или закрепить основной тулбар')}
             >
               <Pin size={13} style={{ color: 'var(--accent)' }} />
               <MindMapixBrandMark size={23} />
@@ -552,7 +568,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 className="icon-btn"
                 style={{ height: 28, minWidth: 28, padding: '0 6px' }}
                 onClick={() => updateAppSettings({ fastToolbarVisible: true })}
-                title="Показать Fast-панель инструментов"
+                title={t('Показать Fast-панель инструментов')}
               >
                 <SlidersHorizontal size={14} />
               </button>
@@ -582,11 +598,11 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   type="button"
                   className="icon-btn active header-pin-restore-btn"
                   onClick={() => updateAppSettings({ mainToolbarAutoHide: false })}
-                  title="Закрепить верхнюю панель постоянно (выйти из режима автоскрытия)"
-                  aria-label="Закрепить верхнюю панель"
+                  title={t('Закрепить верхнюю панель постоянно (выйти из режима автоскрытия)')}
+                  aria-label={t('Закрепить верхнюю панель')}
                 >
                   <Pin size={15} />
-                  {!isInStream && <span className="toolbar-btn-label">Закрепить</span>}
+                  {!isInStream && <span className="toolbar-btn-label">{t('Закрепить')}</span>}
                 </button>
                 <div className="toolbar-divider" />
               </>
@@ -596,8 +612,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               type="button"
               className="brand-home-btn"
               onClick={onNavigateDashboard}
-              title="Мои карты (библиотека в браузере)"
-              aria-label="Мои карты"
+              title={t('Мои карты (библиотека в браузере)')}
+              aria-label={t('Мои карты')}
             >
               <MindMapixBrandMark size={isInStream ? 24 : 26} />
             </button>
@@ -610,20 +626,20 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   type="button"
                   className={`icon-btn ${outlineOpen ? 'active' : ''}`}
                   onClick={onToggleOutline}
-                  title="Структура карты и живой поиск (Cmd/Ctrl + K)"
+                  title={t('Структура карты и живой поиск (Cmd/Ctrl + K)')}
                 >
                   <ListTree size={16} />
-                  <span className="toolbar-btn-label">Структура</span>
+                  <span className="toolbar-btn-label">{t('Структура')}</span>
                 </button>
 
                 {onToggleHistory && (
                   <button
                     type="button"
                     className={`icon-btn ${historyOpen ? 'active' : ''}`}
-                    aria-label="История изменений"
+                    aria-label={t('История изменений')}
                     aria-pressed={historyOpen}
                     onClick={onToggleHistory}
-                    title="История действий и снимки версий (⌥H)"
+                    title={t('История действий и снимки версий (⌥H)')}
                   >
                     <History size={16} />
                   </button>
@@ -655,16 +671,16 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   title={
                     isInStream
                       ? currentWorkspace
-                        ? `Пространство «${currentWorkspace.name}» — переключить карту, создать новую или открыть файл`
-                        : 'Пространство, создание новой карты и открытие файла (.omx / .imx)'
+                        ? format('Пространство «{name}» — переключить карту, создать новую или открыть файл', { name: currentWorkspace.name })
+                        : t('Пространство, создание новой карты и открытие файла (.omx / .imx)')
                       : workspaceMaps.length > 1
-                        ? `Пространство «${currentWorkspace?.name ?? ''}» — переключить карту (${workspaceMaps.length})`
-                        : `Пространство «${currentWorkspace?.name ?? ''}»`
+                        ? format('Пространство «{name}» — переключить карту ({count})', { name: currentWorkspace?.name ?? '', count: workspaceMaps.length })
+                        : format('Пространство «{name}»', { name: currentWorkspace?.name ?? '' })
                   }
                   aria-label={
                     isInStream
-                      ? 'Пространство и создание карт'
-                      : 'Переключить карту в пространстве'
+                      ? t('Пространство и создание карт')
+                      : t('Переключить карту в пространстве')
                   }
                   aria-expanded={wsMenuOpen}
                 >
@@ -757,7 +773,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           }}
                         >
                           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <Plus size={15} style={{ flexShrink: 0 }} /> Новая карта
+                            <Plus size={15} style={{ flexShrink: 0 }} /> {t('Новая карта')}
                           </span>
                         </button>
                         {onOpenGuides && (
@@ -770,8 +786,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             }}
                           >
                             <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <BookOpen size={15} style={{ flexShrink: 0 }} /> Гайды и жизненные
-                              рецепты…
+                              <BookOpen size={15} style={{ flexShrink: 0 }} /> {t('Гайды и жизненные рецепты…')}
                             </span>
                             <span className="dropdown-shortcut">⌥G</span>
                           </button>
@@ -785,8 +800,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           }}
                         >
                           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <GraduationCap size={15} style={{ flexShrink: 0 }} /> Живая практика
-                            (60 сек)…
+                            <GraduationCap size={15} style={{ flexShrink: 0 }} /> {t('Живая практика (60 сек)…')}
                           </span>
                         </button>
                         <button
@@ -798,7 +812,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           }}
                         >
                           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <FolderOpen size={15} style={{ flexShrink: 0 }} /> Открыть .imx / .mmap / .mytx / .omx…
+                            <FolderOpen size={15} style={{ flexShrink: 0 }} /> {t('Открыть .imx / .mmap / .mytx / .omx…')}
                           </span>
                           <span className="dropdown-shortcut">⌘O</span>
                         </button>
@@ -811,7 +825,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             onNavigateDashboard();
                           }}
                         >
-                          <span>Мои карты и пространства…</span>
+                          <span>{t('Мои карты и пространства…')}</span>
                         </button>
                       </>
                     )}
@@ -826,12 +840,44 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               </span>
             )}
 
+            {portalOrigin && onReturnToPortalOrigin && (
+              <button
+                type="button"
+                className="inline-parent-crumb-btn"
+                data-testid="portal-return-crumb"
+                onClick={onReturnToPortalOrigin}
+                title={
+                  portalOrigin.workspaceName
+                    ? format('Вернуться через портал в звезду «{workspace}» → «{title}»', { workspace: portalOrigin.workspaceName, title: portalOrigin.mapTitle })
+                    : format('Вернуться в карту-источник: {title}', { title: portalOrigin.mapTitle })
+                }
+              >
+                <CornerLeftUp size={12} />
+                {portalOrigin.workspaceName && (
+                  <>
+                    <span
+                      className="workspace-color-dot"
+                      style={{
+                        background: portalOrigin.workspaceColor ?? 'var(--accent)',
+                        width: 6,
+                        height: 6,
+                      }}
+                    />
+                    <span style={{ opacity: 0.72, fontSize: 11 }}>{portalOrigin.workspaceName}</span>
+                    <span style={{ opacity: 0.4 }}>·</span>
+                  </>
+                )}
+                <span className="inline-parent-crumb-text">{portalOrigin.mapTitle}</span>
+                <span style={{ opacity: 0.45 }}>↩</span>
+              </button>
+            )}
+
             {parentBreadcrumb && (
               <button
                 type="button"
                 className="inline-parent-crumb-btn"
                 onClick={() => onSwitchWorkspaceMap?.(parentBreadcrumb.id)}
-                title={`Вернуться в родительскую карту: ${fullBreadcrumbPath ?? parentBreadcrumb.title}`}
+                title={format('Вернуться в родительскую карту: {path}', { path: fullBreadcrumbPath ?? parentBreadcrumb.title })}
               >
                 <CornerLeftUp size={12} />
                 <span className="inline-parent-crumb-text">{parentBreadcrumb.title}</span>
@@ -846,8 +892,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 style={{ width: `${titleWidthPx}px` }}
                 value={title}
                 title={fullBreadcrumbPath ?? title}
-                placeholder="Название карты…"
-                aria-label="Название карты"
+                placeholder={t('Название карты…')}
+                aria-label={t('Название карты')}
                 onFocus={() => {
                   initialTitleOnFocusRef.current = title;
                   titleEscapedRef.current = false;
@@ -900,8 +946,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   setWsMenuOpen(false);
                   onToggleRootsPopover();
                 }}
-                title={`Питающие корни пространства (${rootOriginsCount})`}
-                aria-label="Корни пространства"
+                title={format('Питающие корни пространства ({count})', { count: rootOriginsCount })}
+                aria-label={t('Корни пространства')}
                 aria-expanded={rootsPopoverOpen}
               >
                 <Sprout
@@ -909,7 +955,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   style={{ color: isInStream && !rootsPopoverOpen ? undefined : '#10b981' }}
                 />
                 <span className="roots-pill-label">
-                  {isInStream ? rootOriginsCount : `Корни (${rootOriginsCount})`}
+                  {isInStream
+                    ? rootOriginsCount
+                    : format('Корни ({count})', { count: rootOriginsCount })}
                 </span>
               </button>
             )}
@@ -919,7 +967,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 <div
                   className={`instream-inline-horizon-pill ${horizonOpen ? 'active' : ''}`}
                   role="status"
-                  aria-label="Текущая цель карты"
+                  aria-label={t('Текущая цель карты')}
                 >
                   <button
                     type="button"
@@ -929,8 +977,11 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       setManifestMenuOpen(false);
                       onToggleHorizon();
                     }}
-                    title={`Горизонт · Активная цель: ${activeGoal.label} (кликните, чтобы открыть Горизонт)`}
-                    aria-label="Намерение и Горизонт"
+                    title={format(
+                      'Горизонт · Активная цель: {label} (кликните, чтобы открыть Горизонт)',
+                      { label: activeGoal.label },
+                    )}
+                    aria-label={t('Намерение и Горизонт')}
                     aria-expanded={horizonOpen}
                   >
                     <HorizonCompassGlyph
@@ -944,8 +995,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     type="button"
                     className="instream-inline-horizon-collapse horizon-focus-collapse-btn"
                     onClick={() => editor.setHorizonFocusStripCollapsed(true)}
-                    title="Свернуть ориентир цели в тихий компас"
-                    aria-label="Свернуть строку ориентира"
+                    title={t('Свернуть ориентир цели в тихий компас')}
+                    aria-label={t('Свернуть строку ориентира')}
                   >
                     ×
                   </button>
@@ -967,12 +1018,14 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   }}
                   title={
                     activeGoal
-                      ? `Горизонт · Цель: ${activeGoal.label}`
+                      ? format('Горизонт · Цель: {label}', { label: activeGoal.label })
                       : doc.meta.horizon?.intention
-                        ? `Горизонт · Намерение: ${doc.meta.horizon.intention}`
-                        : 'Намерение и Горизонт возможностей'
+                        ? format('Горизонт · Намерение: {label}', {
+                            label: doc.meta.horizon.intention,
+                          })
+                        : t('Намерение и Горизонт возможностей')
                   }
-                  aria-label="Намерение и Горизонт"
+                  aria-label={t('Намерение и Горизонт')}
                   aria-expanded={horizonOpen}
                 >
                   <HorizonCompassGlyph
@@ -1022,8 +1075,10 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       onToggleOutline();
                     }
                   }}
-                  title="Пространственная память: Структура и поиск (⌘K) · История и снимки версий (⌥H)"
-                  aria-label="Пространственная память: Структура и История"
+                  title={t(
+                    'Пространственная память: Структура и поиск (⌘K) · История и снимки версий (⌥H)',
+                  )}
+                  aria-label={t('Пространственная память: Структура и История')}
                   aria-pressed={outlineOpen || historyOpen}
                 >
                   {historyOpen ? <History size={15} /> : <ListTree size={15} />}
@@ -1044,8 +1099,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       setManifestMenuOpen(false);
                       setEmergenceMenuOpen((v) => !v);
                     }}
-                    title="Создать новую карту, открыть или импортировать материал"
-                    aria-label="Меню создания и открытия карт"
+                    title={t('Создать новую карту, открыть или импортировать материал')}
+                    aria-label={t('Меню создания и открытия карт')}
                     aria-expanded={emergenceMenuOpen}
                   >
                     <EmergenceGlyph
@@ -1073,7 +1128,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         }}
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <Plus size={15} style={{ flexShrink: 0 }} /> Новая карта
+                          <Plus size={15} style={{ flexShrink: 0 }} /> {t('Новая карта')}
                         </span>
                       </button>
                       {onOpenGuides && (
@@ -1086,8 +1141,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           }}
                         >
                           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <BookOpen size={15} style={{ flexShrink: 0 }} /> Гайды и жизненные
-                            рецепты…
+                            <BookOpen size={15} style={{ flexShrink: 0 }} />{' '}
+                            {t('Гайды и жизненные рецепты…')}
                           </span>
                           <span className="dropdown-shortcut">⌥G</span>
                         </button>
@@ -1101,8 +1156,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         }}
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <GraduationCap size={15} style={{ flexShrink: 0 }} /> Живая практика
-                          (60 сек)…
+                          <GraduationCap size={15} style={{ flexShrink: 0 }} />{' '}
+                          {t('Живая практика (60 сек)…')}
                         </span>
                       </button>
                       <button
@@ -1114,7 +1169,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         }}
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <FolderOpen size={15} style={{ flexShrink: 0 }} /> Открыть .imx / .mmap / .mytx / .omx…
+                          <FolderOpen size={15} style={{ flexShrink: 0 }} />{' '}
+                          {t('Открыть .imx / .mmap / .mytx / .omx…')}
                         </span>
                         <span className="dropdown-shortcut">⌘O</span>
                       </button>
@@ -1127,7 +1183,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           onNavigateDashboard();
                         }}
                       >
-                        <span>Мои карты и пространства…</span>
+                        <span>{t('Мои карты и пространства…')}</span>
                       </button>
                     </div>
                   )}
@@ -1144,8 +1200,10 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       setEmergenceMenuOpen(false);
                       setManifestMenuOpen((v) => !v);
                     }}
-                    title="Сохранить среду (.omx, .zip) или экспортировать внешнее представление (PDF, SVG, PNG, OPML, MD)"
-                    aria-label="Меню сохранения и экспорта"
+                    title={t(
+                      'Сохранить среду (.omx, .zip) или экспортировать внешнее представление (PDF, SVG, PNG, OPML, MD)',
+                    )}
+                    aria-label={t('Меню сохранения и экспорта')}
                     aria-expanded={manifestMenuOpen}
                   >
                     <PreserveProjectGlyph
@@ -1165,7 +1223,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   {manifestMenuOpen && (
                     <div className="floating-panel dropdown-menu" style={{ minWidth: 300 }}>
                       <div className="dropdown-section-caption">
-                        {isSafeMode ? 'Сейф-режим (зашифрованный .omx)' : 'Сохранение среды'}
+                        {isSafeMode
+                          ? t('Сейф-режим (зашифрованный .omx)')
+                          : t('Сохранение среды')}
                       </div>
                       <button
                         type="button"
@@ -1183,11 +1243,13 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           )}{' '}
                           {isSafeMode
                             ? linkedDiskFileName
-                              ? `Сохранить зашифрованный ${linkedDiskFileName}`
-                              : 'Сохранить зашифрованный .omx'
+                              ? format('Сохранить зашифрованный {name}', {
+                                  name: linkedDiskFileName,
+                                })
+                              : t('Сохранить зашифрованный .omx')
                             : linkedDiskFileName
-                              ? `Сохранить в ${linkedDiskFileName}`
-                              : 'Сохранить на диск (.omx)'}
+                              ? format('Сохранить в {name}', { name: linkedDiskFileName })
+                              : t('Сохранить на диск (.omx)')}
                         </span>
                         <span className="dropdown-shortcut">⌘S</span>
                       </button>
@@ -1201,7 +1263,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           }}
                         >
                           <span>
-                            {isSafeMode ? 'Сохранить зашифрованный как…' : 'Сохранить как (.omx)…'}
+                            {isSafeMode
+                              ? t('Сохранить зашифрованный как…')
+                              : t('Сохранить как (.omx)…')}
                           </span>
                           <span className="dropdown-shortcut">⇧⌘S</span>
                         </button>
@@ -1217,7 +1281,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         >
                           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <LockKeyhole size={15} style={{ flexShrink: 0 }} />
-                            Сохранить с шифрованием (.omx)…
+                            {t('Сохранить с шифрованием (.omx)…')}
                           </span>
                         </button>
                       )}
@@ -1232,7 +1296,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         >
                           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                             <KeyRound size={15} style={{ flexShrink: 0 }} />
-                            Ключи шифрования и Passkey…
+                            {t('Ключи шифрования и Passkey…')}
                           </span>
                         </button>
                       )}
@@ -1245,12 +1309,12 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             onExportWorkspaceBackup();
                           }}
                         >
-                          <span>Резервные копии</span>
+                          <span>{t('Резервные копии')}</span>
                         </button>
                       )}
 
                       <div className="dropdown-divider" />
-                      <div className="dropdown-section-caption">Внешние представления</div>
+                      <div className="dropdown-section-caption">{t('Внешние представления')}</div>
 
                       {onExportPdf && (
                         <button
@@ -1261,7 +1325,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             onExportPdf();
                           }}
                         >
-                          <span>Экспорт в PDF (.pdf)</span>
+                          <span>{t('Экспорт в PDF (.pdf)')}</span>
                         </button>
                       )}
                       {onPrintVectorPdf && (
@@ -1273,7 +1337,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             onPrintVectorPdf();
                           }}
                         >
-                          <span>Печать / Векторный PDF…</span>
+                          <span>{t('Печать / Векторный PDF…')}</span>
                         </button>
                       )}
                       <button
@@ -1284,7 +1348,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           onExportSvg();
                         }}
                       >
-                        <span>Экспорт в SVG (вектор)</span>
+                        <span>{t('Экспорт в SVG (вектор)')}</span>
                       </button>
                       <button
                         type="button"
@@ -1294,7 +1358,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           onExportPng();
                         }}
                       >
-                        <span>Экспорт в PNG (HiDPI 2x)</span>
+                        <span>{t('Экспорт в PNG (HiDPI 2x)')}</span>
                       </button>
                       <button
                         type="button"
@@ -1304,7 +1368,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           onExportOpml();
                         }}
                       >
-                        <span>Экспорт структуры в OPML</span>
+                        <span>{t('Экспорт структуры в OPML')}</span>
                       </button>
                       {onRunPluginExporter &&
                         (pluginExporters ?? []).map((exporter) => (
@@ -1317,7 +1381,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                               onRunPluginExporter(exporter);
                             }}
                           >
-                            <span>{exporter.menuLabel}</span>
+                            <span>{t(exporter.menuLabel)}</span>
                           </button>
                         ))}
                     </div>
@@ -1336,7 +1400,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               if (event.key === 'Tab') event.stopPropagation();
             }}
           >
-            <div className="view-switcher-pills" role="tablist" aria-label="Режим отображения">
+            <div className="view-switcher-pills" role="tablist" aria-label={t('Режим отображения')}>
               {VIEW_MODE_ITEMS.map((item) => (
                 <ViewHintButton
                   dark={effectiveDark}
@@ -1363,7 +1427,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 className={`icon-btn view-switcher-compact-btn ${viewModeMenuOpen ? 'active' : ''}`}
                 onClick={() => setViewModeMenuOpen((v) => !v)}
                 aria-expanded={viewModeMenuOpen}
-                aria-label="Выбрать режим отображения"
+                aria-label={t('Выбрать режим отображения')}
               >
                 {activeViewMeta.renderIcon()}
                 <span>
@@ -1433,12 +1497,14 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     }}
                     detail={
                       activeEpistemicOptics.length > 0
-                        ? `Активные оптики мышления: ${activeEpistemicOptics
-                            .map((c) => c.opticMeta?.shortLabel ?? c.id)
-                            .join(', ')}`
+                        ? format('Активные оптики мышления: {list}', {
+                            list: activeEpistemicOptics
+                              .map((c) => t(c.opticMeta?.shortLabel ?? c.id))
+                              .join(', '),
+                          })
                         : undefined
                     }
-                    aria-label="Методологические оптики мышления"
+                    aria-label={t('Методологические оптики мышления')}
                     aria-expanded={opticsMenuOpen}
                   >
                     <Compass
@@ -1454,11 +1520,13 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       {activeEpistemicOptics.length === 0
                         ? lex.editorOpticsLabel
                         : activeEpistemicOptics.length === 1
-                          ? activeEpistemicOptics[0]!.opticMeta?.shortLabel ??
-                            lex.editorOpticsLabel
+                          ? activeEpistemicOptics[0]!.opticMeta?.shortLabel
+                            ? t(activeEpistemicOptics[0]!.opticMeta!.shortLabel)
+                            : lex.editorOpticsLabel
                           : `${
-                              activeEpistemicOptics[0]!.opticMeta?.shortLabel ??
-                              lex.editorOpticsLabel
+                              activeEpistemicOptics[0]!.opticMeta?.shortLabel
+                                ? t(activeEpistemicOptics[0]!.opticMeta!.shortLabel)
+                                : lex.editorOpticsLabel
                             } +${activeEpistemicOptics.length - 1}`}
                     </span>
                     <ChevronDown size={11} style={{ opacity: 0.6 }} />
@@ -1469,7 +1537,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       className="floating-panel dropdown-menu epistemic-optics-popover"
                     >
                       <div className="dropdown-section-caption">
-                        Методологические оптики мышления
+                        {t('Методологические оптики мышления')}
                       </div>
                       {epistemicOpticControls.map((ctrl) => {
                         const meta = ctrl.opticMeta;
@@ -1486,7 +1554,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             mode="optics"
                             optic={meta}
                             dark={effectiveDark}
-                            heading={meta.hint?.question ?? meta.title}
+                            heading={t(meta.hint?.question ?? meta.title)}
                             aria-pressed={active}
                             key={ctrl.id}
                             type="button"
@@ -1527,7 +1595,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                                     color={active ? meta.accentColor : undefined}
                                   />
                                 )}
-                                <span>{meta.title}</span>
+                                <span>{t(meta.title)}</span>
                               </span>
                               {meta.description && (
                                 <span className="optic-summary"
@@ -1538,7 +1606,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                                     whiteSpace: 'normal',
                                   }}
                                 >
-                                  {meta.description}
+                                  {t(meta.description)}
                                 </span>
                               )}
                             </span>
@@ -1553,11 +1621,78 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                                   : undefined
                               }
                             >
-                              {active ? 'Вкл' : 'Выкл'}
+                              {active ? t('Вкл') : t('Выкл')}
                             </span>
                           </ViewHintButton>
                         );
                       })}
+                      <div className="dropdown-divider" />
+                      <div className="dropdown-section-caption">{t('Оптика масштабирования')}</div>
+                      <div
+                        className="zoom-optics-mode-panel"
+                        data-testid="zoom-optics-mode-group"
+                        role="group"
+                        aria-label={t('Режим масштабирования')}
+                      >
+                        <div className="zoom-optics-segmented">
+                          {(
+                            [
+                              { id: 'staged', label: t('Поэтапный') },
+                              { id: 'gentle', label: t('Аккуратный') },
+                              { id: 'classic', label: '1:1' },
+                            ] as const
+                          ).map((opt) => {
+                            const active = zoomOpticsMode === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                data-testid={`zoom-optics-mode-${opt.id}`}
+                                aria-pressed={active}
+                                className={`zoom-optics-seg-btn ${active ? 'active' : ''}`}
+                                onClick={() => editor.setZoomOpticsMode(opt.id)}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="zoom-optics-mode-desc">
+                          {zoomOpticsMode === 'staged'
+                            ? t(
+                                'Прячет глубокие ветки в ·N, компактно собирает ствол и раскрывает слоями.',
+                              )
+                            : zoomOpticsMode === 'gentle'
+                              ? t(
+                                  'Вся карта целиком без схлопывания: чёткие ветви, читаемые маяки верхних уровней, меньше микро-шума.',
+                                )
+                              : t(
+                                  'Чистое линейное масштабирование 1:1 без оптической обработки.',
+                                )}
+                        </div>
+                        {zoomOpticsMode === 'staged' && (
+                          <button
+                            type="button"
+                            data-testid="toggle-adaptive-zoom-layout-btn"
+                            aria-pressed={adaptiveZoomLayoutEnabled}
+                            className={`zoom-optics-subtoggle ${adaptiveZoomLayoutEnabled ? 'active' : ''}`}
+                            onClick={() =>
+                              editor.setAdaptiveZoomLayoutEnabled(!adaptiveZoomLayoutEnabled)
+                            }
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <Maximize2
+                                size={12.5}
+                                color={adaptiveZoomLayoutEnabled ? '#38bdf8' : undefined}
+                              />
+                              <span>{t('Адаптация ветвей под масштаб')}</span>
+                            </span>
+                            <span className="badge">
+                              {adaptiveZoomLayoutEnabled ? t('Вкл') : t('Выкл')}
+                            </span>
+                          </button>
+                        )}
+                      </div>
                       {onOpenGuides && (
                         <>
                           <div className="dropdown-divider" />
@@ -1572,7 +1707,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           >
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                               <BookOpen size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-                              <span>Подобрать рецепт под жизненную задачу…</span>
+                              <span>{t('Подобрать рецепт под жизненную задачу…')}</span>
                             </span>
                             <span className="dropdown-shortcut">⌥G</span>
                           </button>
@@ -1635,11 +1770,11 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       }
                       onStartPresentation();
                     }}
-                    title="Запустить режим Презентации с облётом веток (F5)"
-                    aria-label="Слайд-шоу"
+                    title={t('Запустить режим Презентации с облётом веток (F5)')}
+                    aria-label={t('Слайд-шоу')}
                   >
                     <Play size={15} />
-                    <span className="toolbar-label-wide">Слайд-шоу</span>
+                    <span className="toolbar-label-wide">{t('Слайд-шоу')}</span>
                   </button>
                   {onToggleNarrativeSplit && (
                     <button
@@ -1647,15 +1782,17 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       data-testid="open-narrative-split-btn"
                       className={`icon-btn hide-on-narrow-pane ${narrativeSplitOpen ? 'active' : ''}`}
                       onClick={onToggleNarrativeSplit}
-                      title="Открыть Маршрут рассказа (линейная нить в Split-Screen)"
-                      aria-label="Маршрут рассказа"
+                      title={t('Открыть Маршрут рассказа (линейная нить в Split-Screen)')}
+                      aria-label={t('Маршрут рассказа')}
                     >
                       <FileText size={15} />
-                      <span className="toolbar-label-wide">Маршрут</span>
+                      <span className="toolbar-label-wide">{t('Маршрут')}</span>
                     </button>
                   )}
                 </>
               )}
+
+              <LanguageMenu value={lang} variant="toolbar" />
 
               {/* Единое меню «Вид и оформление»: Тема UI + Палитра карты + Сетка + Точки Безье + Дзен */}
               <div style={{ position: 'relative' }} ref={appearanceRef}>
@@ -1663,14 +1800,14 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   type="button"
                   className={`icon-btn ${appearanceMenuOpen ? 'active' : ''}`}
                   onClick={() => setAppearanceMenuOpen((v) => !v)}
-                  title="Вид, тема интерфейса, палитра карты, сетка и все настройки (⌘,)"
-                  aria-label="Вид и оформление"
+                  title={t('Вид, тема интерфейса, палитра карты, сетка и все настройки (⌘,)')}
+                  aria-label={t('Вид и оформление')}
                   aria-expanded={appearanceMenuOpen}
                 >
                   <Palette size={16} />
                   {!isInStream && (
                     <>
-                      <span className="toolbar-plugin-label">Вид</span>
+                      <span className="toolbar-plugin-label">{t('Вид')}</span>
                       <ChevronDown size={12} style={{ opacity: 0.65 }} />
                     </>
                   )}
@@ -1681,13 +1818,13 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     className="floating-panel dropdown-menu dropdown-align-right view-appearance-popover"
                     style={{ minWidth: 268 }}
                   >
-                    <div className="popover-section-caption">Оболочка интерфейса</div>
+                    <div className="popover-section-caption">{t('Оболочка интерфейса')}</div>
                     <div className="appearance-mode-pills">
                       {(
                         [
-                          { id: 'light', label: 'Светлая', Icon: Sun },
-                          { id: 'dark', label: 'Тёмная', Icon: Moon },
-                          { id: 'system', label: 'Авто', Icon: Monitor },
+                          { id: 'light', label: t('Светлая'), Icon: Sun },
+                          { id: 'dark', label: t('Тёмная'), Icon: Moon },
+                          { id: 'system', label: t('Авто'), Icon: Monitor },
                         ] as Array<{ id: UiAppearanceMode; label: string; Icon: typeof Sun }>
                       ).map(({ id, label, Icon }) => (
                         <button
@@ -1706,7 +1843,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
                     <div className="dropdown-divider" />
 
-                    <div className="popover-section-caption">Палитра самой карты</div>
+                    <div className="popover-section-caption">{t('Палитра самой карты')}</div>
                     <div className="map-presets-compact-list">
                       {MAP_THEME_PRESETS.map((preset) => (
                         <button
@@ -1731,7 +1868,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                               }}
                             />
                             <span style={{ fontWeight: activeThemeId === preset.id ? 700 : 500 }}>
-                              {preset.name}
+                              {t(preset.name)}
                             </span>
                           </span>
                           {activeThemeId === preset.id && <span className="badge">✓</span>}
@@ -1741,7 +1878,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
 
                     <div className="dropdown-divider" />
 
-                    <div className="popover-section-caption">Холст и концентрация</div>
+                    <div className="popover-section-caption">{t('Холст и концентрация')}</div>
                     {viewMode !== 'radial' && viewMode !== 'capture' && (
                       <>
                         <button
@@ -1751,9 +1888,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         >
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                             <Grid3X3 size={15} />
-                            <span>Сетка холста</span>
+                            <span>{t('Сетка холста')}</span>
                           </span>
-                          {gridVisible && <span className="badge">Вкл</span>}
+                          {gridVisible && <span className="badge">{t('Вкл')}</span>}
                         </button>
 
                         <button
@@ -1765,9 +1902,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         >
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                             <Spline size={15} />
-                            <span>Точки кривых Безье</span>
+                            <span>{t('Точки кривых Безье')}</span>
                           </span>
-                          {controlPointsVisible && <span className="badge">Вкл</span>}
+                          {controlPointsVisible && <span className="badge">{t('Вкл')}</span>}
                         </button>
                       </>
                     )}
@@ -1782,9 +1919,11 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     >
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         <Eye size={15} />
-                        <span>Крупный спокойный режим (детям и 60+)</span>
+                        <span>{t('Крупный спокойный режим (детям и 60+)')}</span>
                       </span>
-                      {isComfortErgonomicMode(appSettings) && <span className="badge">Вкл</span>}
+                      {isComfortErgonomicMode(appSettings) && (
+                        <span className="badge">{t('Вкл')}</span>
+                      )}
                     </button>
 
                     <button
@@ -1801,9 +1940,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     >
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         <EyeOff size={15} />
-                        <span>Режим Дзен (автоскрытие шапки)</span>
+                        <span>{t('Режим Дзен (автоскрытие шапки)')}</span>
                       </span>
-                      {autoHideEnabled && <span className="badge">Вкл</span>}
+                      {autoHideEnabled && <span className="badge">{t('Вкл')}</span>}
                     </button>
 
                     {onOpenGuides && (
@@ -1819,7 +1958,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         >
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                             <BookOpen size={15} />
-                            <span>Гайды и жизненные рецепты…</span>
+                            <span>{t('Гайды и жизненные рецепты…')}</span>
                           </span>
                           <span className="dropdown-shortcut">⌥G</span>
                         </button>
@@ -1840,10 +1979,10 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                         <RefreshCw size={15} />
                         <span>
-                          {appUpdate.updating ? 'Обновление…' : 'Обновить приложение'}
+                          {appUpdate.updating ? t('Обновление…') : t('Обновить приложение')}
                         </span>
                       </span>
-                      {appUpdate.updateAvailable && <span className="badge">Новое</span>}
+                      {appUpdate.updateAvailable && <span className="badge">{t('Новое')}</span>}
                     </button>
 
                     {onOpenSettings && (
@@ -1858,7 +1997,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         >
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                             <Settings size={15} />
-                            <span>Все настройки…</span>
+                            <span>{t('Все настройки…')}</span>
                           </span>
                           <span className="dropdown-shortcut">⌘,</span>
                         </button>
@@ -1875,11 +2014,13 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   className="icon-btn active"
                   disabled={appUpdate.updating}
                   onClick={() => void applyAppUpdate({ editor })}
-                  title="Доступна новая версия MindMapix — нажмите, чтобы обновить без потери данных"
-                  aria-label="Обновить приложение"
+                  title={t(
+                    'Доступна новая версия MindMapix — нажмите, чтобы обновить без потери данных',
+                  )}
+                  aria-label={t('Обновить приложение')}
                 >
                   <RefreshCw size={15} />
-                  <span className="toolbar-btn-label">Обновить</span>
+                  <span className="toolbar-btn-label">{t('Обновить')}</span>
                 </button>
               )}
 
@@ -1889,7 +2030,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   data-testid="editor-open-admin-workbench-btn"
                   className="admin-pill-trigger"
                   onClick={() => openAdminWorkbench()}
-                  title="Открыть Лабораторию Admin: онтология и fine-tuning (⌘⌥⇧A)"
+                  title={t('Открыть Лабораторию Admin: онтология и fine-tuning (⌘⌥⇧A)')}
                 >
                   Admin
                 </button>
@@ -1900,8 +2041,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                   type="button"
                   className="icon-btn hide-on-narrow-pane"
                   onClick={onOpenSettings}
-                  title="Настройки приложения (Cmd/Ctrl + ,)"
-                  aria-label="Настройки приложения"
+                  title={t('Настройки приложения (Cmd/Ctrl + ,)')}
+                  aria-label={t('Настройки приложения')}
                 >
                   <Settings size={16} />
                 </button>
@@ -1918,12 +2059,12 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     onClick={onToggleInspector}
                     title={
                       !hasInspectorTarget
-                        ? 'Выберите узел или связь для открытия инспектора свойств'
+                        ? t('Выберите узел или связь для открытия инспектора свойств')
                         : inspectorOpen
-                          ? 'Скрыть инспектор свойств'
-                          : 'Открыть инспектор свойств'
+                          ? t('Скрыть инспектор свойств')
+                          : t('Открыть инспектор свойств')
                     }
-                    aria-label="Инспектор свойств"
+                    aria-label={t('Инспектор свойств')}
                   >
                     <PanelRight size={17} />
                   </button>
@@ -1945,8 +2086,10 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         setAppearanceMenuOpen(false);
                         setManifestMenuOpen((v) => !v);
                       }}
-                      title="Проекция, показ (Слайд-шоу F5), сохранение среды (.omx, .zip) и экспорт (PDF, SVG, PNG, OPML, MD)"
-                      aria-label="Проекция, показ и сохранение"
+                      title={t(
+                        'Проекция, показ (Слайд-шоу F5), сохранение среды (.omx, .zip) и экспорт (PDF, SVG, PNG, OPML, MD)',
+                      )}
+                      aria-label={t('Проекция, показ и сохранение')}
                       aria-expanded={manifestMenuOpen}
                     >
                       <PreserveProjectGlyph
@@ -1966,7 +2109,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         className="floating-panel dropdown-menu dropdown-align-right"
                         style={{ minWidth: 304 }}
                       >
-                        <div className="dropdown-section-caption">Живой показ</div>
+                        <div className="dropdown-section-caption">{t('Живой показ')}</div>
                         <button
                           type="button"
                           className="dropdown-item"
@@ -1979,7 +2122,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           }}
                         >
                           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <Play size={15} style={{ flexShrink: 0 }} /> Слайд-шоу с облётом веток
+                            <Play size={15} style={{ flexShrink: 0 }} />{' '}
+                            {t('Слайд-шоу с облётом веток')}
                           </span>
                           <span className="dropdown-shortcut">F5</span>
                         </button>
@@ -1995,15 +2139,18 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             }}
                           >
                             <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <FileText size={15} style={{ flexShrink: 0 }} /> Маршрут рассказа (Split-Screen)
+                              <FileText size={15} style={{ flexShrink: 0 }} />{' '}
+                              {t('Маршрут рассказа (Split-Screen)')}
                             </span>
-                            <span className="dropdown-shortcut">Нить</span>
+                            <span className="dropdown-shortcut">{t('Нить')}</span>
                           </button>
                         )}
 
                         <div className="dropdown-divider" />
                         <div className="dropdown-section-caption">
-                          {isSafeMode ? 'Сейф-режим (зашифрованный .omx)' : 'Сохранение среды'}
+                          {isSafeMode
+                            ? t('Сейф-режим (зашифрованный .omx)')
+                            : t('Сохранение среды')}
                         </div>
                         <button
                           type="button"
@@ -2021,11 +2168,13 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             )}{' '}
                             {isSafeMode
                               ? linkedDiskFileName
-                                ? `Сохранить зашифрованный ${linkedDiskFileName}`
-                                : 'Сохранить зашифрованный .omx'
+                                ? format('Сохранить зашифрованный {name}', {
+                                    name: linkedDiskFileName,
+                                  })
+                                : t('Сохранить зашифрованный .omx')
                               : linkedDiskFileName
-                                ? `Сохранить в ${linkedDiskFileName}`
-                                : 'Сохранить на диск (.omx)'}
+                                ? format('Сохранить в {name}', { name: linkedDiskFileName })
+                                : t('Сохранить на диск (.omx)')}
                           </span>
                           <span className="dropdown-shortcut">⌘S</span>
                         </button>
@@ -2040,8 +2189,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           >
                             <span>
                               {isSafeMode
-                                ? 'Сохранить зашифрованный как…'
-                                : 'Сохранить как (.omx)…'}
+                                ? t('Сохранить зашифрованный как…')
+                                : t('Сохранить как (.omx)…')}
                             </span>
                             <span className="dropdown-shortcut">⇧⌘S</span>
                           </button>
@@ -2057,7 +2206,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           >
                             <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                               <LockKeyhole size={15} style={{ flexShrink: 0 }} />
-                              Сохранить с шифрованием (.omx)…
+                              {t('Сохранить с шифрованием (.omx)…')}
                             </span>
                           </button>
                         )}
@@ -2072,7 +2221,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                           >
                             <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                               <KeyRound size={15} style={{ flexShrink: 0 }} />
-                              Ключи шифрования и Passkey…
+                              {t('Ключи шифрования и Passkey…')}
                             </span>
                           </button>
                         )}
@@ -2085,12 +2234,14 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                               onExportWorkspaceBackup();
                             }}
                           >
-                            <span>Резервные копии</span>
+                            <span>{t('Резервные копии')}</span>
                           </button>
                         )}
 
                         <div className="dropdown-divider" />
-                        <div className="dropdown-section-caption">Внешние представления</div>
+                        <div className="dropdown-section-caption">
+                          {t('Внешние представления')}
+                        </div>
 
                         {onExportPdf && (
                           <button
@@ -2101,7 +2252,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                               onExportPdf();
                             }}
                           >
-                            <span>Экспорт в PDF (.pdf)</span>
+                            <span>{t('Экспорт в PDF (.pdf)')}</span>
                           </button>
                         )}
                         {onPrintVectorPdf && (
@@ -2113,7 +2264,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                               onPrintVectorPdf();
                             }}
                           >
-                            <span>Печать / Векторный PDF…</span>
+                            <span>{t('Печать / Векторный PDF…')}</span>
                           </button>
                         )}
                         <button
@@ -2124,7 +2275,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             onExportSvg();
                           }}
                         >
-                          <span>Экспорт в SVG (вектор)</span>
+                          <span>{t('Экспорт в SVG (вектор)')}</span>
                         </button>
                         <button
                           type="button"
@@ -2134,7 +2285,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             onExportPng();
                           }}
                         >
-                          <span>Экспорт в PNG (HiDPI 2x)</span>
+                          <span>{t('Экспорт в PNG (HiDPI 2x)')}</span>
                         </button>
                         <button
                           type="button"
@@ -2144,7 +2295,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                             onExportOpml();
                           }}
                         >
-                          <span>Экспорт структуры в OPML</span>
+                          <span>{t('Экспорт структуры в OPML')}</span>
                         </button>
                         {onRunPluginExporter &&
                           (pluginExporters ?? []).map((exporter) => (
@@ -2157,7 +2308,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                                 onRunPluginExporter(exporter);
                               }}
                             >
-                              <span>{exporter.menuLabel}</span>
+                              <span>{t(exporter.menuLabel)}</span>
                             </button>
                           ))}
                       </div>
@@ -2178,13 +2329,13 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 }}
                 title={
                   autoHideEnabled
-                    ? 'Верхняя панель в режиме автоскрытия — кликните, чтобы закрепить постоянно'
-                    : 'Свернуть верхнюю панель в режим автоскрытия (Дзен)'
+                    ? t('Верхняя панель в режиме автоскрытия — кликните, чтобы закрепить постоянно')
+                    : t('Свернуть верхнюю панель в режим автоскрытия (Дзен)')
                 }
                 aria-label={
                   autoHideEnabled
-                    ? 'Закрепить верхнюю панель постоянно'
-                    : 'Включить автоскрытие верхней панели'
+                    ? t('Закрепить верхнюю панель постоянно')
+                    : t('Включить автоскрытие верхней панели')
                 }
                 aria-pressed={!autoHideEnabled}
               >
@@ -2199,25 +2350,28 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
         </div>
 
         {!isInStream && showFloatingFocusStrip && activeGoal && (
-          <div className="horizon-focus-strip" role="status" aria-label="Текущая цель карты">
+          <div className="horizon-focus-strip" role="status" aria-label={t('Текущая цель карты')}>
             <button
               type="button"
               className="horizon-focus-strip-main"
               onClick={onToggleHorizon}
-              title={`Активный ориентир пространства: ${activeGoal.label} (кликните, чтобы открыть Горизонт)`}
+              title={format(
+                'Активный ориентир пространства: {label} (кликните, чтобы открыть Горизонт)',
+                { label: activeGoal.label },
+              )}
             >
               <span className="horizon-focus-spark" aria-hidden="true">
                 ✧
               </span>
-              <span className="horizon-focus-prefix">Цель:</span>
+              <span className="horizon-focus-prefix">{t('Цель:')}</span>
               <span className="horizon-focus-label">{activeGoal.label}</span>
             </button>
             <button
               type="button"
               className="horizon-focus-collapse-btn"
               onClick={() => editor.setHorizonFocusStripCollapsed(true)}
-              title="Свернуть строку ориентира в компас"
-              aria-label="Свернуть строку ориентира"
+              title={t('Свернуть строку ориентира в компас')}
+              aria-label={t('Свернуть строку ориентира')}
             >
               ×
             </button>
@@ -2250,9 +2404,9 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
             <button
               type="button"
               className={`icon-btn ${foldMenuOpen || hasAnyCollapsedNodes ? 'active' : ''}`}
-              aria-label="Сворачивание и уровни дерева"
+              aria-label={t('Сворачивание и уровни дерева')}
               onClick={() => setFoldMenuOpen((v) => !v)}
-              title="Свернуть / развернуть ветви и уровни дерева (⌘/ · ⌥0..⌥3)"
+              title={t('Свернуть / развернуть ветви и уровни дерева (⌘/ · ⌥0..⌥3)')}
             >
               {hasAnyCollapsedNodes ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />}
             </button>
@@ -2279,8 +2433,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 >
                   <span>
                     {selectedNode?.collapsed
-                      ? 'Развернуть выбранный узел'
-                      : 'Свернуть выбранный узел'}
+                      ? t('Развернуть выбранный узел')
+                      : t('Свернуть выбранный узел')}
                   </span>
                   <span className="shortcut-hint">⌘/</span>
                 </button>
@@ -2295,8 +2449,8 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         setFoldMenuOpen(false);
                       }}
                     >
-                      <span>Развернуть всё поддерево</span>
-                      <span className="shortcut-hint">⌥Клик</span>
+                      <span>{t('Развернуть всё поддерево')}</span>
+                      <span className="shortcut-hint">{t('⌥Клик')}</span>
                     </button>
                     <button
                       type="button"
@@ -2306,7 +2460,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         setFoldMenuOpen(false);
                       }}
                     >
-                      <span>Свернуть всё поддерево</span>
+                      <span>{t('Свернуть всё поддерево')}</span>
                       <span className="shortcut-hint">⇧⌘/</span>
                     </button>
                   </>
@@ -2323,7 +2477,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     setFoldMenuOpen(false);
                   }}
                 >
-                  <span>Развернуть всю карту</span>
+                  <span>{t('Развернуть всю карту')}</span>
                   <span className="shortcut-hint">⌥0</span>
                 </button>
 
@@ -2335,7 +2489,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     setFoldMenuOpen(false);
                   }}
                 >
-                  <span>Уровень 1 (главные ветви)</span>
+                  <span>{t('Уровень 1 (главные ветви)')}</span>
                   <span className="shortcut-hint">⌥1</span>
                 </button>
 
@@ -2347,7 +2501,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     setFoldMenuOpen(false);
                   }}
                 >
-                  <span>Уровень 2</span>
+                  <span>{t('Уровень 2')}</span>
                   <span className="shortcut-hint">⌥2</span>
                 </button>
 
@@ -2359,7 +2513,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                     setFoldMenuOpen(false);
                   }}
                 >
-                  <span>Уровень 3</span>
+                  <span>{t('Уровень 3')}</span>
                   <span className="shortcut-hint">⌥3</span>
                 </button>
               </div>
@@ -2375,7 +2529,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               const pane = getVisibleMapPaneSize();
               editor.zoomAtScreenPoint(0.84, pane.width / 2, pane.height / 2);
             }}
-            title="Уменьшить масштаб"
+            title={t('Уменьшить масштаб')}
           >
             <Minus size={15} />
           </button>
@@ -2389,7 +2543,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                 zoom: 1,
               })
             }
-            title="Масштаб 100%"
+            title={t('Масштаб 100%')}
             style={{ minWidth: 52 }}
           >
             {Math.round(zoom * 100)}%
@@ -2401,7 +2555,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
               const pane = getVisibleMapPaneSize();
               editor.zoomAtScreenPoint(1.18, pane.width / 2, pane.height / 2);
             }}
-            title="Увеличить масштаб"
+            title={t('Увеличить масштаб')}
           >
             <Plus size={15} />
           </button>
@@ -2410,18 +2564,54 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
             type="button"
             className="icon-btn"
             onClick={onFitScreen}
-            title="Вписать всю карту в экран (F)"
+            title={t('Вписать всю карту в экран (F)')}
           >
             <Maximize2 size={15} />
           </button>
+          {(() => {
+            const pane = getVisibleMapPaneSize();
+            const isOverflowing = doesMapOverflowViewport(doc, pane.width, pane.height);
+            const minimapVisible = shouldShowMinimap(
+              appSettings.minimapMode,
+              doc,
+              pane.width,
+              pane.height,
+            );
+            const minimapTitle =
+              appSettings.minimapMode === 'always'
+                ? t('Миникарта: закреплена (нажмите, чтобы скрыть) · ⇧M')
+                : minimapVisible
+                  ? t('Миникарта: авто (видна при выходе карты за экран) · ⇧M')
+                  : t('Показать миникарту · ⇧M');
+            return (
+              <button
+                type="button"
+                className={`icon-btn ${minimapVisible ? 'active' : ''}`}
+                data-testid="toggle-minimap-btn"
+                aria-label={t('Миникарта')}
+                aria-pressed={minimapVisible}
+                title={minimapTitle}
+                onClick={() => {
+                  const nextMode = resolveNextMinimapModeOnToggle(
+                    appSettings.minimapMode,
+                    minimapVisible,
+                    isOverflowing,
+                  );
+                  updateAppSettings({ minimapMode: nextMode });
+                }}
+              >
+                <MapIcon size={15} />
+              </button>
+            );
+          })()}
           <div className="toolbar-divider" />
           </>
         )}
         <button
           type="button"
           className="icon-btn product-guide-trigger"
-          aria-label="Гид по продукту"
-          title="Гид по продукту"
+          aria-label={t('Гид по продукту')}
+          title={t('Гид по продукту')}
           onClick={() => openProductGuide(editor.store.state.doc)}
         >
           <CircleHelp size={18} />

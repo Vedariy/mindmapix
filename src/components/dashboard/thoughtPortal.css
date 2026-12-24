@@ -514,7 +514,7 @@
     font-size: 13px;
     gap: 5px;
   }
-  .thought-header button span,
+  .thought-header .home-controls > button span,
   .thought-header .uni-expand svg {
     display: none;
   }

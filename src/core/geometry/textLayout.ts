@@ -10,7 +10,7 @@ import {
 } from '../model/document';
 import type { MapDocument, MindNode, Point } from '../model/types';
 import { getRegisteredCanvasOverlays } from '../plugins/registry';
-import { measureNonTextContentUnit } from './fallbackVisuals';
+import { getNodeContentTextStyle, measureNonTextContentUnit } from './fallbackVisuals';
 import {
   type CubicBezier,
   computeBranchCurve,
@@ -527,10 +527,11 @@ export function computeBoxDimensions(
       content: node.content!,
       explicitFallback: node.fallbackRepresentation,
       surface: 'sticky-leaflet',
+      textStyle: getNodeContentTextStyle(node),
     });
     return {
-      width: Math.max(44, Math.min(260, unit.width)),
-      height: Math.max(38, Math.min(206, unit.height)),
+      width: Math.max(44, Math.min(480, unit.width)),
+      height: Math.max(38, Math.min(360, unit.height)),
     };
   }
 
@@ -541,6 +542,7 @@ export function computeBoxDimensions(
       content: node.content!,
       explicitFallback: node.fallbackRepresentation,
       surface: 'node-box',
+      textStyle: getNodeContentTextStyle(node),
     });
     const padW = shape === 'diamond' ? Math.round(unit.width * 0.55) : shape === 'cloud' || shape === 'hexagon' ? 36 : 20;
     const padH = shape === 'diamond' ? Math.round(unit.height * 0.6) : shape === 'callout' ? 34 : 18;
@@ -807,6 +809,7 @@ export function adjustOrganicBranchLengthForText(
         content: node.content!,
         explicitFallback: node.fallbackRepresentation,
         surface: 'node-organic',
+        textStyle: getNodeContentTextStyle(node),
       }).width + 12
     : 0;
   const textWidth = Math.max(effectiveTextWidth, mediaWidth);

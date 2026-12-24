@@ -1,6 +1,7 @@
 import { useStore } from '@tanstack/react-store';
 import { Store } from '@tanstack/store';
 import { useEffect, useState } from 'react';
+import type { MinimapVisibilityMode } from '../geometry/minimap';
 import type { AgentInitiativeMode, WorkspaceViewMode } from '../model/types';
 import { resetEntityVisualDefaults } from './entityVisualDefaultsStore';
 
@@ -81,6 +82,8 @@ export interface AppSettings {
   comfortModeRestore: ComfortModeRestoreSnapshot | null;
   /** Показывать ли однократные ненавязчивые контекстные микро-подсказки по мере роста карты (Just-in-Time Whispers) */
   onboardingWhispersEnabled: boolean;
+  /** Режим показа миникарты навигации ('auto' — при выходе карты за экран | 'always' | 'hidden') */
+  minimapMode: MinimapVisibilityMode;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -120,6 +123,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   aiDefaultInitiativeMode: 'reflective',
   comfortModeRestore: null,
   onboardingWhispersEnabled: true,
+  minimapMode: 'auto',
 };
 
 const STORAGE_KEY = 'mindmapix:appSettings:v1';
@@ -306,6 +310,10 @@ function sanitizeSettings(raw: Partial<AppSettings> | null | undefined): AppSett
       typeof s.onboardingWhispersEnabled === 'boolean'
         ? s.onboardingWhispersEnabled
         : DEFAULT_APP_SETTINGS.onboardingWhispersEnabled,
+    minimapMode:
+      s.minimapMode === 'auto' || s.minimapMode === 'always' || s.minimapMode === 'hidden'
+        ? s.minimapMode
+        : DEFAULT_APP_SETTINGS.minimapMode,
   };
 }
 

@@ -506,8 +506,8 @@ export function computeLeafletDimensions(
   });
 
   return {
-    width: Math.max(44, Math.min(260, unit.width)),
-    height: Math.max(38, Math.min(206, unit.height)),
+    width: Math.max(44, Math.min(480, unit.width)),
+    height: Math.max(38, Math.min(360, unit.height)),
     fontSize: 13,
     lineHeight: 17.5,
     lines: [],

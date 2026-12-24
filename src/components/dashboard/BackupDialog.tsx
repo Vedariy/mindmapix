@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { getLocaleTag, useLanguage } from '../../core/model/interfaceLanguage';
 import { mapSpaces } from '../../core/model/mapSpaces';
 import { useSyncExternalStore } from 'react';
 import { canConnect, configureCopies, readCopyStatus, saveCopy, subscribeCopies } from '../../io/storage/libraryCopies';
@@ -44,7 +45,7 @@ function readReceipt(scope: string): Receipt | null {
 }
 
 function dateLabel(iso: string) {
-  return new Date(iso).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
+  return new Date(iso).toLocaleString(getLocaleTag(), { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 export function CopyWarning({ open }: { open: () => void }) {
@@ -56,18 +57,19 @@ export function CopyWarning({ open }: { open: () => void }) {
 }
 
 function LibraryCopies({ currentMap }: Pick<Props, 'currentMap'>) {
+  const { t } = useLanguage();
   const state = useSyncExternalStore(subscribeCopies, readCopyStatus);
   return <section className="library-copies">
-    <strong>Автокопии всей библиотеки{state.folder && ' · ' + state.folder}</strong>
+    <strong>{t('Автокопии всей библиотеки')}{state.folder && ' · ' + state.folder}</strong>
     {canConnect() ? <>
-      <small>После изменений раз в минуту создаётся новый ZIP со всеми пространствами, картами и записями, включая корзину. Старые архивы остаются в папке. Выберите личную папку.</small>
-      {state.folder && <button disabled={state.busy} onClick={() => void saveCopy(true, currentMap)}>Создать копию сейчас</button>}
+      <small>{t('После изменений раз в минуту создаётся новый ZIP со всеми пространствами, картами и записями, включая корзину. Старые архивы остаются в папке. Выберите личную папку.')}</small>
+      {state.folder && <button disabled={state.busy} onClick={() => void saveCopy(true, currentMap)}>{t('Создать копию сейчас')}</button>}
       <button disabled={state.busy} onClick={() => void configureCopies(!state.folder, currentMap)}>
-        {state.folder ? 'Отключить автокопии' : 'Выбрать папку и включить'}
+        {state.folder ? t('Отключить автокопии') : t('Выбрать папку и включить')}
       </button>
       <small role="status" style={{ color: state.error ? '#ffbb96' : undefined }}>{state.message}</small>
-    </> : <small>Браузер не поддерживает запись в папку. Скачайте ZIP вручную.</small>}
-    <small>В другом браузере или на другом порту выберите «Восстановить из файла» и откройте нужный ZIP. Слияние выполняется вручную.</small>
+    </> : <small>{t('Браузер не поддерживает запись в папку. Скачайте ZIP вручную.')}</small>}
+    <small>{t('В другом браузере или на другом порту выберите «Восстановить из файла» и откройте нужный ZIP. Слияние выполняется вручную.')}</small>
   </section>;
 }
 
@@ -82,6 +84,7 @@ export function BackupDialog({
   onRestored,
   onLocate,
 }: Props) {
+  const { t, format, locale } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const client = useQueryClient();
@@ -139,10 +142,10 @@ export function BackupDialog({
         if (!signal.aborted)
           setError(
             file
-              ? 'Не удалось прочитать копию MindMapix. Проверьте файл .mindmapix.zip.'
+              ? t('Не удалось прочитать копию MindMapix. Проверьте файл .mindmapix.zip.')
               : err instanceof Error
                 ? err.message
-                : 'Не удалось получить данные карт.',
+                : t('Не удалось получить данные карт.'),
           );
       }
     }
@@ -186,9 +189,9 @@ export function BackupDialog({
       } catch {
         /* Optional history */
       }
-      setMessage('Архив создан. Проверьте загрузку файла «' + fileName + '».');
+      setMessage(format('Архив создан. Проверьте загрузку файла «{fileName}».', { fileName }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось создать архив.');
+      setError(err instanceof Error ? err.message : t('Не удалось создать архив.'));
     }
   }
   async function restore() {
@@ -200,14 +203,13 @@ export function BackupDialog({
       for (const id of result.replacedIds) client.removeQueries({ queryKey: mapQueryKeys.detail(id) });
       setRestored(true);
       setMessage(
-        'Добавлено карт — ' +
-          (result.restoredMaps - result.replacedIds.length) +
-          ', заменено — ' + result.replacedIds.length +
-          ', пропущено — ' + result.skippedMaps +
-          ', записей — ' +
-          result.restoredSoilSeeds +
-          '.' +
-          (result.layoutSaved ? '' : ' Не удалось сохранить расположение звёзд и ручные связи.'),
+        format('Добавлено карт — {added}, заменено — {replaced}, пропущено — {skipped}, записей — {seeds}.', {
+          added: result.restoredMaps - result.replacedIds.length,
+          replaced: result.replacedIds.length,
+          skipped: result.skippedMaps,
+          seeds: result.restoredSoilSeeds,
+        }) +
+          (result.layoutSaved ? '' : t(' Не удалось сохранить расположение звёзд и ручные связи.')),
       );
       onRestored?.();
       await Promise.all(
@@ -216,7 +218,7 @@ export function BackupDialog({
         ),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Не удалось восстановить копию.');
+      setError(err instanceof Error ? err.message : t('Не удалось восстановить копию.'));
     } finally {
       setBusy(false);
     }
@@ -250,10 +252,10 @@ export function BackupDialog({
     >
       <div className="backup-body">
         <div className="backup-heading">
-          <h2 id="backup-title">Резервные копии</h2>
+          <h2 id="backup-title">{t('Резервные копии')}</h2>
           <button
             type="button"
-            aria-label="Закрыть резервные копии"
+            aria-label={t('Закрыть резервные копии')}
             disabled={busy}
             onClick={onClose}
           >
@@ -265,13 +267,13 @@ export function BackupDialog({
             <div className="backup-storage">
               <HardDrive size={18} />
               <div>
-                Карты хранятся в этом браузере<small>{location.origin} · IndexedDB</small>
-                <small>Личные раскрытия сохраняются отдельно в разделе «Только я».</small>
+                {t('Карты хранятся в этом браузере')}<small>{location.origin} · IndexedDB</small>
+                <small>{t('Личные раскрытия сохраняются отдельно в разделе «Только я».')}</small>
               </div>
             </div>
             <LibraryCopies currentMap={currentMap} />
             <label>
-              Что включить в копию
+              {t('Что включить в копию')}
               <select
                 value={scope}
                 onChange={(e) => {
@@ -279,7 +281,7 @@ export function BackupDialog({
                   setScope(e.target.value);
                 }}
               >
-                <option value="all">Все пространства</option>
+                <option value="all">{t('Все пространства')}</option>
                 {workspaces.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.name}
@@ -290,20 +292,20 @@ export function BackupDialog({
             <div className="backup-history">
               {receipt ? (
                 <>
-                  Последний архив этого набора
+                  {t('Последний архив этого набора')}
                   <small>
                     {dateLabel(receipt.at)}
-                    {snapshot && ' · Новых или изменённых карт — ' + changed}
+                    {snapshot && ' · ' + format('Новых или изменённых карт — {count}', { count: changed ?? 0 })}
                   </small>
                 </>
               ) : (
-                'Нет данных о предыдущих копиях этого набора.'
+                t('Нет данных о предыдущих копиях этого набора.')
               )}
             </div>
           </>
         ) : (
           <div className="backup-file">
-            Восстановление из файла<small>{file.name}</small>
+            {t('Восстановление из файла')}<small>{file.name}</small>
             {payload && (
               <small>
                 {dateLabel(payload.manifest.exportedAt)} ·{' '}
@@ -313,22 +315,21 @@ export function BackupDialog({
           </div>
         )}
         <div aria-live="polite">
-          {!contents && !error && <span>Проверяем состав архива…</span>}
+          {!contents && !error && <span>{t('Проверяем состав архива…')}</span>}
           {contents && (
             <>
-              <div className="backup-count">Карт в архиве — {contents.maps.length}</div>
+              <div className="backup-count">{format('Карт в архиве — {count}', { count: contents.maps.length })}</div>
               <small>
-                Вложений — {assets} · Записей — {contents.soilSeeds?.length ?? 0}
+                {format('Вложений — {assets} · Записей — {seeds}', { assets: assets ?? 0, seeds: contents.soilSeeds?.length ?? 0 })}
               </small>
               {trashedNotes > 0 && (
                 <p role="note">
-                  В копию входят тексты записей из корзины ({trashedNotes}).
-                  Для передачи одной карты проверьте её содержимое и сохраните в .omx.
+                  {format('В копию входят тексты записей из корзины ({count}). Для передачи одной карты проверьте её содержимое и сохраните в .omx.', { count: trashedNotes })}
                 </p>
               )}
-              {!!extras && <small>Подкарт из других пространств — {extras}</small>}
+              {!!extras && <small>{format('Подкарт из других пространств — {count}', { count: extras })}</small>}
               {contents.maps.length > 0 && (
-                <ul aria-label="Карты в архиве">
+                <ul aria-label={t('Карты в архиве')}>
                   {contents.maps.map(({ document: d }) => (
                     <li key={d.id}>
                       <Check size={15} />
@@ -340,7 +341,7 @@ export function BackupDialog({
                             onClick={() => onLocate(d.id)}
                             onFocus={() => onLocate(d.id)}
                             onMouseEnter={() => onLocate(d.id)}
-                            aria-label={'Показать на карте «' + d.meta.title + '»'}
+                            aria-label={format('Показать на карте «{title}»', { title: d.meta.title })}
                           >
                             {d.meta.title}
                           </button>
@@ -348,23 +349,23 @@ export function BackupDialog({
                         <span className="backup-name">{d.meta.title}</span>
                         {file && !restored && existing.has(d.id) ? (
                           <label>
-                            <small>В библиотеке · {new Date(maps.find(m => m.id === d.id)!.updatedAt).toLocaleString('ru-RU')}</small>
-                            <small>В архиве · {new Date(d.meta.updatedAt).toLocaleString('ru-RU')}</small>
-                            <select aria-label={'Действие для «' + d.meta.title + '»'}
+                            <small>{t('В библиотеке')} · {new Date(maps.find(m => m.id === d.id)!.updatedAt).toLocaleString(locale)}</small>
+                            <small>{t('В архиве')} · {new Date(d.meta.updatedAt).toLocaleString(locale)}</small>
+                            <select aria-label={format('Действие для «{title}»', { title: d.meta.title })}
                               disabled={busy} value={choices.get(d.id) ?? 'keep'}
                               onChange={event => setChoices(new Map(choices).set(d.id, event.target.value as ImportChoice))}>
-                              <option value="keep">Оставить существующую</option>
-                              <option value="copy">Создать копию</option>
-                              {currentMap?.document.id !== d.id && <option value="replace">Заменить из архива</option>}
+                              <option value="keep">{t('Оставить существующую')}</option>
+                              <option value="copy">{t('Создать копию')}</option>
+                              {currentMap?.document.id !== d.id && <option value="replace">{t('Заменить из архива')}</option>}
                             </select>
-                            {currentMap?.document.id === d.id && <small>Для замены открытой карты перейдите в библиотеку.</small>}
+                            {currentMap?.document.id === d.id && <small>{t('Для замены открытой карты перейдите в библиотеку.')}</small>}
                           </label>
                         ) : (
                           !file &&
                           scope !== 'all' &&
                           !mapSpaces(d.meta).includes(scope) && (
                             <small>
-                              Подкарта ·{' '}
+                              {t('Подкарта')} ·{' '}
                               {
                                 snapshot?.workspaces.find(
                                   (w) => w.id === (d.meta.workspaceId ?? DEFAULT_WORKSPACE_ID),
@@ -378,17 +379,16 @@ export function BackupDialog({
                   ))}
                 </ul>
               )}
-              {!hasData && <small>Здесь пока нет карт или записей.</small>}
+              {!hasData && <small>{t('Здесь пока нет карт или записей.')}</small>}
               {file && !restored && hasData && (
                 <p>
-                  {collisions > 0 && <>Уже есть в библиотеке — {collisions}. </>}Новые карты и записи добавятся в библиотеку.
-                  {[...choices.values()].includes('replace') && <strong> Выбранные для замены карты будут перезаписаны.</strong>}
+                  {collisions > 0 && <>{format('Уже есть в библиотеке — {count}. ', { count: collisions })}</>}{t('Новые карты и записи добавятся в библиотеку.')}
+                  {[...choices.values()].includes('replace') && <strong>{t(' Выбранные для замены карты будут перезаписаны.')}</strong>}
                 </p>
               )}
               {!file && hasData && (
                 <small>
-                  Включены подкарты и связи между выбранными картами. История версий остаётся в
-                  браузере.
+                  {t('Включены подкарты и связи между выбранными картами. История версий остаётся в браузере.')}
                 </small>
               )}
             </>
@@ -398,14 +398,14 @@ export function BackupDialog({
         {message && <p role="status">{message}</p>}
         {restored ? (
           <button type="button" className="backup-main" disabled={busy} onClick={onClose}>
-            Готово
+            {t('Готово')}
           </button>
         ) : (
           <div className="backup-actions">
             {!file ? (
               <button type="button" className="backup-main" disabled={!hasData} onClick={download}>
                 <Download size={17} />
-                Скачать резервную копию (.zip)
+                {t('Скачать резервную копию (.zip)')}
               </button>
             ) : (
               payload && (
@@ -415,17 +415,17 @@ export function BackupDialog({
                   disabled={busy || !hasData}
                   onClick={() => void restore()}
                 >
-                  {busy ? 'Восстанавливаем…' : [...choices.values()].includes('replace') ? 'Заменить и восстановить' : 'Добавить из архива'}
+                  {busy ? t('Восстанавливаем…') : [...choices.values()].includes('replace') ? t('Заменить и восстановить') : t('Добавить из архива')}
                 </button>
               )
             )}
             <button type="button" disabled={busy} onClick={() => picker.current?.click()}>
               <ArchiveRestore size={17} />
-              {file ? 'Выбрать другой файл…' : 'Восстановить из файла…'}
+              {file ? t('Выбрать другой файл…') : t('Восстановить из файла…')}
             </button>
             {file && (
               <button type="button" disabled={busy} onClick={() => reset(null)}>
-                К созданию копии
+                {t('К созданию копии')}
               </button>
             )}
           </div>
@@ -435,7 +435,7 @@ export function BackupDialog({
           type="file"
           accept=".zip"
           ref={picker}
-          aria-label="Выбрать архив MindMapix"
+          aria-label={t('Выбрать архив MindMapix')}
           onChange={(e) => {
             const selected = e.currentTarget.files?.[0];
             e.currentTarget.value = '';

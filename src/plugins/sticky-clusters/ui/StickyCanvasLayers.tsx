@@ -20,6 +20,7 @@ import {
   getBoxShapeMeta,
   resolveBoxShape,
 } from '../../../core/geometry/boxShapes';
+import { getNodeContentTextStyle } from '../../../core/geometry/fallbackVisuals';
 import {
   computeBoxDimensions,
   computeCentralDimensions,
@@ -29,6 +30,7 @@ import { isNonTextContent } from '../../../core/model/content';
 import { isFramelessPresentationNode, isFreeRootNode } from '../../../core/model/document';
 import {
   adaptBranchColorForDark,
+  adaptTextColorForDark,
   lightenHex,
   tintForTheme,
 } from '../../../core/model/palettes';
@@ -643,7 +645,8 @@ export const StickyLeafletsOverlay: React.FC<{
               width={lf.width}
               height={lf.height}
               accentColor="#8b5cf6"
-              textColor={isDark ? '#e6edf7' : '#0f172a'}
+              textColor={adaptTextColorForDark(doc.nodes[note.id]?.style.textColor, isDark)}
+              textStyle={getNodeContentTextStyle(doc.nodes[note.id])}
               isDark={isDark}
               surface="sticky-leaflet"
             />
@@ -670,6 +673,7 @@ export const StickyLeafletsOverlay: React.FC<{
                 height={Math.max(36, lf.height - 14)}
                 accentColor={pal.stroke}
                 textColor={pal.text}
+                textStyle={getNodeContentTextStyle(doc.nodes[note.id])}
                 isDark={isDark}
                 surface="sticky-leaflet"
               />

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import type { AttachedFile } from '../../core/model/types';
 import {
   useRegisteredGuideBooks,
@@ -63,6 +64,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
   onOpenFilesInSplit,
   onCreateMapFromGuide,
 }) => {
+  const { t, format } = useLanguage();
   const templates = useRegisteredTemplates();
   const guideBooks = useRegisteredGuideBooks();
   const pluginTracks = useRegisteredOnboardingTracks();
@@ -228,7 +230,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
       className="app-settings-backdrop scenario-guides-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Гайды и жизненные сценарии"
+      aria-label={t('Гайды и жизненные сценарии')}
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -244,10 +246,10 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
             <BookOpen size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 15, fontWeight: 700 }}>
-                Гайды и жизненные рецепты (от 6 до 85+ лет)
+                {t('Гайды и жизненные рецепты (от 6 до 85+ лет)')}
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                Откройте пошаговую шпаргалку справа от текущей карты или создайте готовый шаблон
+                {t('Откройте пошаговую шпаргалку справа от текущей карты или создайте готовый шаблон')}
               </div>
             </div>
           </div>
@@ -262,10 +264,10 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                 startOnboardingTrack(CORE_BASICS_TRACK_ID, { resetTrackSteps: true });
                 onClose();
               }}
-              title="Запустить интерактивный 5-шаговый квест прямо на текущей открытой карте"
+              title={t('Запустить интерактивный 5-шаговый квест прямо на текущей открытой карте')}
             >
               <GraduationCap size={14} style={{ color: 'var(--accent)' }} />
-              <span>Живая практика (60 сек)</span>
+              <span>{t('Живая практика (60 сек)')}</span>
             </button>
 
             <button
@@ -274,19 +276,19 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
               className={`btn comfort-mode-pill ${comfortActive ? 'btn-primary' : ''}`}
               style={{ height: 32, padding: '0 11px', fontSize: 12 }}
               onClick={() => toggleComfortErgonomicMode()}
-              title="Укрупнить кнопки и кружки на холсте и включить текстовые подписи в нижней панели (удобно детям и в возрасте 60+)"
+              title={t('Укрупнить кнопки и кружки на холсте и включить текстовые подписи в нижней панели (удобно детям и в возрасте 60+)')}
               aria-pressed={comfortActive}
             >
               <Eye size={14} />
-              <span>👓 Крупный режим {comfortActive ? '· Вкл' : ''}</span>
+              <span>{t('👓 Крупный режим')}{comfortActive ? ` ${t('· Вкл')}` : ''}</span>
             </button>
 
             <button
               type="button"
               className="icon-btn"
               onClick={onClose}
-              title="Закрыть (Esc)"
-              aria-label="Закрыть окно гайдов"
+              title={t('Закрыть (Esc)')}
+              aria-label={t('Закрыть окно гайдов')}
             >
               <X size={17} />
             </button>
@@ -303,7 +305,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                 className={`dash-starter-tab ${activeTab === 'interactive' ? 'active' : ''}`}
                 onClick={() => setActiveTab('interactive')}
               >
-                🎯 Готовые маршруты ({templates.length})
+                {format('🎯 Готовые маршруты ({count})', { count: templates.length })}
               </button>
               <button
                 type="button"
@@ -312,7 +314,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                 className={`dash-starter-tab ${activeTab === 'books' ? 'active' : ''}`}
                 onClick={() => setActiveTab('books')}
               >
-                📚 Книги по сферам и ВУЗам ({guideBooks.length})
+                {format('📚 Книги по сферам и ВУЗам ({count})', { count: guideBooks.length })}
               </button>
               <button
                 type="button"
@@ -322,7 +324,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                 className={`dash-starter-tab ${activeTab === 'onboarding' ? 'active' : ''}`}
                 onClick={() => setActiveTab('onboarding')}
               >
-                🎓 Живые онбординги ({allTracks.length})
+                {format('🎓 Живые онбординги ({count})', { count: allTracks.length })}
               </button>
             </div>
 
@@ -331,7 +333,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
               <input
                 type="search"
                 className="dash-search-input"
-                placeholder="Задача, роль, факультет…"
+                placeholder={t('Задача, роль, факультет…')}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -339,7 +341,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
           </div>
 
           {activeTab !== 'onboarding' && (
-            <div className="guide-category-chip-bar" role="group" aria-label="Фильтр по задачам">
+            <div className="guide-category-chip-bar" role="group" aria-label={t('Фильтр по задачам')}>
               {GUIDE_CATEGORY_CHIPS.map((chip) => (
                 <button
                   key={chip.id}
@@ -350,7 +352,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                   }`}
                   onClick={() => setCategoryFilter(chip.id)}
                 >
-                  {chip.label}
+                  {t(chip.label)}
                 </button>
               ))}
             </div>
@@ -361,7 +363,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
           {activeTab === 'interactive' ? (
             filteredTemplates.length === 0 ? (
               <div className="scenario-guides-empty">
-                По вашему запросу маршрутов не найдено. Попробуйте сбросить фильтр категории.
+                {t('По вашему запросу маршрутов не найдено. Попробуйте сбросить фильтр категории.')}
               </div>
             ) : (
               <div className="scenario-guides-grid">
@@ -400,7 +402,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                         <div className="scenario-guide-badges">
                           {complexityMeta && (
                             <span className="scenario-guide-pill">
-                              {complexityMeta.dot} {complexityMeta.label}
+                              {complexityMeta.dot} {t(complexityMeta.label)}
                             </span>
                           )}
                           {tpl.audienceLabel && (
@@ -416,9 +418,9 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                                 startOnboardingTrack(pairedTrack.id, { resetTrackSteps: true });
                                 onClose();
                               }}
-                              title={`Запустить пошаговую живую практику «${pairedTrack.title}» на текущей карте`}
+                              title={format('Запустить пошаговую живую практику «{title}» на текущей карте', { title: pairedTrack.title })}
                             >
-                              🎓 Квест · {pairedTrack.estimatedDurationLabel}
+                              {format('🎓 Квест · {duration}', { duration: pairedTrack.estimatedDurationLabel })}
                             </button>
                           )}
                         </div>
@@ -433,10 +435,10 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                             className="btn"
                             style={{ height: 30, fontSize: 12, padding: '0 10px', flex: 1 }}
                             onClick={() => handleReadTemplateGuideInSplit(tpl)}
-                            title="Открыть пошаговую шпаргалку справа от текущей карты без изменения ваших веток"
+                            title={t('Открыть пошаговую шпаргалку справа от текущей карты без изменения ваших веток')}
                           >
                             <BookOpen size={13} />
-                            <span>Шпаргалка сбоку</span>
+                            <span>{t('Шпаргалка сбоку')}</span>
                           </button>
                         )}
                         <button
@@ -449,10 +451,10 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                             await onCreateMapFromGuide(tpl);
                             onClose();
                           }}
-                          title="Создать новую готовую карту по этому маршруту"
+                          title={t('Создать новую готовую карту по этому маршруту')}
                         >
                           <Plus size={14} />
-                          <span>Создать карту</span>
+                          <span>{t('Создать карту')}</span>
                         </button>
                       </div>
                     </div>
@@ -463,7 +465,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
           ) : activeTab === 'books' ? (
             filteredBooks.length === 0 ? (
               <div className="scenario-guides-empty">
-                Книги по выбранному фильтру не найдены.
+                {t('Книги по выбранному фильтру не найдены.')}
               </div>
             ) : (
               <div className="scenario-guides-grid">
@@ -497,7 +499,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                         onClick={() => handleReadBookInSplit(book)}
                       >
                         <BookOpen size={13} />
-                        <span>Читать сбоку от карты (Split-Screen)</span>
+                        <span>{t('Читать сбоку от карты (Split-Screen)')}</span>
                       </button>
                     </div>
                   </div>
@@ -506,7 +508,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
             )
           ) : filteredTracks.length === 0 ? (
             <div className="scenario-guides-empty">
-              Треки живого обучения по запросу не найдены.
+              {t('Треки живого обучения по запросу не найдены.')}
             </div>
           ) : (
             <div className="scenario-guides-grid">
@@ -532,13 +534,13 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
 
                     <div className="scenario-guide-badges">
                       <span className="scenario-guide-pill">
-                        ⏱ {tr.estimatedDurationLabel} · {tr.steps.length} шаг.
+                        {format('⏱ {duration} · {steps} шаг.', { duration: tr.estimatedDurationLabel, steps: tr.steps.length })}
                       </span>
                       {isDone && (
-                        <span className="scenario-guide-pill">✓ Пройдено</span>
+                        <span className="scenario-guide-pill">{t('✓ Пройдено')}</span>
                       )}
                       {isCurrent && (
-                        <span className="scenario-guide-pill">● Активен</span>
+                        <span className="scenario-guide-pill">{t('● Активен')}</span>
                       )}
                     </div>
 
@@ -570,7 +572,7 @@ export const ScenarioGuidesModal: React.FC<ScenarioGuidesModalProps> = ({
                       >
                         <GraduationCap size={13} />
                         <span>
-                          {isDone ? 'Пройти ещё раз на карте' : 'Начать практику на карте →'}
+                          {isDone ? t('Пройти ещё раз на карте') : t('Начать практику на карте →')}
                         </span>
                       </button>
                     </div>

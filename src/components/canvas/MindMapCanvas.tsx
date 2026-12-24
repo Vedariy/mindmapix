@@ -32,7 +32,10 @@ import {
   getBoxTextLayoutSpec,
   getCentralTextInnerWidth,
 } from '../../core/geometry/boxShapes';
-import { measureNonTextContentUnit } from '../../core/geometry/fallbackVisuals';
+import {
+  getNodeContentTextStyle,
+  measureNonTextContentUnit,
+} from '../../core/geometry/fallbackVisuals';
 import {
   findCanvasDropTargetNodeId,
   findCanvasObjectsInRect,
@@ -45,6 +48,13 @@ import {
   computeWheelZoomFactor,
 } from '../../core/geometry/canvasGesturePhysics';
 import { branchBadgePositions } from '../../core/geometry/branchBadges';
+import {
+  computeGentleTextOpacity,
+  computeGentleZoomLandmarks,
+  computeOpticalBranchWidths,
+  computeOpticalStrokeWidth,
+  shouldHideGentleMicroDetails,
+} from '../../core/geometry/gentleZoomOptics';
 import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoomGuard';
 import {
@@ -61,6 +71,12 @@ import {
   wrapTextToLines,
 } from '../../core/geometry/textLayout';
 import {
+  type AdaptiveNodeGeometryOverride,
+  applyAdaptiveCoordsToDoc,
+  computeAdaptiveZoomLayoutCoords,
+  interpolateAdaptiveCoords,
+} from '../../core/layout/adaptiveZoomLayout';
+import {
   getNodeContent,
   isNonTextContent,
   resolveContentDisplaySummary,
@@ -70,6 +86,7 @@ import {
   getDescendantCount,
   getNextPaletteColor,
   getSubtreeIds,
+  isCentralRootNode,
   isFramelessPresentationNode,
   isFreeRootNode,
 } from '../../core/model/document';
@@ -106,9 +123,11 @@ import {
   useAppSettings,
   useResolvedUiDark,
 } from '../../core/store/appSettingsStore';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import {
   type EditorController,
   getMinimalTopLevelNodeIds,
+  resolveInheritedChildKind,
   resolveVisibleCanvasLocalCenter,
 } from '../../core/store/editorStore';
 import {
@@ -116,6 +135,7 @@ import {
 } from '../../core/gizmo';
 import { getCachedAssetObjectUrl } from '../../io/storage/mapRepository';
 import { blurActiveExternalTextControl } from '../common/blurActiveTextControl';
+import { MindMapixSubmapPortalIcon } from '../common/MindMapixBrandMark';
 import { BranchTargetGizmo } from './BranchTargetGizmo';
 import { CanvasCreatePad, CanvasHoldProgressRing } from './CanvasCreatePad';
 import { ControlPointsOverlay } from './ControlPointsOverlay';
@@ -173,6 +193,8 @@ type DragState =
       shiftCloneFree: boolean;
       hitNodeId: string | null;
       freeDropTargetId: string | null;
+      centralRootDragId: string | null;
+      centralDropTargetId: string | null;
     }
   | {
       type: 'controlPoint';
@@ -264,6 +286,12 @@ interface MindMapCanvasProps {
   onOpenMarkdownNote?: (id: string) => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
   onOpenLinkedMap?: (linkedMapId: string, focusNodeId?: string) => void | Promise<void>;
+  onOpenLinkedMapInSplit?: (params: {
+    linkedMapId: string;
+    linkedMapTitle?: string;
+    portalNodeId: string;
+  }) => void;
+  onNestCentralAsSubmap?: (sourceCentralId: string, targetParentId: string) => Promise<void> | void;
   onPickHorizonRootNode?: (nodeId: string) => boolean;
   onSproutForkVariant?: (parentNodeId: string, variantId: string) => Promise<void> | void;
   onSendNodesToHorizon?: (nodeIds: string[]) => void;
@@ -392,11 +420,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onOpenMarkdownNote,
   onOpenAttachedFiles,
   onOpenLinkedMap,
+  onOpenLinkedMapInSplit,
+  onNestCentralAsSubmap,
   onPickHorizonRootNode,
   onSproutForkVariant,
   onSendNodesToHorizon,
   availableMaps,
 }) => {
+  const { t, format } = useLanguage();
   const [pasteChoice, setPasteChoice] = useState<{
     name: string;
     insert: (format: 'text' | 'markdown') => void;
@@ -483,8 +514,25 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     nodeId: string;
     imageId: string;
   } | null>(null);
+  const [pendingCentralDrop, setPendingCentralDrop] = useState<{
+    sourceCentralId: string;
+    targetNodeId: string;
+  } | null>(null);
+  const [nestingCentralSubmap, setNestingCentralSubmap] = useState(false);
 
-  const doc = useStore(editor.store, (s) => s.doc);
+  useEffect(() => {
+    if (!pendingCentralDrop) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        setPendingCentralDrop(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingCentralDrop]);
+
+  const rawDoc = useStore(editor.store, (s) => s.doc);
   const canvasTool = useStore(editor.store, (s) => s.canvasTool);
   const forceCapturePanMode = spacePressed;
   const appSettings = useAppSettings();
@@ -500,9 +548,210 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     editor.store,
     (s) => s.localPreviewVariantByNodeId,
   );
+  const zoomOpticsMode = useStore(editor.store, (s) => s.zoomOpticsMode);
   const semanticLodEnabled = useStore(editor.store, (s) => s.semanticLodEnabled);
+  const adaptiveZoomLayoutEnabled = useStore(editor.store, (s) => s.adaptiveZoomLayoutEnabled);
+  const isGentleZoom = zoomOpticsMode === 'gentle' && !semanticLodEnabled;
   const canopySummariesByNodeId = useStore(editor.store, (s) => s.canopySummariesByNodeId);
   const lodVisibleIdsRef = useRef<string[]>([]);
+
+  const semanticLod = useMemo(
+    () =>
+      resolveSemanticLodState(rawDoc, {
+        zoom: rawDoc.viewport.zoom,
+        uiControlScale: appSettings.uiControlScale,
+        enabled: semanticLodEnabled,
+        editingNodeId,
+        selectedNodeIds,
+        localPreviewByNodeId: localPreviewVariantByNodeId,
+        canopySummariesByNodeId,
+      }),
+    [
+      rawDoc,
+      appSettings.uiControlScale,
+      semanticLodEnabled,
+      editingNodeId,
+      selectedNodeIds,
+      localPreviewVariantByNodeId,
+      canopySummariesByNodeId,
+    ],
+  );
+
+  const isGeometryDragging =
+    dragState?.type === 'moveNode' ||
+    dragState?.type === 'resizeNode' ||
+    dragState?.type === 'rotateNode' ||
+    dragState?.type === 'controlPoint';
+
+  const lodStructureKey =
+    !adaptiveZoomLayoutEnabled || !semanticLod.isLodActive
+      ? 'full'
+      : semanticLod.lodVisibleNodeIds.join('|');
+
+  const semanticLodForLayoutRef = useRef(semanticLod);
+  semanticLodForLayoutRef.current = semanticLod;
+
+  const targetAdaptiveOverrides = useMemo(() => {
+    if (!adaptiveZoomLayoutEnabled || lodStructureKey === 'full') return null;
+    return computeAdaptiveZoomLayoutCoords(rawDoc, semanticLodForLayoutRef.current);
+  }, [
+    adaptiveZoomLayoutEnabled,
+    lodStructureKey,
+    rawDoc.nodes,
+    rawDoc.rootIds,
+    rawDoc.settings.branchThickness,
+    rawDoc.settings.viewMode,
+    rawDoc.settings.organicness,
+    rawDoc.settings.branchSteepness,
+  ]);
+
+  const targetAdaptiveOverridesRef = useRef(targetAdaptiveOverrides);
+  targetAdaptiveOverridesRef.current = targetAdaptiveOverrides;
+  const isGeometryDraggingRef = useRef(isGeometryDragging);
+  isGeometryDraggingRef.current = isGeometryDragging;
+
+  const displayedCoordsRef = useRef<Map<string, Point>>(new Map());
+  const adaptiveAnimRafRef = useRef<number | null>(null);
+  const prevAdaptiveKeyRef = useRef<string>(`${rawDoc.id}:${lodStructureKey}`);
+  const [animatedAdaptiveOverrides, setAnimatedAdaptiveOverrides] = useState<
+    Map<string, AdaptiveNodeGeometryOverride> | null
+  >(null);
+
+  const dragFreezeRef = useRef<{
+    baseOverrides: Map<string, AdaptiveNodeGeometryOverride> | null;
+    rawStartCoords: Map<string, Point>;
+  } | null>(null);
+
+  if (isGeometryDragging) {
+    if (!dragFreezeRef.current) {
+      const rawStartCoords = new Map<string, Point>();
+      for (const [nid, n] of Object.entries(rawDoc.nodes)) {
+        if (n) rawStartCoords.set(nid, { x: n.geometry.x, y: n.geometry.y });
+      }
+      dragFreezeRef.current = {
+        baseOverrides: animatedAdaptiveOverrides ?? targetAdaptiveOverrides,
+        rawStartCoords,
+      };
+    }
+  } else if (dragFreezeRef.current) {
+    dragFreezeRef.current = null;
+  }
+
+  useEffect(() => {
+    const nextKey = `${rawDoc.id}:${lodStructureKey}`;
+    if (prevAdaptiveKeyRef.current === nextKey) {
+      return;
+    }
+    const prevDocId = prevAdaptiveKeyRef.current.split(':')[0];
+    prevAdaptiveKeyRef.current = nextKey;
+
+    if (adaptiveAnimRafRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(adaptiveAnimRafRef.current);
+      adaptiveAnimRafRef.current = null;
+    }
+
+    const canAnimate =
+      prevDocId === rawDoc.id &&
+      !isGeometryDraggingRef.current &&
+      displayedCoordsRef.current.size > 0 &&
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function' &&
+      !(typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) &&
+      !(
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+
+    if (!canAnimate) {
+      setAnimatedAdaptiveOverrides(null);
+      return;
+    }
+
+    const startPositions = new Map(displayedCoordsRef.current);
+    const visibleForAnim = semanticLodForLayoutRef.current.lodVisibleNodeIds;
+    const durationMs = 360;
+    const t0 = performance.now();
+
+    const step = (now: number) => {
+      const elapsed = Math.min(1, (now - t0) / durationMs);
+      const ease = 1 - Math.pow(1 - elapsed, 3);
+      if (elapsed >= 1) {
+        adaptiveAnimRafRef.current = null;
+        setAnimatedAdaptiveOverrides(null);
+        return;
+      }
+      setAnimatedAdaptiveOverrides(
+        interpolateAdaptiveCoords(
+          editor.store.state.doc,
+          visibleForAnim,
+          startPositions,
+          targetAdaptiveOverridesRef.current,
+          ease,
+        ),
+      );
+      adaptiveAnimRafRef.current = window.requestAnimationFrame(step);
+    };
+
+    setAnimatedAdaptiveOverrides(
+      interpolateAdaptiveCoords(
+        editor.store.state.doc,
+        visibleForAnim,
+        startPositions,
+        targetAdaptiveOverridesRef.current,
+        0,
+      ),
+    );
+    adaptiveAnimRafRef.current = window.requestAnimationFrame(step);
+
+    return () => {
+      if (adaptiveAnimRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(adaptiveAnimRafRef.current);
+        adaptiveAnimRafRef.current = null;
+      }
+    };
+  }, [rawDoc.id, lodStructureKey, editor]);
+
+  const effectiveAdaptiveOverrides = useMemo(() => {
+    if (isGeometryDragging && dragFreezeRef.current) {
+      const { baseOverrides, rawStartCoords } = dragFreezeRef.current;
+      if (!baseOverrides) return null;
+      const adjusted = new Map<string, AdaptiveNodeGeometryOverride>();
+      for (const [nid, ov] of baseOverrides) {
+        const startRaw = rawStartCoords.get(nid);
+        const nowRaw = rawDoc.nodes[nid];
+        if (startRaw && nowRaw) {
+          const dx = nowRaw.geometry.x - startRaw.x;
+          const dy = nowRaw.geometry.y - startRaw.y;
+          adjusted.set(nid, {
+            x: ov.x + dx,
+            y: ov.y + dy,
+            clearControlPoints: ov.clearControlPoints,
+          });
+        } else {
+          adjusted.set(nid, ov);
+        }
+      }
+      return adjusted;
+    }
+    return animatedAdaptiveOverrides ?? targetAdaptiveOverrides;
+  }, [isGeometryDragging, animatedAdaptiveOverrides, targetAdaptiveOverrides, rawDoc.nodes]);
+
+  const doc = useMemo(
+    () => applyAdaptiveCoordsToDoc(rawDoc, effectiveAdaptiveOverrides),
+    [rawDoc, effectiveAdaptiveOverrides],
+  );
+
+  const displayDocRef = useRef<MapDocument>(doc);
+  displayDocRef.current = doc;
+
+  {
+    const nextMap = new Map<string, Point>();
+    for (const nid of semanticLod.lodVisibleNodeIds) {
+      const n = doc.nodes[nid];
+      if (n) nextMap.set(nid, { x: n.geometry.x, y: n.geometry.y });
+    }
+    displayedCoordsRef.current = nextMap;
+  }
   const [editingDraft, setEditingDraft] = useState<{ nodeId: string; text: string } | null>(null);
   const [relEditText, setRelEditText] = useState('');
   const relInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -898,7 +1147,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           cancelEmptySpaceHold();
         }
         const worldRect = normalizeWorldRect(dragState.startWorld, world);
-        const curDoc = editor.store.state.doc;
+        const curDoc = displayDocRef.current;
         const hits = findCanvasObjectsInRect(curDoc, worldRect, lodVisibleIdsRef.current);
         const nextNodeIds = combineMarqueeIds(dragState.baseNodeIds, hits.nodeIds, dragState.mode);
         const nextRelIds = combineMarqueeIds(dragState.baseRelIds, hits.relIds, dragState.mode);
@@ -968,6 +1217,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               captureRadius: 34,
             })
           : null;
+        const rawCentralDropTargetId =
+          dragState.centralRootDragId && !e.altKey
+            ? findCanvasDropTargetNodeId(curDoc, world, {
+                excludedIds: forbidden,
+                onlyTreeNodes: true,
+                captureRadius: 34,
+              })
+            : null;
+        const centralDropTargetId =
+          rawCentralDropTargetId && !curDoc.nodes[rawCentralDropTargetId]?.locked
+            ? rawCentralDropTargetId
+            : null;
 
         setDragState({
           ...dragState,
@@ -976,6 +1237,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           altPressed: e.altKey,
           hitNodeId,
           freeDropTargetId,
+          centralDropTargetId,
         });
         return;
       }
@@ -1316,6 +1578,27 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               }
               editor.commitTransaction(committedLabel);
             }
+          } else if (dragState.centralRootDragId && !e.altKey) {
+            const forbidden = computeMoveNodeForbiddenIds(curDoc, dragState.dragNodeIds);
+            const rawCentralTargetId = findCanvasDropTargetNodeId(curDoc, endWorld, {
+              excludedIds: forbidden,
+              onlyTreeNodes: true,
+              captureRadius: 34,
+            });
+            const finalCentralTargetId =
+              rawCentralTargetId && !curDoc.nodes[rawCentralTargetId]?.locked
+                ? rawCentralTargetId
+                : null;
+            if (finalCentralTargetId) {
+              editor.cancelTransaction();
+              setPendingCentralDrop({
+                sourceCentralId: dragState.centralRootDragId,
+                targetNodeId: finalCentralTargetId,
+              });
+              setDragState(null);
+              return;
+            }
+            editor.commitTransaction();
           } else {
             let committedLabel: string | undefined;
             if (e.altKey) {
@@ -1474,27 +1757,6 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
   }, [dragState, editor, canvasOverlays, cancelEmptySpaceHold, createStickyNoteAtWorldPoint]);
 
-  const semanticLod = useMemo(
-    () =>
-      resolveSemanticLodState(doc, {
-        zoom: doc.viewport.zoom,
-        uiControlScale: appSettings.uiControlScale,
-        enabled: semanticLodEnabled,
-        editingNodeId,
-        selectedNodeIds,
-        localPreviewByNodeId: localPreviewVariantByNodeId,
-        canopySummariesByNodeId,
-      }),
-    [
-      doc,
-      appSettings.uiControlScale,
-      semanticLodEnabled,
-      editingNodeId,
-      selectedNodeIds,
-      localPreviewVariantByNodeId,
-      canopySummariesByNodeId,
-    ],
-  );
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   const toggleGroup = useCallback((id: string) => {
     setExpandedGroups((before) => {
@@ -1653,6 +1915,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     }
 
     setSelectedImageRef(null);
+    setPendingCentralDrop(null);
     const curSelected = editor.store.state.selectedNodeIds;
     const keepGroupForDrag = curSelected.length > 1 && curSelected.includes(nodeId);
     if (!keepGroupForDrag && !(e.shiftKey && isTargetFreeRoot && curSelected.length > 0)) {
@@ -1669,6 +1932,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     const freeRootDragIds = topMovableIds.filter((id) => isFreeRootNode(curDoc, id));
     const isPureFreeRootDrag =
       freeRootDragIds.length > 0 && freeRootDragIds.length === topMovableIds.length;
+    const centralRootDragId =
+      topMovableIds.length === 1 &&
+      curDoc.rootIds.length > 1 &&
+      isCentralRootNode(curDoc, topMovableIds[0]!)
+        ? topMovableIds[0]!
+        : null;
 
     const world = clientToWorld(e.clientX, e.clientY);
     setDragState({
@@ -1687,6 +1956,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       shiftCloneFree: Boolean(e.shiftKey && isPureFreeRootDrag),
       hitNodeId: null,
       freeDropTargetId: null,
+      centralRootDragId,
+      centralDropTargetId: null,
     });
   };
 
@@ -1767,6 +2038,41 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const invZoom = 1 / Math.max(0.2, zoom);
   const controlScale = appSettings.canvasControlScale;
   const ctrlInvZoom = invZoom * controlScale;
+
+  const gentleLandmarks = useMemo(
+    () =>
+      isGentleZoom
+        ? computeGentleZoomLandmarks(doc, visibleIds, branchCurves, {
+            zoom,
+            uiControlScale: appSettings.uiControlScale,
+            editingNodeId,
+          })
+        : [],
+    [
+      isGentleZoom,
+      doc,
+      visibleIds,
+      branchCurves,
+      zoom,
+      appSettings.uiControlScale,
+      editingNodeId,
+    ],
+  );
+  const gentleLandmarkIdSet = useMemo(
+    () => new Set(gentleLandmarks.map((l) => l.nodeId)),
+    [gentleLandmarks],
+  );
+  const resolveGentleContentTextStyle = (node: MindNode, isProminent: boolean) => {
+    const base = getNodeContentTextStyle(node);
+    if (!isGentleZoom || !base) return base;
+    const opacity = computeGentleTextOpacity(node.style.fontSize, zoom, {
+      isGentleZoom,
+      uiControlScale: appSettings.uiControlScale,
+      isProminent,
+      hasLandmark: gentleLandmarkIdSet.has(node.id),
+    });
+    return opacity < 0.999 ? { ...base, opacity } : base;
+  };
   const isSpeedMode = doc.settings.viewMode === 'speed';
   const attentionMask = useResolvedCanvasAttentionMask({
     doc,
@@ -2168,7 +2474,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             targetNodeId, source: 'paste', onOpenAttachedFiles, onOpenInspectorTab,
           });
         } catch {
-          window.alert('Не удалось сохранить вложение. Повторите вставку.');
+          window.alert(t('Не удалось сохранить вложение. Повторите вставку.'));
         }
       };
       const files = collectClipboardFiles(e.clipboardData).filter(
@@ -2193,12 +2499,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           ? { type: 'link', url: trimmedText }
           : { type: 'text', text: trimmedText };
 
-        // Если на карте выделена идея / узел / ветвь дерева (не свободный узел) — вставленный контент сразу становится блочной ветвью от неё
+        // Если на карте выделена идея / узел / ветвь дерева (не свободный узел):
+        // одиночный URL добавляется к гиперссылкам этого узла, а обычный текст становится блочной ветвью от него
         if (targetNodeId && !isFreeRootNode(curDoc, targetNodeId)) {
+          if (isSingleUrl) {
+            const targetNode = curDoc.nodes[targetNodeId];
+            if (targetNode && !targetNode.attachments.links.some((l) => l.url === trimmedText)) {
+              editor.addLink(targetNodeId, trimmedText);
+            }
+            return;
+          }
           editor.addChildNode(targetNodeId, 'box', {
-            text: isSingleUrl ? undefined : trimmedText,
-            content: isSingleUrl ? content : undefined,
-            link: isSingleUrl ? trimmedText : undefined,
+            text: trimmedText,
             startEdit: false,
           });
           return;
@@ -2379,6 +2691,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               targetEl.getAttribute?.('data-gizmo-hover-bridge') === 'true';
             if (isBgTarget) {
               setCreatePadState(null);
+              setPendingCentralDrop(null);
               editor.dismissActiveEditing();
               blurActiveExternalTextControl(e.target);
               setPopupNodeId(null);
@@ -2630,7 +2943,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   editor.toggleBoundary(b.nodeId);
                 }}
               >
-                <title>Облачная граница (двойной клик — убрать)</title>
+                <title>{t('Облачная граница (двойной клик — убрать)')}</title>
               </path>
             );
           })}
@@ -2643,10 +2956,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             const parent = doc.nodes[node.parentId];
             if (!parent) return null;
 
-            const { startWidth, endWidth } = getBranchWidths(
+            const rawWidths = getBranchWidths(
               parent,
               doc.settings.branchThickness,
               doc.nodes,
+            );
+            const { startWidth, endWidth } = computeOpticalBranchWidths(
+              rawWidths.startWidth,
+              rawWidths.endWidth,
+              zoom,
+              isGentleZoom,
+              appSettings.uiControlScale,
             );
             const polyD = computeTaperedBranchPath(curve, startWidth, endWidth, 28);
             const strokePathD = cubicToSvgPath(curve);
@@ -2800,7 +3120,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   }}
                 >
                   <title>
-                    Соединительная линия (клик — инспектор стиля и контента, двойной клик — текст)
+                    {t('Соединительная линия (клик — инспектор стиля и контента, двойной клик — текст)')}
                   </title>
                 </path>
               </g>
@@ -2841,8 +3161,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   const ry = dims.height / 2 + 11;
                   const shortTitle =
                     (tgt.text || resolveContentDisplaySummary(getNodeContent(tgt), tgt.fallbackRepresentation)).slice(0, 24) ||
-                    'свободный узел';
-                  const label = `🌿 Связать с «${shortTitle}»`;
+                    t('свободный узел');
+                  const label = format('🌿 Связать с «{title}»', { title: shortTitle });
                   const badgeW = Math.max(138, estimateTextWidth(label, 11.5, 'Inter', true) + 24);
                   return (
                     <g data-rubberband-free-target={tgt.id}>
@@ -3018,7 +3338,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   node.style.branchColor || anchorColor,
                   isDarkTheme,
                 );
-                const freeTextColor = isDarkTheme ? '#e6edf7' : '#0f172a';
+                const freeTextColor = adaptTextColorForDark(node.style.textColor, isDarkTheme);
                 const isDirectHovered = directFrameHoverId === id;
 
                 return (
@@ -3089,6 +3409,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       height={dims.height}
                       accentColor={freeAccentColor}
                       textColor={freeTextColor}
+                      textStyle={resolveGentleContentTextStyle(node, isSelected || isDirectHovered || hoveredNodeId === id || isEditing)}
                       isDark={isDarkTheme}
                       surface="sticky-leaflet"
                       onOpenAttachedFiles={onOpenAttachedFiles}
@@ -3183,10 +3504,20 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     d={shapeGeom.pathD}
                     fill={fill}
                     stroke={strokeColor}
-                    strokeWidth={isStickyNote ? (isSelected ? 2.3 : 1.7) : 3}
+                    strokeWidth={computeOpticalStrokeWidth(
+                      isStickyNote ? (isSelected ? 2.3 : 1.7) : 3,
+                      zoom,
+                      isGentleZoom,
+                      appSettings.uiControlScale,
+                    )}
                     strokeLinejoin={shapeGeom.strokeLinejoin}
                   />
-                  {shapeGeom.detailPathD && (
+                  {shapeGeom.detailPathD &&
+                    !shouldHideGentleMicroDetails(
+                      zoom,
+                      isGentleZoom,
+                      isSelected || hoveredNodeId === id || isEditing,
+                    ) && (
                     <path
                       d={shapeGeom.detailPathD}
                       fill="none"
@@ -3213,13 +3544,24 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                           height={Math.max(36, dims.height - 12)}
                           accentColor={strokeColor}
                           textColor={adaptTextColorForDark(node.style.textColor, isDarkTheme)}
+                          textStyle={resolveGentleContentTextStyle(node, isSelected || hoveredNodeId === id)}
                           isDark={isDarkTheme}
                           surface="node-box"
                           onOpenAttachedFiles={onOpenAttachedFiles}
                         />
                       </g>
                     ) : (
-                      renderSvgMultilineText(node, dims, isDarkTheme)
+                      renderSvgMultilineText(
+                        node,
+                        dims,
+                        isDarkTheme,
+                        computeGentleTextOpacity(node.style.fontSize, zoom, {
+                          isGentleZoom,
+                          uiControlScale: appSettings.uiControlScale,
+                          isProminent: isSelected || hoveredNodeId === id,
+                          hasLandmark: gentleLandmarkIdSet.has(id),
+                        }),
+                      )
                     ))}
                 </g>
               );
@@ -3308,21 +3650,32 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                             true,
                           )}
                           stroke={adaptBranchColorForDark(node.style.branchColor, isDarkTheme)}
-                          strokeWidth={8}
+                          strokeWidth={computeOpticalStrokeWidth(
+                            8,
+                            zoom,
+                            isGentleZoom,
+                            appSettings.uiControlScale,
+                          )}
                           strokeLinejoin={centralGeom.strokeLinejoin}
                         />
-                        <path
-                          d={centralInnerGeom.pathD}
-                          fill="none"
-                          stroke={lightenHex(
-                            adaptBranchColorForDark(node.style.branchColor, isDarkTheme),
-                            isDarkTheme ? 0.36 : 0.55,
-                          )}
-                          strokeWidth={1.6}
-                          strokeOpacity={isDarkTheme ? 0.55 : 0.72}
-                          strokeLinejoin={centralInnerGeom.strokeLinejoin}
-                          pointerEvents="none"
-                        />
+                        {!shouldHideGentleMicroDetails(
+                          zoom,
+                          isGentleZoom,
+                          isSelected || hoveredNodeId === id || isEditing,
+                        ) && (
+                          <path
+                            d={centralInnerGeom.pathD}
+                            fill="none"
+                            stroke={lightenHex(
+                              adaptBranchColorForDark(node.style.branchColor, isDarkTheme),
+                              isDarkTheme ? 0.36 : 0.55,
+                            )}
+                            strokeWidth={1.6}
+                            strokeOpacity={isDarkTheme ? 0.55 : 0.72}
+                            strokeLinejoin={centralInnerGeom.strokeLinejoin}
+                            pointerEvents="none"
+                          />
+                        )}
                       </g>
                     )
                   )}
@@ -3341,13 +3694,24 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                           height={Math.max(48, h - 24)}
                           accentColor={adaptBranchColorForDark(node.style.branchColor, isDarkTheme)}
                           textColor={adaptTextColorForDark(node.style.textColor, isDarkTheme)}
+                          textStyle={resolveGentleContentTextStyle(node, isSelected || hoveredNodeId === id)}
                           isDark={isDarkTheme}
                           surface="node-central"
                           onOpenAttachedFiles={onOpenAttachedFiles}
                         />
                       </g>
                     ) : (
-                      renderSvgMultilineText(node, dims, isDarkTheme)
+                      renderSvgMultilineText(
+                        node,
+                        dims,
+                        isDarkTheme,
+                        computeGentleTextOpacity(node.style.fontSize, zoom, {
+                          isGentleZoom,
+                          uiControlScale: appSettings.uiControlScale,
+                          isProminent: isSelected || hoveredNodeId === id,
+                          hasLandmark: gentleLandmarkIdSet.has(id),
+                        }),
+                      )
                     ))}
                 </g>
               );
@@ -3387,6 +3751,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       content: node.content!,
                       explicitFallback: node.fallbackRepresentation,
                       surface: 'node-organic',
+                      textStyle: getNodeContentTextStyle(node),
                     });
                     const leftSide = isLeftHemisphere(curve);
                     const cx = leftSide
@@ -3431,6 +3796,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                           height={unitDims.height - 6}
                           accentColor={stroke}
                           textColor={adaptTextColorForDark(node.style.textColor, isDarkTheme)}
+                          textStyle={resolveGentleContentTextStyle(node, selectedSet.has(id) || hoveredNodeId === id)}
                           isDark={isDarkTheme}
                           surface="node-organic"
                         />
@@ -3474,24 +3840,43 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                               ? '#38bdf8'
                               : adaptBranchColorForDark(node.style.branchColor, isDarkTheme)
                           }
-                          strokeWidth={selectedSet.has(id) ? 3 : 1.8}
+                          strokeWidth={computeOpticalStrokeWidth(
+                            selectedSet.has(id) ? 3 : 1.8,
+                            zoom,
+                            isGentleZoom,
+                            appSettings.uiControlScale,
+                          )}
                         />
-                        {!isEditing && (
-                          <text
-                            x={pill.centerX}
-                            y={node.geometry.y}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fontFamily={`${node.style.fontFamily}, sans-serif`}
-                            fontSize={pill.fontSize}
-                            fontWeight={node.style.bold ? 700 : 550}
-                            fontStyle={node.style.italic ? 'italic' : 'normal'}
-                            fill={adaptTextColorForDark(node.style.textColor, isDarkTheme)}
-                            pointerEvents="none"
-                          >
-                            {pill.clippedLabel}
-                          </text>
-                        )}
+                        {!isEditing &&
+                          (() => {
+                            const pillTextOpacity = computeGentleTextOpacity(
+                              pill.fontSize,
+                              zoom,
+                              {
+                                isGentleZoom,
+                                uiControlScale: appSettings.uiControlScale,
+                                isProminent: selectedSet.has(id) || hoveredNodeId === id,
+                                hasLandmark: gentleLandmarkIdSet.has(id),
+                              },
+                            );
+                            return (
+                              <text
+                                x={pill.centerX}
+                                y={node.geometry.y}
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                                fontFamily={`${node.style.fontFamily}, sans-serif`}
+                                fontSize={pill.fontSize}
+                                fontWeight={node.style.bold ? 700 : 550}
+                                fontStyle={node.style.italic ? 'italic' : 'normal'}
+                                fill={adaptTextColorForDark(node.style.textColor, isDarkTheme)}
+                                fillOpacity={pillTextOpacity < 0.999 ? pillTextOpacity : undefined}
+                                pointerEvents="none"
+                              >
+                                {pill.clippedLabel}
+                              </text>
+                            );
+                          })()}
                       </g>
                     );
                   })()
@@ -3506,6 +3891,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   (() => {
                     const guide = organicTextGuides.get(id);
                     if (!guide) return null;
+                    const organicTextOpacity = computeGentleTextOpacity(node.style.fontSize, zoom, {
+                      isGentleZoom,
+                      uiControlScale: appSettings.uiControlScale,
+                      isProminent: selectedSet.has(id) || hoveredNodeId === id,
+                      hasLandmark: gentleLandmarkIdSet.has(id),
+                    });
                     return (
                       <text
                         data-selected-branch-label={id === selectedNodeId ? id : undefined}
@@ -3514,6 +3905,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         fontWeight={node.style.bold ? 700 : 400}
                         fontStyle={node.style.italic ? 'italic' : 'normal'}
                         fill={adaptTextColorForDark(node.style.textColor, isDarkTheme)}
+                        fillOpacity={organicTextOpacity < 0.999 ? organicTextOpacity : undefined}
                         textAnchor="middle"
                         style={{ cursor: 'pointer', userSelect: 'none' }}
                         onPointerEnter={() => enterNodeHover(id)}
@@ -3617,7 +4009,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                               +{hiddenCount}
                             </text>
                             <title>
-                              Развернуть поддерево (+{hiddenCount}) · ⌘/ (Alt+Клик — развернуть все вложенные ветви)
+                              {format('Развернуть поддерево (+{count}) · ⌘/ (Alt+Клик — развернуть все вложенные ветви)', { count: hiddenCount })}
                             </title>
                           </g>
                         </g>
@@ -3636,8 +4028,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       return null;
                     }
 
-                    const outAnchor = getOutwardGizmoAnchor(node, parentNode, exitDir);
                     const isFoldMode = altKeyHeld;
+                    if (
+                      !isFoldMode &&
+                      shouldHideGentleMicroDetails(
+                        zoom,
+                        isGentleZoom,
+                        selectedSet.has(id) || hoveredNodeId === id,
+                      )
+                    ) {
+                      return null;
+                    }
+                    const outAnchor = getOutwardGizmoAnchor(node, parentNode, exitDir);
                     const isAltHovered = isFoldMode && altHoveredJunctionId === id;
                     const gizmoDotsColor = isDarkTheme ? '#cbd5e1' : '#475569';
 
@@ -3717,8 +4119,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         )}
                         <title>
                           {isFoldMode
-                            ? 'Свернуть поддерево (Alt+Клик) · Alt+Shift+Клик — рекурсивно свернуть все вложенные ветви'
-                            : 'Пульт ветки (наведите или кликните) · Зажмите Alt для инструмента сворачивания «−»'}
+                            ? t('Свернуть поддерево (Alt+Клик) · Alt+Shift+Клик — рекурсивно свернуть все вложенные ветви')
+                            : t('Пульт ветки (наведите или кликните) · Зажмите Alt для инструмента сворачивания «−»')}
                         </title>
                       </g>
                     );
@@ -3768,7 +4170,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                           🗒 {hiddenFreeCount}
                         </text>
                         <title>
-                          Рядом со свёрнутой веткой скрыто свободных узлов: {hiddenFreeCount} (нажмите, чтобы развернуть)
+                          {format('Рядом со свёрнутой веткой скрыто свободных узлов: {count} (нажмите, чтобы развернуть)', { count: hiddenFreeCount })}
                         </title>
                       </g>
                     );
@@ -3986,7 +4388,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         <text x={0} y={3} textAnchor="middle" fontSize={11}>
                           📝
                         </text>
-                        <title>Открыть заметку связи</title>
+                        <title>{t('Открыть заметку связи')}</title>
                       </g>
                     )}
 
@@ -3999,7 +4401,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                           editor.selectRelationship(rel.id);
                           const files = rel.attachments?.attachedFiles ?? [];
                           if (onOpenAttachedFiles && files.length > 0) {
-                            onOpenAttachedFiles(files, 0, rel.label || 'Соединительная линия');
+                            onOpenAttachedFiles(files, 0, rel.label || t('Соединительная линия'));
                           } else {
                             onOpenInspectorTab('content');
                           }
@@ -4019,7 +4421,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                           📎
                         </text>
                         <title>
-                          Прикреплённые файлы ({rel.attachments?.attachedFiles?.length ?? 0})
+                          {format('Прикреплённые файлы ({count})', { count: rel.attachments?.attachedFiles?.length ?? 0 })}
                         </title>
                       </g>
                     )}
@@ -4089,7 +4491,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         stroke="#0284c7"
                         strokeWidth={2.2 * ctrlInvZoom}
                       />
-                      <title>Потяните для изменения дуги (двойной клик — сбросить изгиб)</title>
+                      <title>{t('Потяните для изменения дуги (двойной клик — сбросить изгиб)')}</title>
                     </g>
 
                     {/* Компактная панель быстрых действий со связью */}
@@ -4138,7 +4540,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         >
                           ✎
                         </text>
-                        <title>Подписать связь (F2)</title>
+                        <title>{t('Подписать связь (F2)')}</title>
                       </g>
 
                       <g transform={`translate(${-14 * ctrlInvZoom},0) scale(${ctrlInvZoom})`}>
@@ -4174,7 +4576,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         >
                           📎
                         </text>
-                        <title>Заметки, файлы и вложения связи</title>
+                        <title>{t('Заметки, файлы и вложения связи')}</title>
                       </g>
 
                       {/* Удалить связь */}
@@ -4202,7 +4604,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         >
                           ×
                         </text>
-                        <title>Удалить связь (Delete)</title>
+                        <title>{t('Удалить связь (Delete)')}</title>
                       </g>
 
                       {showPolesBtn && (
@@ -4231,7 +4633,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                           >
                             ⚖
                           </text>
-                          <title>Разобрать противоречие на арене ⚖ Полюса</title>
+                          <title>{t('Разобрать противоречие на арене ⚖ Полюса')}</title>
                         </g>
                       )}
                     </g>
@@ -4409,7 +4811,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                         pointerEvents="none"
                       />
                       <title>
-                        Потяните для вращения узла (Shift — шаг 15°, двойной клик — сбросить в 0°)
+                        {t('Потяните для вращения узла (Shift — шаг 15°, двойной клик — сбросить в 0°)')}
                       </title>
                     </g>
                   </>
@@ -4444,7 +4846,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     >
                       🔍
                     </text>
-                    <title>Открыть полноразмерное изображение (Quick Look)</title>
+                    <title>{t('Открыть полноразмерное изображение (Quick Look)')}</title>
                   </g>
                 )}
 
@@ -4495,8 +4897,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   >
                     <title>
                       {proportionalByDefault
-                        ? 'Потяните для пропорционального масштабирования (Shift — свободные пропорции, двойной клик — сброс)'
-                        : 'Потяните для изменения габаритов (Shift — сохранить пропорции, двойной клик — сброс)'}
+                        ? t('Потяните для пропорционального масштабирования (Shift — свободные пропорции, двойной клик — сброс)')
+                        : t('Потяните для изменения габаритов (Shift — сохранить пропорции, двойной клик — сброс)')}
                     </title>
                   </rect>
                 ))}
@@ -4676,7 +5078,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     pointerEvents="none"
                   />
                   <title>
-                    Потяните для вращения (Shift — шаг 15°, двойной клик — сбросить в 0°)
+                    {t('Потяните для вращения (Shift — шаг 15°, двойной клик — сбросить в 0°)')}
                   </title>
                 </g>
 
@@ -4723,7 +5125,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     }}
                   >
                     <title>
-                      Потяните для масштабирования (удерживайте Shift для свободных пропорций)
+                      {t('Потяните для масштабирования (удерживайте Shift для свободных пропорций)')}
                     </title>
                   </rect>
                 ))}
@@ -4782,6 +5184,48 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             ) : null,
           )}
 
+          {/* Слой 5.6: Читаемые ориентиры-маяки верхних уровней в режиме «Аккуратный» (без схлопывания узлов) */}
+          {isGentleZoom && gentleLandmarks.length > 0 && (
+            <g className="gentle-zoom-landmarks" data-testid="gentle-zoom-landmarks" pointerEvents="none">
+              {gentleLandmarks.map((lm) => {
+                const lmInvZoom = 1 / Math.max(0.12, zoom);
+                const boxW = lm.screenWidth * lmInvZoom;
+                const boxH = lm.screenHeight * lmInvZoom;
+                const accent = adaptBranchColorForDark(lm.color, isDarkTheme);
+                const strokeW = (lm.depth === 0 ? 1.7 : 1.35) * lmInvZoom;
+                return (
+                  <g
+                    key={`gentle-lm-${lm.nodeId}`}
+                    data-testid={`gentle-zoom-landmark-${lm.nodeId}`}
+                    transform={`translate(${lm.worldX.toFixed(1)}, ${lm.worldY.toFixed(1)})`}
+                  >
+                    <rect
+                      x={-boxW / 2}
+                      y={-boxH / 2}
+                      width={boxW}
+                      height={boxH}
+                      rx={boxH / 2}
+                      fill={isDarkTheme ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.94)'}
+                      stroke={accent}
+                      strokeWidth={strokeW}
+                    />
+                    <text
+                      x={0}
+                      y={lm.fontSizePx * 0.34 * lmInvZoom}
+                      textAnchor="middle"
+                      fontFamily="Inter, sans-serif"
+                      fontSize={lm.fontSizePx * lmInvZoom}
+                      fontWeight={lm.depth === 0 ? 700 : 650}
+                      fill={isDarkTheme ? '#f8fafc' : '#0f172a'}
+                    >
+                      {lm.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
+
           {/* Слой 5.7: Ореол присоединения свободного узла к ветке и призрак Shift-клонирования */}
           {dragState?.type === 'moveNode' && dragState.moved && dragState.isPureFreeRootDrag && (
             <g className="free-node-drag-feedback" pointerEvents="none">
@@ -4802,10 +5246,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     rx = d.width / 2 + 12;
                     ry = d.height / 2 + 12;
                   }
-                  const targetTitle = targetNode.text || 'узел';
+                  const targetTitle = targetNode.text || t('узел');
                   const label = isClone
-                    ? `+ Клон → в ветку «${targetTitle.slice(0, 22)}»`
-                    : `🌿 В ветку «${targetTitle.slice(0, 24)}»`;
+                    ? format('+ Клон → в ветку «{title}»', { title: targetTitle.slice(0, 22) })
+                    : format('🌿 В ветку «{title}»', { title: targetTitle.slice(0, 24) });
                   const badgeW = Math.max(136, estimateTextWidth(label, 11.5, 'Inter', true) + 24);
                   return (
                     <g className="sticky-drop-target-halo" data-free-drop-target={targetNode.id}>
@@ -4884,7 +5328,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                             width={dims.width}
                             height={dims.height}
                             accentColor="#8b5cf6"
-                            textColor={isDarkTheme ? '#e6edf7' : '#0f172a'}
+                            textColor={adaptTextColorForDark(srcNode.style.textColor, isDarkTheme)}
+                            textStyle={getNodeContentTextStyle(srcNode)}
                             isDark={isDarkTheme}
                             surface="sticky-leaflet"
                           />
@@ -4928,7 +5373,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                           fontWeight={700}
                           fill="#ffffff"
                         >
-                          + КЛОН
+                          {t('+ КЛОН')}
                         </text>
                       </g>
                     </g>
@@ -4936,6 +5381,98 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 })}
             </g>
           )}
+
+          {/* Слой 5.75: Портальный ореол переноса Центральной идеи в другую центральную идею / узел */}
+          {(() => {
+            const activeSourceId =
+              dragState?.type === 'moveNode' &&
+              dragState.moved &&
+              dragState.centralRootDragId &&
+              dragState.centralDropTargetId
+                ? dragState.centralRootDragId
+                : pendingCentralDrop?.sourceCentralId ?? null;
+            const activeTargetId =
+              dragState?.type === 'moveNode' &&
+              dragState.moved &&
+              dragState.centralRootDragId &&
+              dragState.centralDropTargetId
+                ? dragState.centralDropTargetId
+                : pendingCentralDrop?.targetNodeId ?? null;
+            if (!activeSourceId || !activeTargetId) return null;
+            const srcNode = doc.nodes[activeSourceId];
+            const targetNode = doc.nodes[activeTargetId];
+            if (!srcNode || !targetNode) return null;
+            const isPending = Boolean(pendingCentralDrop && !dragState);
+            const color = '#0ea5e9';
+            let rx = 74;
+            let ry = 32;
+            if (targetNode.kind === 'central') {
+              const d = computeCentralDimensions(targetNode);
+              rx = d.width / 2 + 16;
+              ry = d.height / 2 + 16;
+            } else if (targetNode.kind === 'box') {
+              const d = computeBoxDimensions(targetNode, doc);
+              rx = d.width / 2 + 12;
+              ry = d.height / 2 + 12;
+            }
+            const srcTitle = (srcNode.text || t('Центральная идея')).replace(/\s+/g, ' ').trim();
+            const targetTitle = (targetNode.text || t('узел')).replace(/\s+/g, ' ').trim();
+            const label = format('🗺️ Вложить «{src}» → в «{target}»', {
+              src: srcTitle.slice(0, 18),
+              target: targetTitle.slice(0, 18),
+            });
+            const badgeW = Math.max(170, estimateTextWidth(label, 11.5, 'Inter', true) + 24);
+            return (
+              <g
+                className="central-drop-target-halo"
+                data-central-drop-target={targetNode.id}
+                pointerEvents="none"
+              >
+                {isPending && (
+                  <line
+                    x1={srcNode.geometry.x}
+                    y1={srcNode.geometry.y}
+                    x2={targetNode.geometry.x}
+                    y2={targetNode.geometry.y}
+                    stroke={color}
+                    strokeWidth={2.4 * Math.min(1.5, invZoom)}
+                    strokeDasharray={`${7 * Math.min(1.5, invZoom)} ${5 * Math.min(1.5, invZoom)}`}
+                    strokeOpacity={0.72}
+                  />
+                )}
+                <rect
+                  x={targetNode.geometry.x - rx}
+                  y={targetNode.geometry.y - ry}
+                  width={rx * 2}
+                  height={ry * 2}
+                  rx={Math.min(rx, ry, 28)}
+                  fill={color}
+                  fillOpacity={0.14}
+                  stroke={color}
+                  strokeWidth={2.8 * Math.min(1.4, invZoom)}
+                  strokeDasharray="7 4"
+                />
+                {!isPending && (
+                  <g
+                    transform={`translate(${targetNode.geometry.x}, ${targetNode.geometry.y - ry - 18})`}
+                  >
+                    <rect x={-badgeW / 2} y={-12} width={badgeW} height={24} rx={12} fill={color} />
+                    <text
+                      x={0}
+                      y={4}
+                      textAnchor="middle"
+                      fontFamily="Inter, sans-serif"
+                      fontSize={11.5}
+                      fontWeight={700}
+                      fill="#ffffff"
+                    >
+                      {label}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })()}
 
           {/* Слой 5.8: Живой предпросмотр Alt-отсоединения (перепривязка к новому родителю / отделение ветки в свободный узел) */}
           {altDetachIntent && (
@@ -4967,11 +5504,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   const shortTargetName =
                     target.text.trim().length > 26
                       ? `${target.text.trim().slice(0, 25)}…`
-                      : target.text.trim() || 'узел';
+                      : target.text.trim() || t('узел');
                   const label =
                     altDetachIntent.branchIds.length > 1
-                      ? `🔗 Привязать (${altDetachIntent.branchIds.length}) к «${shortTargetName}»`
-                      : `🔗 Привязать к «${shortTargetName}»`;
+                      ? format('🔗 Привязать ({count}) к «{target}»', {
+                          count: altDetachIntent.branchIds.length,
+                          target: shortTargetName,
+                        })
+                      : format('🔗 Привязать к «{target}»', { target: shortTargetName });
                   const badgeW = Math.max(
                     148,
                     estimateTextWidth(label, 11.5, 'Inter', true) + 26,
@@ -5033,7 +5573,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     ? `${primaryLeaf.attachments.icons.join('')} `
                     : '';
                   const rawLabel =
-                    `${iconPrefix}${primaryLeaf?.text ?? ''}`.trim() || 'Заметка';
+                    `${iconPrefix}${primaryLeaf?.text ?? ''}`.trim() || t('Заметка');
                   const lines = wrapTextToLines(rawLabel, 150, 13, 'Inter', false).slice(0, 3);
                   const maxLineW = lines.reduce(
                     (acc, ln) => Math.max(acc, estimateTextWidth(ln, 13, 'Inter', false)),
@@ -5053,10 +5593,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     (bid) => (doc.nodes[bid]?.childrenIds.length ?? 0) > 0,
                   );
                   const badgeText = hasSubtreeChildren
-                    ? '🗒 Отпустите → в свободный узел с подветками'
+                    ? t('🗒 Отпустите → в свободный узел с подветками')
                     : altDetachIntent.branchIds.length > 1
-                      ? `🗒 Отпустите → в свободные узлы (${altDetachIntent.branchIds.length})`
-                      : '🗒 Отпустите → в заметку-листок';
+                      ? format('🗒 Отпустите → в свободные узлы ({count})', {
+                          count: altDetachIntent.branchIds.length,
+                        })
+                      : t('🗒 Отпустите → в заметку-листок');
                   const badgeW = Math.max(
                     168,
                     estimateTextWidth(badgeText, 11, 'Inter', true) + 24,
@@ -5143,6 +5685,15 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           {visibleIds.map((id) => {
             const node = doc.nodes[id];
             if (!node) return null;
+            if (
+              shouldHideGentleMicroDetails(
+                zoom,
+                isGentleZoom,
+                selectedSet.has(id) || hoveredNodeId === id || editingNodeId === id,
+              )
+            ) {
+              return null;
+            }
             const row = nodeBadgeRow(node);
             if (!row) return null;
             const {
@@ -5224,14 +5775,73 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     transform={badgeTransform(0)}
                     data-submap-portal={node.attachments.linkedMapId}
                     style={{ cursor: 'pointer' }}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      const linkedId = node.attachments.linkedMapId;
+                      if (linkedId && onOpenLinkedMap) {
+                        for (const ov of canvasOverlays) {
+                          ov.onCanvasBackgroundClearSelection?.();
+                        }
+                        void onOpenLinkedMap(linkedId);
+                      }
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (node.attachments.linkedMapId && onOpenLinkedMap) {
-                        onOpenLinkedMap(node.attachments.linkedMapId);
-                      } else {
-                        editor.selectNode(id);
-                        onOpenInspectorTab('content');
+                      const linkedId = node.attachments.linkedMapId;
+                      if (!linkedId) return;
+                      if (e.detail > 1) return;
+                      const linkedTitle =
+                        availableMaps?.find((m) => m.id === linkedId)?.title ??
+                        node.attachments.linkedMapTitle;
+                      const navigateNow = () => {
+                        if (onOpenLinkedMap) {
+                          void onOpenLinkedMap(linkedId);
+                        } else {
+                          editor.selectNode(id);
+                          onOpenInspectorTab('content');
+                        }
+                      };
+                      const openSplitNow = onOpenLinkedMapInSplit
+                        ? () =>
+                            onOpenLinkedMapInSplit({
+                              linkedMapId: linkedId,
+                              linkedMapTitle: linkedTitle,
+                              portalNodeId: id,
+                            })
+                        : undefined;
+                      const rect = e.currentTarget.getBoundingClientRect?.();
+                      const clientPoint =
+                        rect && (rect.width > 0 || rect.height > 0)
+                          ? { x: rect.left + rect.width / 2, y: rect.bottom }
+                          : { x: e.clientX, y: e.clientY };
+
+                      for (const ov of canvasOverlays) {
+                        if (
+                          ov.onSubmapPortalClick?.({
+                            doc,
+                            editor,
+                            isDark: isDarkTheme,
+                            collabSession,
+                            onOpenAttachedFiles,
+                            onOpenInspectorTab,
+                            nodeId: id,
+                            linkedMapId: linkedId,
+                            linkedMapTitle: linkedTitle,
+                            clientPoint,
+                            modifiers: {
+                              altKey: e.altKey,
+                              metaKey: e.metaKey,
+                              ctrlKey: e.ctrlKey,
+                              shiftKey: e.shiftKey,
+                            },
+                            onNavigate: navigateNow,
+                            onOpenInSplit: openSplitNow,
+                          })
+                        ) {
+                          return;
+                        }
                       }
+                      navigateNow();
                     }}
                   >
                     <rect
@@ -5240,16 +5850,15 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       width={20}
                       height={18}
                       rx={5}
-                      fill={isDarkTheme ? '#0e2c26' : '#d1fae5'}
+                      fill={isDarkTheme ? '#0e2c26' : '#0f242c'}
                       stroke="#10b981"
                       strokeWidth={1.3}
                     />
-                    <text x={0} y={3} textAnchor="middle" fontSize={11}>
-                      🗺️
-                    </text>
+                    <MindMapixSubmapPortalIcon />
                     <title>
-                      Открыть вложенную карту:{' '}
-                      {node.attachments.linkedMapTitle || 'Подкарта'}
+                      {format('Открыть вложенную карту: {title}', {
+                        title: node.attachments.linkedMapTitle || t('Подкарта'),
+                      })}
                     </title>
                   </g>
                 )}
@@ -5279,7 +5888,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     <text x={0} y={3} textAnchor="middle" fontSize={11}>
                       📝
                     </text>
-                    <title>Открыть заметку узла</title>
+                    <title>{t('Открыть заметку узла')}</title>
                   </g>
                 )}
 
@@ -5312,7 +5921,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                       📎
                     </text>
                     <title>
-                      Открыть прикреплённый файл ({node.attachments.attachedFiles?.length ?? 0})
+                      {format('Открыть прикреплённый файл ({count})', {
+                        count: node.attachments.attachedFiles?.length ?? 0,
+                      })}
                     </title>
                   </g>
                 )}
@@ -5356,7 +5967,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     <text x={0} y={3} textAnchor="middle" fontSize={11}>
                       📌
                     </text>
-                    <title>Закреплена от авто-раскладки Clean Up (Pin)</title>
+                    <title>{t('Закреплена от авто-раскладки Clean Up (Pin)')}</title>
                   </g>
                 )}
 
@@ -5365,7 +5976,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     <text x={0} y={3} textAnchor="middle" fontSize={11}>
                       🔒
                     </text>
-                    <title>Заблокирована от ручных изменений (Alt+L)</title>
+                    <title>{t('Заблокирована от ручных изменений (Alt+L)')}</title>
                   </g>
                 )}
               </g>
@@ -5424,14 +6035,14 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       {/* Подсказка режима проведения стрелки связи */}
       {connectingSourceId && (
         <div className="connecting-banner">
-          <span>Кликните по целевому узлу для создания связи</span>
+          <span>{t('Кликните по целевому узлу для создания связи')}</span>
           <button
             type="button"
             className="btn"
             style={{ height: 26, padding: '0 10px', fontSize: 12 }}
             onClick={() => setConnectingSourceId(null)}
           >
-            Отмена (Esc)
+            {t('Отмена (Esc)')}
           </button>
         </div>
       )}
@@ -5465,12 +6076,55 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             editor.updateNodeText(nodeId, text);
             editor.stopEditing();
             const curDoc = editor.store.state.doc;
-            if (isFreeRootNode(curDoc, nodeId) && curDoc.nodes[nodeId]?.presentation === 'sticky-note') {
+            const sourceNode = curDoc.nodes[nodeId];
+            if (isFreeRootNode(curDoc, nodeId) && sourceNode?.presentation === 'sticky-note') {
               editor.addSiblingNode(nodeId);
             } else {
-              editor.addChildNode(nodeId, 'organic');
+              editor.addChildNode(nodeId, resolveInheritedChildKind(sourceNode), {
+                inheritParentStyle: true,
+              });
             }
           }}
+          onUpdateStyle={(nodeId, patch) => editor.updateNodeStyle(nodeId, patch)}
+          onSetBranchColor={(nodeId, color) => editor.setBranchColor(nodeId, color, false)}
+          onPasteFiles={
+            canvasOverlays.some((overlay) => overlay.onCanvasExternalFiles)
+              ? (nodeId, files, draftText) => {
+                  const fileHandler = canvasOverlays.find(
+                    (overlay) => overlay.onCanvasExternalFiles,
+                  )?.onCanvasExternalFiles;
+                  if (!fileHandler) return;
+                  const curDoc = editor.store.state.doc;
+                  const target = curDoc.nodes[nodeId];
+                  if (!target || target.locked) return;
+                  setEditingDraft(null);
+                  editor.stopEditing();
+                  const trimmedDraft = draftText.trim();
+                  const isPlaceholder =
+                    !trimmedDraft ||
+                    trimmedDraft === 'Новая ветка' ||
+                    trimmedDraft === 'Новый блок' ||
+                    trimmedDraft === 'Новая идея';
+                  void Promise.resolve(
+                    fileHandler({
+                      doc: editor.store.state.doc,
+                      editor,
+                      isDark: isDarkTheme,
+                      files,
+                      worldPoint: { x: target.geometry.x, y: target.geometry.y },
+                      targetNodeId: target.parentId,
+                      replaceNodeId: nodeId,
+                      captionOverride: isPlaceholder ? undefined : trimmedDraft,
+                      source: 'paste',
+                      onOpenAttachedFiles,
+                      onOpenInspectorTab,
+                    }),
+                  ).catch(() => {
+                    window.alert(t('Не удалось сохранить вложение. Повторите вставку.'));
+                  });
+                }
+              : undefined
+          }
         />
       )}
 
@@ -5498,7 +6152,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           const relFontFamily = rel.style?.fontFamily ?? 'Inter';
           const relBold = rel.style?.bold ?? true;
           const relItalic = rel.style?.italic ?? false;
-          const maxParaW = (relEditText || 'Подпись связи…')
+          const maxParaW = (relEditText || t('Подпись связи…'))
             .split('\n')
             .reduce(
               (acc, ln) =>
@@ -5529,9 +6183,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             >
               <textarea
                 ref={relInputRef}
-                aria-label="Текст соединительной линии"
+                aria-label={t('Текст соединительной линии')}
                 value={relEditText}
-                placeholder="Подпись связи…"
+                placeholder={t('Подпись связи…')}
                 rows={relWrappedRows}
                 onChange={(e) => {
                   const nextVal = e.target.value;
@@ -5624,6 +6278,102 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         />
       )}
 
+      {pendingCentralDrop &&
+        (() => {
+          const srcNode = doc.nodes[pendingCentralDrop.sourceCentralId];
+          const targetNode = doc.nodes[pendingCentralDrop.targetNodeId];
+          if (
+            !srcNode ||
+            !targetNode ||
+            !isCentralRootNode(doc, srcNode.id) ||
+            doc.rootIds.length <= 1
+          ) {
+            return null;
+          }
+          const srcTitle = (srcNode.text || t('Центральная идея')).replace(/\s+/g, ' ').trim();
+          const targetTitle = (targetNode.text || t('узел')).replace(/\s+/g, ' ').trim();
+          const subtreeCount = getDescendantCount(doc, srcNode.id) + 1;
+          const screenX = targetNode.geometry.x * zoom + doc.viewport.x;
+          const screenY = targetNode.geometry.y * zoom + doc.viewport.y;
+          const containerW = containerRef.current?.clientWidth || 1200;
+          const containerH = containerRef.current?.clientHeight || 800;
+          const cardW = 296;
+          const cardH = 176;
+          const left = Math.max(12, Math.min(containerW - cardW - 12, screenX - cardW / 2));
+          const top = Math.max(16, Math.min(containerH - cardH - 16, screenY + 34));
+
+          return (
+            <div
+              className="floating-panel central-drop-choice-popover"
+              data-testid="central-drop-choice-popover"
+              role="dialog"
+              aria-label={t('Перенос центральной идеи')}
+              style={{ left, top, width: cardW }}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <div className="central-drop-choice-header">
+                <div className="central-drop-choice-title" title={`${srcTitle} → ${targetTitle}`}>
+                  «{srcTitle}» → «{targetTitle}»
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  data-testid="central-drop-cancel-btn"
+                  style={{ height: 24, minWidth: 24, padding: 0 }}
+                  title={t('Отменить (Esc)')}
+                  disabled={nestingCentralSubmap}
+                  onClick={() => setPendingCentralDrop(null)}
+                >
+                  ×
+                </button>
+              </div>
+              <div className="central-drop-choice-actions">
+                <button
+                  type="button"
+                  className="central-drop-choice-btn is-primary"
+                  data-testid="central-drop-as-submap-btn"
+                  disabled={!onNestCentralAsSubmap || nestingCentralSubmap}
+                  onClick={async () => {
+                    if (!onNestCentralAsSubmap || nestingCentralSubmap) return;
+                    setNestingCentralSubmap(true);
+                    try {
+                      await onNestCentralAsSubmap(srcNode.id, targetNode.id);
+                      setPendingCentralDrop(null);
+                    } finally {
+                      setNestingCentralSubmap(false);
+                    }
+                  }}
+                >
+                  <span className="central-drop-choice-btn-main">
+                    🗺️ {nestingCentralSubmap ? t('Создаём подкарту…') : t('Вложить как подкарту')}
+                  </span>
+                  <span className="central-drop-choice-btn-sub">
+                    {onNestCentralAsSubmap
+                      ? format('Вынесет дерево ({count} узл.) в отдельную карту и добавит портал', { count: subtreeCount })
+                      : t('Недоступно в этом режиме')}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="central-drop-choice-btn"
+                  data-testid="central-drop-as-branch-btn"
+                  disabled={nestingCentralSubmap}
+                  onClick={() => {
+                    editor.attachCentralIdeaToParent(srcNode.id, targetNode.id);
+                    setPendingCentralDrop(null);
+                  }}
+                >
+                  <span className="central-drop-choice-btn-main">{t('🌿 Присоединить как ветку')}</span>
+                  <span className="central-drop-choice-btn-sub">
+                    {t('Станет обычной ветвью внутри текущей карты')}
+                  </span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
       {createPadState && (
         <CanvasCreatePad
           doc={doc}
@@ -5659,7 +6409,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             qlNode.text ||
             meta?.originalName ||
             resolveContentDisplaySummary(getNodeContent(qlNode), qlNode.fallbackRepresentation) ||
-            'Изображение';
+            t('Изображение');
           const dimsInfo =
             meta?.width && meta?.height
               ? `${meta.width} × ${meta.height} px`
@@ -5670,7 +6420,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               data-testid="node-quick-look-modal"
               role="dialog"
               aria-modal="true"
-              aria-label={`Полноразмерный просмотр: ${title}`}
+              aria-label={format('Полноразмерный просмотр: {title}', { title })}
               onClick={() => setQuickLookNodeId(null)}
               onPointerDown={(e) => e.stopPropagation()}
               style={{
@@ -5719,7 +6469,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                     textDecoration: 'none',
                   }}
                 >
-                  Скачать оригинал
+                  {t('Скачать оригинал')}
                 </a>
                 <button
                   type="button"
@@ -5727,7 +6477,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   style={{ height: 26, padding: '0 10px', fontSize: 12 }}
                   onClick={() => setQuickLookNodeId(null)}
                 >
-                  Закрыть (Esc)
+                  {t('Закрыть (Esc)')}
                 </button>
               </div>
               <img
@@ -5753,6 +6503,7 @@ function renderSvgMultilineText(
   node: MindNode,
   dims: { width: number; height: number },
   isDarkTheme: boolean,
+  opacity?: number,
 ): React.ReactNode {
   if (!node.text.trim() && !node.attachments.icons?.length) return null;
   const { lines, lineHeight, fontSize, x, startY, align } = computeShapeTextLayout(node, dims);
@@ -5765,6 +6516,7 @@ function renderSvgMultilineText(
       fontWeight={node.style.bold ? 700 : 500}
       fontStyle={node.style.italic ? 'italic' : 'normal'}
       fill={adaptTextColorForDark(node.style.textColor, isDarkTheme)}
+      fillOpacity={opacity !== undefined && opacity < 0.999 ? opacity : undefined}
       pointerEvents="none"
     >
       {lines.map((line, idx) => (

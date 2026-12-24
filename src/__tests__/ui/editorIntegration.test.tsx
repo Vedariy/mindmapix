@@ -1760,6 +1760,39 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     expect(newChildTextarea.selectionStart).toBe(0);
     expect(newChildTextarea.selectionEnd).toBe('Новая ветка'.length);
 
+    // 1b. Нажатие Tab в InlineEditor на стилизованном БЛОКЕ (box) создаёт дочерний БЛОК с тем же стилем
+    let styledBoxId = '';
+    await act(async () => {
+      editor.stopEditing();
+      styledBoxId = editor.addChildNode(workId, 'box', {
+        text: 'Стилизованный блок',
+        startEdit: false,
+      })!;
+      editor.setFillColor(styledBoxId, '#13283c');
+      editor.setBoxShape(styledBoxId, 'callout');
+      editor.updateNodeStyle(styledBoxId, { fontSize: 20, bold: true });
+      editor.startEditing(styledBoxId);
+    });
+    const boxTextarea = container.querySelector('.inline-editor-textarea') as HTMLTextAreaElement;
+    expect(boxTextarea).not.toBeNull();
+    await act(async () => {
+      boxTextarea.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+    });
+    const boxTabChildId = editor.store.state.editingNodeId!;
+    const boxTabChild = editor.store.state.doc.nodes[boxTabChildId]!;
+    expect(boxTabChild.parentId).toBe(styledBoxId);
+    expect(boxTabChild.kind).toBe('box');
+    expect(boxTabChild.style.fillColor).toBe('#13283c');
+    expect(boxTabChild.style.boxShape).toBe('callout');
+    expect(boxTabChild.style.fontSize).toBe(20);
+    expect(boxTabChild.style.bold).toBe(true);
+    await act(async () => {
+      editor.cancelEditing();
+      editor.deleteNodes([styledBoxId]);
+    });
+
     // 2. Проверяем отсутствие наложений между всеми соседними поддеревьями (и на уровне корня, и внутри веток)
     const curDoc = editor.store.state.doc;
     const workBounds = measureVisibleSubtreeBoundsY(curDoc, workId);
@@ -3202,19 +3235,39 @@ describe('React 19 UI Integration: Ayoa Views + 4-Orb Target + 3x3 Popup + Outli
     // Новых свободных листков при этом не создаётся
     expect(getStickyNotesList()).toHaveLength(totalNotesBeforeTreePaste);
 
-    // Вставка URL при выбранной Центральной идее -> блочная ветвь со ссылкой от Центральной идеи
+    // Вставка URL при выбранной Центральной идее или ветви -> гиперссылка добавляется к узлу, новый узел не создаётся
+    const nodeCountBeforeLinkPaste = Object.keys(editor.store.state.doc.nodes).length;
     await act(async () => {
       editor.selectNode(rootId);
       dispatchPaste({ text: 'https://example.com/architecture' });
     });
-    const pastedLinkBox = editor.store.state.doc.nodes[editor.store.state.selectedNodeId!]!;
-    expect(pastedLinkBox.kind).toBe('box');
-    expect(pastedLinkBox.parentId).toBe(rootId);
-    expect(pastedLinkBox.content).toEqual({
-      type: 'link',
-      url: 'https://example.com/architecture',
+    expect(Object.keys(editor.store.state.doc.nodes).length).toBe(nodeCountBeforeLinkPaste);
+    expect(editor.store.state.selectedNodeId).toBe(rootId);
+    expect(editor.store.state.doc.nodes[rootId]!.attachments.links.map((l) => l.url)).toEqual([
+      'https://example.com/architecture',
+    ]);
+
+    // Повторная вставка того же URL не дублирует ссылку, а второй URL добавляется к списку гиперссылок узла
+    await act(async () => {
+      dispatchPaste({ text: 'https://example.com/architecture' });
+      dispatchPaste({ text: 'https://www.nngroup.com/articles/ux-complexity/' });
     });
-    expect(pastedLinkBox.attachments.links[0]?.url).toBe('https://example.com/architecture');
+    expect(Object.keys(editor.store.state.doc.nodes).length).toBe(nodeCountBeforeLinkPaste);
+    expect(editor.store.state.doc.nodes[rootId]!.attachments.links.map((l) => l.url)).toEqual([
+      'https://example.com/architecture',
+      'https://www.nngroup.com/articles/ux-complexity/',
+    ]);
+
+    // Вставка URL при выделенной обычной ветви также добавляет гиперссылку к этой ветви
+    await act(async () => {
+      editor.selectNode(parentBranchId);
+      dispatchPaste({ text: 'https://example.com/branch-doc' });
+    });
+    expect(Object.keys(editor.store.state.doc.nodes).length).toBe(nodeCountBeforeLinkPaste);
+    expect(editor.store.state.selectedNodeId).toBe(parentBranchId);
+    expect(
+      editor.store.state.doc.nodes[parentBranchId]!.attachments.links.map((l) => l.url),
+    ).toEqual(['https://example.com/branch-doc']);
 
     await act(async () => {
       editor.selectNode(parentBranchId);

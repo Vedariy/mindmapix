@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import React, { useRef, useState } from 'react';
 import { Download, KeyRound, LockKeyhole, LogOut, ShieldCheck } from 'lucide-react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import {
   decryptOmxWithPasskeyPrf,
   decryptOmxWithPassword,
@@ -30,6 +31,7 @@ export const VaultLockOverlay: React.FC<VaultLockOverlayProps> = ({
   onUnlocked,
   onCloseVault,
 }) => {
+  const { t, format } = useLanguage();
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -42,7 +44,7 @@ export const VaultLockOverlay: React.FC<VaultLockOverlayProps> = ({
     e.preventDefault();
     if (busy || !lockedBytes) return;
     if (!password.length) {
-      setError('Введите пароль.');
+      setError(t('Введите пароль.'));
       return;
     }
     setBusy(true);
@@ -53,7 +55,7 @@ export const VaultLockOverlay: React.FC<VaultLockOverlayProps> = ({
       setPassword('');
       onUnlocked();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Неверный пароль.');
+      setError(err instanceof Error ? err.message : t('Неверный пароль.'));
     } finally {
       setBusy(false);
     }
@@ -76,8 +78,8 @@ export const VaultLockOverlay: React.FC<VaultLockOverlayProps> = ({
       if (!ctrl.signal.aborted) {
         setError(
           err instanceof DOMException && err.name === 'NotAllowedError'
-            ? 'Запрос Passkey отменён.'
-            : 'Не удалось разблокировать через Passkey. Введите пароль.',
+            ? t('Запрос Passkey отменён.')
+            : t('Не удалось разблокировать через Passkey. Введите пароль.'),
         );
       }
     } finally {
@@ -99,7 +101,7 @@ export const VaultLockOverlay: React.FC<VaultLockOverlayProps> = ({
     if (
       session.dirty &&
       !window.confirm(
-        'В памяти есть несохранённые на диск правки. Закрыть сейф и очистить их безвозвратно?',
+        t('В памяти есть несохранённые на диск правки. Закрыть сейф и очистить их безвозвратно?'),
       )
     ) {
       return;
@@ -113,19 +115,19 @@ export const VaultLockOverlay: React.FC<VaultLockOverlayProps> = ({
       className={'mm-vault-lock-screen' + (dark ? ' dark' : '')}
       role="dialog"
       aria-modal="true"
-      aria-label="Сейф заблокирован"
+      aria-label={t('Сейф заблокирован')}
     >
       <div className="mm-vault-lock-card">
         <div className="mm-vault-lock-head">
           <LockKeyhole size={22} />
-          <h1>Сейф заблокирован</h1>
+          <h1>{t('Сейф заблокирован')}</h1>
         </div>
 
         <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5 }}>
-          Файл <strong>{session.fileName}</strong> скрыт, открытый текст и ключ удалены из памяти.{' '}
+          {format('Файл {fileName} скрыт, открытый текст и ключ удалены из памяти.', { fileName: session.fileName })}{' '}
           {session.dirty
-            ? 'Несохранённые правки перешифрованы в буфер памяти — после разблокировки вы сможете сохранить их (⌘S).'
-            : 'Все изменения записаны на диск.'}
+            ? t('Несохранённые правки перешифрованы в буфер памяти — после разблокировки вы сможете сохранить их (⌘S).')
+            : t('Все изменения записаны на диск.')}
         </p>
 
         {matchingPasskeys.length > 0 && (
@@ -136,13 +138,13 @@ export const VaultLockOverlay: React.FC<VaultLockOverlayProps> = ({
             onClick={() => void unlockByPasskey()}
           >
             <ShieldCheck size={16} />
-            Разблокировать с Passkey
+            {t('Разблокировать с Passkey')}
           </button>
         )}
 
         <form onSubmit={(e) => void unlockByPassword(e)} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <label className="mm-vault-label">
-            Пароль файла
+            {t('Пароль файла')}
             <input
               className="mm-vault-input"
               type="password"
@@ -161,17 +163,17 @@ export const VaultLockOverlay: React.FC<VaultLockOverlayProps> = ({
               disabled={busy || !lockedBytes}
             >
               <KeyRound size={15} />
-              {busy ? 'Проверяем…' : 'Разблокировать'}
+              {busy ? t('Проверяем…') : t('Разблокировать')}
             </button>
             {lockedBytes && (
               <button type="button" className="mm-vault-btn" disabled={busy} onClick={downloadLockedArchive}>
                 <Download size={15} />
-                Скачать .omx
+                {t('Скачать .omx')}
               </button>
             )}
             <button type="button" className="mm-vault-btn danger" disabled={busy} onClick={handleCloseClick}>
               <LogOut size={15} />
-              Закрыть
+              {t('Закрыть')}
             </button>
           </div>
         </form>

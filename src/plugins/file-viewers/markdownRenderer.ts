@@ -1,6 +1,91 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import DOMPurify from 'dompurify';
+import type { MarkdownCodeBlockContribution } from '../../core/plugins/types';
+
+export type MarkdownCustomBlockSegment =
+  | { kind: 'markdown'; source: string }
+  | {
+      kind: 'code-block';
+      language: string;
+      code: string;
+      renderer: MarkdownCodeBlockContribution;
+    };
+
+/**
+ * Разбивает Markdown-исходник на обычные Markdown-сегменты и fenced-блоки кода,
+ * для которых зарегистрирован плагинный рендерер `MarkdownCodeBlockContribution`.
+ * Несовпавшие блоки остаются в исходном Markdown и рендерятся стандартным `<pre><code>`.
+ */
+export function splitMarkdownWithCustomCodeBlocks(
+  markdown: string,
+  resolveRenderer: (language: string, code: string) => MarkdownCodeBlockContribution | undefined,
+): MarkdownCustomBlockSegment[] {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const segments: MarkdownCustomBlockSegment[] = [];
+  let mdBuffer: string[] = [];
+
+  const flushMarkdown = () => {
+    if (mdBuffer.length === 0) return;
+    const chunk = mdBuffer.join('\n');
+    if (chunk.trim().length > 0) {
+      segments.push({ kind: 'markdown', source: chunk });
+    }
+    mdBuffer = [];
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const openMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!openMatch) {
+      mdBuffer.push(line);
+      i += 1;
+      continue;
+    }
+
+    const fenceToken = openMatch[1]!;
+    const fenceChar = fenceToken[0]!;
+    const fenceLen = fenceToken.length;
+    const infoString = (openMatch[2] ?? '').trim();
+    const language = (infoString.split(/\s+/)[0] ?? '').toLowerCase();
+
+    const blockStart = i;
+    const codeLines: string[] = [];
+    i += 1;
+    let closed = false;
+    while (i < lines.length) {
+      const candidate = lines[i]!;
+      const closeTrim = candidate.trim();
+      if (
+        closeTrim.length >= fenceLen &&
+        closeTrim[0] === fenceChar &&
+        new RegExp(`^\\${fenceChar}{${fenceLen},}$`).test(closeTrim) &&
+        /^ {0,3}/.test(candidate)
+      ) {
+        closed = true;
+        i += 1;
+        break;
+      }
+      codeLines.push(candidate);
+      i += 1;
+    }
+
+    const code = codeLines.join('\n');
+    const renderer = resolveRenderer(language, code);
+    if (renderer) {
+      flushMarkdown();
+      segments.push({ kind: 'code-block', language, code, renderer });
+    } else {
+      for (let k = blockStart; k < (closed ? i : lines.length); k += 1) {
+        mdBuffer.push(lines[k]!);
+      }
+    }
+  }
+
+  flushMarkdown();
+  return segments;
+}
 
 function escapeHtml(raw: string): string {
   return raw

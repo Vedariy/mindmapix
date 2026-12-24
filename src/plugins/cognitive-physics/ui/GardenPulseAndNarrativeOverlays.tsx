@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useStore } from '@tanstack/react-store';
-import { Activity, Check, Eye, Sparkles, X } from 'lucide-react';
+import { Activity, Check, Eye, Maximize2, Sparkles, X } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   getEffectiveNodeGrowthAngle,
   getNodeExitDirection,
   getOutwardGizmoAnchor,
 } from '../../../core/geometry/bezier';
+import { resolveProgressiveLodFocusWithAdaptiveLayout } from '../../../core/layout/adaptiveZoomLayout';
 import { getEffectiveVisibleChildrenIds } from '../../../core/model/decisionForks';
 import {
   computeGardenPulseTree,
@@ -27,6 +28,7 @@ export const GardenPulseAndNarrativeWorldOverlay: React.FC<
 > = ({ doc, editor, isDark, zoom, availableMaps = [] }) => {
   const gardenPulseOpticActive = useStore(editor.store, (s) => s.gardenPulseOpticActive);
   const semanticLodEnabled = useStore(editor.store, (s) => s.semanticLodEnabled);
+  const adaptiveZoomLayoutEnabled = useStore(editor.store, (s) => s.adaptiveZoomLayoutEnabled);
   const canopySummariesByNodeId = useStore(editor.store, (s) => s.canopySummariesByNodeId);
   const thesisDriftsByNodeId = useStore(editor.store, (s) => s.thesisDriftsByNodeId);
   const narrativeSplitOpen = useStore(editor.store, (s) => s.narrativeSplitOpen);
@@ -174,8 +176,17 @@ export const GardenPulseAndNarrativeWorldOverlay: React.FC<
           const badgeY = outAnchor.y + uy * (gap + pillRadiusAlong);
           const stubToX = outAnchor.x + ux * gap;
           const stubToY = outAnchor.y + uy * gap;
+          const previewStep = resolveProgressiveLodFocusWithAdaptiveLayout(doc, hostId, {
+            currentZoom: zoom,
+            uiControlScale: uiScale,
+            paneWidth: 1000,
+            paneHeight: 700,
+            localPreviewByNodeId: localPreviewVariantByNodeId,
+            semanticLodEnabled,
+            adaptiveZoomLayoutEnabled: false,
+          });
           return (
-            <g key={`lod-membrane-wrap-${hostId}`}>
+            <g key={`lod-membrane-wrap-${hostId}`} className="semantic-lod-reveal">
               {host.kind !== 'central' && (
                 <line
                   x1={outAnchor.x}
@@ -196,7 +207,24 @@ export const GardenPulseAndNarrativeWorldOverlay: React.FC<
                 onClick={(e) => {
                   e.stopPropagation();
                   const pane = getVisibleMapPaneSize();
-                  editor.focusNodeInViewport(hostId, pane.width, pane.height, 0.88);
+                  const rawDoc = editor.store.state.doc;
+                  const step = resolveProgressiveLodFocusWithAdaptiveLayout(rawDoc, hostId, {
+                    currentZoom: rawDoc.viewport.zoom,
+                    uiControlScale: uiScale,
+                    paneWidth: pane.width,
+                    paneHeight: pane.height,
+                    localPreviewByNodeId: localPreviewVariantByNodeId,
+                    semanticLodEnabled,
+                    adaptiveZoomLayoutEnabled,
+                  });
+                  if (step) {
+                    editor.focusNodeInViewport(hostId, pane.width, pane.height, step.targetZoom, {
+                      focusPoint: step.focusPoint,
+                      durationMs: step.durationMs,
+                    });
+                  } else {
+                    editor.focusNodeInViewport(hostId, pane.width, pane.height, 0.78);
+                  }
                 }}
               >
                 <rect
@@ -221,7 +249,9 @@ export const GardenPulseAndNarrativeWorldOverlay: React.FC<
                   ·{count}
                 </text>
                 <title>
-                  Оптически скрыто веток: {count} (нажмите, чтобы приблизить и раскрыть)
+                  {previewStep?.hasMoreStages
+                    ? `Оптически скрыто веток: ${count} (нажмите, чтобы плавно раскрыть следующий уровень)`
+                    : `Оптически скрыто веток: ${count} (нажмите, чтобы плавно приблизить и раскрыть)`}
                 </title>
               </g>
             </g>
@@ -240,6 +270,7 @@ export const GardenPulseAndNarrativeWorldOverlay: React.FC<
         return (
           <g
             key={`canopy-cap-${cap.trunkNodeId}`}
+            className="semantic-lod-reveal"
             data-testid={`semantic-canopy-capsule-${cap.trunkNodeId}`}
             transform={`translate(${worldPosX.toFixed(1)}, ${worldPosY.toFixed(1)})`}
             style={{ cursor: 'pointer' }}
@@ -247,7 +278,34 @@ export const GardenPulseAndNarrativeWorldOverlay: React.FC<
             onClick={(e) => {
               e.stopPropagation();
               const pane = getVisibleMapPaneSize();
-              editor.focusNodeInViewport(cap.trunkNodeId, pane.width, pane.height, 0.95);
+              const rawDoc = editor.store.state.doc;
+              const step = resolveProgressiveLodFocusWithAdaptiveLayout(
+                rawDoc,
+                cap.trunkNodeId,
+                {
+                  currentZoom: rawDoc.viewport.zoom,
+                  uiControlScale: uiScale,
+                  paneWidth: pane.width,
+                  paneHeight: pane.height,
+                  localPreviewByNodeId: localPreviewVariantByNodeId,
+                  semanticLodEnabled,
+                  adaptiveZoomLayoutEnabled,
+                },
+              );
+              if (step) {
+                editor.focusNodeInViewport(
+                  cap.trunkNodeId,
+                  pane.width,
+                  pane.height,
+                  step.targetZoom,
+                  {
+                    focusPoint: step.focusPoint,
+                    durationMs: step.durationMs,
+                  },
+                );
+              } else {
+                editor.focusNodeInViewport(cap.trunkNodeId, pane.width, pane.height, 0.78);
+              }
             }}
           >
             <defs>
@@ -409,6 +467,8 @@ export const GardenPulseHudOverlay: React.FC<PluginEditorContext> = ({
 }) => {
   const gardenPulseOpticActive = useStore(editor.store, (s) => s.gardenPulseOpticActive);
   const semanticLodEnabled = useStore(editor.store, (s) => s.semanticLodEnabled);
+  const zoomOpticsMode = useStore(editor.store, (s) => s.zoomOpticsMode);
+  const adaptiveZoomLayoutEnabled = useStore(editor.store, (s) => s.adaptiveZoomLayoutEnabled);
   const thesisDriftsByNodeId = useStore(editor.store, (s) => s.thesisDriftsByNodeId);
   const localPreviewVariantByNodeId = useStore(
     editor.store,
@@ -575,7 +635,7 @@ export const GardenPulseHudOverlay: React.FC<PluginEditorContext> = ({
         </span>
       </div>
 
-      <div style={{ display: 'flex', gap: 6 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         <button
           type="button"
           className={`popup-chip ${semanticLodEnabled ? 'active' : ''}`}
@@ -586,6 +646,32 @@ export const GardenPulseHudOverlay: React.FC<PluginEditorContext> = ({
           <Eye size={11} />
           <span>Semantic LOD {semanticLodEnabled ? 'ВКЛ' : 'ВЫКЛ'}</span>
         </button>
+
+        <button
+          type="button"
+          className={`popup-chip ${zoomOpticsMode === 'gentle' ? 'active' : ''}`}
+          style={{ fontSize: 11 }}
+          data-testid="hud-toggle-gentle-zoom-btn"
+          onClick={() =>
+            editor.setZoomOpticsMode(zoomOpticsMode === 'gentle' ? 'staged' : 'gentle')
+          }
+        >
+          <Eye size={11} />
+          <span>Аккуратный зум {zoomOpticsMode === 'gentle' ? 'ВКЛ' : 'ВЫКЛ'}</span>
+        </button>
+
+        {semanticLodEnabled && (
+          <button
+            type="button"
+            className={`popup-chip ${adaptiveZoomLayoutEnabled ? 'active' : ''}`}
+            style={{ fontSize: 11 }}
+            data-testid="hud-toggle-adaptive-zoom-layout-btn"
+            onClick={() => editor.setAdaptiveZoomLayoutEnabled(!adaptiveZoomLayoutEnabled)}
+          >
+            <Maximize2 size={11} />
+            <span>Адаптация ветвей {adaptiveZoomLayoutEnabled ? 'ВКЛ' : 'ВЫКЛ'}</span>
+          </button>
+        )}
 
         <button
           type="button"

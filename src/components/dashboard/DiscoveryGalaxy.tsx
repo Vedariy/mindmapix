@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useRef, useMemo, memo, useState, type CSSProperties } from 'react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { useDiscoveryMotion } from './discoveryMotion';
 import { Dust } from './Universe';
 import { complexityDiameter, type DiscoveryStar } from './discoveryLayout';
@@ -47,6 +48,7 @@ export const DiscoveryGalaxy = memo(function DiscoveryGalaxy({
   disabled,
   select,
 }: Props) {
+  const { t } = useLanguage();
   const [hover, setHover] = useState<string>();
   const [pin, setPin] = useState<{ path: string; x: number; y: number }>();
   const chosen = stars.find((s) => s.file.path === active);
@@ -81,13 +83,13 @@ export const DiscoveryGalaxy = memo(function DiscoveryGalaxy({
     [stars],
   );
   const folderName =
-    chosen?.folder.split('/').filter(Boolean).slice(-2).join(' / ') || 'Корневая папка';
+    chosen?.folder.split('/').filter(Boolean).slice(-2).join(' / ') || t('Корневая папка');
   return (
     <div
       ref={fieldRef}
       className="uni-field discover-field"
       role="group"
-      aria-label="Карты по папкам"
+      aria-label={t('Карты по папкам')}
       data-scanning={busy}
       data-outlines={trail ? 'all' : outlines}
       data-dragging={!!trail}
@@ -121,7 +123,7 @@ export const DiscoveryGalaxy = memo(function DiscoveryGalaxy({
       )}
       {trail && (
         <div className="drop-destination">
-          {trail.target ? '→ ' + (trail.target.folder || '/') : 'Выберите другое созвездие'}
+          {trail.target ? '→ ' + (trail.target.folder || '/') : t('Выберите другое созвездие')}
         </div>
       )}
       {stars.map((s) => {
@@ -134,7 +136,7 @@ export const DiscoveryGalaxy = memo(function DiscoveryGalaxy({
             key={file.path}
             className="uni-star found-star"
             aria-label={
-              'Показать «' + file.title + '» · ' + (s.alpha ? 'α папки · ' : '') + file.path
+              t('Показать') + ' «' + file.title + '» · ' + (s.alpha ? t('α папки · ') : '') + file.path
             }
             aria-pressed={s === chosen}
             title={outlines === 'all' ? file.title + ' · ' + s.folder : undefined}

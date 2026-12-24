@@ -26,6 +26,7 @@ import type {
   OnboardingTrackContribution,
 } from '../../core/plugins/types';
 import { useActiveUiLexicon } from '../../core/plugins/registry';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { isComfortErgonomicMode, useAppSettings } from '../../core/store/appSettingsStore';
 import { useCoThinkingStudioState } from '../../core/store/coThinkingStudioStore';
 import { getFreeRootIds, getTreeVisibleNodeIds } from '../../core/model/document';
@@ -106,6 +107,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
   splitPreviewFile,
   onActiveBeaconChange,
 }) => {
+  const { t, format } = useLanguage();
   const onboarding = useOnboardingState();
   const signalTick = useOnboardingSignalTick();
   const studioState = useCoThinkingStudioState();
@@ -326,33 +328,39 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
   };
 
   let instruction = comfortMode && currentStep?.comfortInstruction
-    ? currentStep.comfortInstruction : currentStep?.instruction;
-  instruction = currentStep?.contextualInstruction?.(doc) ?? instruction;
+    ? t(currentStep.comfortInstruction) : currentStep ? t(currentStep.instruction) : undefined;
+  const ctxInstr = currentStep?.contextualInstruction?.(doc);
+  if (ctxInstr) instruction = t(ctxInstr);
   const firstGuide = onboarding.firstGuideMapId === doc.id && activeTrack.id === CORE_BASICS_TRACK_ID;
   if (firstGuide && currentStep && (viewMode === 'capture' || viewMode === 'radial') &&
       currentStep.id !== 'switch-projection') {
-    instruction = 'Для работы с ветками выберите «Органика» вверху или нажмите «Показать где».';
+    instruction = t('Для работы с ветками выберите «Органика» вверху или нажмите «Показать где».');
   } else if (firstGuide && currentStep?.id === 'grow-first-branch') {
-    instruction = 'Нажмите оранжевый «+» у центра или Tab. Назовите ветку и нажмите Enter.';
+    instruction = t('Нажмите оранжевый «+» у центра или Tab. Назовите ветку и нажмите Enter.');
   }
   if (activeBeacon === 'capture-mode') {
-    const label = appSettings.headerUxParadigm === 'instream' ? lex.surfaceCaptureLabel : 'Пузыри';
-    instruction = `Выберите «${label}» в переключателе режимов сверху (подсвечен синим — в узком окне он свёрнут в кнопку) или нажмите «Показать где». Мысли появятся в виде пузырей, а внизу откроется панель с кнопкой «Голос».`;
+    const label = appSettings.headerUxParadigm === 'instream' ? lex.surfaceCaptureLabel : t('Пузыри');
+    instruction = format(
+      'Выберите «{label}» в переключателе режимов сверху (подсвечен синим — в узком окне он свёрнут в кнопку) или нажмите «Показать где». Мысли появятся в виде пузырей, а внизу откроется панель с кнопкой «Голос».',
+      { label },
+    );
   }
   if (activeBeacon === 'parallel-branch' && target) {
     if (!target.parentId) {
-      instruction = 'Выберите центр, нажмите Tab, назовите ветку и нажмите Enter. Затем добавим к ней два подпункта.';
+      instruction = t('Выберите центр, нажмите Tab, назовите ветку и нажмите Enter. Затем добавим к ней два подпункта.');
     } else if (target.collapsed && target.childrenIds.length) {
-      instruction = 'Выберите подсвеченную ветку и нажмите Tab. Она раскроется. Назовите новый подпункт рядом с прежним и нажмите Enter.';
+      instruction = t('Выберите подсвеченную ветку и нажмите Tab. Она раскроется. Назовите новый подпункт рядом с прежним и нажмите Enter.');
     } else if (target.parentId === doc.rootIds[0]) {
-      instruction = 'Нажмите на подсвеченную ветку, затем Tab. Введите первый подпункт и нажмите Enter. Теперь можно добавить соседний.';
+      instruction = t('Нажмите на подсвеченную ветку, затем Tab. Введите первый подпункт и нажмите Enter. Теперь можно добавить соседний.');
     }
   }
   if (currentStep?.id === 'open-split-screen' && appSettings.headerUxParadigm === 'instream') {
-    instruction = 'Слева вверху нажмите название пространства со стрелкой ▾ → «Гайды и жизненные рецепты» (Alt+G). В карточке сценария нажмите «Шпаргалка сбоку».';
+    instruction = t('Слева вверху нажмите название пространства со стрелкой ▾ → «Гайды и жизненные рецепты» (Alt+G). В карточке сценария нажмите «Шпаргалка сбоку».');
   }
   if (!firstGuide && target && (viewMode === 'radial' || viewMode === 'capture')) {
-    instruction = `Вернитесь в «Органику» кнопкой «Показать где». ${instruction}`;
+    instruction = format('Вернитесь в «Органику» кнопкой «Показать где». {instruction}', {
+      instruction: instruction ?? '',
+    });
   }
 
   if (onboarding.hudMinimized) {
@@ -362,11 +370,12 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
           type="button"
           className="floating-panel onboarding-hud-pill"
           onClick={() => setOnboardingHudMinimized(false)}
-          title="Развернуть карточку живой практики"
+          title={t('Развернуть карточку живой практики')}
         >
           <GraduationCap size={15} style={{ color: 'var(--accent)' }} />
           <span>
-            {activeTrack.emoji} Практика {doneCount}/{totalCount}
+            {activeTrack.emoji}{' '}
+            {format('Практика {done}/{total}', { done: doneCount, total: totalCount })}
           </span>
         </button>
       </div>
@@ -393,7 +402,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
       data-testid="interactive-onboarding-hud"
       data-first-guide={firstGuide || (activeTrack.id === CORE_BASICS_TRACK_ID && currentStep?.id === 'rename-center') || undefined}
       aria-live="polite"
-      aria-label="Интерактивное обучение на живом холсте"
+      aria-label={t('Интерактивное обучение на живом холсте')}
     >
       <div className="onboarding-hud-header">
         <div style={{ position: 'relative', minWidth: 0, flex: 1 }}>
@@ -402,16 +411,18 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
             data-testid="onboarding-track-switcher"
             className="onboarding-track-picker-btn"
             onClick={() => setTrackPickerOpen((v) => !v)}
-            title="Переключить трек интерактивного обучения"
+            title={t('Переключить трек интерактивного обучения')}
           >
             <span>{activeTrack.emoji}</span>
-            <span className="onboarding-track-name">{firstGuide ? 'Гид по продукту' : activeTrack.title}</span>
+            <span className="onboarding-track-name">
+              {firstGuide ? t('Гид по продукту') : t(activeTrack.title)}
+            </span>
             <ChevronDown size={13} style={{ opacity: 0.65, flexShrink: 0 }} />
           </button>
 
           {trackPickerOpen && (
             <div className="floating-panel dropdown-menu onboarding-track-dropdown">
-              <div className="dropdown-section-caption">Треки живой практики</div>
+              <div className="dropdown-section-caption">{t('Треки живой практики')}</div>
               {allTracks.map((tr) => {
                 const isDone = onboarding.completedTrackIds.includes(tr.id);
                 const isCurrent = tr.id === activeTrack.id;
@@ -435,7 +446,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
                       }}
                     >
                       <span>{tr.emoji}</span>
-                      <span>{tr.title}</span>
+                      <span>{t(tr.title)}</span>
                     </span>
                     <span className="badge">{isDone ? '✓' : tr.estimatedDurationLabel}</span>
                   </button>
@@ -453,10 +464,10 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
             onClick={() => toggleOnboardingSoundChime()}
             title={
               onboarding.soundChimeEnabled
-                ? 'Выключить мягкий звуковой сигнал шага'
-                : 'Включить мягкий звуковой сигнал при выполнении шага'
+                ? t('Выключить мягкий звуковой сигнал шага')
+                : t('Включить мягкий звуковой сигнал при выполнении шага')
             }
-            aria-label="Звуковой отклик шагов"
+            aria-label={t('Звуковой отклик шагов')}
           >
             {onboarding.soundChimeEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
           </button>
@@ -465,8 +476,8 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
             className="icon-btn"
             style={{ width: 26, height: 26 }}
             onClick={() => setOnboardingHudMinimized(true)}
-            title="Свернуть в компактную пилюлю"
-            aria-label="Свернуть обучение"
+            title={t('Свернуть в компактную пилюлю')}
+            aria-label={t('Свернуть обучение')}
           >
             <Minimize2 size={13} />
           </button>
@@ -476,8 +487,8 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
             className="icon-btn"
             style={{ width: 26, height: 26 }}
             onClick={() => dismissActiveOnboardingTrack()}
-            title="Закрыть интерактивное обучение (можно запустить снова через Alt+G или Настройки)"
-            aria-label="Закрыть интерактивное обучение"
+            title={t('Закрыть интерактивное обучение (можно запустить снова через Alt+G или Настройки)')}
+            aria-label={t('Закрыть интерактивное обучение')}
           >
             <X size={14} />
           </button>
@@ -508,19 +519,30 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
       {celebratingTitle && (
         <div className="onboarding-step-celebrate" data-testid="onboarding-step-celebrate">
           <Check size={14} strokeWidth={2.8} />
-          <span>Готово: {celebratingTitle}</span>
+          <span>{format('Готово: {title}', { title: t(celebratingTitle) })}</span>
         </div>
       )}
 
       {isTrackFinished ? (
         <div className="onboarding-finish-body" data-testid="onboarding-track-completed">
-          <div className="onboarding-step-title">🎉 Отлично! Руки запомнили ритм сада</div>
+          <div className="onboarding-step-title">{t('🎉 Отлично! Руки запомнили ритм сада')}</div>
           <div className="onboarding-step-desc">
             {nextSuperpowersAvailable
-              ? 'Базовые движения освоены. Хотите за полторы минуты попробовать уникальные суперсилы (листки, вращение крон ↺, связи и Split-Screen)?'
+              ? t(
+                  'Базовые движения освоены. Хотите за полторы минуты попробовать уникальные суперсилы (листки, вращение крон ↺, связи и Split-Screen)?',
+                )
               : nextRecommendedTrack
-                ? `Все шаги выполнены! Следующий живой практикум: «${nextRecommendedTrack.emoji} ${nextRecommendedTrack.title}» (${nextRecommendedTrack.estimatedDurationLabel}).`
-                : 'Все шаги этого трека выполнены. Продолжайте выращивать свою карту или откройте каталог жизненных рецептов по Alt + G.'}
+                ? format(
+                    'Все шаги выполнены! Следующий живой практикум: «{emoji} {title}» ({duration}).',
+                    {
+                      emoji: nextRecommendedTrack.emoji,
+                      title: t(nextRecommendedTrack.title),
+                      duration: nextRecommendedTrack.estimatedDurationLabel,
+                    },
+                  )
+                : t(
+                    'Все шаги этого трека выполнены. Продолжайте выращивать свою карту или откройте каталог жизненных рецептов по Alt + G.',
+                  )}
           </div>
           <div className="onboarding-hud-footer">
             <button
@@ -529,7 +551,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
               style={{ height: 30, fontSize: 12, padding: '0 10px' }}
               onClick={() => dismissActiveOnboardingTrack()}
             >
-              Завершить
+              {t('Завершить')}
             </button>
             {nextRecommendedTrack && (
               <button
@@ -549,8 +571,11 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
                 <Sparkles size={13} />
                 <span>
                   {nextSuperpowersAvailable
-                    ? 'Суперсилы (90 сек) →'
-                    : `${nextRecommendedTrack.emoji} Далее (${nextRecommendedTrack.estimatedDurationLabel}) →`}
+                    ? t('Суперсилы (90 сек) →')
+                    : format('{emoji} Далее ({duration}) →', {
+                        emoji: nextRecommendedTrack.emoji,
+                        duration: nextRecommendedTrack.estimatedDurationLabel,
+                      })}
                 </span>
               </button>
             )}
@@ -560,7 +585,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
         currentStep && (
           <div className="onboarding-step-body">
             <div className="onboarding-step-title" data-testid="onboarding-current-step-title">
-              {currentStep.title}
+              {t(currentStep.title)}
             </div>
             <div className="onboarding-step-desc" data-testid="onboarding-current-step-desc">
               {instruction}
@@ -576,7 +601,7 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
                   onClick={handleFocusStepTarget}
                 >
                   <Compass size={13} />
-                  <span>Показать где</span>
+                  <span>{t('Показать где')}</span>
                 </button>
               ) : (
                 <span />
@@ -595,9 +620,9 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
                     snapshot: captureOnboardingBaseline(doc, cleanUpTick, collabSnapshot, selectedNodeId),
                   };
                 }}
-                title="Пропустить этот жест и перейти к следующему"
+                title={t('Пропустить этот жест и перейти к следующему')}
               >
-                <span>Пропустить шаг</span>
+                <span>{t('Пропустить шаг')}</span>
                 <SkipForward size={12} />
               </button>
             </div>

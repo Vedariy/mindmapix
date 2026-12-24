@@ -9,6 +9,7 @@ import {
   getValidNarrativeThreads,
 } from '../../core/model/narrativeThreads';
 import { setHorizonSpotlightNodeIds } from '../../core/plugins/registry';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import type { EditorController } from '../../core/store/editorStore';
 
 interface PresentationOverlayProps {
@@ -17,6 +18,7 @@ interface PresentationOverlayProps {
 }
 
 export const PresentationOverlay: React.FC<PresentationOverlayProps> = ({ editor, onExit }) => {
+  const { t, format } = useLanguage();
   const doc = useStore(editor.store, (s) => s.doc);
   const localPreviewVariantByNodeId = useStore(
     editor.store,
@@ -140,7 +142,7 @@ export const PresentationOverlay: React.FC<PresentationOverlayProps> = ({ editor
       <div className="presentation-slide-info" style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span className="badge">
-            {effectiveMode === 'narrative' ? 'Станция' : 'Слайд'} {safeIdx + 1} / {slideIds.length}
+            {effectiveMode === 'narrative' ? t('Станция') : t('Слайд')} {safeIdx + 1} / {slideIds.length}
           </span>
           {activeThread && (
             <div style={{ display: 'inline-flex', gap: 4 }}>
@@ -168,7 +170,7 @@ export const PresentationOverlay: React.FC<PresentationOverlayProps> = ({ editor
                 }}
               >
                 <GitBranch size={11} />
-                <span>Все ветви ({allVisibleIds.length})</span>
+                <span>{format('Все ветви ({count})', { count: allVisibleIds.length })}</span>
               </button>
             </div>
           )}
@@ -181,7 +183,7 @@ export const PresentationOverlay: React.FC<PresentationOverlayProps> = ({ editor
         )}
 
         <strong className="presentation-node-title">
-          {currentNode?.attachments.icons?.join('')} {currentNode?.text || '(без текста)'}
+          {currentNode?.attachments.icons?.join('')} {currentNode?.text || t('(без текста)')}
         </strong>
       </div>
 
@@ -191,7 +193,7 @@ export const PresentationOverlay: React.FC<PresentationOverlayProps> = ({ editor
           className="icon-btn"
           disabled={safeIdx <= 0}
           onClick={() => setSlideIdx((p) => Math.max(0, p - 1))}
-          title="Предыдущий узел (←)"
+          title={t('Предыдущий узел (←)')}
         >
           <ChevronLeft size={18} />
         </button>
@@ -200,10 +202,10 @@ export const PresentationOverlay: React.FC<PresentationOverlayProps> = ({ editor
           type="button"
           className={`icon-btn ${autoPlay ? 'active' : ''}`}
           onClick={() => setAutoPlay((v) => !v)}
-          title="Автопроигрывание слайдов"
+          title={t('Автопроигрывание слайдов')}
         >
           {autoPlay ? <Pause size={16} /> : <Play size={16} />}
-          <span>{autoPlay ? 'Пауза' : 'Авто'}</span>
+          <span>{autoPlay ? t('Пауза') : t('Авто')}</span>
         </button>
 
         <button
@@ -211,7 +213,7 @@ export const PresentationOverlay: React.FC<PresentationOverlayProps> = ({ editor
           className="icon-btn"
           disabled={safeIdx >= slideIds.length - 1}
           onClick={() => setSlideIdx((p) => Math.min(slideIds.length - 1, p + 1))}
-          title="Следующий узел (→ / Пробел)"
+          title={t('Следующий узел (→ / Пробел)')}
         >
           <ChevronRight size={18} />
         </button>
@@ -222,10 +224,10 @@ export const PresentationOverlay: React.FC<PresentationOverlayProps> = ({ editor
           type="button"
           className="icon-btn"
           onClick={handleExit}
-          title="Выйти из режима презентации (Esc)"
+          title={t('Выйти из режима презентации (Esc)')}
         >
           <X size={16} />
-          <span>Выход</span>
+          <span>{t('Выход')}</span>
         </button>
       </div>
     </div>

@@ -2808,6 +2808,199 @@ textarea {
   overflow: hidden;
 }
 
+.inline-style-toolbar {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 8px);
+  transform: translateX(-50%);
+  z-index: 34;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 12px;
+  white-space: nowrap;
+}
+
+.inline-style-toolbar.is-above {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+
+.inline-style-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inline-style-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.inline-style-step-btn,
+.inline-style-icon-btn {
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  box-shadow: none;
+}
+
+.inline-style-font-size {
+  min-width: 40px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.inline-style-text-color-btn {
+  position: relative;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.inline-style-color-bar {
+  display: block;
+  width: 13px;
+  height: 2.5px;
+  border-radius: 2px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.inline-style-font-select {
+  height: 26px;
+  max-width: 112px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  outline: none;
+  cursor: pointer;
+}
+
+.inline-style-font-select:focus {
+  border-color: var(--accent);
+}
+
+.inline-style-swatches-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.inline-style-swatches-row .color-swatch {
+  width: 15px;
+  height: 15px;
+}
+
+@keyframes semanticLodReveal {
+  from {
+    opacity: 0;
+  }
+}
+
+.semantic-lod-reveal,
+.canvas-stage g[data-branch-node-id],
+.canvas-stage g[data-node-id] {
+  animation: semanticLodReveal 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .semantic-lod-reveal,
+  .canvas-stage g[data-branch-node-id],
+  .canvas-stage g[data-node-id] {
+    animation: none;
+  }
+}
+
+.zoom-optics-mode-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 8px;
+}
+
+.zoom-optics-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-subtle, rgba(148, 163, 184, 0.12));
+  border: 1px solid var(--border-subtle);
+}
+
+.zoom-optics-seg-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 6px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.zoom-optics-seg-btn:hover {
+  color: var(--text-primary);
+}
+
+.zoom-optics-seg-btn.active {
+  background: var(--accent-soft, rgba(56, 189, 248, 0.18));
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45);
+}
+
+.zoom-optics-mode-desc {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  white-space: normal;
+}
+
+.zoom-optics-subtoggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.zoom-optics-subtoggle:hover {
+  background: var(--surface-subtle, rgba(148, 163, 184, 0.1));
+}
+
+.zoom-optics-subtoggle.active {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.08);
+}
+
 /* ======================== CONTEXT POPUP MENU (iMindMap 3x3) ======================== */
 .node-context-popup {
   position: absolute;
@@ -8596,4 +8789,223 @@ textarea {
   .organic-branch-badges > g {
     transition: transform 140ms ease-out;
   }
+}
+
+/* ======================== CANVAS MINIMAP ======================== */
+.canvas-minimap {
+  position: absolute;
+  right: 16px;
+  bottom: calc(24px + 38px * var(--ui-control-scale, 1.15));
+  z-index: 19;
+  width: 222px;
+  height: 138px;
+  padding: 0;
+  border-radius: 13px;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  transition:
+    right 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.canvas-minimap.is-inspector-open {
+  right: 342px;
+}
+
+.canvas-minimap.is-dark-surface {
+  border-color: rgba(148, 163, 184, 0.24);
+  box-shadow: 0 12px 30px rgba(2, 6, 23, 0.45);
+}
+
+.canvas-minimap-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.canvas-minimap.is-dragging .canvas-minimap-svg {
+  cursor: grabbing;
+}
+
+.canvas-minimap-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+}
+
+.canvas-minimap:hover .canvas-minimap-actions,
+.canvas-minimap:focus-within .canvas-minimap-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.canvas-minimap-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.86);
+  color: #334155;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.canvas-minimap-action-btn:hover {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.canvas-minimap-action-btn.active {
+  background: rgba(2, 132, 199, 0.16);
+  border-color: rgba(2, 132, 199, 0.42);
+  color: #0284c7;
+}
+
+.canvas-minimap.is-dark-surface .canvas-minimap-action-btn {
+  background: rgba(15, 23, 42, 0.82);
+  border-color: rgba(148, 163, 184, 0.26);
+  color: #cbd5e1;
+}
+
+.canvas-minimap.is-dark-surface .canvas-minimap-action-btn:hover {
+  background: rgba(30, 41, 59, 0.96);
+  color: #f8fafc;
+}
+
+.canvas-minimap.is-dark-surface .canvas-minimap-action-btn.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+
+.canvas-minimap-hover-label {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  max-width: calc(100% - 12px);
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  background: rgba(255, 255, 255, 0.92);
+  color: #0f172a;
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
+}
+
+.canvas-minimap.is-dark-surface .canvas-minimap-hover-label {
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+@media (max-width: 640px) {
+  .canvas-minimap {
+    display: none;
+  }
+}
+
+/* ======================== CENTRAL DROP CHOICE POPOVER ======================== */
+.central-drop-choice-popover {
+  position: absolute;
+  z-index: 44;
+  padding: 10px;
+  border-radius: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);
+}
+
+.central-drop-choice-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.central-drop-choice-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.central-drop-choice-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.central-drop-choice-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.central-drop-choice-btn:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+
+.central-drop-choice-btn.is-primary {
+  background: rgba(14, 165, 233, 0.13);
+  border-color: rgba(14, 165, 233, 0.42);
+}
+
+.central-drop-choice-btn.is-primary:hover:not(:disabled) {
+  background: rgba(14, 165, 233, 0.22);
+  border-color: rgba(14, 165, 233, 0.65);
+}
+
+.central-drop-choice-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.central-drop-choice-btn-main {
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.central-drop-choice-btn-sub {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--text-secondary);
 }

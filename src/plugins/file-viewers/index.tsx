@@ -4,13 +4,25 @@ import { unzipSync } from 'fflate';
 import { Archive, Code2, Download, Eye, FilePlus2, Folder, WrapText } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import type { AttachedFile } from '../../core/model/types';
-import type { FileViewerRenderContext, MindMapixPlugin } from '../../core/plugins/types';
+import { useRegisteredMarkdownCodeBlocks } from '../../core/plugins/registry';
+import type {
+  FileViewerRenderContext,
+  MarkdownCodeBlockContribution,
+  MarkdownNoteRenderOptions,
+  MindMapixPlugin,
+} from '../../core/plugins/types';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
 import { parseDocxBytesToSafeHtml } from './docxParser';
-import { renderMarkdownToSafeHtml } from './markdownRenderer';
+import {
+  renderMarkdownToSafeHtml,
+  splitMarkdownWithCustomCodeBlocks,
+} from './markdownRenderer';
 
 export { parseDocxBytesToSafeHtml } from './docxParser';
-export { renderMarkdownToSafeHtml } from './markdownRenderer';
+export {
+  renderMarkdownToSafeHtml,
+  splitMarkdownWithCustomCodeBlocks,
+} from './markdownRenderer';
 
 function getFileExtension(name: string): string {
   const idx = name.lastIndexOf('.');
@@ -22,12 +34,62 @@ const MarkdownFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx })
     () => new TextDecoder('utf-8', { fatal: false }).decode(ctx.bytes),
     [ctx.bytes],
   );
-  return <MarkdownPreview sourceText={sourceText} />;
+  return (
+    <MarkdownPreview
+      sourceText={sourceText}
+      isDark={ctx.isDark}
+      sourceFileName={ctx.file.name}
+      onExtractFileToCanvas={ctx.onExtractFileToCanvas}
+    />
+  );
 };
 
-function MarkdownPreview({ sourceText }: { sourceText: string }) {
+function matchCodeBlockRenderer(
+  renderers: MarkdownCodeBlockContribution[],
+  language: string,
+  code: string,
+): MarkdownCodeBlockContribution | undefined {
+  const normalized = language.trim().toLowerCase();
+  return renderers.find(
+    (r) =>
+      (normalized.length > 0 &&
+        r.languages.some((lang) => lang.trim().toLowerCase() === normalized)) ||
+      Boolean(r.canHandle?.(normalized, code)),
+  );
+}
+
+function MarkdownPreview({
+  sourceText,
+  isDark = false,
+  sourceFileName,
+  onExtractFileToCanvas,
+}: {
+  sourceText: string;
+  isDark?: boolean;
+  sourceFileName?: string;
+  onExtractFileToCanvas?: (entryFile: File) => Promise<void> | void;
+}) {
   const [rawMode, setRawMode] = useState(false);
-  const renderedHtml = useMemo(() => renderMarkdownToSafeHtml(sourceText), [sourceText]);
+  const codeBlockRenderers = useRegisteredMarkdownCodeBlocks();
+
+  const segments = useMemo(() => {
+    if (codeBlockRenderers.length === 0) {
+      return [{ kind: 'markdown' as const, source: sourceText }];
+    }
+    return splitMarkdownWithCustomCodeBlocks(sourceText, (lang, code) =>
+      matchCodeBlockRenderer(codeBlockRenderers, lang, code),
+    );
+  }, [sourceText, codeBlockRenderers]);
+
+  const hasCustomBlocks = useMemo(
+    () => segments.some((seg) => seg.kind === 'code-block'),
+    [segments],
+  );
+
+  const renderedHtml = useMemo(
+    () => (hasCustomBlocks ? '' : renderMarkdownToSafeHtml(sourceText)),
+    [hasCustomBlocks, sourceText],
+  );
 
   return (
     <div className="fp-viewer-column">
@@ -56,16 +118,38 @@ function MarkdownPreview({ sourceText }: { sourceText: string }) {
       <div className="fp-viewer-scroll">
         {rawMode ? (
           <pre className="fp-plain-pre">{sourceText}</pre>
-        ) : (
+        ) : !hasCustomBlocks ? (
           <article
             className="fp-markdown-article"
             dangerouslySetInnerHTML={{ __html: renderedHtml }}
           />
+        ) : (
+          <article className="fp-markdown-article">
+            {segments.map((seg, idx) =>
+              seg.kind === 'markdown' ? (
+                <div
+                  key={`md-${idx}`}
+                  className="fp-markdown-fragment"
+                  dangerouslySetInnerHTML={{ __html: renderMarkdownToSafeHtml(seg.source) }}
+                />
+              ) : (
+                <div key={`cb-${idx}-${seg.renderer.id}`} className="fp-custom-code-block">
+                  {seg.renderer.renderBlock({
+                    language: seg.language,
+                    code: seg.code,
+                    isDark,
+                    sourceFileName,
+                    onExtractFileToCanvas,
+                  })}
+                </div>
+              ),
+            )}
+          </article>
         )}
       </div>
     </div>
   );
-};
+}
 
 const PlainTextFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => {
   const [wrap, setWrap] = useState(true);
@@ -174,6 +258,8 @@ const TEXT_EXTENSIONS = new Set([
   'sql',
   'sh',
   'py',
+  'mmd',
+  'mermaid',
 ]);
 
 function isMarkdownFile(file: AttachedFile): boolean {
@@ -233,6 +319,7 @@ function inferMimeFromEntryName(name: string): string {
   if (ext === 'svg') return 'image/svg+xml';
   if (ext === 'pdf') return 'application/pdf';
   if (ext === 'md' || ext === 'markdown') return 'text/markdown';
+  if (ext === 'mmd' || ext === 'mermaid') return 'text/vnd.mermaid;charset=utf-8';
   if (ext === 'mp3') return 'audio/mpeg';
   if (ext === 'wav') return 'audio/wav';
   if (ext === 'ogg') return 'audio/ogg';
@@ -523,7 +610,14 @@ export const fileViewersPlugin: MindMapixPlugin = {
     },
     {
       id: 'viewer-markdown',
-      renderMarkdownNote: (source) => <MarkdownPreview sourceText={source} />,
+      renderMarkdownNote: (source: string, options?: MarkdownNoteRenderOptions) => (
+        <MarkdownPreview
+          sourceText={source}
+          isDark={options?.isDark}
+          sourceFileName={options?.sourceFileName}
+          onExtractFileToCanvas={options?.onExtractFileToCanvas}
+        />
+      ),
       label: 'Markdown',
       priority: 100,
       canHandle: isMarkdownFile,

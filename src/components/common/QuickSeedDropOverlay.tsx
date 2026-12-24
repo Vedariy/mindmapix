@@ -4,6 +4,7 @@ import { Mic, MicOff, X } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import type { SoilSeed } from '../../core/model/types';
 import { formatLexiconString } from '../../core/model/uiLexicon';
+import { getLocaleTag, useLanguage } from '../../core/model/interfaceLanguage';
 import { useActiveUiLexicon } from '../../core/plugins/registry';
 import { useAppSettings } from '../../core/store/appSettingsStore';
 import { useDropSoilSeedMutation } from '../../io/queries/mapQueries';
@@ -50,6 +51,7 @@ export const QuickSeedDropOverlay: React.FC<QuickSeedDropOverlayProps> = ({
   originMapTitle,
   onSeedDropped,
 }) => {
+  const { t } = useLanguage();
   const appSettings = useAppSettings();
   const lex = useActiveUiLexicon();
   const dropSeedMutation = useDropSoilSeedMutation();
@@ -94,7 +96,12 @@ export const QuickSeedDropOverlay: React.FC<QuickSeedDropOverlayProps> = ({
     }
     try {
       const rec = new Ctor();
-      rec.lang = appSettings.aiResponseLanguage === 'en' ? 'en-US' : 'ru-RU';
+      rec.lang =
+        appSettings.aiResponseLanguage === 'en'
+          ? 'en-US'
+          : appSettings.aiResponseLanguage === 'ru'
+            ? 'ru-RU'
+            : getLocaleTag();
       rec.interimResults = true;
       rec.continuous = false;
       const prefix = text.trim() ? `${text.trim()} ` : '';
@@ -178,7 +185,7 @@ export const QuickSeedDropOverlay: React.FC<QuickSeedDropOverlayProps> = ({
             type="button"
             className={`dash-icon-btn ${listening ? 'is-recording-voice' : ''}`}
             onClick={toggleDictation}
-            title={listening ? 'Остановить запись голоса' : lex.quickDropVoiceAria}
+            title={listening ? t('Остановить запись голоса') : lex.quickDropVoiceAria}
             aria-label={lex.quickDropVoiceAria}
           >
             {listening ? <MicOff size={15} /> : <Mic size={15} />}
@@ -198,7 +205,7 @@ export const QuickSeedDropOverlay: React.FC<QuickSeedDropOverlayProps> = ({
           type="button"
           className="dash-icon-btn"
           onClick={onClose}
-          title="Закрыть (Esc)"
+          title={t('Закрыть (Esc)')}
           aria-label={lex.quickDropCloseAria}
         >
           <X size={15} />

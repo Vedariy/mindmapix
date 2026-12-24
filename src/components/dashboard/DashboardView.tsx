@@ -2,10 +2,10 @@
 import { Layers } from 'lucide-react';
 import { mapSpaces } from '../../core/model/mapSpaces';
 import { MapSpacesDialog } from './MapSpacesDialog';
-import { SpaceMenu } from './SpaceMenu';
+import { LanguageMenu, SpaceMenu } from './SpaceMenu';
 import { libraryChanged } from '../../io/storage/libraryChanges';
 
-import { useLanguage } from '../../core/model/interfaceLanguage';
+import { translate, useLanguage } from '../../core/model/interfaceLanguage';
 import { MapStorage } from './MapStorage';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -242,10 +242,10 @@ function isPlaceholderBlankMap(m: MapSummary): boolean {
 }
 
 function formatSurfaceLabel(mode?: WorkspaceViewMode): string {
-  if (mode === 'speed') return 'Капсулы';
-  if (mode === 'radial') return 'Радиус 360°';
-  if (mode === 'capture') return 'Поток';
-  return 'Органика';
+  if (mode === 'speed') return translate('Капсулы');
+  if (mode === 'radial') return translate('Радиус 360°');
+  if (mode === 'capture') return translate('Поток');
+  return translate('Органика');
 }
 
 function resolveCardPreviewStyle(
@@ -290,7 +290,7 @@ export interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface: routedSurface, onSurfaceChange }) => {
-  const { lang, t } = useLanguage();
+  const { lang, t, format, locale } = useLanguage();
   const queryClient = useQueryClient();
   const { data: summaries = [], isLoading } = useQuery(mapsListQueryOptions());
   const [foundFiles, setFoundFiles] = useState(new Map<string, string>());
@@ -685,7 +685,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
     });
 
     if (librarySort === 'title') {
-      return [...matching].sort((a, b) => a.title.localeCompare(b.title, 'ru'));
+      return [...matching].sort((a, b) => a.title.localeCompare(b.title, locale));
     }
     if (librarySort === 'nodes') {
       return [...matching].sort((a, b) => b.nodeCount - a.nodeCount);
@@ -848,7 +848,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
         onOpenMap(lastId);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Ошибка импорта файла');
+      setErrorMsg(err instanceof Error ? err.message : t('Ошибка импорта файла'));
     }
   };
 
@@ -857,7 +857,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
     setLoadingSample(sample.fileName);
     try {
       const resp = await fetch(sample.url);
-      if (!resp.ok) throw new Error(`Не удалось загрузить ${sample.fileName}`);
+      if (!resp.ok) throw new Error(format('Не удалось загрузить {name}', { name: sample.fileName }));
       const buffer = await resp.arrayBuffer();
       const bundle = importImxArchive(buffer, sample.fileName);
       bundle.document.meta.workspaceId = targetWorkspaceId;
@@ -870,7 +870,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
       await queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
       onOpenMap(bundle.document.id);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Ошибка открытия примера');
+      setErrorMsg(err instanceof Error ? err.message : t('Ошибка открытия примера'));
     } finally {
       setLoadingSample(null);
     }
@@ -885,7 +885,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
 
     setErrorMsg(null);
     const doc = await createMapMutation.mutateAsync({
-      title: expandNotes ? emergenceText.trim() || 'Мои мысли' : parsedEmergence.isEmpty ? undefined : parsedEmergence.title,
+      title: expandNotes ? emergenceText.trim() || t('Мои мысли') : parsedEmergence.isEmpty ? undefined : parsedEmergence.title,
       initialBranches: expandNotes ? fieldNotes.map(({text}, index) => ({
         name: text,
         color: ['#97e8d8', '#a7c0fe', '#cab2fa'][index % 3],
@@ -899,7 +899,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
       fromPortal: isInStream,
       workspaceId: targetWorkspaceId,
     }).catch(() => {
-      setErrorMsg('Не удалось создать карту. Текст остался в поле ввода.');
+      setErrorMsg(t('Не удалось создать карту. Текст остался в поле ввода.'));
       focusThought();
       return null;
     });
@@ -922,7 +922,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
       workspaceId: targetWorkspaceId,
       sourceKind: emergenceUsedVoice ? 'voice' : 'typed',
     }).catch(() => {
-      setErrorMsg('Не удалось сохранить запись. Текст остался в поле ввода.');
+      setErrorMsg(t('Не удалось сохранить запись. Текст остался в поле ввода.'));
       return null;
     });
     if (!saved) return;
@@ -994,8 +994,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
     const doc = await createMapMutation.mutateAsync({
       title:
         track.id === CORE_BASICS_TRACK_ID
-          ? 'Моя первая живая карта'
-          : `Практика: ${track.title}`,
+          ? t('Моя первая живая карта')
+          : format('Практика: {title}', { title: t(track.title) }),
       withStarterBranches: isStarterNeeded,
       workspaceId: targetWorkspaceId,
     });
@@ -1006,14 +1006,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
     if (createMapMutation.isPending) return;
     setErrorMsg(null);
     const doc = await createMapMutation.mutateAsync({
-      title: 'Моя первая живая карта',
+      title: t('Моя первая живая карта'),
       withStarterBranches: false,
       workspaceId: targetWorkspaceId,
       initialViewMode: 'organic',
       fromPortal: isInStream,
     }).catch(() => null);
     if (!doc) {
-      setErrorMsg('Не удалось создать карту для гида. Попробуйте ещё раз.');
+      setErrorMsg(t('Не удалось создать карту для гида. Попробуйте ещё раз.'));
       return;
     }
     markFirstBlankMapQuestOffered();
@@ -1168,9 +1168,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
         <button
           type="button"
           className={`map-card-menu-btn ${isMenuOpen ? 'active' : ''}`}
-          aria-label={`Действия для карты ${m.title}`}
+          aria-label={format('Действия для карты {title}', { title: m.title })}
           aria-expanded={isMenuOpen}
-          title="Действия и сведения"
+          title={t('Действия и сведения')}
           onClick={() => setOpenMenuMapId((prev) => (prev === m.id ? null : m.id))}
         >
           <MoreHorizontal size={16} />
@@ -1179,9 +1179,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
         {isMenuOpen && (
           <div className="map-card-popover" role="menu">
             <div className="map-card-popover-info">
-              <span>{m.nodeCount} узлов</span>
-              {m.rootCount > 1 && <span>· {m.rootCount} центра</span>}
-              <span>· {formatSurfaceLabel(m.viewMode)}</span>
+              <span>{format('{count} узлов', { count: m.nodeCount })}</span>
+              {m.rootCount > 1 && <span>· {format('{count} центра', { count: m.rootCount })}</span>}
+              <span>· {t(formatSurfaceLabel(m.viewMode))}</span>
               {m.sourceImxVersion && <span>· IMX v{m.sourceImxVersion}</span>}
             </div>
 
@@ -1197,7 +1197,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                   <HorizonCompassGlyph size={14} family={glyphFamily} />
-                  <span>Открыть Горизонт карты</span>
+                  <span>{t('Открыть Горизонт карты')}</span>
                 </span>
               </button>
             </div>
@@ -1221,7 +1221,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                   <Trash2 size={14} />
-                  <span>Удалить карту</span>
+                  <span>{t('Удалить карту')}</span>
                 </span>
               </button>
             </div>
@@ -1441,7 +1441,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                 aria-checked={effectiveActive}
                 data-testid={`emergence-surface-${surf.id}`}
                 className={`emergence-surface-chip ${effectiveActive ? 'active' : ''}`}
-                title={lang === 'ru' ? surf.hint : t(surfLabel)}
+                title={t(surf.hint)}
                 onClick={() => {
                   setEmergenceSurface(surf.id);
                   if (isInStream) {
@@ -1483,7 +1483,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
               : parsedEmergence.isEmpty
               ? lex.emergenceIdleHint
               : parsedEmergence.intention
-                ? 'Enter — создать карту с вопросом · Alt+Enter — сохранить запись'
+                ? t('Enter — создать карту с вопросом · Alt+Enter — сохранить запись')
                 : lex.emergenceActiveHint}
           </div>
         )}
@@ -1499,7 +1499,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
             type="button"
             className="dash-icon-btn"
             onClick={() => setErrorMsg(null)}
-            aria-label="Закрыть сообщение об ошибке"
+            aria-label={t('Закрыть сообщение об ошибке')}
           >
             <X size={14} />
           </button>
@@ -1557,8 +1557,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
             <EmergenceGlyph size={32} family={glyphFamily} />
             <div className="dashboard-drop-title">{lex.dropOverlayTitle}</div>
             <div className="dashboard-drop-sub">
-              Поддерживаются <code>.omx</code>, <code>.imx</code>, <code>.mmap</code>,{' '}
-              <code>.mytx</code> и резервные копии среды <code>.mindmapix.zip</code>
+              {t('Поддерживаются .omx, .imx, .mmap, .mytx и резервные копии среды .mindmapix.zip')}
             </div>
           </div>
         </div>
@@ -1567,7 +1566,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
       <div className={`dashboard-layout ${isInStream ? 'is-instream-layout' : ''}`}>
         {/* ================= РЕЖИМ CLASSIC: ЛЕВАЯ БОКОВАЯ КОЛОНКА ================= */}
         {!isInStream && (
-          <aside className="dashboard-sidebar" aria-label="Навигация и пространства">
+          <aside className="dashboard-sidebar" aria-label={t('Навигация и пространства')}>
             <div className="dash-sidebar-header">
               <div className="dash-brand">
                 <MindMapixBrandMark size={32} />
@@ -1577,12 +1576,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
               </div>
 
               <div className="dash-utility-icons">
+                <LanguageMenu value={lang} variant="toolbar" />
                 <button
                   type="button"
                   className="dash-icon-btn"
                   onClick={() => toggleUiDarkAppearance()}
-                  title={uiIsDark ? 'Включить светлую тему' : 'Включить тёмную тему'}
-                  aria-label="Переключить тему интерфейса"
+                  title={uiIsDark ? t('Включить светлую тему') : t('Включить тёмную тему')}
+                  aria-label={t('Переключить тему интерфейса')}
                 >
                   {uiIsDark ? <Sun size={16} color="#fbbf24" /> : <Moon size={16} />}
                 </button>
@@ -1593,10 +1593,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                   onClick={() => void applyAppUpdate()}
                   title={
                     appUpdate.updateAvailable
-                      ? 'Доступна новая версия — обновить приложение'
-                      : 'Обновить приложение (сбросить кэш PWA и загрузить свежую версию)'
+                      ? t('Доступна новая версия — обновить приложение')
+                      : t('Обновить приложение (сбросить кэш PWA и загрузить свежую версию)')
                   }
-                  aria-label="Обновить приложение"
+                  aria-label={t('Обновить приложение')}
                 >
                   <RefreshCw size={16} />
                 </button>
@@ -1604,8 +1604,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                   type="button"
                   className="dash-icon-btn"
                   onClick={() => setSettingsOpen(true)}
-                  title="Настройки приложения"
-                  aria-label="Настройки приложения"
+                  title={t('Настройки приложения')}
+                  aria-label={t('Настройки приложения')}
                 >
                   <Settings size={16} />
                 </button>
@@ -1614,25 +1614,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
 
             <div className="dash-sidebar-section">
               <div className="dash-section-heading">
-                <span>Пространства</span>
+                <span>{t('Пространства')}</span>
                 <button
                   type="button"
                   className="dash-section-add"
-                  title="Создать новое пространство"
+                  title={t('Создать новое пространство')}
                   onClick={() => setCreatingWorkspace((v) => !v)}
                 >
                   <Plus size={14} />
                 </button>
               </div>
 
-              <nav className="dash-ws-nav" aria-label="Пространства (Workspaces)">
+              <nav className="dash-ws-nav" aria-label={t('Пространства (Workspaces)')}>
                 <button
                   type="button"
                   className={`dash-ws-item ${activeWorkspaceId === 'all' ? 'active' : ''}`}
                   onClick={() => selectWorkspace('all')}
                 >
                   <Globe size={15} className="dash-ws-icon-svg" />
-                  <span className="dash-ws-name">Все карты</span>
+                  <span className="dash-ws-name">{t('Все карты')}</span>
                   <span className="dash-ws-count">{maps.length}</span>
                 </button>
 
@@ -1662,7 +1662,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                         <button
                           type="button"
                           className="dash-ws-del"
-                          title="Удалить пространство (карты перейдут в основное)"
+                          title={t('Удалить пространство (карты перейдут в основное)')}
                           onClick={() => {
                             if (activeWorkspaceId === ws.id) selectWorkspace('all');
                             void deleteWorkspaceMutation.mutateAsync(ws.id);
@@ -1682,7 +1682,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     onClick={() => setCreatingWorkspace(true)}
                   >
                     <Plus size={14} />
-                    <span>Новое пространство</span>
+                    <span>{t('Новое пространство')}</span>
                   </button>
                 )}
               </nav>
@@ -1708,11 +1708,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                 disabled={importFileMutation.isPending}
               >
                 <EmergenceGlyph size={15} family={glyphFamily} />
-                <span>Импорт файла…</span>
+                <span>{t('Импорт файла…')}</span>
               </button>
 
               <button type="button" className="dash-footer-action" onClick={() => setDiscovering(true)}>
-                <Search size={15} /> Найти карты на диске
+                <Search size={15} /> {t('Найти карты на диске')}
               </button>
               <button
                 type="button"
@@ -1720,11 +1720,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                 onClick={openBackup}
               >
                 <PreserveProjectGlyph size={15} family={glyphFamily} />
-                <span>Резервные копии</span>
+                <span>{t('Резервные копии')}</span>
               </button>
 
               <div className="dash-privacy-note">
-                Карты хранятся в этом браузере. Перетащите файл в окно для импорта.
+                {t('Карты хранятся в этом браузере. Перетащите файл в окно для импорта.')}
               </div>
             </div>
           </aside>
@@ -1833,21 +1833,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
           {isInStream && messages}
           {isInStream ? (
             /* -------- ВЕРХНЯЯ ПАРЯЩАЯ ТРИАДА ОСТРОВОВ INSTREAM -------- */
-            <header className="instream-home-rail" aria-label="Верхняя среда InStream">
+            <header className="instream-home-rail" aria-label={t('Верхняя среда InStream')}>
               {/* ОСТРОВ 1: БРЕНД И ТЕРРИТОРИИ (ПРОСТРАНСТВА) */}
               <div className="instream-home-island instream-territory-island">
                 <button type="button" className="instream-rail-btn" onClick={focusThought}>
-                  <ArrowUp size={16} /> К началу
+                  <ArrowUp size={16} /> {t('К началу')}
                 </button>
                 <button type="button" className="instream-rail-btn" onClick={() => setSurface('sky')}>
-                  На карте
+                  {t('На карте')}
                 </button>
 
                 <span className="instream-island-sep" aria-hidden="true" />
 
                 <nav
                   className="instream-territory-pills"
-                  aria-label="Пространства (Workspaces)"
+                  aria-label={t('Пространства (Workspaces)')}
                 >
                   <button
                     type="button"
@@ -1856,7 +1856,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     }`}
                     onClick={() => selectWorkspace('all')}
                   >
-                    <span>Все</span>
+                    <span>{t('Все')}</span>
                     {maps.length > 0 && (
                       <span className="instream-territory-count">{maps.length}</span>
                     )}
@@ -1893,8 +1893,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                           <button
                             type="button"
                             className="instream-territory-del"
-                            title="Удалить пространство (карты перейдут в основное)"
-                            aria-label={`Удалить пространство ${ws.name}`}
+                            title={t('Удалить пространство (карты перейдут в основное)')}
+                            aria-label={format('Удалить пространство {name}', { name: ws.name })}
                             onClick={() => {
                               selectWorkspace('all');
                               void deleteWorkspaceMutation.mutateAsync(ws.id);
@@ -1950,8 +1950,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     <button
                       type="button"
                       className={`instream-territory-add-btn ${creatingWorkspace ? 'active' : ''}`}
-                      title="Создать новое пространство"
-                      aria-label="Создать новое пространство"
+                      title={t('Создать новое пространство')}
+                      aria-label={t('Создать новое пространство')}
                       onClick={() => setCreatingWorkspace((v) => !v)}
                     >
                       <Plus size={14} />
@@ -2067,45 +2067,46 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                   className={`instream-rail-btn ${starterOpen ? 'active' : ''}`}
                   onClick={() => setStarterManualOpen(!starterOpen)}
                   aria-expanded={starterOpen}
-                  title="Жизненные путеводители, шаблоны, практики «Руки помнят» и примеры"
+                  title={t('Жизненные путеводители, шаблоны, практики «Руки помнят» и примеры')}
                 >
                   <Compass size={15} />
-                  <span>Шаблоны и гайды</span>
+                  <span>{t('Шаблоны и гайды')}</span>
                 </button>
 
                 <button type="button" className="instream-rail-btn" onClick={() => fileInputRef.current?.click()}
-                  aria-label="Открыть файл" title="Открыть файл">
+                  aria-label={t('Открыть файл')} title={t('Открыть файл')}>
                   <EmergenceGlyph size={17} family={glyphFamily} />
-                  {glyphLabelMode !== 'glyph-only' && <span>Открыть</span>}
+                  {glyphLabelMode !== 'glyph-only' && <span>{t('Открыть')}</span>}
                 </button>
                 <button type="button" className="instream-rail-btn" data-testid="home-preserve-menu-trigger"
                   onClick={openBackup} aria-haspopup="dialog">
                   <PreserveProjectGlyph size={17} family={glyphFamily} />
-                  <span>Резервные копии</span>
+                  <span>{t('Резервные копии')}</span>
                 </button>
 
                 <span className="instream-island-sep" aria-hidden="true" />
 
                 <div className="instream-cocoon-icons">
+                  {!isLoading && !loadingNotes && <LanguageMenu value={lang} variant="toolbar" />}
                   <button
                     type="button"
                     data-testid="dashboard-comfort-mode-toggle"
                     className={`instream-cocoon-btn ${comfortActive ? 'active' : ''}`}
                     onClick={() => toggleComfortErgonomicMode()}
                     aria-pressed={comfortActive}
-                    title="Крупный спокойный режим (удобно детям и старшему поколению 60+)"
-                    aria-label="Крупный спокойный режим"
+                    title={t('Крупный спокойный режим (удобно детям и старшему поколению 60+)')}
+                    aria-label={t('Крупный спокойный режим')}
                   >
                     <Eye size={15} />
-                    {comfortActive && <span>Крупно</span>}
+                    {comfortActive && <span>{t('Крупно')}</span>}
                   </button>
 
                   <button
                     type="button"
                     className="instream-cocoon-btn"
                     onClick={() => toggleUiDarkAppearance()}
-                    title={uiIsDark ? 'Светлая тема приложения за пределами Home' : 'Тёмная тема приложения за пределами Home'}
-                    aria-label="Переключить тему интерфейса"
+                    title={uiIsDark ? t('Светлая тема приложения за пределами Home') : t('Тёмная тема приложения за пределами Home')}
+                    aria-label={t('Переключить тему интерфейса')}
                   >
                     {uiIsDark ? <Sun size={15} /> : <Moon size={15} />}
                   </button>
@@ -2117,21 +2118,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     onClick={() => void applyAppUpdate()}
                     title={
                       appUpdate.updateAvailable
-                        ? 'Доступна новая версия — обновить приложение'
-                        : 'Обновить приложение (сбросить кэш PWA и загрузить свежую версию)'
+                        ? t('Доступна новая версия — обновить приложение')
+                        : t('Обновить приложение (сбросить кэш PWA и загрузить свежую версию)')
                     }
-                    aria-label="Обновить приложение"
+                    aria-label={t('Обновить приложение')}
                   >
                     <RefreshCw size={15} />
-                    {appUpdate.updateAvailable && <span>Обновить</span>}
+                    {appUpdate.updateAvailable && <span>{t('Обновить')}</span>}
                   </button>
 
                   <button
                     type="button"
                     className="instream-cocoon-btn"
                     onClick={() => setSettingsOpen(true)}
-                    title="Настройки приложения"
-                    aria-label="Настройки приложения"
+                    title={t('Настройки приложения')}
+                    aria-label={t('Настройки приложения')}
                   >
                     <Settings size={15} />
                   </button>
@@ -2142,7 +2143,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       data-testid="open-admin-workbench-btn"
                       className="admin-pill-trigger"
                       onClick={() => openAdminWorkbench()}
-                      title="Открыть Лабораторию Admin: онтология и fine-tuning терминологии (⌘⌥⇧A)"
+                      title={t('Открыть Лабораторию Admin: онтология и fine-tuning терминологии (⌘⌥⇧A)')}
                     >
                       Admin
                     </button>
@@ -2162,7 +2163,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     <h2 className="dash-heading-title">{activeWorkspace.name}</h2>
                   </>
                 ) : (
-                  <h2 className="dash-heading-title">Мои карты</h2>
+                  <h2 className="dash-heading-title">{t('Мои карты')}</h2>
                 )}
                 <span className="dash-heading-count">{filteredMaps.length}</span>
               </div>
@@ -2175,7 +2176,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       ref={searchInputRef}
                       type="search"
                       className="dash-search-input"
-                      placeholder="Найти карту…"
+                      placeholder={t('Найти карту…')}
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
                       onKeyDown={(e) => {
@@ -2198,7 +2199,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                   aria-pressed={comfortActive}
                 >
                   <Eye size={15} />
-                  <span>Крупный режим</span>
+                  <span>{t('Крупный режим')}</span>
                 </button>
 
                 <button
@@ -2219,7 +2220,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                   aria-expanded={starterOpen}
                 >
                   <Compass size={15} />
-                  <span>Шаблоны и гайды</span>
+                  <span>{t('Шаблоны и гайды')}</span>
                 </button>
 
                 <button
@@ -2230,7 +2231,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                   onClick={() => void handleCreateMapFromEmergence()}
                 >
                   <EmergenceGlyph size={17} family={glyphFamily} />
-                  <span>Новая карта</span>
+                  <span>{t('Новая карта')}</span>
                 </button>
               </div>
             </header>
@@ -2247,13 +2248,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
               <section
                 className="dash-welcome-strip"
                 data-testid="dashboard-welcome-onboarding-strip"
-                aria-label="Быстрый старт и настройка комфорта"
+                aria-label={t('Быстрый старт и настройка комфорта')}
               >
                 <div className="dash-welcome-copy">
                   <div className="dash-welcome-title">{lex.welcomeBannerTitle}</div>
                   <div className="dash-welcome-desc">
-                    Выберите комфортный масштаб или пройдите 6 шагов на своей
-                    первой карте за одну минуту.
+                    {t('Выберите комфортный масштаб или пройдите 6 шагов на своей первой карте за одну минуту.')}
                   </div>
                 </div>
 
@@ -2268,8 +2268,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     <Eye size={14} />
                     <span>
                       {comfortActive
-                        ? 'Крупный режим включён'
-                        : 'Крупно и просто (детям и 60+)'}
+                        ? t('Крупный режим включён')
+                        : t('Крупно и просто (детям и 60+)')}
                     </span>
                   </button>
 
@@ -2281,10 +2281,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     onClick={() => {
                       migrationInputRef.current?.click();
                     }}
-                    title="Импортировать архивы iMindMap (.imx), MindManager (.mmap) или ThinkIt (.mytx) с коротким туром адаптации"
+                    title={t('Импортировать архивы iMindMap (.imx), MindManager (.mmap) или ThinkIt (.mytx) с коротким туром адаптации')}
                   >
                     <FileUp size={14} />
-                    <span>Перевезти архив (.imx / .mmap)</span>
+                    <span>{t('Перевезти архив (.imx / .mmap)')}</span>
                   </button>
 
                   <button
@@ -2296,7 +2296,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     onClick={() => void handleStartInteractivePractice()}
                   >
                     <GraduationCap size={15} />
-                    <span>Живая практика за 60 сек</span>
+                    <span>{t('Живая практика за 60 сек')}</span>
                   </button>
 
                   <button
@@ -2304,8 +2304,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     data-testid="welcome-dismiss-btn"
                     className="dash-icon-btn"
                     onClick={() => dismissOnboardingWelcomeBanner()}
-                    title="Скрыть приветственную полосу"
-                    aria-label="Скрыть приветственную полосу"
+                    title={t('Скрыть приветственную полосу')}
+                    aria-label={t('Скрыть приветственную полосу')}
                   >
                     <X size={14} />
                   </button>
@@ -2315,7 +2315,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
 
           {/* ================= ТРЁХКОНТУРНАЯ ПОЛКА: ПУТЕВОДИТЕЛИ, ПРАКТИКИ И ПРИМЕРЫ ================= */}
           {starterOpen && (
-            <section className="dash-starter-shelf" aria-label="Путеводители, практики и примеры">
+            <section className="dash-starter-shelf" aria-label={t('Путеводители, практики и примеры')}>
               <div className="dash-starter-header">
                 <div className="dash-starter-tabs" role="tablist">
                   <button
@@ -2325,7 +2325,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     className={`dash-starter-tab ${starterTab === 'templates' ? 'active' : ''}`}
                     onClick={() => setStarterTab('templates')}
                   >
-                    Создать по шаблону и гайду ({pluginTemplates.length + 2})
+                    {format('Создать по шаблону и гайду ({count})', { count: pluginTemplates.length + 2 })}
                   </button>
                   <button
                     type="button"
@@ -2335,7 +2335,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     className={`dash-starter-tab ${starterTab === 'tracks' ? 'active' : ''}`}
                     onClick={() => setStarterTab('tracks')}
                   >
-                    Практики «Руки помнят» ({allOnboardingTracks.length})
+                    {format('Практики «Руки помнят» ({count})', { count: allOnboardingTracks.length })}
                   </button>
                   <button
                     type="button"
@@ -2344,7 +2344,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     className={`dash-starter-tab ${starterTab === 'examples' ? 'active' : ''}`}
                     onClick={() => setStarterTab('examples')}
                   >
-                    Открыть пример ({BUNDLED_IMX_SAMPLES.length + 1})
+                    {format('Открыть пример ({count})', { count: BUNDLED_IMX_SAMPLES.length + 1 })}
                   </button>
                 </div>
 
@@ -2353,9 +2353,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     type="button"
                     className="dash-shelf-collapse-btn"
                     onClick={() => setStarterManualOpen(false)}
-                    title="Скрыть галерею путеводителей"
+                    title={t('Скрыть галерею путеводителей')}
                   >
-                    <span>Скрыть</span>
+                    <span>{t('Скрыть')}</span>
                     <ChevronUp size={14} />
                   </button>
                 )}
@@ -2367,7 +2367,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     <div
                       className="guide-category-chip-bar"
                       role="group"
-                      aria-label="Фильтр гайдов по жизненным задачам"
+                      aria-label={t('Фильтр гайдов по жизненным задачам')}
                       style={{ marginBottom: 10 }}
                     >
                       {GUIDE_CATEGORY_CHIPS.map((chip) => (
@@ -2380,7 +2380,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                           }`}
                           onClick={() => setGuideCategory(chip.id)}
                         >
-                          {chip.label}
+                          {t(chip.label)}
                         </button>
                       ))}
                     </div>
@@ -2402,10 +2402,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                             <EmergenceGlyph size={18} family={glyphFamily} />
                           </div>
                           <div className="dash-starter-meta">
-                            <div className="dash-starter-title">Чистый холст</div>
-                            <div className="dash-starter-desc">Органическая карта с нуля</div>
+                            <div className="dash-starter-title">{t('Чистый холст')}</div>
+                            <div className="dash-starter-desc">{t('Органическая карта с нуля')}</div>
                           </div>
-                          <span className="dash-starter-verb">Создать</span>
+                          <span className="dash-starter-verb">{t('Создать')}</span>
                         </button>
 
                         <button
@@ -2421,10 +2421,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                             <CircleDot size={17} />
                           </div>
                           <div className="dash-starter-meta">
-                            <div className="dash-starter-title">Набросать идеи</div>
-                            <div className="dash-starter-desc">Поток мыслей · Седиментация</div>
+                            <div className="dash-starter-title">{t('Набросать идеи')}</div>
+                            <div className="dash-starter-desc">{t('Поток мыслей · Седиментация')}</div>
                           </div>
-                          <span className="dash-starter-verb">Поток →</span>
+                          <span className="dash-starter-verb">{t('Поток →')}</span>
                         </button>
                       </>
                     )}
@@ -2473,12 +2473,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                             {(tpl.audienceLabel || complexityMeta) && (
                               <div className="dash-starter-subpill">
                                 {complexityMeta ? `${complexityMeta.dot} ` : ''}
-                                {tpl.audienceLabel ?? complexityMeta?.label}
+                                {tpl.audienceLabel ?? (complexityMeta ? t(complexityMeta.label) : '')}
                               </div>
                             )}
                           </div>
                           <span className="dash-starter-verb">
-                            {tpl.autoOpenRootAttachmentInSplit ? 'Гайд →' : 'Создать'}
+                            {tpl.autoOpenRootAttachmentInSplit ? t('Гайд →') : t('Создать')}
                           </span>
                         </button>
                       );
@@ -2514,12 +2514,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                           <div className="dash-starter-title">{track.title}</div>
                           <div className="dash-starter-desc">{track.subtitle}</div>
                           <div className="dash-starter-subpill">
-                            {track.estimatedDurationLabel} · {track.steps.length} шагов
-                            {completed ? ' · ✓ Пройдено' : ''}
+                            {format('{duration} · {steps} шагов', { duration: track.estimatedDurationLabel, steps: track.steps.length })}
+                            {completed ? ` · ${t('✓ Пройдено')}` : ''}
                           </div>
                         </div>
                         <span className="dash-starter-verb">
-                          {completed ? 'Повторить' : 'Практика →'}
+                          {completed ? t('Повторить') : t('Практика →')}
                         </span>
                       </button>
                     );
@@ -2540,10 +2540,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       <Sparkles size={17} />
                     </div>
                     <div className="dash-starter-meta">
-                      <div className="dash-starter-title">Стартовый пример</div>
-                      <div className="dash-starter-desc">Живая карта с готовыми ветками</div>
+                      <div className="dash-starter-title">{t('Стартовый пример')}</div>
+                      <div className="dash-starter-desc">{t('Живая карта с готовыми ветками')}</div>
                     </div>
-                    <span className="dash-starter-verb">Открыть</span>
+                    <span className="dash-starter-verb">{t('Открыть')}</span>
                   </button>
 
                   {BUNDLED_IMX_SAMPLES.map((sample) => (
@@ -2562,11 +2562,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       </div>
                       <div className="dash-starter-meta">
                         <div className="dash-starter-title">
-                          {loadingSample === sample.fileName ? 'Открытие…' : sample.label}
+                          {loadingSample === sample.fileName ? t('Открытие…') : sample.label}
                         </div>
-                        <div className="dash-starter-desc">{sample.subtitle}</div>
+                        <div className="dash-starter-desc">{t(sample.subtitle)}</div>
                       </div>
-                      <span className="dash-starter-verb">Открыть</span>
+                      <span className="dash-starter-verb">{t('Открыть')}</span>
                     </button>
                   ))}
 
@@ -2585,12 +2585,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       <FileUp size={17} />
                     </div>
                     <div className="dash-starter-meta">
-                      <div className="dash-starter-title">Перевезти свой архив</div>
+                      <div className="dash-starter-title">{t('Перевезти свой архив')}</div>
                       <div className="dash-starter-desc">
-                        Импорт .imx, .mmap, .mytx с туром адаптации
+                        {t('Импорт .imx, .mmap, .mytx с туром адаптации')}
                       </div>
                     </div>
-                    <span className="dash-starter-verb">Импорт →</span>
+                    <span className="dash-starter-verb">{t('Импорт →')}</span>
                   </button>
                 </div>
               )}
@@ -2650,9 +2650,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
 
                 <div className="instream-hero-content">
                   <div className="instream-hero-eyebrow">
-                    <span className="instream-hero-live-pill">В потоке</span>
+                    <span className="instream-hero-live-pill">{t('В потоке')}</span>
                     <span className="dash-quiet-tag">
-                      {formatSurfaceLabel(continueHeroMap.viewMode)}
+                      {t(formatSurfaceLabel(continueHeroMap.viewMode))}
                     </span>
                     {activeWorkspaceId === 'all' && heroWs && (
                       <span className="dash-quiet-tag">
@@ -2664,7 +2664,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       </span>
                     )}
                     <span className="map-card-date">
-                      {new Date(continueHeroMap.updatedAt).toLocaleString('ru-RU', {
+                      {new Date(continueHeroMap.updatedAt).toLocaleString(locale, {
                         day: '2-digit',
                         month: 'short',
                         hour: '2-digit',
@@ -2680,14 +2680,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       <HorizonCompassGlyph size={15} family={glyphFamily} />
                       <span>
                         {continueHeroMap.activeFocusLabel
-                          ? `Цель: ${continueHeroMap.activeFocusLabel}`
-                          : `Намерение: ${continueHeroMap.intentionLabel}`}
+                          ? format('Цель: {label}', { label: continueHeroMap.activeFocusLabel })
+                          : format('Намерение: {label}', { label: continueHeroMap.intentionLabel! })}
                       </span>
                     </div>
                   )}
 
                   <div className="instream-hero-signals">
-                    <span className="dash-quiet-tag">{continueHeroMap.nodeCount} узлов</span>
+                    <span className="dash-quiet-tag">{format('{count} узлов', { count: continueHeroMap.nodeCount })}</span>
                     {(continueHeroMap.rootSourceMapIds?.length ?? 0) > 0 && (
                       <span className="dash-quiet-tag" title={lex.sourcesTooltip}>
                         ↗ {lex.sourcesLabel}: {continueHeroMap.rootSourceMapIds!.length}
@@ -2700,22 +2700,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                     )}
                     {(continueHeroMap.horizonCount ?? 0) > 0 && (
                       <span className="dash-quiet-tag">
-                        Горизонт: {continueHeroMap.horizonCount}
+                        {format('Горизонт: {count}', { count: continueHeroMap.horizonCount! })}
                       </span>
                     )}
                     {heroPulse && heroPulse.openQuestionCount > 0 && (
-                      <span className="dash-quiet-tag" title="Открытые вопросы в карте и подкартах">
-                        ? Вопросы: {heroPulse.openQuestionCount}
+                      <span className="dash-quiet-tag" title={t('Открытые вопросы в карте и подкартах')}>
+                        {format('? Вопросы: {count}', { count: heroPulse.openQuestionCount })}
                       </span>
                     )}
                     {heroPulse && heroPulse.tensionCount > 0 && (
-                      <span className="dash-quiet-tag" title="Точки трения и компромиссов">
-                        ⚡ Трения: {heroPulse.tensionCount}
+                      <span className="dash-quiet-tag" title={t('Точки трения и компромиссов')}>
+                        {format('⚡ Трения: {count}', { count: heroPulse.tensionCount })}
                       </span>
                     )}
                     {heroPulse && heroPulse.unverifiedAssumptionCount > 0 && (
-                      <span className="dash-quiet-tag" title="Допущения для проверки опор">
-                        Опоры: {heroPulse.unverifiedAssumptionCount}
+                      <span className="dash-quiet-tag" title={t('Допущения для проверки опор')}>
+                        {format('Опоры: {count}', { count: heroPulse.unverifiedAssumptionCount })}
                       </span>
                     )}
                   </div>
@@ -2725,7 +2725,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       className="instream-hero-submaps"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <span className="instream-hero-submaps-label">Подкарты:</span>
+                      <span className="instream-hero-submaps-label">{t('Подкарты:')}</span>
                       {heroSubmaps.slice(0, 4).map((sub) => (
                         <button
                           key={sub.id}
@@ -2749,7 +2749,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       className="btn btn-primary instream-hero-open-btn"
                       onClick={() => onOpenMap(continueHeroMap.id)}
                     >
-                      <span>Продолжить поток →</span>
+                      <span>{t('Продолжить поток →')}</span>
                     </button>
 
                     <button
@@ -2758,10 +2758,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       onClick={() =>
                         onOpenMap(continueHeroMap.id, { openHorizonOnEntry: true })
                       }
-                      title="Открыть карту сразу на поверхности ✧ Горизонт"
+                      title={t('Открыть карту сразу на поверхности ✧ Горизонт')}
                     >
                       <HorizonCompassGlyph size={15} family={glyphFamily} />
-                      <span>Горизонт</span>
+                      <span>{t('Горизонт')}</span>
                     </button>
 
                     {renderCardMenu(continueHeroMap)}
@@ -2777,12 +2777,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
               <div className="instream-garden-bar-left">
                 <div className="dash-library-label">
                   {search.trim()
-                    ? `Найдено: ${filteredMaps.length}`
+                    ? format('Найдено: {count}', { count: filteredMaps.length })
                     : activeWorkspace
                       ? activeWorkspace.name
                       : continueHeroMap
                         ? lex.librarySectionAllHeading
-                        : 'Недавние карты'}
+                        : t('Недавние карты')}
                 </div>
 
                 {(gardenSignals.horizonMaps > 0 ||
@@ -2791,7 +2791,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                   <div
                     className="instream-garden-lenses"
                     role="group"
-                    aria-label="Линзы отбора пространств"
+                    aria-label={t('Линзы отбора пространств')}
                   >
                     <button
                       type="button"
@@ -2799,7 +2799,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       className={`instream-lens-chip ${gardenFilterLens === 'all' ? 'active' : ''}`}
                       onClick={() => setGardenFilterLens('all')}
                     >
-                      Все
+                      {t('Все')}
                     </button>
                     {gardenSignals.horizonMaps > 0 && (
                       <button
@@ -2859,36 +2859,36 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       onClick={() => setFlattenSubmaps((v) => !v)}
                       title={
                         flattenSubmaps
-                          ? 'Собрать вложенные подкарты обратно под родительские карты'
-                          : 'Развернуть все вложенные подкарты отдельными карточками'
+                          ? t('Собрать вложенные подкарты обратно под родительские карты')
+                          : t('Развернуть все вложенные подкарты отдельными карточками')
                       }
                     >
                       {flattenSubmaps
-                        ? 'Свернуть подкарты'
-                        : `Подкарты в стеке (${gardenSignals.nestedSubmaps})`}
+                        ? t('Свернуть подкарты')
+                        : format('Подкарты в стеке ({count})', { count: gardenSignals.nestedSubmaps })}
                     </button>
                   )}
 
                 {filteredMaps.length > 0 && libraryLayout !== 'mycorrhiza' && (
                   <select
-                    aria-label="Сортировка карт"
+                    aria-label={t('Сортировка карт')}
                     className="dash-sort-select"
                     value={librarySort}
                     onChange={(e) => setLibrarySort(e.target.value as LibrarySort)}
                   >
-                    <option value="recent">По дате изменения</option>
-                    <option value="title">По названию</option>
-                    <option value="nodes">По глубине карты</option>
+                    <option value="recent">{t('По дате изменения')}</option>
+                    <option value="title">{t('По названию')}</option>
+                    <option value="nodes">{t('По глубине карты')}</option>
                   </select>
                 )}
 
                 {!isInStream && (
-                  <div className="dash-view-switch" role="group" aria-label="Вид библиотеки">
+                  <div className="dash-view-switch" role="group" aria-label={t('Вид библиотеки')}>
                     <button
                       type="button"
                       className={`dash-view-btn ${libraryLayout === 'grid' ? 'active' : ''}`}
                       onClick={() => changeLibraryLayout('grid')}
-                      title="Карточки с обложкой"
+                      title={t('Карточки с обложкой')}
                       aria-pressed={libraryLayout === 'grid'}
                     >
                       <LayoutGrid size={15} />
@@ -2906,7 +2906,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       type="button"
                       className={`dash-view-btn ${libraryLayout === 'list' ? 'active' : ''}`}
                       onClick={() => changeLibraryLayout('list')}
-                      title="Компактный список"
+                      title={t('Компактный список')}
                       aria-pressed={libraryLayout === 'list'}
                     >
                       <List size={15} />
@@ -2929,9 +2929,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
               </div>
               <div style={{ fontSize: 17, fontWeight: 650, marginBottom: 6 }}>
                 {search.trim()
-                  ? 'По запросу ничего не найдено'
+                  ? t('По запросу ничего не найдено')
                   : gardenFilterLens !== 'all'
-                    ? 'В выбранном фильтре пока нет карт'
+                    ? t('В выбранном фильтре пока нет карт')
                     : maps.length === 0
                       ? lex.emptyLibraryTitle
                       : lex.emptyTerritoryTitle}
@@ -2946,9 +2946,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                 }}
               >
                 {search.trim() || gardenFilterLens !== 'all'
-                  ? 'Сбросьте фильтр или переключитесь на «Все» для обзора всей библиотеки.'
+                  ? t('Сбросьте фильтр или переключитесь на «Все» для обзора всей библиотеки.')
                   : emptyWorkspace
-                    ? `Создайте первую карту в «${activeWorkspace.name}» или откройте карты из других пространств.`
+                    ? format('Создайте первую карту в «{name}» или откройте карты из других пространств.', { name: activeWorkspace.name })
                     : lex.emptyLibraryDesc}
               </div>
               <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -2961,7 +2961,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       setGardenFilterLens('all');
                     }}
                   >
-                    Показать все карты
+                    {t('Показать все карты')}
                   </button>
                 ) : (
                   <>
@@ -2971,12 +2971,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       onClick={() => void handleCreateMapFromEmergence()}
                     >
                       <EmergenceGlyph size={16} family={glyphFamily} />
-                      <span>Создать карту</span>
+                      <span>{t('Создать карту')}</span>
                     </button>
                     {emptyWorkspace && (
                       <button type="button" className="btn" onClick={() => selectWorkspace('all')}>
                         <LayoutGrid size={16} />
-                        <span>Все карты ({maps.length})</span>
+                        <span>{format('Все карты ({count})', { count: maps.length })}</span>
                       </button>
                     )}
                     <button
@@ -2989,7 +2989,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       }}
                     >
                       <Sparkles size={16} />
-                      <span>Открыть пример</span>
+                      <span>{t('Открыть пример')}</span>
                     </button>
                     <button
                       type="button"
@@ -2997,7 +2997,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       onClick={() => void openMapFilePicker()}
                     >
                       <FileUp size={16} />
-                      <span>Импортировать файл</span>
+                      <span>{t('Импортировать файл')}</span>
                     </button>
                   </>
                 )}
@@ -3061,7 +3061,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                           <div className="map-card-subline">
                             <MapStorage map={m} />
                             <span className="map-card-date">
-                              {new Date(m.updatedAt).toLocaleString('ru-RU', {
+                              {new Date(m.updatedAt).toLocaleString(locale, {
                                 day: '2-digit',
                                 month: 'short',
                                 hour: '2-digit',
@@ -3072,7 +3072,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                             {mapWs && workspaces.length > 1 && (
                               <span
                                 className="dash-quiet-tag"
-                                title={`Территория: ${mapWs.name}`}
+                                title={format('Территория: {name}', { name: mapWs.name })}
                               >
                                 <span
                                   className="workspace-color-dot"
@@ -3087,12 +3087,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                                 className="dash-quiet-tag"
                                 title={
                                   parentTitle
-                                    ? `Подкарта пространства «${parentTitle}»`
-                                    : 'Вложенная подкарта'
+                                    ? format('Подкарта пространства «{title}»', { title: parentTitle })
+                                    : t('Вложенная подкарта')
                                 }
                               >
                                 <CornerDownRight size={10} />{' '}
-                                {parentTitle ? `${parentTitle}` : 'Подкарта'}
+                                {parentTitle ? `${parentTitle}` : t('Подкарта')}
                               </span>
                             )}
 
@@ -3154,7 +3154,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                                   aria-expanded={isSubmapsExpanded}
                                 >
                                   <CornerDownRight size={10} />
-                                  <span>Подкарты: {childSubmaps.length}</span>
+                                  <span>{format('Подкарты: {count}', { count: childSubmaps.length })}</span>
                                   <ChevronDown size={11} />
                                 </button>
 
@@ -3165,7 +3165,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                                     role="menu"
                                   >
                                     <div className="map-card-popover-label">
-                                      Вложенные подкарты ({childSubmaps.length})
+                                      {format('Вложенные подкарты ({count})', { count: childSubmaps.length })}
                                     </div>
                                     {childSubmaps.map((sub) => (
                                       <button
@@ -3211,8 +3211,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                               className="map-card-horizon-line"
                               title={
                                 m.activeFocusLabel
-                                  ? `Цель: ${m.activeFocusLabel}`
-                                  : `Намерение: ${m.intentionLabel}`
+                                  ? format('Цель: {label}', { label: m.activeFocusLabel })
+                                  : format('Намерение: {label}', { label: m.intentionLabel! })
                               }
                             >
                               <HorizonCompassGlyph size={12} family={glyphFamily} />
@@ -3257,13 +3257,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                       >
                         {m.parentMapId && (
                           <span className="dash-quiet-tag">
-                            <CornerDownRight size={10} /> Подкарта
+                            <CornerDownRight size={10} /> {t('Подкарта')}
                           </span>
                         )}
                         {(m.activeFocusLabel || m.intentionLabel) && (
                           <span
                             className="dash-quiet-tag"
-                            title={`Ориентир: ${m.activeFocusLabel ?? m.intentionLabel}`}
+                            title={format('Ориентир: {label}', { label: m.activeFocusLabel ?? m.intentionLabel! })}
                           >
                             ✧ {m.activeFocusLabel ?? m.intentionLabel}
                           </span>
@@ -3283,7 +3283,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                   </div>
 
                   <span className="maps-list-date">
-                    {new Date(m.updatedAt).toLocaleString('ru-RU', {
+                    {new Date(m.updatedAt).toLocaleString(locale, {
                       day: '2-digit',
                       month: 'short',
                       hour: '2-digit',

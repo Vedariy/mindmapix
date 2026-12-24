@@ -2,6 +2,7 @@
 import { TrustArt, type TrustClock } from './TrustScene';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Plus, X } from 'lucide-react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { entryChoices } from './EntryStudy';
 import './entryScenes.css';
 
@@ -177,6 +178,7 @@ export function EntryScenes({
 }: {
   begin: (index: number, clock?: TrustClock) => void;
 }) {
+  const { t } = useLanguage();
   const [hover, setHover] = useState(-1);
   const [focus, setFocus] = useState(-1);
   const active = hover < 0 ? focus : hover;
@@ -196,7 +198,7 @@ export function EntryScenes({
           key={label}
           className="entry-scene"
           data-playing={active === i}
-          aria-label={label}
+          aria-label={t(label)}
           onPointerEnter={(e) => {
             if (e.pointerType !== 'touch') setHover(i);
           }}
@@ -224,7 +226,7 @@ export function EntryScenes({
           ) : (
             <TrustArt clock={clock} />
           )}
-          <span className="entry-title">{label}</span>
+          <span className="entry-title">{t(label)}</span>
           <span className="entry-begin">
             <ArrowRight aria-hidden="true" />
           </span>
@@ -256,6 +258,7 @@ export function SeedSpace({
   ) => Promise<void>;
   record: (kind: 'content' | 'act' | 'created') => void;
 }) {
+  const { t } = useLanguage();
   const [title, setTitle] = useState('');
   const [left, setLeft] = useState<boolean | null>(null);
   const [branch, setBranch] = useState('');
@@ -324,13 +327,13 @@ export function SeedSpace({
         type="button"
         onClick={exit}
       >
-        <ArrowLeft />К началу
+        <ArrowLeft />{t('К началу')}
       </button>
       <div className="seed-orbit" data-left={left ?? undefined}>
         <div className="seed-center">
           <button
             type="button"
-            aria-label="Потянуть ветку или назвать зерно"
+            aria-label={t('Потянуть ветку или назвать зерно')}
             autoFocus
             className="seed-handle"
             onPointerDown={(e) => {
@@ -376,8 +379,8 @@ export function SeedSpace({
           </button>
           <input
             ref={field}
-            aria-label="Зерно"
-            placeholder="Слово или фраза…"
+            aria-label={t('Зерно')}
+            placeholder={t('Слово или фраза…')}
             value={title}
             maxLength={160}
             onChange={(e) => edit(e.target.value)}
@@ -387,15 +390,15 @@ export function SeedSpace({
           <div className="seed-child">
             <input
               ref={leaf}
-              aria-label="Ветка"
-              placeholder="Ветка…"
+              aria-label={t('Ветка')}
+              placeholder={t('Ветка…')}
               value={branch}
               maxLength={160}
               onChange={(e) => edit(e.target.value, true)}
             />
             <button
               type="button"
-              aria-label="Убрать ветку"
+              aria-label={t('Убрать ветку')}
               onClick={() => {
                 setLeft(null);
                 setBranch('');
@@ -411,17 +414,17 @@ export function SeedSpace({
         {left === null && (
           <button type="button" onClick={() => add(false)}>
             <Plus />
-            Ветка
+            {t('Ветка')}
           </button>
         )}
         {title.trim() && (
           <button className="seed-save" disabled={saving}>
-            На карту <ArrowRight />
+            {t('На карту')} <ArrowRight />
           </button>
         )}
       </div>
       {failed && (
-        <p role="alert">Не удалось сохранить карту. Текст остался здесь.</p>
+        <p role="alert">{t('Не удалось сохранить карту. Текст остался здесь.')}</p>
       )}
     </form>
   );

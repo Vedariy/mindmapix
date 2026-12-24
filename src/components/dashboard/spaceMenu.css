@@ -304,6 +304,54 @@
   border-color: #bfd7ff2e;
 }
 
+.home-language.is-toolbar .home-language-trigger {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: 9px;
+  font-size: 16px;
+}
+
+.home-language.is-toolbar .home-language-trigger:hover {
+  background: var(--surface-muted, #acddff14);
+}
+
+.home-language.is-toolbar[data-open='true'] .home-language-trigger {
+  background: var(--surface-muted, #102036d9);
+  border-color: var(--border-subtle, #bfd7ff2e);
+}
+
+.space-menu.is-toolbar {
+  z-index: 200;
+}
+
+:root[data-theme='light'] .space-menu.is-toolbar {
+  background-color: var(--surface-solid, #ffffff);
+  background-image: none;
+  border-color: var(--border-subtle, #cbd5e1);
+  color: var(--text-primary, #0f172a);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme='light'] .space-menu.is-toolbar .space-menu-item {
+  color: var(--text-primary, #1e293b);
+}
+
+:root[data-theme='light'] .space-menu.is-toolbar button.space-menu-item:hover {
+  background: var(--surface-muted, #f1f5f9);
+  color: var(--text-primary, #0f172a);
+}
+
+:root[data-theme='light'] .space-menu.is-toolbar button.space-menu-item.is-selected {
+  background: var(--accent-soft, #e0f2fe);
+  border-color: color-mix(in srgb, var(--accent, #0284c7) 35%, transparent);
+  color: var(--text-primary, #0f172a);
+}
+
+:root[data-theme='light'] .space-menu.is-toolbar .space-menu-check {
+  color: var(--accent, #0284c7);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .space-menu {
     animation: space-menu-drop 145ms cubic-bezier(0.2, 0.9, 0.25, 1);

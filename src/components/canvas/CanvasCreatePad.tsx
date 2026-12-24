@@ -3,6 +3,7 @@
 import { CircleDot, StickyNote, X } from 'lucide-react';
 import React, { useEffect, useMemo, useRef } from 'react';
 import type { AttachedFile, MapDocument, Point } from '../../core/model/types';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import type {
   CanvasCreateActionContext,
   CanvasCreateCapabilityStatus,
@@ -113,6 +114,7 @@ export const CanvasCreatePad: React.FC<CanvasCreatePadProps> = ({
   onOpenInspectorTab,
   onClose,
 }) => {
+  const { t, format } = useLanguage();
   const padRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -163,8 +165,8 @@ export const CanvasCreatePad: React.FC<CanvasCreatePadProps> = ({
     const coreTiles: ResolvedCreateTile[] = [
       {
         id: 'central-idea',
-        label: 'Центральная мысль',
-        subtitle: 'Новая ось карты',
+        label: t('Центральная мысль'),
+        subtitle: t('Новая ось карты'),
         order: 10,
         accentColor: '#10b981',
         icon: <CircleDot size={18} color="#10b981" />,
@@ -175,8 +177,8 @@ export const CanvasCreatePad: React.FC<CanvasCreatePadProps> = ({
       },
       {
         id: 'sticky-note',
-        label: 'Заметка',
-        subtitle: 'Двойной щелчок',
+        label: t('Заметка'),
+        subtitle: t('Двойной щелчок'),
         order: 20,
         accentColor: '#eab308',
         icon: <StickyNote size={18} color="#eab308" />,
@@ -195,8 +197,8 @@ export const CanvasCreatePad: React.FC<CanvasCreatePadProps> = ({
       }
       resolvedPlugins.push({
         id: item.id,
-        label: item.label,
-        subtitle: !cap.available && cap.reason ? cap.reason : item.subtitle,
+        label: t(item.label),
+        subtitle: !cap.available && cap.reason ? t(cap.reason) : item.subtitle ? t(item.subtitle) : undefined,
         order: item.order ?? 100,
         accentColor: item.accentColor ?? '#38bdf8',
         icon: item.icon,
@@ -207,7 +209,7 @@ export const CanvasCreatePad: React.FC<CanvasCreatePadProps> = ({
     }
 
     return [...coreTiles, ...resolvedPlugins].sort((a, b) => a.order - b.order);
-  }, [doc, onCreateCentralIdea, onCreateStickyNote, pluginItems]);
+  }, [doc, onCreateCentralIdea, onCreateStickyNote, pluginItems, t]);
 
   const padWidth = 304;
   const rows = Math.max(1, Math.ceil(tiles.length / 2));
@@ -240,7 +242,7 @@ export const CanvasCreatePad: React.FC<CanvasCreatePadProps> = ({
         className={`canvas-create-pad ${isDark ? 'is-dark' : 'is-light'}`}
         data-testid="canvas-create-pad"
         role="menu"
-        aria-label="Пульт создания"
+        aria-label={t('Пульт создания')}
         style={{
           left: `${clampedLeft}px`,
           top: `${clampedTop}px`,
@@ -251,13 +253,13 @@ export const CanvasCreatePad: React.FC<CanvasCreatePadProps> = ({
         onContextMenu={(e) => e.preventDefault()}
       >
         <div className="canvas-create-pad-header">
-          <span className="canvas-create-pad-title">Пульт создания</span>
+          <span className="canvas-create-pad-title">{t('Пульт создания')}</span>
           <button
             type="button"
             className="icon-btn canvas-create-pad-close"
             onClick={onClose}
-            aria-label="Закрыть пульт создания"
-            title="Закрыть (Esc)"
+            aria-label={t('Закрыть пульт создания')}
+            title={t('Закрыть (Esc)')}
           >
             <X size={14} />
           </button>
@@ -267,7 +269,8 @@ export const CanvasCreatePad: React.FC<CanvasCreatePadProps> = ({
           {tiles.map((tile) => {
             const isAvailable = tile.capability.available;
             const titleText = !isAvailable
-              ? tile.capability.reason || `${tile.label} — недоступно`
+              ? (tile.capability.reason ? t(tile.capability.reason) : null) ||
+                format('{label} — недоступно', { label: tile.label })
               : tile.subtitle
                 ? `${tile.label} · ${tile.subtitle}`
                 : tile.label;

@@ -21,6 +21,7 @@ import {
   type MapSummary,
   type MindNode,
   type Relationship,
+  type Workspace,
 } from './types';
 
 function remapContentLinks(doc: MapDocument, ids: Map<string, string>) {
@@ -42,8 +43,10 @@ export function createSubmapFromNode(params: {
   sourceDoc: MapDocument;
   nodeId: string;
   sourceAssetBlobs?: Record<string, Uint8Array>;
+  /** Необязательный ID узла-портала в родительской карте (когда вместо исходного узла создаётся новый портал). */
+  parentNodeIdOverride?: string;
 }): { document: MapDocument; assetBlobs: Record<string, Uint8Array> } {
-  const { sourceDoc, nodeId, sourceAssetBlobs = {} } = params;
+  const { sourceDoc, nodeId, sourceAssetBlobs = {}, parentNodeIdOverride } = params;
   const sourceNode = sourceDoc.nodes[nodeId];
   if (!sourceNode) {
     throw new Error(`Узел ${nodeId} не найден в исходной карте`);
@@ -64,7 +67,7 @@ export function createSubmapFromNode(params: {
   subDoc.settings = structuredClone(sourceDoc.settings);
   subDoc.meta.workspaceId = sourceDoc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID;
   subDoc.meta.parentMapId = sourceDoc.id;
-  subDoc.meta.parentNodeId = nodeId;
+  subDoc.meta.parentNodeId = parentNodeIdOverride ?? nodeId;
 
   const assetBlobs: Record<string, Uint8Array> = {};
   const copyAssetIfPresent = (assetId: string | undefined) => {
@@ -454,4 +457,125 @@ export function buildMapBreadcrumbs(
 
   chain.reverse();
   return chain;
+}
+
+export interface SubmapWorkspaceGroup {
+  workspaceId: string;
+  workspaceName: string;
+  workspaceColor: string;
+  isCurrentWorkspace: boolean;
+  maps: MapSummary[];
+}
+
+/**
+ * Группирует доступные карты для привязки в качестве подкарты по звёздам (workspaces):
+ * первой всегда идёт текущая звезда, затем остальные звёзды с непустым списком карт.
+ */
+export function groupSubmapCandidatesByWorkspace(params: {
+  maps: MapSummary[];
+  currentMapId: string;
+  currentWorkspaceId?: string;
+  workspaces?: Workspace[];
+}): SubmapWorkspaceGroup[] {
+  const {
+    maps,
+    currentMapId,
+    currentWorkspaceId = DEFAULT_WORKSPACE_ID,
+    workspaces = [],
+  } = params;
+
+  const candidates = maps.filter((m) => m.id !== currentMapId);
+  if (candidates.length === 0) return [];
+
+  const wsById = new Map<string, Workspace>();
+  for (const ws of workspaces) wsById.set(ws.id, ws);
+
+  const grouped = new Map<string, MapSummary[]>();
+  for (const map of candidates) {
+    const wsId = map.workspaceId ?? DEFAULT_WORKSPACE_ID;
+    const list = grouped.get(wsId);
+    if (list) list.push(map);
+    else grouped.set(wsId, [map]);
+  }
+
+  const orderedIds: string[] = [];
+  if (grouped.has(currentWorkspaceId)) {
+    orderedIds.push(currentWorkspaceId);
+  }
+  for (const ws of workspaces) {
+    if (ws.id !== currentWorkspaceId && grouped.has(ws.id)) {
+      orderedIds.push(ws.id);
+    }
+  }
+  for (const wsId of grouped.keys()) {
+    if (!orderedIds.includes(wsId)) {
+      orderedIds.push(wsId);
+    }
+  }
+
+  return orderedIds.map((wsId) => {
+    const ws = wsById.get(wsId);
+    const isCurrent = wsId === currentWorkspaceId;
+    return {
+      workspaceId: wsId,
+      workspaceName: ws?.name ?? (isCurrent ? 'Текущая звезда' : 'Другая звезда'),
+      workspaceColor: ws?.color ?? '#38bdf8',
+      isCurrentWorkspace: isCurrent,
+      maps: grouped.get(wsId)!,
+    };
+  });
+}
+
+export interface PortalOriginCrumb {
+  mapId: string;
+  mapTitle: string;
+  nodeId?: string;
+  workspaceId: string;
+  workspaceName?: string;
+  workspaceColor?: string;
+  isCrossWorkspace: boolean;
+}
+
+/**
+ * Вычисляет кнопку возврата к карте-источнику после перехода через ручной или межзвёздный портал.
+ * Не дублирует стандартную родительскую хлебную крошку, если источник уже входит в `breadcrumbs`.
+ */
+export function resolvePortalOriginCrumb(params: {
+  currentMapId: string;
+  currentWorkspaceId?: string;
+  fromMapId?: string;
+  fromNodeId?: string;
+  maps: MapSummary[];
+  workspaces?: Workspace[];
+  breadcrumbs?: Array<{ id: string; title: string }>;
+}): PortalOriginCrumb | null {
+  const {
+    currentMapId,
+    currentWorkspaceId = DEFAULT_WORKSPACE_ID,
+    fromMapId,
+    fromNodeId,
+    maps,
+    workspaces = [],
+    breadcrumbs = [],
+  } = params;
+
+  if (!fromMapId || fromMapId === currentMapId) return null;
+  if (breadcrumbs.some((b) => b.id === fromMapId)) return null;
+
+  const originMap = maps.find((m) => m.id === fromMapId);
+  if (!originMap) return null;
+
+  const originWsId = originMap.workspaceId ?? DEFAULT_WORKSPACE_ID;
+  const isCrossWorkspace = originWsId !== currentWorkspaceId;
+  const originWs = workspaces.find((w) => w.id === originWsId);
+
+  return {
+    mapId: originMap.id,
+    mapTitle: originMap.title,
+    nodeId: fromNodeId,
+    workspaceId: originWsId,
+    workspaceName: isCrossWorkspace ? (originWs?.name ?? 'Другая звезда') : undefined,
+    workspaceColor: isCrossWorkspace ? (originWs?.color ?? '#38bdf8') : undefined,
+    isCrossWorkspace,
+  };
 }

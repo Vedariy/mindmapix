@@ -6,10 +6,190 @@ import {
   type FallbackRepresentation,
   resolveFallbackRepresentation,
 } from '../model/content';
-import type { MapDocument } from '../model/types';
+import type { MapDocument, MindNode } from '../model/types';
 import { findContentHandlerFor } from '../plugins/registry';
-import type { ContentRenderSurface } from '../plugins/types';
+import type { ContentRenderSurface, ContentTextStyle } from '../plugins/types';
 import { estimateTextWidth, wrapTextToLines } from './textLayout';
+
+export interface ResolvedContentTypography {
+  fontSize: number;
+  fontFamily: string;
+  fontWeight: number;
+  fontStyle: 'normal' | 'italic';
+  opacity?: number;
+}
+
+export interface ContentCaptionLayout extends ResolvedContentTypography {
+  lines: string[];
+  lineHeight: number;
+  bandHeight: number;
+  firstBaselineY: number;
+  maxLineWidth: number;
+}
+
+export function getNodeContentTextStyle(
+  node?: Pick<MindNode, 'style'> | null,
+): ContentTextStyle | undefined {
+  if (!node?.style) return undefined;
+  return {
+    fontSize: node.style.fontSize,
+    fontFamily: node.style.fontFamily,
+    bold: node.style.bold,
+    italic: node.style.italic,
+  };
+}
+
+export function resolveContentTypography(
+  textStyle?: ContentTextStyle,
+  defaultFontSize = 11.5,
+): ResolvedContentTypography {
+  const rawSize = textStyle?.fontSize;
+  const fontSize =
+    typeof rawSize === 'number' && Number.isFinite(rawSize)
+      ? Math.max(8, Math.min(64, rawSize))
+      : defaultFontSize;
+  const fontFamily = textStyle?.fontFamily?.trim() || 'Inter';
+  const fontWeight = textStyle?.bold !== undefined ? (textStyle.bold ? 700 : 500) : 600;
+  const fontStyle: 'normal' | 'italic' = textStyle?.italic ? 'italic' : 'normal';
+  const opacity =
+    typeof textStyle?.opacity === 'number' && Number.isFinite(textStyle.opacity) && textStyle.opacity < 0.999
+      ? Math.max(0, Math.min(1, textStyle.opacity))
+      : undefined;
+  return { fontSize, fontFamily, fontWeight, fontStyle, opacity };
+}
+
+export function fitSingleLineText(
+  rawText: string,
+  maxWidth: number,
+  fontSize: number,
+  fontFamily: string,
+  fontWeight: number,
+  italic: boolean,
+): string {
+  const trimmed = rawText.trim();
+  if (!trimmed) return '';
+  if (
+    maxWidth <= 0 ||
+    estimateTextWidth(trimmed, fontSize, fontFamily, fontWeight, italic) <= maxWidth
+  ) {
+    return trimmed;
+  }
+  const dotIdx = trimmed.lastIndexOf('.');
+  const isFilename = dotIdx > 0 && trimmed.length - dotIdx <= 7 && !/\s/.test(trimmed);
+  if (isFilename) {
+    const ext = trimmed.slice(dotIdx);
+    const stem = trimmed.slice(0, dotIdx);
+    for (let keep = stem.length - 1; keep >= 2; keep--) {
+      const head = Math.ceil(keep * 0.65);
+      const tail = Math.max(1, keep - head);
+      const cand = `${stem.slice(0, head)}…${stem.slice(-tail)}${ext}`;
+      if (estimateTextWidth(cand, fontSize, fontFamily, fontWeight, italic) <= maxWidth) {
+        return cand;
+      }
+    }
+  }
+  let lo = 1;
+  let hi = trimmed.length;
+  let best = `${trimmed.slice(0, 1)}…`;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const cand = `${trimmed.slice(0, mid).trimEnd()}…`;
+    if (estimateTextWidth(cand, fontSize, fontFamily, fontWeight, italic) <= maxWidth) {
+      best = cand;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best;
+}
+
+export function layoutContentCaption(params: {
+  text?: string;
+  maxWidth: number;
+  containerHeight: number;
+  minVisualHeight?: number;
+  bottomPad?: number;
+  maxLines?: number;
+  textStyle?: ContentTextStyle;
+  defaultFontSize?: number;
+}): ContentCaptionLayout | null {
+  const clean = params.text?.trim() ?? '';
+  if (!clean) return null;
+
+  const typo = resolveContentTypography(params.textStyle, params.defaultFontSize ?? 11);
+  const italic = typo.fontStyle === 'italic';
+  const maxWidth = Math.max(36, params.maxWidth);
+  const maxLines = params.maxLines ?? 3;
+  const bottomPad = params.bottomPad ?? 4;
+  const minVisualHeight =
+    params.minVisualHeight ?? Math.min(36, Math.round(params.containerHeight * 0.45));
+  const maxBandHeight = Math.max(14, params.containerHeight - minVisualHeight);
+
+  const computeForSize = (fontSize: number): ContentCaptionLayout => {
+    const lineHeight = fontSize * 1.2;
+    const ascent = fontSize * 0.82;
+    const topGap = Math.max(5, Math.round(fontSize * 0.25));
+    const effBottomPad = Math.max(bottomPad, Math.round(fontSize * 0.25));
+    const wrapped = wrapTextToLines(
+      clean,
+      maxWidth,
+      fontSize,
+      typo.fontFamily,
+      typo.fontWeight,
+      italic,
+      false,
+    );
+    const maxLinesByHeight = Math.max(
+      1,
+      Math.floor((maxBandHeight - ascent - topGap - effBottomPad) / lineHeight) + 1,
+    );
+    const allowedLines = Math.max(1, Math.min(maxLines, maxLinesByHeight));
+
+    let lines: string[];
+    if (wrapped.length <= allowedLines) {
+      lines = wrapped;
+    } else {
+      lines = [
+        ...wrapped.slice(0, allowedLines - 1),
+        wrapped.slice(allowedLines - 1).join(' '),
+      ];
+    }
+    lines = lines.map((ln) =>
+      fitSingleLineText(ln, maxWidth, fontSize, typo.fontFamily, typo.fontWeight, italic),
+    );
+
+    const bandHeight = Math.ceil((lines.length - 1) * lineHeight + ascent + topGap + effBottomPad);
+    const firstBaselineY =
+      params.containerHeight / 2 - effBottomPad - (lines.length - 1) * lineHeight;
+    const maxLineWidth = lines.reduce(
+      (max, ln) =>
+        Math.max(max, estimateTextWidth(ln, fontSize, typo.fontFamily, typo.fontWeight, italic)),
+      0,
+    );
+
+    return {
+      lines,
+      fontSize,
+      fontFamily: typo.fontFamily,
+      fontWeight: typo.fontWeight,
+      fontStyle: typo.fontStyle,
+      opacity: typo.opacity,
+      lineHeight,
+      bandHeight,
+      firstBaselineY,
+      maxLineWidth,
+    };
+  };
+
+  let layout = computeForSize(typo.fontSize);
+  if (layout.bandHeight > maxBandHeight && typo.fontSize > 8) {
+    const scale = maxBandHeight / layout.bandHeight;
+    const shrunk = Math.max(8, Math.floor(typo.fontSize * scale * 10) / 10);
+    layout = computeForSize(shrunk);
+  }
+  return layout;
+}
 
 export interface VectorIconSpec {
   /** Пути в локальной системе координат [-12..12, -12..12] (viewBox 24x24 с центром в 0,0) */
@@ -112,18 +292,23 @@ export function measureNonTextContentUnit(params: {
   content: ContentPayload;
   explicitFallback?: FallbackRepresentation;
   surface: ContentRenderSurface;
+  textStyle?: ContentTextStyle;
 }): { width: number; height: number } {
-  const { doc, content, explicitFallback, surface } = params;
+  const { doc, content, explicitFallback, surface, textStyle } = params;
   const fallback = resolveFallbackRepresentation(content, explicitFallback);
   const handler = findContentHandlerFor(content);
-  const measured = handler?.measure?.({ doc, content, fallback, surface });
+  const measured = handler?.measure?.({ doc, content, fallback, surface, textStyle });
   if (measured) {
     return measured;
   }
 
   // Дефолтные габариты для FallbackRepresentation
   const label = fallback.text?.trim() ?? '';
-  const labelW = label ? estimateTextWidth(label, 12.5, 'Inter', true) : 0;
+  const typo = resolveContentTypography(textStyle, 12.5);
+  const italic = typo.fontStyle === 'italic';
+  const labelW = label
+    ? estimateTextWidth(label, typo.fontSize, typo.fontFamily, typo.fontWeight, italic)
+    : 0;
 
   if (fallback.visual.kind === 'asset') {
     const meta = doc.assets[fallback.visual.assetId];
@@ -135,35 +320,59 @@ export function measureNonTextContentUnit(params: {
     const imgW = Math.max(56, Math.round(rawW * scale));
     const imgH = Math.max(44, Math.round(rawH * scale));
     if (surface === 'sticky-leaflet') {
+      const capMaxW = Math.max(imgW, 340);
+      const width = label ? Math.max(imgW, Math.min(capMaxW, Math.ceil(labelW + 20))) : imgW;
+      const cap = layoutContentCaption({
+        text: label,
+        maxWidth: width - 8,
+        containerHeight: 1000,
+        minVisualHeight: 0,
+        bottomPad: 5,
+        textStyle,
+        defaultFontSize: 11.5,
+      });
       return {
-        width: label ? Math.max(imgW, Math.min(220, Math.ceil(labelW + 20))) : imgW,
-        height: imgH + (label ? 22 : 0),
+        width,
+        height: imgH + (cap ? cap.bandHeight : 0),
       };
     }
+    const capMaxW = surface === 'node-organic' ? 220 : Math.max(imgW + 18, 320);
+    const width = Math.max(imgW + 18, Math.min(capMaxW, Math.ceil(labelW + 28)));
+    const cap = layoutContentCaption({
+      text: label,
+      maxWidth: width - 16,
+      containerHeight: 1000,
+      minVisualHeight: 0,
+      bottomPad: 9,
+      textStyle,
+      defaultFontSize: 11.5,
+    });
     return {
-      width: Math.max(imgW + 18, Math.min(200, Math.ceil(labelW + 28))),
-      height: imgH + (label ? 32 : 16),
+      width,
+      height: imgH + (cap ? cap.bandHeight + 8 : 16),
     };
   }
+
+  const minLineH = Math.ceil(typo.fontSize * 1.35);
 
   if (surface === 'sticky-leaflet') {
     if (!label) {
       return { width: 56, height: 56 };
     }
     return {
-      width: Math.max(108, Math.min(204, Math.ceil(labelW + 58))),
-      height: 48,
+      width: Math.max(108, Math.min(340, Math.ceil(labelW + 58))),
+      height: Math.max(48, minLineH + 26),
     };
   }
 
   if (surface === 'node-organic') {
     // Компактная горизонтальная капсула над органической веткой (круглая иконка + опциональный бейдж)
-    const width = label ? Math.max(78, Math.min(186, Math.ceil(labelW + 54))) : 44;
-    return { width, height: 38 };
+    const width = label ? Math.max(78, Math.min(280, Math.ceil(labelW + 54))) : 44;
+    return { width, height: Math.max(38, minLineH + 18) };
   }
 
-  const width = label ? Math.max(118, Math.min(210, Math.ceil(labelW + 64))) : 96;
-  const height = surface === 'node-central' ? 88 : 54;
+  const width = label ? Math.max(118, Math.min(340, Math.ceil(labelW + 64))) : 96;
+  const height = surface === 'node-central' ? Math.max(88, minLineH + 40) : Math.max(54, minLineH + 24);
   return { width, height };
 }
 
@@ -179,6 +388,7 @@ export function buildStandaloneNonTextContentSvg(params: {
   height: number;
   accentColor: string;
   textColor: string;
+  textStyle?: ContentTextStyle;
   isDark: boolean;
   surface: ContentRenderSurface;
   resolveAssetDataUrl: (assetId?: string) => string | null;
@@ -191,6 +401,7 @@ export function buildStandaloneNonTextContentSvg(params: {
     height,
     accentColor,
     textColor,
+    textStyle,
     isDark,
     surface,
     resolveAssetDataUrl,
@@ -205,6 +416,7 @@ export function buildStandaloneNonTextContentSvg(params: {
     height,
     accentColor,
     textColor,
+    textStyle,
     isDark,
     resolveAssetDataUrl,
     surface,
@@ -219,6 +431,7 @@ export function buildStandaloneNonTextContentSvg(params: {
     height,
     accentColor,
     textColor,
+    textStyle,
     isDark,
     surface,
     resolveAssetDataUrl,
@@ -231,6 +444,7 @@ export function buildFallbackOnlyStandaloneSvg(params: {
   height: number;
   accentColor: string;
   textColor: string;
+  textStyle?: ContentTextStyle;
   isDark: boolean;
   surface?: ContentRenderSurface;
   resolveAssetDataUrl: (assetId?: string) => string | null;
@@ -241,6 +455,7 @@ export function buildFallbackOnlyStandaloneSvg(params: {
     height,
     accentColor,
     textColor,
+    textStyle,
     isDark,
     surface,
     resolveAssetDataUrl,
@@ -252,18 +467,36 @@ export function buildFallbackOnlyStandaloneSvg(params: {
   if (fallback.visual.kind === 'asset') {
     const href = resolveAssetDataUrl(fallback.visual.assetId);
     if (href) {
+      const cap = layoutContentCaption({
+        text: label,
+        maxWidth: isFreeNodeSurface ? Math.max(40, width - 8) : Math.max(40, width - 16),
+        containerHeight: height,
+        bottomPad: isFreeNodeSurface ? 5 : 9,
+        textStyle,
+        defaultFontSize: 11.5,
+      });
       const imgW = isFreeNodeSurface ? width : Math.max(40, width - 16);
       const imgH = isFreeNodeSurface
-        ? Math.max(32, height - (label ? 22 : 0))
-        : Math.max(32, height - (label ? 30 : 14));
-      const imgY = label ? -height / 2 + (isFreeNodeSurface ? 0 : 8) : -imgH / 2;
+        ? Math.max(32, height - (cap ? cap.bandHeight : 0))
+        : Math.max(32, height - (cap ? cap.bandHeight + 8 : 14));
+      const imgY = cap ? -height / 2 + (isFreeNodeSurface ? 0 : 8) : -imgH / 2;
       const parts: string[] = [
         `<image href="${href}" x="${(-imgW / 2).toFixed(1)}" y="${imgY.toFixed(1)}" width="${imgW.toFixed(1)}" height="${imgH.toFixed(1)}" preserveAspectRatio="xMidYMid meet" />`,
       ];
-      if (label) {
-        const clipped = label.length > 26 ? `${label.slice(0, 25)}…` : label;
+      if (cap) {
+        const inner =
+          cap.lines.length === 1
+            ? escapeXml(cap.lines[0]!)
+            : cap.lines
+                .map(
+                  (ln, idx) =>
+                    `<tspan x="0" y="${(cap.firstBaselineY + idx * cap.lineHeight).toFixed(1)}">${escapeXml(ln)}</tspan>`,
+                )
+                .join('');
+        const yAttr =
+          cap.lines.length === 1 ? ` y="${cap.firstBaselineY.toFixed(1)}"` : '';
         parts.push(
-          `<text x="0" y="${(height / 2 - (isFreeNodeSurface ? 5 : 9)).toFixed(1)}" text-anchor="middle" font-family="Inter, sans-serif" font-size="11.5" font-weight="600" fill="${escapeXml(textColor)}">${escapeXml(clipped)}</text>`,
+          `<text x="0"${yAttr} text-anchor="middle" font-family="${escapeXml(cap.fontFamily)}, sans-serif" font-size="${cap.fontSize}" font-weight="${cap.fontWeight}" font-style="${cap.fontStyle}" fill="${escapeXml(textColor)}">${inner}</text>`,
         );
       }
       return `<g class="fallback-asset-rep">${parts.join('')}</g>`;
@@ -317,10 +550,18 @@ export function buildFallbackOnlyStandaloneSvg(params: {
   }
 
   if (hasLabel) {
+    const typo = resolveContentTypography(textStyle, 12.5);
     const availW = Math.max(44, width - 52);
-    const lines = wrapTextToLines(label, availW, 12.5, 'Inter', true).slice(0, 2);
-    const lineH = 15;
-    const startY = -((lines.length - 1) * lineH) / 2 + 4;
+    const lines = wrapTextToLines(
+      label,
+      availW,
+      typo.fontSize,
+      typo.fontFamily,
+      typo.fontWeight,
+      typo.fontStyle === 'italic',
+    ).slice(0, 2);
+    const lineH = typo.fontSize * 1.2;
+    const startY = -((lines.length - 1) * lineH) / 2 + typo.fontSize * 0.34;
     const textX = badgeCx + badgeR + 9;
     const tspans = lines
       .map(
@@ -329,7 +570,7 @@ export function buildFallbackOnlyStandaloneSvg(params: {
       )
       .join('');
     glyphMarkup.push(
-      `<text text-anchor="start" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="${escapeXml(textColor)}">${tspans}</text>`,
+      `<text text-anchor="start" font-family="${escapeXml(typo.fontFamily)}, sans-serif" font-size="${typo.fontSize}" font-weight="${typo.fontWeight}" font-style="${typo.fontStyle}" fill="${escapeXml(textColor)}">${tspans}</text>`,
     );
   }
 

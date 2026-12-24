@@ -3,6 +3,7 @@
 import { ExternalLink, Globe, RotateCw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { WebResourceRequest } from '../../core/plugins/webResource';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import './webResource.css';
 
 export function youtubePlayerUrl(source: string): string | null {
@@ -39,6 +40,7 @@ export function WebResourcePane({
   widthPercent: number;
   onClose: () => void;
 }) {
+  const { t, format } = useLanguage();
   const { editor, nodeId, url } = request;
   const player = youtubePlayerUrl(url);
   const [version, reload] = useState(0);
@@ -57,7 +59,7 @@ export function WebResourcePane({
   return (
     <aside
       className="web-resource-pane"
-      aria-label="Веб-ресурс"
+      aria-label={t('Веб-ресурс')}
       style={{ width: widthPercent + '%' }}
     >
       <header>
@@ -65,16 +67,16 @@ export function WebResourcePane({
         <strong title={title}>{title}</strong>
         <button
           className="icon-btn"
-          aria-label="Загрузить исходную страницу заново"
-          title="Загрузить исходную страницу заново"
+          aria-label={t('Загрузить исходную страницу заново')}
+          title={t('Загрузить исходную страницу заново')}
           onClick={() => reload((n) => n + 1)}
         >
           <RotateCw size={16} />
         </button>
         <button
           className="icon-btn"
-          aria-label="Закрыть веб-ресурс"
-          title="Закрыть веб-ресурс (Esc)"
+          aria-label={t('Закрыть веб-ресурс')}
+          title={t('Закрыть веб-ресурс (Esc)')}
           onClick={onClose}
         >
           <X size={18} />
@@ -86,7 +88,7 @@ export function WebResourcePane({
       <iframe
         key={url + '#' + version}
         src={player ?? url}
-        title={'Веб-ресурс · ' + title}
+        title={format('Веб-ресурс · {title}', { title })}
         sandbox={player ? 'allow-scripts allow-same-origin allow-presentation' : 'allow-scripts allow-forms'}
         referrerPolicy={player ? 'origin' : 'no-referrer'}
         allowFullScreen={!!player}
@@ -94,9 +96,9 @@ export function WebResourcePane({
       />
       {/* Cross-origin frame policies do not expose a reliable load error. Keep the source accessible. */}
       <footer>
-        <span>Некоторые сайты запрещают показ внутри карты.</span>
+        <span>{t('Некоторые сайты запрещают показ внутри карты.')}</span>
         <a href={url} target="_blank" rel="noopener noreferrer">
-          Открыть в новой вкладке <ExternalLink size={14} />
+          {t('Открыть в новой вкладке')} <ExternalLink size={14} />
         </a>
       </footer>
     </aside>

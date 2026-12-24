@@ -554,7 +554,8 @@ export function resolveSemanticLodState(
   const baseVisible = getVisibleNodeIds(doc, options.localPreviewByNodeId);
 
   const satelliteThreshold = 0.4 * scale;
-  const leafRetractThreshold = 0.62 * scale;
+  const midCanopyThreshold = 0.54 * scale;
+  const leafRetractThreshold = 0.68 * scale;
   const isLodActive = options.enabled !== false && zoom < leafRetractThreshold;
   const isSatelliteCanopyZoom = options.enabled !== false && zoom < satelliteThreshold;
 
@@ -583,9 +584,43 @@ export function resolveSemanticLodState(
   }
 
   // Максимальная глубина дерева, остающаяся оптически развёрнутой на данном зуме:
-  // на спутниковом зуме (< 0.40 * scale) остаются корни (0) и главные стволы (1);
-  // на среднем панорамном зуме (< 0.62 * scale) остаются уровни 0..2, а мелкая листва 3+ втягивается.
-  const maxExpandedDepth = isSatelliteCanopyZoom ? 1 : 2;
+  // - спутниковый зум (< 0.40 * scale): корни (0) и главные стволы (1);
+  // - панорамный зум (< 0.54 * scale): уровни 0..2;
+  // - средний детальный зум (< 0.68 * scale): уровни 0..3;
+  // - >= 0.68 * scale: полное раскрытие всех уровней.
+  const maxExpandedDepth = isSatelliteCanopyZoom
+    ? 1
+    : zoom < midCanopyThreshold
+      ? 2
+      : 3;
+  const baseVisibleSet = new Set(baseVisible);
+  const visibleLodSet = new Set<string>();
+
+  // Гарантируем связность дерева: если потомок остаётся видимым (по крупному кеглю,
+  // глубине или выделению), вся его цепочка предков также остаётся видимой, чтобы
+  // узлы никогда не «отрывались» от своих ветвей при масштабировании.
+  const keepWithAncestors = (nodeId: string) => {
+    let curId: string | null = nodeId;
+    while (curId && !visibleLodSet.has(curId) && baseVisibleSet.has(curId)) {
+      visibleLodSet.add(curId);
+      curId = doc.nodes[curId]?.parentId ?? null;
+    }
+  };
+
+  for (const id of baseVisible) {
+    const node = doc.nodes[id];
+    if (!node) continue;
+    if (node.parentId === null || protectedIds.has(id)) {
+      keepWithAncestors(id);
+      continue;
+    }
+    const depth = getNodeDepth(doc, id);
+    const screenFontPx = (node.style.fontSize || 14) * zoom;
+    if (depth <= maxExpandedDepth || screenFontPx >= minReadableScreenPx) {
+      keepWithAncestors(id);
+    }
+  }
+
   const lodVisibleNodeIds: string[] = [];
   const retractedCountByHostId: Record<string, number> = {};
 
@@ -594,28 +629,16 @@ export function resolveSemanticLodState(
     const seen = new Set<string>();
     while (cur?.parentId && !seen.has(cur.id)) {
       seen.add(cur.id);
-      const parent = doc.nodes[cur.parentId];
-      if (!parent) break;
-      const pDepth = getNodeDepth(doc, parent.id);
-      const screenFontPx = (parent.style.fontSize || 14) * zoom;
-      if (pDepth <= maxExpandedDepth || screenFontPx >= minReadableScreenPx || protectedIds.has(parent.id)) {
-        return parent.id;
+      if (visibleLodSet.has(cur.parentId)) {
+        return cur.parentId;
       }
-      cur = parent;
+      cur = doc.nodes[cur.parentId];
     }
     return null;
   };
 
   for (const id of baseVisible) {
-    const node = doc.nodes[id];
-    if (!node) continue;
-    if (node.parentId === null || protectedIds.has(id)) {
-      lodVisibleNodeIds.push(id);
-      continue;
-    }
-    const depth = getNodeDepth(doc, id);
-    const screenFontPx = (node.style.fontSize || 14) * zoom;
-    if (depth <= maxExpandedDepth || screenFontPx >= minReadableScreenPx) {
+    if (visibleLodSet.has(id)) {
       lodVisibleNodeIds.push(id);
     } else {
       const hostId = findVisibleHostAncestor(id);
@@ -801,5 +824,133 @@ export function resolveSemanticLodState(
     lodVisibleNodeIds,
     retractedCountByHostId,
     canopyCapsules,
+  };
+}
+
+export interface ProgressiveLodFocusStep {
+  targetZoom: number;
+  focusPoint: { x: number; y: number };
+  durationMs: number;
+  /** Истина, если после этого шага под веткой ещё останутся свёрнутые глубокие уровни (будет следующий этап). */
+  hasMoreStages: boolean;
+}
+
+/**
+ * Вычисляет следующий плавный этап приближения и раскрытия для клика по мембране `·N`
+ * или спутниковой капсуле кроны: вместо резкого прыжка на 95% поэтапно открывает уровни
+ * глубины (1 → 2 → 3 → детали) и центрирует камеру на раскрывающемся слое.
+ */
+export function computeProgressiveLodFocusTarget(
+  doc: MapDocument,
+  hostId: string,
+  options: {
+    currentZoom: number;
+    uiControlScale?: number;
+    paneWidth: number;
+    paneHeight: number;
+    localPreviewByNodeId?: Record<string, string>;
+  },
+): ProgressiveLodFocusStep | null {
+  const host = doc.nodes[hostId];
+  if (!host) return null;
+
+  const scale = Math.max(0.85, Math.min(1.6, options.uiControlScale ?? 1));
+  const currentZoom = Math.max(0.05, options.currentZoom || 1);
+  const hostDepth = getNodeDepth(doc, hostId);
+  const directChildIds = getEffectiveVisibleChildrenIds(doc, hostId, {
+    localPreviewByNodeId: options.localPreviewByNodeId,
+  });
+
+  // Определяем максимальную глубину видимого (не свёрнутого вручную) поддерева под host
+  let maxSubtreeDepth = hostDepth;
+  const visited = new Set<string>([hostId]);
+  const walkDepth = (id: string, depth: number) => {
+    if (depth > maxSubtreeDepth) maxSubtreeDepth = depth;
+    const n = doc.nodes[id];
+    if (!n || n.collapsed) return;
+    const kids = getEffectiveVisibleChildrenIds(doc, id, {
+      localPreviewByNodeId: options.localPreviewByNodeId,
+    });
+    for (const cid of kids) {
+      if (visited.has(cid)) continue;
+      visited.add(cid);
+      walkDepth(cid, depth + 1);
+    }
+  };
+  for (const cid of directChildIds) {
+    if (!visited.has(cid)) {
+      visited.add(cid);
+      walkDepth(cid, hostDepth + 1);
+    }
+  }
+
+  const hasDeeperChildren = maxSubtreeDepth > hostDepth + 1;
+  const satelliteThreshold = 0.4 * scale;
+  const midCanopyThreshold = 0.54 * scale;
+  const leafRetractThreshold = 0.68 * scale;
+
+  // Габариты раскрываемого слоя (host + его непосредственные дети), чтобы ветка и новый уровень попали в кадр
+  const layerNodes: MindNode[] = [host];
+  for (const cid of directChildIds) {
+    const child = doc.nodes[cid];
+    if (child) layerNodes.push(child);
+  }
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const n of layerNodes) {
+    const hw = Math.max(60, (n.geometry.width ?? 160) / 2);
+    const hh = Math.max(24, (n.geometry.height ?? 48) / 2);
+    minX = Math.min(minX, n.geometry.x - hw);
+    maxX = Math.max(maxX, n.geometry.x + hw);
+    minY = Math.min(minY, n.geometry.y - hh);
+    maxY = Math.max(maxY, n.geometry.y + hh);
+  }
+  const boxCenterX = (minX + maxX) / 2;
+  const boxCenterY = (minY + maxY) / 2;
+  const focusPoint = {
+    x: Math.round((boxCenterX * 0.72 + host.geometry.x * 0.28) * 10) / 10,
+    y: Math.round((boxCenterY * 0.72 + host.geometry.y * 0.28) * 10) / 10,
+  };
+
+  const spanW = Math.max(220, maxX - minX + 140);
+  const spanH = Math.max(160, maxY - minY + 140);
+  const paneW = Math.max(320, options.paneWidth || 1000);
+  const paneH = Math.max(240, options.paneHeight || 700);
+  const fitZoom = Math.min(paneW / spanW, paneH / spanH);
+
+  let targetZoom: number;
+  let hasMoreStages = false;
+
+  if (hostDepth <= 1 && currentZoom < satelliteThreshold && hasDeeperChildren) {
+    // Этап 1: спутник -> панорама уровня 2 (оставляя уровень 3+ в своих ·N даже при крупном шрифте до 28px)
+    const minTier2 = Math.round(0.42 * scale * 100) / 100;
+    const maxTier2 = Math.round(0.45 * scale * 100) / 100;
+    targetZoom = Math.max(minTier2, Math.min(maxTier2, fitZoom));
+    hasMoreStages = true;
+  } else if (hostDepth <= 2 && currentZoom < midCanopyThreshold && hasDeeperChildren) {
+    // Этап 2: панорама -> средний детальный уровень 3 (оставляя уровень 4+ в своих ·N)
+    const minTier3 = Math.round(0.56 * scale * 100) / 100;
+    const maxTier3 = Math.round(0.60 * scale * 100) / 100;
+    targetZoom = Math.max(minTier3, Math.min(maxTier3, fitZoom));
+    hasMoreStages = maxSubtreeDepth > 3;
+  } else {
+    // Финальный этап: комфортное раскрытие оставшейся листвы без перезума на 96%
+    const minFullZoom = Math.round(Math.max(leafRetractThreshold + 0.04, currentZoom + 0.14) * 100) / 100;
+    const maxFullZoom = Math.max(minFullZoom, 0.88);
+    targetZoom = Math.max(minFullZoom, Math.min(maxFullZoom, fitZoom));
+    hasMoreStages = false;
+  }
+
+  targetZoom = Math.round(Math.max(0.2, Math.min(1.4, targetZoom)) * 100) / 100;
+  const zoomRatio = Math.abs(Math.log(Math.max(0.05, targetZoom) / currentZoom));
+  const durationMs = Math.round(Math.min(680, Math.max(460, 440 + zoomRatio * 260)));
+
+  return {
+    targetZoom,
+    focusPoint,
+    durationMs,
+    hasMoreStages,
   };
 }

@@ -353,12 +353,46 @@ export interface FileViewerRenderContext {
   onExtractFileToCanvas?: (entryFile: File) => Promise<void> | void;
 }
 
+export interface MarkdownCodeBlockRenderContext {
+  /** Нормализованное имя языка fenced-блока Markdown в нижнем регистре (например, 'mermaid') */
+  language: string;
+  /** Исходный текст внутри fenced-блока */
+  code: string;
+  /** Активна ли тёмная тема интерфейса */
+  isDark: boolean;
+  /** Имя исходного документа или заметки (если известно) */
+  sourceFileName?: string;
+  /** Извлечь артефакт/файл блока прямо на холст активной карты */
+  onExtractFileToCanvas?: (entryFile: File) => Promise<void> | void;
+}
+
+/**
+ * Порт расширения рендеринга fenced-блоков кода внутри Markdown-документов и заметок.
+ * Позволяет плагинам превращать языковые блоки в интерактивные виджеты без зависимости
+ * ядра или просмотрщика Markdown от конкретных плагинов.
+ */
+export interface MarkdownCodeBlockContribution {
+  id: string;
+  /** Список поддерживаемых идентификаторов языков без учёта регистра */
+  languages: string[];
+  /** Чем выше приоритет, тем раньше выбирается рендерер при совпадении языка */
+  priority?: number;
+  canHandle?: (language: string, code: string) => boolean;
+  renderBlock: (ctx: MarkdownCodeBlockRenderContext) => React.ReactNode;
+}
+
+export interface MarkdownNoteRenderOptions {
+  isDark?: boolean;
+  sourceFileName?: string;
+  onExtractFileToCanvas?: (entryFile: File) => Promise<void> | void;
+}
+
 /**
  * Порт расширения просмотрщиков прикреплённых файлов (Split-Screen Preview).
  * Плагины регистрируют обработчики для .md, .docx/.docs, .txt, .pdf и любых кастомных форматов.
  */
 export interface FileViewerContribution {
-  renderMarkdownNote?: (source: string) => React.ReactNode;
+  renderMarkdownNote?: (source: string, options?: MarkdownNoteRenderOptions) => React.ReactNode;
   id: string;
   label: string;
   /** Чем выше приоритет, тем раньше выбирается вьюер при совпадении */
@@ -589,6 +623,27 @@ export interface CanvasOverlayContribution {
    */
   onCanvasBackgroundClearSelection?: () => void;
   /**
+   * Перехват клика по значку портала подкарты на узле холста.
+   * Возврат `true` означает, что плагин обработал клик самостоятельно (например, показал пульт
+   * выбора «Перейти в карту» / «Открыть справа»); иначе ядро выполняет стандартный переход.
+   */
+  onSubmapPortalClick?: (
+    ctx: PluginEditorContext & {
+      nodeId: string;
+      linkedMapId: string;
+      linkedMapTitle?: string;
+      clientPoint: Point;
+      modifiers: {
+        altKey: boolean;
+        metaKey: boolean;
+        ctrlKey: boolean;
+        shiftKey: boolean;
+      };
+      onNavigate: () => void;
+      onOpenInSplit?: () => void;
+    },
+  ) => boolean | void;
+  /**
    * Обработка выделения прямоугольной рамкой (marquee) на холсте для объектов плагина.
    */
   onCanvasMarqueeSelect?: (ctx: {
@@ -606,6 +661,10 @@ export interface CanvasOverlayContribution {
       files: File[];
       worldPoint: Point;
       targetNodeId: string | null;
+      /** Если задан — первый вставленный файл заменяет контент этого узла (например, при Ctrl/Cmd+V во время инлайн-редактирования). */
+      replaceNodeId?: string | null;
+      /** Пользовательская подпись из черновика инлайн-редактора (если это не текст-заглушка). */
+      captionOverride?: string;
       source: 'drop' | 'paste';
     },
   ) => Promise<boolean> | boolean;
@@ -787,6 +846,15 @@ export interface QuickActionContribution {
 
 export type ContentRenderSurface = 'node-box' | 'node-central' | 'node-organic' | 'sticky-leaflet';
 
+export interface ContentTextStyle {
+  fontSize?: number;
+  fontFamily?: string;
+  bold?: boolean;
+  italic?: boolean;
+  /** Мягкое оптическое приглушение подписи на дальнем масштабе (не затрагивает само изображение) */
+  opacity?: number;
+}
+
 /**
  * Порт расширения рендереров и обработчиков полиморфного контента (`ContentPayload`) для узлов и заметок-листков.
  * Если плагин отключён или не найден, ядро автоматически рисует `FallbackRepresentation`.
@@ -801,6 +869,7 @@ export interface ContentHandlerContribution {
     content: ContentPayload;
     fallback: FallbackRepresentation;
     surface: ContentRenderSurface;
+    textStyle?: ContentTextStyle;
   }) => { width: number; height: number } | null;
   renderWorldSvg?: (ctx: {
     doc: MapDocument;
@@ -813,6 +882,7 @@ export interface ContentHandlerContribution {
     height: number;
     accentColor: string;
     textColor: string;
+    textStyle?: ContentTextStyle;
     isDark: boolean;
     surface: ContentRenderSurface;
     onOpenAttachedFiles?: (
@@ -829,6 +899,7 @@ export interface ContentHandlerContribution {
     height: number;
     accentColor: string;
     textColor: string;
+    textStyle?: ContentTextStyle;
     isDark: boolean;
     resolveAssetDataUrl: (assetId?: string) => string | null;
     surface: ContentRenderSurface;
@@ -1401,6 +1472,7 @@ export interface MindMapixPlugin {
   exporters?: ExporterContribution[];
   importers?: MapImporterContribution[];
   fileViewers?: FileViewerContribution[];
+  markdownCodeBlocks?: MarkdownCodeBlockContribution[];
   filePreviewAssistants?: FilePreviewAssistantContribution[];
   contentHandlers?: ContentHandlerContribution[];
   collabProvider?: CollabProviderContribution;

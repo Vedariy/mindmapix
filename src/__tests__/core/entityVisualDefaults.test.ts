@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createEmptyMapDocument, FREE_NOTE_TONE_PALETTE } from '../../core/model/document';
 import { resetAppSettings } from '../../core/store/appSettingsStore';
-import { createEditorStore } from '../../core/store/editorStore';
+import { createEditorStore, resolveInheritedChildKind } from '../../core/store/editorStore';
 import {
   getNodeVisualDefaults,
   getRelationshipVisualDefaults,
@@ -186,5 +186,100 @@ describe('Наследование визуальных настроек по у
     resetAppSettings();
     expect(getNodeVisualDefaults('free-note')).toEqual({});
     expect(getRelationshipVisualDefaults()).toEqual({});
+  });
+
+  it('при Tab и Enter наследует формат (блок или ветка) и стиль непосредственно от родителя/соседа', () => {
+    const doc = createEmptyMapDocument('Наследование Tab/Enter');
+    const editor = createEditorStore(doc);
+    const rootId = editor.store.state.doc.rootIds[0]!;
+
+    // Создаём и стилизуем блок (box)
+    const parentBoxId = editor.addChildNode(rootId, 'box', {
+      text: 'Родительский блок',
+      startEdit: false,
+    })!;
+    editor.setBranchColor(parentBoxId, '#0284c7', false);
+    editor.setFillColor(parentBoxId, '#13283c');
+    editor.setBoxShape(parentBoxId, 'hexagon');
+    editor.updateNodeStyle(parentBoxId, {
+      fontFamily: 'Georgia',
+      fontSize: 20,
+      bold: true,
+      italic: true,
+      textColor: '#e0f2fe',
+    });
+
+    // Создаём и стилизуем совершенно другую органическую ветку, чтобы сбить глобальные defaults
+    const otherOrgId = editor.addChildNode(rootId, 'organic', {
+      text: 'Другая ветка',
+      startEdit: false,
+    })!;
+    editor.setBranchColor(otherOrgId, '#f97316', false);
+    editor.updateNodeStyle(otherOrgId, {
+      fontFamily: 'Inter',
+      fontSize: 13,
+      bold: false,
+      italic: false,
+      textColor: '#222222',
+    });
+
+    // Также создаём другой блок со своим стилем, чтобы сбить defaults для box
+    const otherBoxId = editor.addChildNode(rootId, 'box', {
+      text: 'Другой блок',
+      startEdit: false,
+    })!;
+    editor.setBoxShape(otherBoxId, 'diamond');
+    editor.setFillColor(otherBoxId, '#fef08a');
+    editor.updateNodeStyle(otherBoxId, { fontSize: 12, bold: false, italic: false });
+
+    // 1. Tab на родительском блоке -> дочерний узел становится БЛОКОМ с точным стилем родителя
+    const parentBox = editor.store.state.doc.nodes[parentBoxId]!;
+    const tabChildId = editor.addChildNode(parentBoxId, resolveInheritedChildKind(parentBox), {
+      inheritParentStyle: true,
+      startEdit: false,
+    })!;
+    const tabChild = editor.store.state.doc.nodes[tabChildId]!;
+    expect(tabChild.kind).toBe('box');
+    expect(tabChild.style.branchColor).toBe('#0284c7');
+    expect(tabChild.style.fillColor).toBe('#13283c');
+    expect(tabChild.style.boxShape).toBe('hexagon');
+    expect(tabChild.style.fontFamily).toBe('Georgia');
+    expect(tabChild.style.fontSize).toBe(20);
+    expect(tabChild.style.bold).toBe(true);
+    expect(tabChild.style.italic).toBe(true);
+    expect(tabChild.style.textColor).toBe('#e0f2fe');
+
+    // 2. Enter на дочернем блоке -> соседний узел тоже БЛОК с точным стилем этого узла
+    const enterSiblingBoxId = editor.addSiblingNode(tabChildId, false)!;
+    const enterSiblingBox = editor.store.state.doc.nodes[enterSiblingBoxId]!;
+    expect(enterSiblingBox.kind).toBe('box');
+    expect(enterSiblingBox.parentId).toBe(parentBoxId);
+    expect(enterSiblingBox.style.branchColor).toBe('#0284c7');
+    expect(enterSiblingBox.style.fillColor).toBe('#13283c');
+    expect(enterSiblingBox.style.boxShape).toBe('hexagon');
+    expect(enterSiblingBox.style.fontFamily).toBe('Georgia');
+    expect(enterSiblingBox.style.fontSize).toBe(20);
+    expect(enterSiblingBox.style.bold).toBe(true);
+    expect(enterSiblingBox.style.italic).toBe(true);
+    expect(enterSiblingBox.style.textColor).toBe('#e0f2fe');
+
+    // 3. Tab и Enter на органической ветке -> органические ветки с её стилем
+    const orgNode = editor.store.state.doc.nodes[otherOrgId]!;
+    const orgChildId = editor.addChildNode(otherOrgId, resolveInheritedChildKind(orgNode), {
+      inheritParentStyle: true,
+      startEdit: false,
+    })!;
+    const orgChild = editor.store.state.doc.nodes[orgChildId]!;
+    expect(orgChild.kind).toBe('organic');
+    expect(orgChild.style.branchColor).toBe('#f97316');
+    expect(orgChild.style.fontFamily).toBe('Inter');
+    expect(orgChild.style.fontSize).toBe(13);
+    expect(orgChild.style.bold).toBe(false);
+
+    const orgSiblingId = editor.addSiblingNode(orgChildId, false)!;
+    const orgSibling = editor.store.state.doc.nodes[orgSiblingId]!;
+    expect(orgSibling.kind).toBe('organic');
+    expect(orgSibling.style.branchColor).toBe('#f97316');
+    expect(orgSibling.style.fontSize).toBe(13);
   });
 });

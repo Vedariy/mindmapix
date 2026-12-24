@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { EntryVariant } from './entryVariant';
 import { Activity, X } from 'lucide-react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 
 const key = 'mindmapix:entry-study:1';
 export const entryChoices = {
@@ -49,6 +50,7 @@ function read(): Visit[] | null {
 
 // Clock starts when Home opens. Only deliberate actions are counted, never pointer movement.
 export function useEntryStudy(enabled: boolean, exposure?: Exposure) {
+  const { t, format } = useLanguage();
   const [visits, setVisits] = useState(read);
   const [error, setError] = useState(false);
   const started = useRef(performance.now());
@@ -104,45 +106,48 @@ export function useEntryStudy(enabled: boolean, exposure?: Exposure) {
   const dialog = useRef<HTMLDialogElement>(null);
   const v = current.current;
   const time = (ms?: number) =>
-    ms === undefined ? '—' : (ms / 1000).toFixed(1) + ' с';
+    ms === undefined ? '—' : format('{sec} с', { sec: (ms / 1000).toFixed(1) });
   const panel = (
     <>
       <button
-        aria-label="Исследование входа"
-        title="Исследование входа"
+        aria-label={t('Исследование входа')}
+        title={t('Исследование входа')}
         onClick={() => dialog.current?.showModal()}
       >
         <Activity size={16} />
-        {exposure ? <small>Исследование входа · {exposure.variant}{exposure.preview ? ' · просмотр' : ''}</small> : visits && <small>Опыт</small>}
+        {exposure ? <small>{t('Исследование входа')} · {exposure.variant}{exposure.preview ? ` · ${t('просмотр')}` : ''}</small> : visits && <small>{t('Опыт')}</small>}
       </button>
       <dialog
         className="entry-study"
-        aria-label="Исследование входа"
+        aria-label={t('Исследование входа')}
         ref={dialog}
       >
-        <button aria-label="Закрыть" onClick={() => dialog.current?.close()}>
+        <button aria-label={t('Закрыть')} onClick={() => dialog.current?.close()}>
           <X />
         </button>
-        <h2>Исследование входа</h2>
+        <h2>{t('Исследование входа')}</h2>
         <p>
-          {exposure && <>Вариант {exposure.variant}{exposure.preview ? ' (предпросмотр)' : ''}. </>}
-          Только в этом браузере. Хранятся день, вариант, открытие гида и подсказок,
-          выбор вопроса, первый выбранный путь, время до
-          действий и ваши отметки. Тексты и движения указателя не записываются.
-          До 50 посещений, включая входы без действий.
+          {exposure && <>{format('Вариант {variant}', { variant: exposure.variant })}{exposure.preview ? t(' (предпросмотр)') : ''}. </>}
+          {t('Только в этом браузере. Хранятся день, вариант, открытие гида и подсказок, выбор вопроса, первый выбранный путь, время до действий и ваши отметки. Тексты и движения указателя не записываются. До 50 посещений, включая входы без действий.')}
         </p>
         {visits ? (
           <>
             <p>
-              Посещений — {visits.length}. Дней —{' '}
-              {new Set(visits.map((item) => item.day)).size}.
+              {format('Посещений — {visits}. Дней — {days}.', {
+                visits: visits.length,
+                days: new Set(visits.map((item) => item.day)).size,
+              })}
             </p>
             <p>
-              Первое действие — {time(v?.first)} · второе — {time(v?.second)} ·
-              свой текст — {time(v?.content)} · карта — {time(v?.created)}
+              {format('Первое действие — {first} · второе — {second} · свой текст — {content} · карта — {created}', {
+                first: time(v?.first),
+                second: time(v?.second),
+                content: time(v?.content),
+                created: time(v?.created),
+              })}
             </p>
             <fieldset>
-              <legend>Что вы заметили в этот раз?</legend>
+              <legend>{t('Что вы заметили в этот раз?')}</legend>
               {(Object.keys(labels) as Mark[]).map((m) => (
                 <label key={m}>
                   <input
@@ -155,7 +160,7 @@ export function useEntryStudy(enabled: boolean, exposure?: Exposure) {
                       })
                     }
                   />{' '}
-                  {labels[m]}
+                  {t(labels[m])}
                 </label>
               ))}
             </fieldset>
@@ -173,7 +178,7 @@ export function useEntryStudy(enabled: boolean, exposure?: Exposure) {
                 setTimeout(() => URL.revokeObjectURL(a.href), 1000);
               }}
             >
-              Скачать JSON
+              {t('Скачать JSON')}
             </button>
             <button
               onClick={() => {
@@ -181,7 +186,7 @@ export function useEntryStudy(enabled: boolean, exposure?: Exposure) {
                 store(null);
               }}
             >
-              Выключить и стереть
+              {t('Выключить и стереть')}
             </button>
           </>
         ) : (
@@ -193,12 +198,12 @@ export function useEntryStudy(enabled: boolean, exposure?: Exposure) {
               dialog.current?.close();
             }}
           >
-            Включить наблюдение
+            {t('Включить наблюдение')}
           </button>
         )}
         {error && (
           <p role="alert">
-            Браузер ограничил доступ к хранилищу. Проверьте настройки сайта.
+            {t('Браузер ограничил доступ к хранилищу. Проверьте настройки сайта.')}
           </p>
         )}
       </dialog>

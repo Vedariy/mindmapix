@@ -97,6 +97,24 @@ it('links across sectors, follows a link, unlinks and remembers the open star', 
     expect(el.querySelector('.uni-field .uni-panel')).not.toBeNull();
     await click('.uni-panel strong');
     expect(el.querySelector('.uni-create')).toBeNull();
+    expect(el.querySelector('.uni-field .uni-panel')).not.toBeNull();
+    const field = el.querySelector<HTMLElement>('.uni-field')!;
+    field.getBoundingClientRect = () => ({ width: 1000, height: 500, left: 0, top: 0 }) as DOMRect;
+    await act(() => {
+      field.dispatchEvent(new MouseEvent('click', { clientX: 120, clientY: 120, bubbles: true }));
+    });
+    expect(el.querySelector('.uni-field .uni-panel')).toBeNull();
+    expect(el.querySelector('.uni-create')).toBeNull();
+    await act(() => {
+      field.dispatchEvent(new MouseEvent('dblclick', { clientX: 120, clientY: 120, button: 0, bubbles: true }));
+    });
+    expect(el.querySelector('.uni-create')).not.toBeNull();
+    await act(() => {
+      field.dispatchEvent(new MouseEvent('click', { clientX: 120, clientY: 120, bubbles: true }));
+    });
+    expect(el.querySelector('.uni-create')).toBeNull();
+    await click('[data-map-star="0"]');
+    expect(el.querySelector('.uni-field .uni-panel')).not.toBeNull();
     expect(el.querySelector('.uni-buttons')?.textContent).not.toContain('Выбрать место на поле');
     await click('[aria-label="Ещё"]');
     expect(el.querySelector('.uni-buttons button:nth-child(2)')?.textContent).toContain('Выбрать место на поле');
@@ -277,8 +295,14 @@ it('anchors the title to the new star and ignores clicks inside its form', async
     field.getBoundingClientRect = () => ({ width: 1000, height: 500, left: 0, top: 0 }) as DOMRect;
     const place = (x: number, y: number) =>
       act(() => {
-        field.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
+        field.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0, clientX: x, clientY: y }));
       });
+    const dismiss = (x: number, y: number) =>
+      act(() => {
+        field.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, clientX: x, clientY: y }));
+      });
+    await dismiss(350, 200);
+    expect(field.querySelector('form')).toBeNull();
     await place(350, 200);
     const form = field.querySelector('form')!;
     const input = form.querySelector('input')!;
@@ -291,7 +315,7 @@ it('anchors the title to the new star and ignores clicks inside its form', async
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(field.querySelector<HTMLElement>('.uni-new')!.style.left).toBe('35%');
-    await place(982, 480);
+    await dismiss(982, 480);
     expect(field.querySelector('form')).toBeNull();
     expect(field.querySelector('.uni-new')).toBeNull();
     await place(982, 480);

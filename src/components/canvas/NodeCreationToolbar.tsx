@@ -3,9 +3,11 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { getGizmoScreenBounds, type ResolvedNodeGizmoModel } from '../../core/gizmo';
 import { computeNodeVerticalBounds } from '../../core/layout/smartLayout';
 import { adaptBranchColorForDark, CLEAN_V4_PALETTE } from '../../core/model/palettes';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { resolveVisibleCanvasLocalRect } from '../../core/store/editorStore';
 
 export const NodeCreationToolbar: React.FC<{ model: ResolvedNodeGizmoModel }> = ({ model }) => {
+  const { t, format } = useLanguage();
   const barRef = useRef<HTMLDivElement>(null);
   const { doc, node, editor, zoom } = model;
   const { fontSize, bold, italic, branchColor } = node.style;
@@ -44,7 +46,7 @@ export const NodeCreationToolbar: React.FC<{ model: ResolvedNodeGizmoModel }> = 
       ref={barRef}
       className="floating-panel node-creation-toolbar"
       role="toolbar"
-      aria-label="Оформление нового узла"
+      aria-label={t('Оформление нового узла')}
       onPointerDown={(e) => {
         e.stopPropagation();
         e.preventDefault();
@@ -60,7 +62,7 @@ export const NodeCreationToolbar: React.FC<{ model: ResolvedNodeGizmoModel }> = 
               className={`color-swatch${active ? ' selected' : ''}`}
               style={{ background: adaptBranchColorForDark(color, model.context.isDark) }}
               title={color}
-              aria-label={`Цвет ${color}`}
+              aria-label={format('Цвет {color}', { color })}
               aria-pressed={active}
               onClick={() => editor.setBranchColor(node.id, color, false)}
             />
@@ -71,7 +73,7 @@ export const NodeCreationToolbar: React.FC<{ model: ResolvedNodeGizmoModel }> = 
         <button
           type="button"
           className="btn"
-          aria-label="Уменьшить шрифт"
+          aria-label={t('Уменьшить шрифт')}
           disabled={fontSize <= 10}
           onClick={() => editor.updateNodeStyle(node.id, { fontSize: fontSize - 2 })}
         >
@@ -81,7 +83,7 @@ export const NodeCreationToolbar: React.FC<{ model: ResolvedNodeGizmoModel }> = 
         <button
           type="button"
           className="btn"
-          aria-label="Увеличить шрифт"
+          aria-label={t('Увеличить шрифт')}
           disabled={fontSize >= 64}
           onClick={() => editor.updateNodeStyle(node.id, { fontSize: fontSize + 2 })}
         >
@@ -90,7 +92,7 @@ export const NodeCreationToolbar: React.FC<{ model: ResolvedNodeGizmoModel }> = 
         <button
           type="button"
           className={`icon-btn${bold ? ' active' : ''}`}
-          aria-label="Жирный"
+          aria-label={t('Жирный')}
           aria-pressed={!!bold}
           onClick={() => editor.updateNodeStyle(node.id, { bold: !bold })}
         >
@@ -99,7 +101,7 @@ export const NodeCreationToolbar: React.FC<{ model: ResolvedNodeGizmoModel }> = 
         <button
           type="button"
           className={`icon-btn${italic ? ' active' : ''}`}
-          aria-label="Курсив"
+          aria-label={t('Курсив')}
           aria-pressed={!!italic}
           onClick={() => editor.updateNodeStyle(node.id, { italic: !italic })}
         >

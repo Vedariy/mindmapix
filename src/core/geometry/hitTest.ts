@@ -8,7 +8,7 @@ import {
 import type { MapDocument, MindNode, Point } from '../model/types';
 import { computeVisibleRelationshipCurve } from './annotations';
 import { type CubicBezier, evalCubic } from './bezier';
-import { measureNonTextContentUnit } from './fallbackVisuals';
+import { getNodeContentTextStyle, measureNonTextContentUnit } from './fallbackVisuals';
 import {
   computeBoxDimensions,
   computeCentralDimensions,
@@ -450,6 +450,7 @@ function doesNodeIntersectMarquee(
         content: node.content!,
         explicitFallback: node.fallbackRepresentation,
         surface: 'node-organic',
+        textStyle: getNodeContentTextStyle(node),
       });
       const leftSide = isLeftHemisphere(curve);
       const cx = leftSide

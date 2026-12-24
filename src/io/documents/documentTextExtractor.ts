@@ -30,6 +30,8 @@ const PLAIN_TEXT_EXTENSIONS = new Set([
   'sql',
   'sh',
   'py',
+  'mmd',
+  'mermaid',
 ]);
 
 function getExtension(fileName: string): string {

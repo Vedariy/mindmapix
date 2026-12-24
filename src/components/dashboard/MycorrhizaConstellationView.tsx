@@ -9,6 +9,7 @@ import {
   type Workspace,
 } from '../../core/model/types';
 import { useActiveUiLexicon } from '../../core/plugins/registry';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { useAppSettings } from '../../core/store/appSettingsStore';
 import { HorizonCompassGlyph, MycorrhizaGlyph } from '../common/IntentionGlyphs';
 
@@ -75,6 +76,7 @@ export const MycorrhizaConstellationView: React.FC<MycorrhizaConstellationViewPr
 }) => {
   const appSettings = useAppSettings();
   const lex = useActiveUiLexicon();
+  const { t, format } = useLanguage();
   const [hoveredMapId, setHoveredMapId] = useState<string | null>(null);
 
   const allById = useMemo(() => {
@@ -324,7 +326,7 @@ export const MycorrhizaConstellationView: React.FC<MycorrhizaConstellationViewPr
           </span>
           <span className="mycorrhiza-legend-item">
             <span className="mycorrhiza-legend-line is-submap" />
-            Подкарты ({scene.submapEdgeCount})
+            {format('Подкарты ({count})', { count: scene.submapEdgeCount })}
           </span>
           {activeWorkspaceId !== 'all' && (
             <span className="mycorrhiza-legend-hint">
@@ -339,7 +341,7 @@ export const MycorrhizaConstellationView: React.FC<MycorrhizaConstellationViewPr
           viewBox={`0 0 ${scene.stageWidth} ${scene.stageHeight}`}
           className="mycorrhiza-svg"
           role="img"
-          aria-label="Граф связей между интеллектуальными пространствами"
+          aria-label={t('Граф связей между интеллектуальными пространствами')}
         >
           <defs>
             <linearGradient id="mmx-mycorrhiza-grad" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -435,7 +437,7 @@ export const MycorrhizaConstellationView: React.FC<MycorrhizaConstellationViewPr
                 onClick={() => onOpenMap(map.id)}
                 role="button"
                 tabIndex={0}
-                aria-label={`Открыть карту ${map.title}`}
+                aria-label={format('Открыть карту {title}', { title: map.title })}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
@@ -528,7 +530,7 @@ export const MycorrhizaConstellationView: React.FC<MycorrhizaConstellationViewPr
             <div className="mycorrhiza-hover-main">
               <strong>{hoveredSummary.title}</strong>
               <MapStorage map={hoveredSummary} />
-              <span className="dash-quiet-tag">{hoveredSummary.nodeCount} узлов</span>
+              <span className="dash-quiet-tag">{format('{count} узлов', { count: hoveredSummary.nodeCount })}</span>
               {hoveredSummary.activeFocusLabel && (
                 <span className="dash-quiet-tag is-horizon">
                   <HorizonCompassGlyph size={12} family={appSettings.intentionGlyphFamily} />
@@ -553,12 +555,12 @@ export const MycorrhizaConstellationView: React.FC<MycorrhizaConstellationViewPr
                     {hoveredPulse.openQuestionCount > 0 ? `? ${hoveredPulse.openQuestionCount} ` : ''}
                     {hoveredPulse.tensionCount > 0 ? `⚡ ${hoveredPulse.tensionCount} ` : ''}
                     {hoveredPulse.unverifiedAssumptionCount > 0
-                      ? `Опоры: ${hoveredPulse.unverifiedAssumptionCount}`
+                      ? format('Опоры: {count}', { count: hoveredPulse.unverifiedAssumptionCount })
                       : ''}
                   </span>
                 )}
             </div>
-            <span className="mycorrhiza-hover-cta">Кликните по узлу, чтобы войти в пространство →</span>
+            <span className="mycorrhiza-hover-cta">{t('Кликните по узлу, чтобы войти в пространство →')}</span>
           </div>
         ) : scene.mycorrhizaCount === 0 ? (
           <div className="mycorrhiza-empty-hint">{lex.topologyEmptyLinksHint}</div>

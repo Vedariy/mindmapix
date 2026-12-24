@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect } from 'react';
+import { languages, setLanguage, useLanguage } from '../../core/model/interfaceLanguage';
 import {
   AVAILABLE_FONT_FAMILIES,
   MAP_THEME_PRESETS,
@@ -75,6 +76,7 @@ import {
 } from '../common/IntentionGlyphs';
 
 const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ editor }) => {
+  const { t, format } = useLanguage();
   const docSettings = useStore(editor.store, (s) => s.doc.settings);
   const appSettings = useAppSettings();
   const uiDark = useResolvedUiDark();
@@ -90,14 +92,14 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
 
   return (
     <section className="app-settings-section">
-      <h3 className="app-settings-section-title">Холст и стиль текущей карты</h3>
+      <h3 className="app-settings-section-title">{t('Холст и стиль текущей карты')}</h3>
 
       <div className="field-group">
-        <span className="field-label">Фон холста</span>
+        <span className="field-label">{t('Фон холста')}</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <input
             type="color"
-            aria-label="Цвет фона холста"
+            aria-label={t('Цвет фона холста')}
             value={resolvedCanvasBg}
             onChange={(e) => editor.updateSettings({ backgroundColor: e.target.value })}
           />
@@ -110,9 +112,9 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
             }`}
             style={{ fontSize: 11.5 }}
             onClick={() => editor.updateSettings({ backgroundColor: defaultPresetBg })}
-            title="Адаптировать фон автоматически под выбранную светлую/тёмную тему"
+            title={t('Адаптировать фон автоматически под выбранную светлую/тёмную тему')}
           >
-            Авто (по теме)
+            {t('Авто (по теме)')}
           </button>
           <div style={{ display: 'inline-flex', gap: 5, marginLeft: 'auto' }}>
             {(
@@ -129,7 +131,7 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
                   resolvedCanvasBg.toLowerCase() === sw.hex ? 'selected' : ''
                 }`}
                 style={{ width: 22, height: 22, backgroundColor: sw.hex }}
-                title={sw.label}
+                title={t(sw.label)}
                 onClick={() => editor.updateSettings({ backgroundColor: sw.hex })}
               />
             ))}
@@ -140,7 +142,7 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
       <div className="field-group">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span className="field-label">
-            Крутизна изгиба веток ({Math.round(effectiveSteepness * 100)}%)
+            {format('Крутизна изгиба веток ({pct}%)', { pct: Math.round(effectiveSteepness * 100) })}
           </span>
           <div style={{ display: 'inline-flex', gap: 4 }}>
             {(
@@ -162,14 +164,14 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
                   updateAppSettings({ branchSteepness: p.val });
                 }}
               >
-                {p.label}
+                {t(p.label)}
               </button>
             ))}
           </div>
         </div>
         <input
           type="range"
-          aria-label="Крутизна изгиба веток"
+          aria-label={t('Крутизна изгиба веток')}
           min={0}
           max={1}
           step={0.05}
@@ -184,11 +186,11 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
 
       <div className="field-group">
         <span className="field-label">
-          Органичность изгибов ({docSettings.organicness})
+          {format('Органичность изгибов ({val})', { val: docSettings.organicness })}
         </span>
         <input
           type="range"
-          aria-label="Органичность изгибов"
+          aria-label={t('Органичность изгибов')}
           min={-2}
           max={2}
           step={0.5}
@@ -202,7 +204,7 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
       <div className="field-group" style={{ marginTop: 6 }}>
         <span className="field-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <Lock size={13} />
-          <span>Доступ AI-сомыслителя к этой карте</span>
+          <span>{t('Доступ AI-сомыслителя к этой карте')}</span>
         </span>
         {isEphemeralMap(editor.store.state.doc.id) ? (
           <div
@@ -215,8 +217,7 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
               color: 'var(--text-secondary)',
             }}
           >
-            🔒 Сейф-режим: принудительно включён <strong>Air-Gapped (Без AI)</strong>. Данные
-            зашифрованной карты не передаются локальным и облачным моделям и не попадают в «Почву».
+            {t('🔒 Сейф-режим: принудительно включён Air-Gapped (Без AI). Данные зашифрованной карты не передаются локальным и облачным моделям и не попадают в «Почву».')}
           </div>
         ) : (
         <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
@@ -247,10 +248,10 @@ const CurrentMapCanvasSettings: React.FC<{ editor: EditorController }> = ({ edit
                 data-map-ai-policy={policy.id}
                 className={`btn ${activePolicy === policy.id ? 'btn-primary' : ''}`}
                 style={{ height: 32, fontSize: 12, padding: '0 8px' }}
-                title={policy.hint}
+                title={t(policy.hint)}
                 onClick={() => editor.updateSettings({ aiAccessPolicy: policy.id })}
               >
-                {policy.label}
+                {t(policy.label)}
               </button>
             );
           })}
@@ -269,6 +270,7 @@ interface AppSettingsModalProps {
 }
 
 export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClose, onBackups, editor }) => {
+  const { lang, t, format } = useLanguage();
   const settings = useAppSettings();
   const uiDark = useResolvedUiDark();
   const pluginCatalog = usePluginCatalog();
@@ -299,7 +301,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
       className="app-settings-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Настройки приложения"
+      aria-label={t('Настройки приложения')}
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -310,9 +312,9 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
         <div className="app-settings-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             <Settings size={18} style={{ color: 'var(--accent)' }} />
-            <span style={{ fontSize: 15, fontWeight: 700 }}>Настройки приложения</span>
+            <span style={{ fontSize: 15, fontWeight: 700 }}>{t('Настройки приложения')}</span>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} title="Закрыть (Esc)">
+          <button type="button" className="icon-btn" onClick={onClose} title={t('Закрыть (Esc)')}>
             <X size={17} />
           </button>
         </div>
@@ -336,8 +338,8 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                   style={{ color: 'var(--accent)', borderColor: 'var(--accent)' }}
                 >
                   {appUpdate.remoteVersion && appUpdate.remoteVersion !== APP_VERSION
-                    ? `Доступна v${appUpdate.remoteVersion}`
-                    : 'Доступно обновление'}
+                    ? format('Доступна v{version}', { version: appUpdate.remoteVersion })
+                    : t('Доступно обновление')}
                 </span>
               )}
             </div>
@@ -347,11 +349,11 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                 data-testid="app-update-btn"
                 className={`btn ${appUpdate.updateAvailable ? 'btn-primary' : ''}`}
                 disabled={appUpdate.updating}
-                title="Сохранить открытую карту, сбросить кэш PWA / Service Worker и загрузить свежую версию приложения"
+                title={t('Сохранить открытую карту, сбросить кэш PWA / Service Worker и загрузить свежую версию приложения')}
                 onClick={() => void applyAppUpdate({ editor })}
               >
                 <RefreshCw size={15} />
-                <span>{appUpdate.updating ? 'Обновление…' : 'Обновить приложение'}</span>
+                <span>{appUpdate.updating ? t('Обновление…') : t('Обновить приложение')}</span>
               </button>
               {onBackups && (
                 <button
@@ -363,16 +365,40 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     onBackups();
                   }}
                 >
-                  <Archive size={16} /> Резервные копии
+                  <Archive size={16} /> {t('Резервные копии')}
                 </button>
               )}
             </div>
           </div>
-          {/* Секция 0: Тема интерфейса */}
+          {/* Секция 0: Тема и язык интерфейса */}
           <section className="app-settings-section">
-            <h3 className="app-settings-section-title">Внешний вид и тёмная тема</h3>
-            <div className="field-group">
-              <span className="field-label">Архитектура верхней среды</span>
+            <h3 className="app-settings-section-title">{t('Внешний вид и тёмная тема')}</h3>
+
+            <div className="field-group" data-testid="settings-interface-language-group">
+              <span className="field-label">{t('Язык интерфейса')}</span>
+              <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
+                {Object.entries(languages).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    lang={id}
+                    data-interface-language={id}
+                    aria-pressed={lang === id}
+                    className={`btn ${lang === id ? 'btn-primary' : ''}`}
+                    style={{ height: 34, fontSize: 12.5, padding: '0 8px' }}
+                    onClick={() => setLanguage(id)}
+                  >
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                {t('Язык сохраняется локально и применяется на всех экранах и панелях приложения.')}
+              </div>
+            </div>
+
+            <div className="field-group" style={{ marginTop: 4 }}>
+              <span className="field-label">{t('Архитектура верхней среды')}</span>
               <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
                 {(
                   [
@@ -394,22 +420,22 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     data-header-paradigm={mode.id}
                     className={`btn ${settings.headerUxParadigm === mode.id ? 'btn-primary' : ''}`}
                     style={{ height: 34, fontSize: 12.5, padding: '0 10px' }}
-                    title={mode.hint}
+                    title={t(mode.hint)}
                     onClick={() => updateAppSettings({ headerUxParadigm: mode.id })}
                   >
-                    <span>{mode.label}</span>
+                    <span>{t(mode.label)}</span>
                   </button>
                 ))}
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
                 {settings.headerUxParadigm === 'instream'
-                  ? 'Режим InStream убирает визуальный шум над холстом, собирает оптики мышления в единый слот «Оптика ▾», отделяет орбиту соприсутствия (⚭) от проекций и мягко приглушает шапку при печати текста.'
-                  : 'Классический режим отображает развёрнутый ряд кнопок (Структура, История, Карта, Экспорт, отдельные линзы плагинов и Слайд-шоу).'}
+                  ? t('Режим InStream убирает визуальный шум над холстом, собирает оптики мышления в единый слот «Оптика ▾», отделяет орбиту соприсутствия (⚭) от проекций и мягко приглушает шапку при печати текста.')
+                  : t('Классический режим отображает развёрнутый ряд кнопок (Структура, История, Карта, Экспорт, отдельные линзы плагинов и Слайд-шоу).')}
               </div>
             </div>
 
             <div className="field-group" style={{ marginTop: 4 }}>
-              <span className="field-label">Режим интерфейса и адаптации холста</span>
+              <span className="field-label">{t('Режим интерфейса и адаптации холста')}</span>
               <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
                 {(
                   [
@@ -426,13 +452,12 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     onClick={() => updateAppSettings({ uiAppearance: id })}
                   >
                     <Icon size={14} />
-                    <span>{label}</span>
+                    <span>{t(label)}</span>
                   </button>
                 ))}
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
-                В тёмном режиме панели, инспектор и светлые карты мягко адаптируются под тёмный
-                сланец без изменения сохранённых цветов документа.
+                {t('В тёмном режиме панели, инспектор и светлые карты мягко адаптируются под тёмный сланец без изменения сохранённых цветов документа.')}
               </div>
             </div>
 
@@ -440,7 +465,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
               <div className="comfort-settings-banner">
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ fontSize: 12.5, fontWeight: 700 }}>
-                    👓 Крупный спокойный режим (детям и 60+)
+                    {t('👓 Крупный спокойный режим (детям и 60+)')}
                   </div>
                   <div
                     style={{
@@ -450,8 +475,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                       marginTop: 2,
                     }}
                   >
-                    Одним кликом укрупняет кнопки и элементы на холсте, включает текстовые подписи в
-                    нижнем доке и убирает лишний шум шапки.
+                    {t('Одним кликом укрупняет кнопки и элементы на холсте, включает текстовые подписи в нижнем доке и убирает лишний шум шапки.')}
                   </div>
                 </div>
                 <button
@@ -463,13 +487,13 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                   aria-pressed={isComfortErgonomicMode(settings)}
                 >
                   <Eye size={14} />
-                  <span>{isComfortErgonomicMode(settings) ? 'Включён' : 'Включить'}</span>
+                  <span>{isComfortErgonomicMode(settings) ? t('Включён') : t('Включить')}</span>
                 </button>
               </div>
             </div>
 
             <div className="field-group" style={{ marginTop: 4 }}>
-              <span className="field-label">Размер элементов управления</span>
+              <span className="field-label">{t('Размер элементов управления')}</span>
               <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
                 {(
                   [
@@ -494,7 +518,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                         })
                       }
                     >
-                      {preset.label}
+                      {t(preset.label)}
                     </button>
                   );
                 })}
@@ -504,11 +528,11 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             <div className="app-settings-grid-2">
               <div className="field-group">
                 <span className="field-label">
-                  Иконки панелей и меню: {Math.round(settings.uiControlScale * 100)}%
+                  {format('Иконки панелей и меню: {pct}%', { pct: Math.round(settings.uiControlScale * 100) })}
                 </span>
                 <input
                   type="range"
-                  aria-label="Размер иконок панелей и меню"
+                  aria-label={t('Размер иконок панелей и меню')}
                   min={90}
                   max={140}
                   step={5}
@@ -523,12 +547,11 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
 
               <div className="field-group">
                 <span className="field-label">
-                  Элементы на холсте (пульт, бейджи, ручки):{' '}
-                  {Math.round(settings.canvasControlScale * 100)}%
+                  {format('Элементы на холсте (пульт, бейджи, ручки): {pct}%', { pct: Math.round(settings.canvasControlScale * 100) })}
                 </span>
                 <input
                   type="range"
-                  aria-label="Размер элементов управления на холсте"
+                  aria-label={t('Размер элементов управления на холсте')}
                   min={85}
                   max={180}
                   step={5}
@@ -543,7 +566,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             </div>
 
             <div className="field-group" style={{ marginTop: 6 }}>
-              <span className="field-label">Визуальная грамматика глифов намерений в шапке</span>
+              <span className="field-label">{t('Визуальная грамматика глифов намерений в шапке')}</span>
               <div
                 style={{
                   display: 'grid',
@@ -564,11 +587,11 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                         padding: '0 10px',
                         justifyContent: 'space-between',
                       }}
-                      title={fam.hint}
+                      title={t(fam.hint)}
                       onClick={() => updateAppSettings({ intentionGlyphFamily: fam.id })}
                     >
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {fam.label}
+                        {t(fam.label)}
                       </span>
                       <span
                         style={{
@@ -590,7 +613,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             </div>
 
             <div className="field-group" style={{ marginTop: 4 }}>
-              <span className="field-label">Подписи у глифов шапки</span>
+              <span className="field-label">{t('Подписи у глифов шапки')}</span>
               <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
                 {(
                   [
@@ -608,7 +631,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     style={{ height: 32, fontSize: 12, padding: '0 8px' }}
                     onClick={() => updateAppSettings({ intentionGlyphLabelMode: mode.id })}
                   >
-                    {mode.label}
+                    {t(mode.label)}
                   </button>
                 ))}
               </div>
@@ -620,7 +643,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                 style={{ marginTop: 4 }}
                 data-testid="settings-ui-lexicon-group"
               >
-                <span className="field-label">Терминология интерфейса</span>
+                <span className="field-label">{t('Терминология интерфейса')}</span>
                 <div
                   className="segmented-row"
                   style={{
@@ -640,10 +663,10 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                         : ''
                     }`}
                     style={{ height: 32, fontSize: 12, padding: '0 8px' }}
-                    title="Универсальная светская и научно-когнитивная терминология без ботанических метафор"
+                    title={t('Универсальная светская и научно-когнитивная терминология без ботанических метафор')}
                     onClick={() => updateAppSettings({ uiLexiconId: NEUTRAL_UI_LEXICON_ID })}
                   >
-                    Когнитивная (стандарт)
+                    {t('Когнитивная (стандарт)')}
                   </button>
 
                   {registeredUiLexicons.map((lex) => (
@@ -669,10 +692,10 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
 
           {/* Секция 1: Холст и сетка */}
           <section className="app-settings-section">
-            <h3 className="app-settings-section-title">Холст и сетка</h3>
+            <h3 className="app-settings-section-title">{t('Холст и сетка')}</h3>
 
             <div className="field-group">
-              <span className="field-label">Стиль сетки</span>
+              <span className="field-label">{t('Стиль сетки')}</span>
               <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
                 {(
                   [
@@ -688,7 +711,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     style={{ height: 32, fontSize: 12.5, padding: '0 8px' }}
                     onClick={() => updateAppSettings({ gridStyle: item.id })}
                   >
-                    {item.label}
+                    {t(item.label)}
                   </button>
                 ))}
               </div>
@@ -697,7 +720,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             <div className="app-settings-grid-2">
               <div className="field-group">
                 <span className="field-label">
-                  Яркость сетки (тёмная тема): {Math.round(settings.gridOpacityDark * 100)}%
+                  {format('Яркость сетки (тёмная тема): {pct}%', { pct: Math.round(settings.gridOpacityDark * 100) })}
                 </span>
                 <input
                   type="range"
@@ -715,7 +738,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
 
               <div className="field-group">
                 <span className="field-label">
-                  Яркость сетки (светлая тема): {Math.round(settings.gridOpacityLight * 100)}%
+                  {format('Яркость сетки (светлая тема): {pct}%', { pct: Math.round(settings.gridOpacityLight * 100) })}
                 </span>
                 <input
                   type="range"
@@ -732,7 +755,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
               </div>
 
               <div className="field-group">
-                <span className="field-label">Шаг сетки: {settings.gridStep} px</span>
+                <span className="field-label">{format('Шаг сетки: {px} px', { px: settings.gridStep })}</span>
                 <input
                   type="range"
                   min={20}
@@ -747,7 +770,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
 
               <div className="field-group">
                 <span className="field-label">
-                  Размер точек: {settings.gridDotRadius.toFixed(2)} px
+                  {format('Размер точек: {px} px', { px: settings.gridDotRadius.toFixed(2) })}
                 </span>
                 <input
                   type="range"
@@ -766,11 +789,11 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
 
           {/* Секция 2: Новые карты по умолчанию */}
           <section className="app-settings-section">
-            <h3 className="app-settings-section-title">Новые карты по умолчанию</h3>
+            <h3 className="app-settings-section-title">{t('Новые карты по умолчанию')}</h3>
 
             <div className="app-settings-grid-2">
               <div className="field-group">
-                <span className="field-label">Тема оформления</span>
+                <span className="field-label">{t('Тема оформления')}</span>
                 <select
                   className="input-control"
                   value={settings.defaultThemeId}
@@ -778,14 +801,14 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                 >
                   {MAP_THEME_PRESETS.map((preset) => (
                     <option key={preset.id} value={preset.id}>
-                      {preset.name}
+                      {t(preset.name)}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div className="field-group">
-                <span className="field-label">Режим отображения</span>
+                <span className="field-label">{t('Режим отображения')}</span>
                 <select
                   className="input-control"
                   value={settings.defaultViewMode}
@@ -793,15 +816,15 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     updateAppSettings({ defaultViewMode: e.target.value as WorkspaceViewMode })
                   }
                 >
-                  <option value="organic">Органика (iMindMap)</option>
-                  <option value="speed">Speed Map (Капсулы)</option>
-                  <option value="radial">Радиус 360°</option>
-                  <option value="capture">Пузыри (Fast Capture)</option>
+                  <option value="organic">{t('Органика (iMindMap)')}</option>
+                  <option value="speed">{t('Speed Map (Капсулы)')}</option>
+                  <option value="radial">{t('Радиус 360°')}</option>
+                  <option value="capture">{t('Пузыри (Fast Capture)')}</option>
                 </select>
               </div>
 
               <div className="field-group">
-                <span className="field-label">Шрифт новых узлов</span>
+                <span className="field-label">{t('Шрифт новых узлов')}</span>
                 <select
                   className="input-control"
                   value={settings.defaultFontFamily}
@@ -817,7 +840,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
 
               <div className="field-group">
                 <span className="field-label">
-                  Задержка автосохранения: {settings.autoSaveDelayMs} мс
+                  {format('Задержка автосохранения: {ms} мс', { ms: settings.autoSaveDelayMs })}
                 </span>
                 <input
                   type="range"
@@ -835,16 +858,15 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
 
           {/* Секция 3: Поведение и навигация */}
           <section className="app-settings-section">
-            <h3 className="app-settings-section-title">Поведение и навигация</h3>
+            <h3 className="app-settings-section-title">{t('Поведение и навигация')}</h3>
 
             <label className="app-settings-toggle-row">
               <div>
                 <div className="app-settings-toggle-title">
-                  Авто-разворот поддерева по касательной C2 → P3
+                  {t('Авто-разворот поддерева по касательной C2 → P3')}
                 </div>
                 <div className="app-settings-toggle-desc">
-                  Зеркально отражать дочерние ветки при переносе через центр или изгибе контрольной
-                  точкой C2
+                  {t('Зеркально отражать дочерние ветки при переносе через центр или изгибе контрольной точкой C2')}
                 </div>
               </div>
               <input
@@ -857,10 +879,10 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             <label className="app-settings-toggle-row">
               <div>
                 <div className="app-settings-toggle-title">
-                  Подсказка мультивыделения на холсте
+                  {t('Подсказка мультивыделения на холсте')}
                 </div>
                 <div className="app-settings-toggle-desc">
-                  Показывать нижнюю плашку счётчика и подсказок при выделении нескольких объектов
+                  {t('Показывать нижнюю плашку счётчика и подсказок при выделении нескольких объектов')}
                 </div>
               </div>
               <input
@@ -873,11 +895,10 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             <label className="app-settings-toggle-row">
               <div>
                 <div className="app-settings-toggle-title">
-                  Контекстные микро-подсказки при освоении механик
+                  {t('Контекстные микро-подсказки при освоении механик')}
                 </div>
                 <div className="app-settings-toggle-desc">
-                  Однократные тихие подсказки по мере роста вашей карты (например, про 2D-вращение
-                  широкой кроны ↺ или чтение вложений в Split-Screen)
+                  {t('Однократные тихие подсказки по мере роста вашей карты (например, про 2D-вращение широкой кроны ↺ или чтение вложений в Split-Screen)')}
                 </div>
               </div>
               <input
@@ -893,7 +914,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             <div className="comfort-settings-banner" style={{ marginTop: 6 }}>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 700 }}>
-                  🎓 Интерактивное обучение («Руки помнят»)
+                  {t('🎓 Интерактивное обучение («Руки помнят»)')}
                 </div>
                 <div
                   style={{
@@ -903,8 +924,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     marginTop: 2,
                   }}
                 >
-                  Сбросить пройденные треки и однократные подсказки и запустить живую практику на
-                  холсте.
+                  {t('Сбросить пройденные треки и однократные подсказки и запустить живую практику на холсте.')}
                 </div>
               </div>
               <button
@@ -919,18 +939,17 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                 }}
               >
                 <GraduationCap size={14} />
-                <span>Пройти заново</span>
+                <span>{t('Пройти заново')}</span>
               </button>
             </div>
 
             <label className="app-settings-toggle-row">
               <div>
                 <div className="app-settings-toggle-title">
-                  Компас Намерения и Горизонта у названия карты
+                  {t('Компас Намерения и Горизонта у названия карты')}
                 </div>
                 <div className="app-settings-toggle-desc">
-                  Тихий глиф-ориентир для фиксации цели исследования, проекции веток на новые
-                  контексты и проращивания связанных пространств
+                  {t('Тихий глиф-ориентир для фиксации цели исследования, проекции веток на новые контексты и проращивания связанных пространств')}
                 </div>
               </div>
               <input
@@ -943,11 +962,10 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             <label className="app-settings-toggle-row">
               <div>
                 <div className="app-settings-toggle-title">
-                  Режим Дзен — автоскрытие верхней шапки документа
+                  {t('Режим Дзен — автоскрытие верхней шапки документа')}
                 </div>
                 <div className="app-settings-toggle-desc">
-                  Освобождает максимум места на холсте: шапка скрыта и плавно выезжает при наведении
-                  на компактный логотип в левом верхнем углу
+                  {t('Освобождает максимум места на холсте: шапка скрыта и плавно выезжает при наведении на компактный логотип в левом верхнем углу')}
                 </div>
               </div>
               <input
@@ -960,11 +978,10 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             <label className="app-settings-toggle-row">
               <div>
                 <div className="app-settings-toggle-title">
-                  Пользовательская Fast-панель быстрых действий
+                  {t('Пользовательская Fast-панель быстрых действий')}
                 </div>
                 <div className="app-settings-toggle-desc">
-                  Ваши закреплённые ускорители (встроены без дублей в нижний док создания или
-                  вынесены отдельной вертикальной рейкой слева)
+                  {t('Ваши закреплённые ускорители (встроены без дублей в нижний док создания или вынесены отдельной вертикальной рейкой слева)')}
                 </div>
               </div>
               <input
@@ -977,18 +994,19 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             {!editor && (
               <div className="field-group" style={{ marginTop: 4 }}>
                 <span className="field-label">
-                  Крутизна изгиба под-веток по умолчанию: {Math.round(settings.branchSteepness * 100)}
-                  % (
-                  {settings.branchSteepness < 0.3
-                    ? 'Пологий'
-                    : settings.branchSteepness > 0.68
-                      ? 'Крутой'
-                      : 'Сбалансированный'}
-                  )
+                  {format('Крутизна изгиба под-веток по умолчанию: {pct}% ({label})', {
+                    pct: Math.round(settings.branchSteepness * 100),
+                    label:
+                      settings.branchSteepness < 0.3
+                        ? t('Пологий')
+                        : settings.branchSteepness > 0.68
+                          ? t('Крутой')
+                          : t('Сбалансированный'),
+                  })}
                 </span>
                 <input
                   type="range"
-                  aria-label="Крутизна изгиба под-веток"
+                  aria-label={t('Крутизна изгиба под-веток')}
                   min={0}
                   max={1}
                   step={0.05}
@@ -1003,7 +1021,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
 
             <div className="field-group" style={{ marginTop: 4 }}>
               <span className="field-label">
-                Чувствительность масштабирования: {settings.zoomSensitivity.toFixed(1)}×
+                {format('Чувствительность масштабирования: {val}×', { val: settings.zoomSensitivity.toFixed(1) })}
               </span>
               <input
                 type="range"
@@ -1036,7 +1054,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                 style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}
               >
                 <Sparkles size={14} style={{ color: 'var(--accent)' }} />
-                <span>Интеллект и приватность</span>
+                <span>{t('Интеллект и приватность')}</span>
               </h3>
               <span className="badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <ShieldCheck size={11} /> Zero-Lock
@@ -1045,16 +1063,16 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
 
             {coThinkingProviders.length > 0 && (
               <div className="field-group">
-                <span className="field-label">Активный контур сомыслителя</span>
+                <span className="field-label">{t('Активный контур сомыслителя')}</span>
                 <select
-                  aria-label="Активный контур сомыслителя"
+                  aria-label={t('Активный контур сомыслителя')}
                   className="input-control"
                   value={settings.preferredAiProviderId}
                   onChange={(e) =>
                     updateAppSettings({ preferredAiProviderId: e.target.value })
                   }
                 >
-                  <option value="">Автоматически (приоритет активного контура)</option>
+                  <option value="">{t('Автоматически (приоритет активного контура)')}</option>
                   {coThinkingProviders.map((prov) => (
                     <option key={prov.id} value={prov.id}>
                       {prov.label} {prov.locality === 'loopback' ? '· localhost' : ''}
@@ -1067,15 +1085,15 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             <label className="app-settings-toggle-row">
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>
-                  Контекстная шторка «✦ Диалог у ветви»
+                  {t('Контекстная шторка «✦ Диалог у ветви»')}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Опциональный личный кокон беседы по выбранной ветви (0 px в закрытом виде, не сохраняется в .omx)
+                  {t('Опциональный личный кокон беседы по выбранной ветви (0 px в закрытом виде, не сохраняется в .omx)')}
                 </div>
               </div>
               <input
                 type="checkbox"
-                aria-label="Контекстная шторка Диалог у ветви"
+                aria-label={t('Контекстная шторка Диалог у ветви')}
                 checked={settings.aiContextualChatEnabled}
                 onChange={(e) =>
                   updateAppSettings({ aiContextualChatEnabled: e.target.checked })
@@ -1084,7 +1102,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             </label>
 
             <div className="field-group">
-              <span className="field-label">Граница отправляемого контекста карты</span>
+              <span className="field-label">{t('Граница отправляемого контекста карты')}</span>
               <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr' }}>
                 {(
                   [
@@ -1106,10 +1124,10 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     data-ai-context-scope={item.id}
                     className={`btn ${settings.aiContextScope === item.id ? 'btn-primary' : ''}`}
                     style={{ height: 32, fontSize: 12, padding: '0 8px' }}
-                    title={item.hint}
+                    title={t(item.hint)}
                     onClick={() => updateAppSettings({ aiContextScope: item.id })}
                   >
-                    {item.label}
+                    {t(item.label)}
                   </button>
                 ))}
               </div>
@@ -1120,7 +1138,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     checked={settings.aiIncludeNotes}
                     onChange={(e) => updateAppSettings({ aiIncludeNotes: e.target.checked })}
                   />
-                  <span>Включать заметки узлов</span>
+                  <span>{t('Включать заметки узлов')}</span>
                 </label>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                   <input
@@ -1130,16 +1148,16 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                       updateAppSettings({ aiIncludeDocumentExcerpts: e.target.checked })
                     }
                   />
-                  <span>Включать выдержки документов</span>
+                  <span>{t('Включать выдержки документов')}</span>
                 </label>
               </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
               <div className="field-group">
-                <span className="field-label">Язык ответов</span>
+                <span className="field-label">{t('Язык ответов')}</span>
                 <select
-                  aria-label="Язык ответов сомыслителя"
+                  aria-label={t('Язык ответов сомыслителя')}
                   className="input-control"
                   value={settings.aiResponseLanguage}
                   onChange={(e) =>
@@ -1148,16 +1166,16 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     })
                   }
                 >
-                  <option value="auto">Авто (по карте)</option>
+                  <option value="auto">{t('Авто (по карте)')}</option>
                   <option value="ru">Русский</option>
                   <option value="en">English</option>
                 </select>
               </div>
 
               <div className="field-group">
-                <span className="field-label">Плотность узлов</span>
+                <span className="field-label">{t('Плотность узлов')}</span>
                 <select
-                  aria-label="Плотность формулировок узлов"
+                  aria-label={t('Плотность формулировок узлов')}
                   className="input-control"
                   value={settings.aiNodeDensity}
                   onChange={(e) =>
@@ -1166,15 +1184,15 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     })
                   }
                 >
-                  <option value="concise">Лаконично (3–7 слов)</option>
-                  <option value="detailed">Развёрнуто</option>
+                  <option value="concise">{t('Лаконично (3–7 слов)')}</option>
+                  <option value="detailed">{t('Развёрнуто')}</option>
                 </select>
               </div>
 
               <div className="field-group">
-                <span className="field-label">Темперамент в Круге</span>
+                <span className="field-label">{t('Темперамент в Круге')}</span>
                 <select
-                  aria-label="Дефолтный темперамент в Круге"
+                  aria-label={t('Дефолтный темперамент в Круге')}
                   className="input-control"
                   value={settings.aiDefaultInitiativeMode}
                   onChange={(e) =>
@@ -1183,9 +1201,9 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     })
                   }
                 >
-                  <option value="reflective">Тихий наблюдатель</option>
-                  <option value="on-beacon">Только по маяку</option>
-                  <option value="sparring">Спарринг-оппонент</option>
+                  <option value="reflective">{t('Тихий наблюдатель')}</option>
+                  <option value="on-beacon">{t('Только по маяку')}</option>
+                  <option value="sparring">{t('Спарринг-оппонент')}</option>
                 </select>
               </div>
             </div>
@@ -1221,9 +1239,9 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                   style={{ display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}
                 >
                   <Blocks size={14} style={{ color: 'var(--accent)' }} />
-                  <span>Модульные плагины</span>
+                  <span>{t('Модульные плагины')}</span>
                 </h3>
-                <span className="badge">Ядро: MIT</span>
+                <span className="badge">{t('Ядро: MIT')}</span>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1264,7 +1282,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     <input
                       type="checkbox"
                       checked={enabled}
-                      aria-label={`Плагин ${plugin.name}`}
+                      aria-label={format('Плагин {name}', { name: plugin.name })}
                       style={{ marginTop: 3 }}
                       onChange={(e) => setPluginEnabled(plugin.id, e.target.checked)}
                     />
@@ -1285,7 +1303,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
               }}
             >
               <h3 className="app-settings-section-title" style={{ margin: 0 }}>
-                Лаборатория автора (режим Admin)
+                {t('Лаборатория автора (режим Admin)')}
               </h3>
               <span className="badge">⌘⌥⇧A</span>
             </div>
@@ -1296,7 +1314,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             >
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 13, fontWeight: 600 }}>
-                  Включить режим Admin (калибровка терминологии и среды)
+                  {t('Включить режим Admin (калибровка терминологии и среды)')}
                 </div>
                 <div
                   style={{
@@ -1306,8 +1324,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                     lineHeight: 1.4,
                   }}
                 >
-                  Открывает доступ к эталонному садовому канону (Источнику правды), сопоставлению
-                  всех словарных регистров, живому fine-tuning терминов и экспорту JSON / TypeScript.
+                  {t('Открывает доступ к эталонному садовому канону (Источнику правды), сопоставлению всех словарных регистров, живому fine-tuning терминов и экспорту JSON / TypeScript.')}
                 </div>
               </div>
               <input
@@ -1329,7 +1346,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
                   openAdminWorkbench();
                 }}
               >
-                Открыть лабораторию Admin →
+                {t('Открыть лабораторию Admin →')}
               </button>
             </div>
           </section>
@@ -1343,7 +1360,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             onClick={() => resetAppSettings()}
           >
             <RotateCcw size={14} />
-            <span>Сбросить по умолчанию</span>
+            <span>{t('Сбросить по умолчанию')}</span>
           </button>
           <button
             type="button"
@@ -1351,7 +1368,7 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
             style={{ height: 34, fontSize: 13 }}
             onClick={onClose}
           >
-            Готово
+            {t('Готово')}
           </button>
         </div>
       </div>

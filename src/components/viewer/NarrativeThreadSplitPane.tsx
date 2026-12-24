@@ -31,6 +31,7 @@ import {
 import { useAppSettings } from '../../core/store/appSettingsStore';
 import { type EditorController, getVisibleMapPaneSize } from '../../core/store/editorStore';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 
 export interface NarrativeThreadSplitPaneProps {
   editor: EditorController;
@@ -51,6 +52,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
   onOpenLinkedMap,
   onClose,
 }) => {
+  const { t, format } = useLanguage();
   const doc = useStore(editor.store, (s) => s.doc);
   const strokePicking = useStore(editor.store, (s) => s.narrativeStrokePicking);
   const appSettings = useAppSettings();
@@ -107,18 +109,22 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
           transitions[b.nodeId] =
             b.incomingConnector ??
             (i === blocks.length - 1
-              ? 'В итоге приходим к ключевому решению:'
-              : 'Следующий шаг рассуждения:');
+              ? t('В итоге приходим к ключевому решению:')
+              : t('Следующий шаг рассуждения:'));
         }
       }
       if (ctrl.signal.aborted) return;
       if (Object.keys(transitions).length > 0) {
         editor.setNarrativeTransitions(activeThread.id, transitions);
-        setStatusMessage(`Обновлены переходы станций (${Object.keys(transitions).length})`);
+        setStatusMessage(
+          format('Обновлены переходы станций ({count})', {
+            count: Object.keys(transitions).length,
+          }),
+        );
       }
     } catch {
       if (!ctrl.signal.aborted) {
-        setStatusMessage('Использованы базовые логические связки карты');
+        setStatusMessage(t('Использованы базовые логические связки карты'));
       }
     } finally {
       if (!ctrl.signal.aborted) {
@@ -137,7 +143,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
         .slice(0, 48) || 'narrative_thread';
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     triggerFileDownload(blob, `${safeName}.md`);
-    setStatusMessage('Маршрут экспортирован в чистовой .md');
+    setStatusMessage(t('Маршрут экспортирован в чистовой .md'));
   };
 
   const handleShowInGarden = (nodeId: string) => {
@@ -175,9 +181,9 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 13 }}>
           <FileText size={15} color="#0284c7" />
-          <span>Маршрут рассказа</span>
+          <span>{t('Маршрут рассказа')}</span>
           <span className="badge" style={{ fontSize: 10.5 }}>
-            Анти-Word
+            {t('Анти-Word')}
           </span>
         </div>
 
@@ -189,7 +195,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
                 className="btn"
                 style={{ height: 26, fontSize: 11, padding: '0 8px' }}
                 data-testid="narrative-start-f5-btn"
-                title="Запустить режиссёрский облёт F5 со Spotlight по станциям маршрута"
+                title={t('Запустить режиссёрский облёт F5 со Spotlight по станциям маршрута')}
                 onClick={onStartPresentation}
               >
                 <Play size={12} />
@@ -200,7 +206,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
                 className="btn"
                 style={{ height: 26, fontSize: 11, padding: '0 8px' }}
                 data-testid="narrative-export-md-btn"
-                title="Экспортировать связный рассказ со сносками опор и альтернативами в .md"
+                title={t('Экспортировать связный рассказ со сносками опор и альтернативами в .md')}
                 onClick={handleExportMarkdown}
               >
                 <Download size={12} />
@@ -212,7 +218,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
             type="button"
             className="icon-btn"
             style={{ height: 26, minWidth: 26, padding: 0 }}
-            title="Закрыть панель маршрута рассказа"
+            title={t('Закрыть панель маршрута рассказа')}
             onClick={onClose}
           >
             <X size={14} />
@@ -233,16 +239,19 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
         {threads.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <select
-              aria-label="Активный маршрут рассказа"
+              aria-label={t('Активный маршрут рассказа')}
               data-testid="narrative-thread-select"
               className="text-input"
               style={{ flex: 1, height: 29, fontSize: 12 }}
               value={activeThread?.id ?? ''}
               onChange={(e) => editor.setActiveNarrativeThread(e.target.value || null)}
             >
-              {threads.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title} ({t.stationNodeIds.length} ст.)
+              {threads.map((th) => (
+                <option key={th.id} value={th.id}>
+                  {format('{title} ({count} ст.)', {
+                    title: th.title,
+                    count: th.stationNodeIds.length,
+                  })}
                 </option>
               ))}
             </select>
@@ -252,7 +261,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
                 type="button"
                 className="icon-btn"
                 style={{ height: 28, minWidth: 28, padding: 0 }}
-                title="Удалить текущий маршрут (узлы сада не затрагиваются)"
+                title={t('Удалить текущий маршрут (узлы сада не затрагиваются)')}
                 onClick={() => editor.deleteNarrativeThread(activeThread.id)}
               >
                 <Trash2 size={13} />
@@ -264,7 +273,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
         {activeThread && (
           <input
             type="text"
-            aria-label="Название маршрута"
+            aria-label={t('Название маршрута')}
             className="text-input"
             style={{ height: 28, fontSize: 12, fontWeight: 600 }}
             value={activeThread.title}
@@ -280,13 +289,13 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
             style={{ fontSize: 11 }}
             onClick={() => {
               if (!activeThread) {
-                editor.createNarrativeThread({ title: 'Маршрут росчерком' });
+                editor.createNarrativeThread({ title: t('Маршрут росчерком') });
               }
               editor.setNarrativeStrokePicking(!strokePicking);
             }}
           >
             <MousePointerClick size={11} />
-            <span>{strokePicking ? 'Готово (1→2→3)' : 'Росчерком 1→2→3'}</span>
+            <span>{strokePicking ? t('Готово (1→2→3)') : t('Росчерком 1→2→3')}</span>
           </button>
 
           <button
@@ -294,11 +303,11 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
             data-testid="narrative-build-chronology-btn"
             className="popup-chip"
             style={{ fontSize: 11 }}
-            title="Собрать нить по реальной хронологии рождения мыслей (streamOrigin.seq)"
+            title={t('Собрать нить по реальной хронологии рождения мыслей (streamOrigin.seq)')}
             onClick={() => editor.createChronologicalNarrativeThread()}
           >
             <Plus size={11} />
-            <span>По ходу мысли</span>
+            <span>{t('По ходу мысли')}</span>
           </button>
 
           <button
@@ -306,11 +315,11 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
             data-testid="narrative-build-horizon-btn"
             className="popup-chip"
             style={{ fontSize: 11 }}
-            title="Собрать доказательный маршрут от корней к активной ✧ Цели Горизонта"
+            title={t('Собрать доказательный маршрут от корней к активной ✧ Цели Горизонта')}
             onClick={() => editor.createHorizonGoalNarrativeThread()}
           >
             <Compass size={11} />
-            <span>От ✧ Цели</span>
+            <span>{t('От ✧ Цели')}</span>
           </button>
 
           {activeThread && blocks.length >= 2 && (
@@ -320,11 +329,11 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
               className="popup-chip"
               style={{ fontSize: 11 }}
               disabled={gluingBusy}
-              title="Бессубъектно склеить переходы между станциями через System 1 AI"
+              title={t('Бессубъектно склеить переходы между станциями через System 1 AI')}
               onClick={() => void handleGlueWithSystemOne()}
             >
               <Sparkles size={11} />
-              <span>{gluingBusy ? 'Склейка…' : 'Склеить переходы'}</span>
+              <span>{gluingBusy ? t('Склейка…') : t('Склеить переходы')}</span>
             </button>
           )}
         </div>
@@ -355,9 +364,9 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
               lineHeight: 1.5,
             }}
           >
-            Выберите <strong>«По ходу мысли»</strong>, <strong>«От ✧ Цели»</strong> или включите{' '}
-            <strong>«Росчерком 1→2→3»</strong> и прокликайте узлы на холсте слева. Каждый абзац
-            останется живой частью Сада без отчуждённой копии.
+            {t(
+              'Выберите «По ходу мысли», «От ✧ Цели» или включите «Росчерком 1→2→3» и прокликайте узлы на холсте слева. Каждый абзац останется живой частью Сада без отчуждённой копии.',
+            )}
           </div>
         ) : (
           blocks.map((block, idx) => (
@@ -427,7 +436,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
               {block.linkedSubmap && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }}>
                   <span style={{ color: '#0284c7' }}>
-                    🗺️ Глава в подкарте: <strong>{block.linkedSubmap.title}</strong>
+                    🗺️ {t('Глава в подкарте:')} <strong>{block.linkedSubmap.title}</strong>
                   </span>
                   {onOpenLinkedMap && (
                     <button
@@ -436,7 +445,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
                       style={{ fontSize: 10.5, padding: '1px 6px' }}
                       onClick={() => onOpenLinkedMap(block.linkedSubmap!.mapId)}
                     >
-                      Открыть главу
+                      {t('Открыть главу')}
                     </button>
                   )}
                 </div>
@@ -470,7 +479,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
                       style={{ fontSize: 10.5, padding: '1px 6px' }}
                       onClick={() => onOpenSourceAnchor(block.grounding!.sourceAnchor!)}
                     >
-                      📄 К источнику
+                      {t('📄 К источнику')}
                     </button>
                   )}
                 </div>
@@ -492,7 +501,10 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
                 >
                   <GitFork size={11} style={{ flexShrink: 0 }} />
                   <span>
-                    Отвергнутая альтернатива <strong>«{alt.variantLabel}»</strong>: {alt.summary}
+                    {format('Отвергнутая альтернатива «{label}»: {summary}', {
+                      label: alt.variantLabel,
+                      summary: alt.summary,
+                    })}
                   </span>
                 </div>
               ))}
@@ -506,7 +518,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
                   onClick={() => handleShowInGarden(block.nodeId)}
                 >
                   <Crosshair size={11} />
-                  <span>⤢ Показать в саду</span>
+                  <span>{t('⤢ Показать в саду')}</span>
                 </button>
 
                 <div style={{ marginLeft: 'auto', display: 'flex', gap: 2 }}>
@@ -516,7 +528,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
                     className="icon-btn"
                     style={{ height: 22, minWidth: 22, padding: 0 }}
                     disabled={idx === 0}
-                    title="Поднять станцию выше (мгновенно перешивает порядок нити на холсте)"
+                    title={t('Поднять станцию выше (мгновенно перешивает порядок нити на холсте)')}
                     onClick={() =>
                       editor.reorderNarrativeStations(activeThread.id, idx, idx - 1)
                     }
@@ -529,7 +541,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
                     className="icon-btn"
                     style={{ height: 22, minWidth: 22, padding: 0 }}
                     disabled={idx === blocks.length - 1}
-                    title="Опустить станцию ниже"
+                    title={t('Опустить станцию ниже')}
                     onClick={() =>
                       editor.reorderNarrativeStations(activeThread.id, idx, idx + 1)
                     }
@@ -540,7 +552,7 @@ export const NarrativeThreadSplitPane: React.FC<NarrativeThreadSplitPaneProps> =
                     type="button"
                     className="icon-btn"
                     style={{ height: 22, minWidth: 22, padding: 0 }}
-                    title="Убрать станцию из маршрута (сам узел остаётся в саду)"
+                    title={t('Убрать станцию из маршрута (сам узел остаётся в саду)')}
                     onClick={() =>
                       editor.toggleNarrativeStation(activeThread.id, block.nodeId)
                     }

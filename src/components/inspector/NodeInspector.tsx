@@ -53,8 +53,16 @@ import {
   lightenHex,
   resolveCanvasBackground,
 } from '../../core/model/palettes';
-import type { AttachedFile, MapSummary } from '../../core/model/types';
+import { groupSubmapCandidatesByWorkspace } from '../../core/model/submap';
+import {
+  DEFAULT_WORKSPACE_ID,
+  type AttachedFile,
+  type MapSummary,
+  type Workspace,
+} from '../../core/model/types';
+import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
 import { useRegisteredInspectorSections } from '../../core/plugins/registry';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { useResolvedUiDark } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
@@ -84,6 +92,7 @@ interface NodeInspectorProps {
   onClose: () => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
   availableMaps?: MapSummary[];
+  workspaces?: Workspace[];
   onOpenLinkedMap?: (mapId: string) => void;
   onExtractSubmap?: (nodeId: string, clearChildren: boolean) => void;
   onSendNodesToHorizon?: (nodeIds: string[]) => void;
@@ -97,11 +106,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onClose,
   onOpenAttachedFiles,
   availableMaps = [],
+  workspaces = [],
   onOpenLinkedMap,
   onExtractSubmap,
   onSendNodesToHorizon,
   onSproutForkVariant,
 }) => {
+  const { t, format } = useLanguage();
   const doc = useStore(editor.store, (s) => s.doc);
   const uiDark = useResolvedUiDark();
   const resolvedCanvasBg = resolveCanvasBackground(
@@ -205,7 +216,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   const storeBinaryFileAsset = async (file: File) => {
     if (file.size > MAX_ATTACHED_FILE_BYTES) {
       setFileError(
-        `Файл «${file.name}» (${formatByteSize(file.size)}) превышает лимит 10 МБ для Local-First P2P синхронизации.`,
+        format(
+          'Файл «{name}» ({size}) превышает лимит 10 МБ для Local-First P2P синхронизации.',
+          { name: file.name, size: formatByteSize(file.size) },
+        ),
       );
       return null;
     }
@@ -253,7 +267,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
       }
     }
     if (!entry) {
-      setFileError(`Файл «${item.name}» ещё загружается по P2P или недоступен локально.`);
+      setFileError(
+        format('Файл «{name}» ещё загружается по P2P или недоступен локально.', {
+          name: item.name,
+        }),
+      );
       return;
     }
     setFileError(null);
@@ -275,7 +293,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   const activeTab = requestedTab === 'thinking' && !hasThinking ? 'style' : requestedTab;
 
   return (
-    <aside className="floating-panel inspector-drawer" aria-label="Инспектор узла">
+    <aside className="floating-panel inspector-drawer" aria-label={t('Инспектор узла')}>
       <div className="inspector-header">
         <div className="inspector-tabs">
           <button
@@ -284,7 +302,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             aria-pressed={activeTab === 'style'}
             onClick={() => onTabChange('style')}
           >
-            <Palette size={14} aria-hidden /> Стиль
+            <Palette size={14} aria-hidden /> {t('Стиль')}
           </button>
           <button
             type="button"
@@ -292,7 +310,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             aria-pressed={activeTab === 'content'}
             onClick={() => onTabChange('content')}
           >
-            <span aria-hidden>📝</span> Контент
+            <span aria-hidden>📝</span> {t('Контент')}
           </button>
           {hasThinking && (
             <button
@@ -301,11 +319,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               aria-pressed={activeTab === 'thinking'}
               onClick={() => onTabChange('thinking')}
             >
-              <Brain size={14} aria-hidden /> Мышление
+              <Brain size={14} aria-hidden /> {t('Мышление')}
             </button>
           )}
         </div>
-        <button type="button" className="icon-btn" onClick={onClose} title="Скрыть инспектор">
+        <button type="button" className="icon-btn" onClick={onClose} title={t('Скрыть инспектор')}>
           <X size={16} />
         </button>
       </div>
@@ -337,8 +355,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-primary)' }}>
                       {isMultiRel
-                        ? `Выделено связей: ${selectedRels.length}`
-                        : 'Соединительная линия'}
+                        ? format('Выделено связей: {count}', { count: selectedRels.length })
+                        : t('Соединительная линия')}
                     </div>
                     {!isMultiRel && (
                       <div
@@ -362,10 +380,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       className="btn"
                       style={{ height: 28, padding: '0 9px', fontSize: 11.5, flexShrink: 0 }}
                       onClick={() => editor.reverseRelationshipDirection(primaryRel.id)}
-                      title="Поменять местами начало и конец стрелки"
+                      title={t('Поменять местами начало и конец стрелки')}
                     >
                       <ArrowLeftRight size={13} />
-                      <span>Развернуть</span>
+                      <span>{t('Развернуть')}</span>
                     </button>
                   )}
                 </div>
@@ -390,11 +408,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <>
                     {!isMultiRel && (
                       <div className="field-group">
-                        <span className="field-label">Текст на линии связи</span>
+                        <span className="field-label">{t('Текст на линии связи')}</span>
                         <textarea
                           className="textarea-control"
                           style={{ minHeight: 58 }}
-                          placeholder="Подпись связи…"
+                          placeholder={t('Подпись связи…')}
                           value={primaryRel.label ?? ''}
                           onChange={(e) =>
                             editor.updateRelationshipLabel(primaryRel.id, e.target.value)
@@ -404,7 +422,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     )}
 
                     <div className="field-group">
-                      <span className="field-label">Цвет линии (Clean V4)</span>
+                      <span className="field-label">{t('Цвет линии (Clean V4)')}</span>
                       <div className="color-swatches">
                         {palette.map((hex) => (
                           <button
@@ -424,7 +442,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           onChange={(e) =>
                             editor.setRelationshipsColor(relTargetIds, e.target.value)
                           }
-                          title="Произвольный цвет линии"
+                          title={t('Произвольный цвет линии')}
                           style={{
                             width: 28,
                             height: 28,
@@ -437,7 +455,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     </div>
 
                     <div className="field-group">
-                      <span className="field-label">Тип линии</span>
+                      <span className="field-label">{t('Тип линии')}</span>
                       <div className="segmented-row">
                         <button
                           type="button"
@@ -447,7 +465,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             editor.updateRelationshipsStyle(relTargetIds, { lineStyle: 'dashed' })
                           }
                         >
-                          Пунктир
+                          {t('Пунктир')}
                         </button>
                         <button
                           type="button"
@@ -457,7 +475,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             editor.updateRelationshipsStyle(relTargetIds, { lineStyle: 'dotted' })
                           }
                         >
-                          Точки
+                          {t('Точки')}
                         </button>
                         <button
                           type="button"
@@ -467,13 +485,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             editor.updateRelationshipsStyle(relTargetIds, { lineStyle: 'solid' })
                           }
                         >
-                          Сплошная
+                          {t('Сплошная')}
                         </button>
                       </div>
                     </div>
 
                     <div className="field-group">
-                      <span className="field-label">Направление связи</span>
+                      <span className="field-label">{t('Направление связи')}</span>
                       <div className="segmented-row">
                         <button
                           type="button"
@@ -483,7 +501,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             editor.updateRelationshipsStyle(relTargetIds, { arrowEnds: 'end' })
                           }
                         >
-                          → В одну
+                          {t('→ В одну')}
                         </button>
                         <button
                           type="button"
@@ -493,24 +511,26 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             editor.updateRelationshipsStyle(relTargetIds, { arrowEnds: 'both' })
                           }
                         >
-                          ↔ В обе
+                          {t('↔ В обе')}
                         </button>
                         <button
                           type="button"
-                          title="Слабая связь без стрелок"
+                          title={t('Слабая связь без стрелок')}
                           className={`btn ${relArrowEnds === 'none' ? 'btn-primary' : ''}`}
                           style={{ height: 32, fontSize: 12 }}
                           onClick={() =>
                             editor.updateRelationshipsStyle(relTargetIds, { arrowEnds: 'none' })
                           }
                         >
-                          — Слабая
+                          {t('— Слабая')}
                         </button>
                       </div>
                     </div>
 
                     <div className="field-group">
-                      <span className="field-label">Толщина линии ({relStrokeW} px)</span>
+                      <span className="field-label">
+                        {format('Толщина линии ({width} px)', { width: relStrokeW })}
+                      </span>
                       <input
                         type="range"
                         min={1.5}
@@ -535,7 +555,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           }}
                         >
                           <span className="field-label">
-                            Изгиб дуги ({Math.round(primaryRel.curvatureOffset ?? -60)})
+                            {format('Изгиб дуги ({value})', {
+                              value: Math.round(primaryRel.curvatureOffset ?? -60),
+                            })}
                           </span>
                           <button
                             type="button"
@@ -544,7 +566,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             onClick={() => editor.updateRelationshipCurvature(primaryRel.id, -60)}
                           >
                             <RotateCcw size={11} />
-                            <span>Сброс</span>
+                            <span>{t('Сброс')}</span>
                           </button>
                         </div>
                         <input
@@ -564,7 +586,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     )}
 
                     <div className="field-group">
-                      <span className="field-label">Типографика и плашка подписи</span>
+                      <span className="field-label">{t('Типографика и плашка подписи')}</span>
                       <select
                         className="input-control"
                         value={relFontFamily}
@@ -623,7 +645,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           onClick={() =>
                             editor.updateRelationshipsStyle(relTargetIds, { bold: !relBold })
                           }
-                          title="Жирный (Cmd/Ctrl + B)"
+                          title={t('Жирный (Cmd/Ctrl + B)')}
                         >
                           <Bold size={15} />
                         </button>
@@ -633,7 +655,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           onClick={() =>
                             editor.updateRelationshipsStyle(relTargetIds, { italic: !relItalic })
                           }
-                          title="Курсив (Cmd/Ctrl + I)"
+                          title={t('Курсив (Cmd/Ctrl + I)')}
                         >
                           <Italic size={15} />
                         </button>
@@ -645,7 +667,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                               textColor: e.target.value,
                             })
                           }
-                          title="Цвет текста подписи"
+                          title={t('Цвет текста подписи')}
                           style={{
                             width: 26,
                             height: 26,
@@ -662,7 +684,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                               fillColor: e.target.value,
                             })
                           }
-                          title="Заливка плашки подписи"
+                          title={t('Заливка плашки подписи')}
                           style={{
                             width: 26,
                             height: 26,
@@ -676,7 +698,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
                     {!isMultiRel && (
                       <div className="field-group">
-                        <span className="field-label">Быстрые иконки на линии</span>
+                        <span className="field-label">{t('Быстрые иконки на линии')}</span>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                           {QUICK_ICONS.map((ic) => {
                             const active = relIcons.includes(ic);
@@ -687,7 +709,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                                 className={`icon-btn ${active ? 'active' : ''}`}
                                 style={{ height: 30, minWidth: 30, fontSize: 15 }}
                                 onClick={() => editor.toggleRelationshipIcon(primaryRel.id, ic)}
-                                title={`Переключить иконку ${ic}`}
+                                title={format('Переключить иконку {icon}', { icon: ic })}
                               >
                                 {ic}
                               </button>
@@ -712,8 +734,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         <Trash2 size={15} />
                         <span>
                           {isMultiRel
-                            ? `Удалить выделенные связи (${selectedRels.length})`
-                            : 'Удалить соединительную линию'}
+                            ? format('Удалить выделенные связи ({count})', {
+                                count: selectedRels.length,
+                              })
+                            : t('Удалить соединительную линию')}
                         </span>
                       </button>
                     </div>
@@ -729,7 +753,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
                     <div className="field-group">
                       <span className="field-label">
-                        Прикреплённые файлы ({relFiles.length})
+                        {format('Прикреплённые файлы ({count})', { count: relFiles.length })}
                       </span>
                       <input
                         ref={relFileInputRef}
@@ -743,7 +767,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         onClick={() => relFileInputRef.current?.click()}
                       >
                         <Paperclip size={15} />
-                        <span>Прикрепить файл…</span>
+                        <span>{t('Прикрепить файл…')}</span>
                       </button>
 
                       {fileError && (
@@ -763,11 +787,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                                 ? onOpenAttachedFiles(
                                     relFiles,
                                     idx,
-                                    primaryRel.label || 'Соединительная линия',
+                                    primaryRel.label || t('Соединительная линия'),
                                   )
                                 : void handleDownloadAttachedFile(f)
                             }
-                            title={`Открыть «${f.name}» в режиме просмотра`}
+                            title={format('Открыть «{name}» в режиме просмотра', { name: f.name })}
                           >
                             <div className="attached-file-name">{f.name}</div>
                             <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
@@ -783,10 +807,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                                 onOpenAttachedFiles(
                                   relFiles,
                                   idx,
-                                  primaryRel.label || 'Соединительная линия',
+                                  primaryRel.label || t('Соединительная линия'),
                                 )
                               }
-                              title="Открыть в режиме разделённого экрана"
+                              title={t('Открыть в режиме разделённого экрана')}
                             >
                               <Eye size={13} />
                             </button>
@@ -796,7 +820,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             className="icon-btn"
                             style={{ height: 26, minWidth: 26, padding: 0 }}
                             onClick={() => void handleDownloadAttachedFile(f)}
-                            title="Скачать прикреплённый файл"
+                            title={t('Скачать прикреплённый файл')}
                           >
                             <Download size={13} />
                           </button>
@@ -805,7 +829,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             className="icon-btn"
                             style={{ height: 26, minWidth: 26, padding: 0 }}
                             onClick={() => editor.removeFileFromRelationship(primaryRel.id, f.id)}
-                            title="Удалить файл"
+                            title={t('Удалить файл')}
                           >
                             <Trash2 size={13} />
                           </button>
@@ -814,7 +838,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     </div>
 
                     <div className="field-group">
-                      <span className="field-label">Гиперссылки ({relLinks.length})</span>
+                      <span className="field-label">
+                        {format('Гиперссылки ({count})', { count: relLinks.length })}
+                      </span>
                       {relLinks.map((link) => (
                         <div key={link.id} className="link-item">
                           <Link2 size={14} style={{ flexShrink: 0, color: 'var(--accent)' }} />
@@ -845,7 +871,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                               href={link.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              title="Открыть"
+                              title={t('Открыть')}
                             >
                               <ExternalLink size={13} />
                             </a>
@@ -855,7 +881,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             className="icon-btn"
                             style={{ height: 24, minWidth: 24, padding: 0 }}
                             onClick={() => editor.removeRelationshipLink(primaryRel.id, link.id)}
-                            title="Удалить ссылку"
+                            title={t('Удалить ссылку')}
                           >
                             <Trash2 size={13} />
                           </button>
@@ -901,7 +927,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
                     <div className="field-group">
                       <span className="field-label">
-                        Изображения на линии связи ({relImages.length})
+                        {format('Изображения на линии связи ({count})', {
+                          count: relImages.length,
+                        })}
                       </span>
                       <input
                         ref={relImageInputRef}
@@ -916,7 +944,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         onClick={() => relImageInputRef.current?.click()}
                       >
                         <ImagePlus size={16} />
-                        <span>Прикрепить изображение…</span>
+                        <span>{t('Прикрепить изображение…')}</span>
                       </button>
 
                       {relImages.map((bImg) => (
@@ -940,7 +968,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                             onClick={() =>
                               editor.removeRelationshipImage(primaryRel.id, bImg.id)
                             }
-                            title="Удалить изображение"
+                            title={t('Удалить изображение')}
                           >
                             <Trash2 size={14} />
                           </button>
@@ -979,7 +1007,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <div className="locked-inspector-banner">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 650 }}>
                   <Lock size={14} />
-                  <span>{isMulti ? 'Выделенные узлы заблокированы' : 'Узел заблокирован'}</span>
+                  <span>
+                    {isMulti ? t('Выделенные узлы заблокированы') : t('Узел заблокирован')}
+                  </span>
                 </div>
                 <button
                   type="button"
@@ -987,7 +1017,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   style={{ height: 26, padding: '0 9px', fontSize: 11.5, flexShrink: 0 }}
                   onClick={() => editor.toggleLockNodes(targetIds)}
                 >
-                  Разблокировать
+                  {t('Разблокировать')}
                 </button>
               </div>
             )}
@@ -997,10 +1027,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
                   <div>
                     <div style={{ fontSize: 13, fontWeight: 700 }}>
-                      Выделено веток: {selectedNodes.length}
+                      {format('Выделено веток: {count}', { count: selectedNodes.length })}
                     </div>
                     <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                      Изменения цвета, шрифта, формы и нумерации применяются ко всей группе.
+                      {t('Изменения цвета, шрифта, формы и нумерации применяются ко всей группе.')}
                     </div>
                   </div>
                   <button
@@ -1009,7 +1039,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     style={{ height: 28, padding: '0 9px', fontSize: 11.5, flexShrink: 0 }}
                     onClick={() => editor.selectNode(selectedNode.id)}
                   >
-                    Оставить 1
+                    {t('Оставить 1')}
                   </button>
                 </div>
 
@@ -1020,10 +1050,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     style={{ flex: 1, height: 30, fontSize: 12, padding: '0 10px' }}
                     disabled={allLocked}
                     onClick={() => editor.numberNodes(targetIds)}
-                    title="Пронумеровать выбранные узлы сверху вниз (1. 2. 3.)"
+                    title={t('Пронумеровать выбранные узлы сверху вниз (1. 2. 3.)')}
                   >
                     <ListOrdered size={14} />
-                    <span>Пронумеровать</span>
+                    <span>{t('Пронумеровать')}</span>
                   </button>
                   {selectedNodes.some((n) => /^\s*\d+[.)]\s+/.test(n.text)) && (
                     <button
@@ -1032,9 +1062,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       style={{ height: 30, fontSize: 12, padding: '0 10px' }}
                       disabled={allLocked}
                       onClick={() => editor.unnumberNodes(targetIds)}
-                      title="Убрать нумерацию с выбранных узлов"
+                      title={t('Убрать нумерацию с выбранных узлов')}
                     >
-                      <span>Снять номера</span>
+                      <span>{t('Снять номера')}</span>
                     </button>
                   )}
                 </div>
@@ -1049,7 +1079,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       borderTop: '1px solid var(--border-subtle)',
                     }}
                   >
-                    <span className="field-label">Порядок одноранговых ветвей</span>
+                    <span className="field-label">{t('Порядок одноранговых ветвей')}</span>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                       <button
                         type="button"
@@ -1057,10 +1087,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
                         disabled={allLocked}
                         onClick={() => editor.reorderSiblingNodes(targetIds, 'rotate-ccw')}
-                        title="Циклически сдвинуть выделенные одноранговые ветки против часовой стрелки (Alt + [)"
+                        title={t(
+                          'Циклически сдвинуть выделенные одноранговые ветки против часовой стрелки (Alt + [)',
+                        )}
                       >
                         <RotateCcw size={13} />
-                        <span>Сдвиг ↺</span>
+                        <span>{t('Сдвиг ↺')}</span>
                       </button>
                       <button
                         type="button"
@@ -1068,10 +1100,12 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
                         disabled={allLocked}
                         onClick={() => editor.reorderSiblingNodes(targetIds, 'rotate-cw')}
-                        title="Циклически сдвинуть выделенные одноранговые ветки по часовой стрелке (Alt + ])"
+                        title={t(
+                          'Циклически сдвинуть выделенные одноранговые ветки по часовой стрелке (Alt + ])',
+                        )}
                       >
                         <RotateCw size={13} />
-                        <span>Сдвиг ↻</span>
+                        <span>{t('Сдвиг ↻')}</span>
                       </button>
                       <button
                         type="button"
@@ -1079,9 +1113,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
                         disabled={allLocked}
                         onClick={() => editor.reorderSiblingNodes(targetIds, 'sort-cw')}
-                        title="Отсортировать одноранговые ветки (А→Я / 1→9) по часовой стрелке (Alt + Shift + ])"
+                        title={t(
+                          'Отсортировать одноранговые ветки (А→Я / 1→9) по часовой стрелке (Alt + Shift + ])',
+                        )}
                       >
-                        <span>Сорт. А→Я ↻</span>
+                        <span>{t('Сорт. А→Я ↻')}</span>
                       </button>
                       <button
                         type="button"
@@ -1089,9 +1125,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
                         disabled={allLocked}
                         onClick={() => editor.reorderSiblingNodes(targetIds, 'sort-ccw')}
-                        title="Отсортировать одноранговые ветки (А→Я / 1→9) против часовой стрелки (Alt + Shift + [)"
+                        title={t(
+                          'Отсортировать одноранговые ветки (А→Я / 1→9) против часовой стрелки (Alt + Shift + [)',
+                        )}
                       >
-                        <span>Сорт. А→Я ↺</span>
+                        <span>{t('Сорт. А→Я ↺')}</span>
                       </button>
                       <button
                         type="button"
@@ -1099,9 +1137,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
                         disabled={allLocked}
                         onClick={() => editor.reorderSiblingNodes(targetIds, 'sort-created-cw')}
-                        title="Отсортировать одноранговые ветки по очерёдности создания (по часовой стрелке)"
+                        title={t(
+                          'Отсортировать одноранговые ветки по очерёдности создания (по часовой стрелке)',
+                        )}
                       >
-                        <span>По созданию ↻</span>
+                        <span>{t('По созданию ↻')}</span>
                       </button>
                       <button
                         type="button"
@@ -1109,9 +1149,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         style={{ height: 30, fontSize: 11.5, padding: '0 8px' }}
                         disabled={allLocked}
                         onClick={() => editor.reorderSiblingNodes(targetIds, 'sort-created-ccw')}
-                        title="Отсортировать одноранговые ветки по очерёдности создания (против часовой стрелки)"
+                        title={t(
+                          'Отсортировать одноранговые ветки по очерёдности создания (против часовой стрелки)',
+                        )}
                       >
-                        <span>По созданию ↺</span>
+                        <span>{t('По созданию ↺')}</span>
                       </button>
                     </div>
                   </div>
@@ -1134,7 +1176,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       }}
                     >
                       <div>
-                        <div style={{ fontSize: 12.5, fontWeight: 700 }}>Свободный узел</div>
+                        <div style={{ fontSize: 12.5, fontWeight: 700 }}>{t('Свободный узел')}</div>
                         {selectedNode.projection?.anchorNodeId &&
                           doc.nodes[selectedNode.projection.anchorNodeId] && (
                             <div
@@ -1144,10 +1186,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                                 marginTop: 2,
                               }}
                             >
-                              Проекция к: «
-                              {doc.nodes[selectedNode.projection.anchorNodeId]!.text ||
-                                'Центральная идея'}
-                              »
+                              {format('Проекция к: «{title}»', {
+                                title:
+                                  doc.nodes[selectedNode.projection.anchorNodeId]!.text ||
+                                  t('Центральная идея'),
+                              })}
                             </div>
                           )}
                       </div>
@@ -1158,16 +1201,16 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         disabled={isSingleLocked}
                         style={{ height: 28, padding: '0 10px', fontSize: 11.5, flexShrink: 0 }}
                         onClick={() => editor.promoteFreeNodeToCentralIdea(selectedNode.id)}
-                        title="Превратить свободный узел в самостоятельную центральную идею карты"
+                        title={t('Превратить свободный узел в самостоятельную центральную идею карты')}
                       >
-                        ⭐ Сделать центральной идеей
+                        {t('⭐ Сделать центральной идеей')}
                       </button>
                     </div>
 
                     {selectedNode.presentation === 'sticky-note' && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginRight: 2 }}>
-                          Оттенок стикера:
+                          {t('Оттенок стикера:')}
                         </span>
                         {(
                           ['amber', 'mint', 'sky', 'rose', 'lavender', 'auto'] satisfies FreeNoteTone[]
@@ -1184,7 +1227,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                               type="button"
                               disabled={isSingleLocked}
                               onClick={() => editor.setFreeNodesTone([selectedNode.id], tone)}
-                              title={tone === 'auto' ? 'В цвет ближайшей ветки' : `Оттенок: ${tone}`}
+                              title={
+                                tone === 'auto'
+                                  ? t('В цвет ближайшей ветки')
+                                  : format('Оттенок: {tone}', { tone })
+                              }
                               style={{
                                 width: 18,
                                 height: 18,
@@ -1211,23 +1258,27 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       disabled={isSingleLocked}
                       style={{ height: 30, fontSize: 12 }}
                       onClick={() => editor.demoteCentralIdeaToFreeNode(selectedNode.id)}
-                      title="Открепить эту центральную идею обратно в свободный узел на холсте"
+                      title={t('Открепить эту центральную идею обратно в свободный узел на холсте')}
                     >
-                      🗒 Сделать свободным узлом
+                      {t('🗒 Сделать свободным узлом')}
                     </button>
                   </div>
                 )}
 
                 <div className="field-group">
                   <span className="field-label">
-                    {isNonTextContent(selectedNode.content) ? 'Подпись / имя узла' : 'Текст узла'}
+                    {isNonTextContent(selectedNode.content)
+                      ? t('Подпись / имя узла')
+                      : t('Текст узла')}
                   </span>
                   <textarea
                     className="textarea-control"
                     style={{ minHeight: 62 }}
                     disabled={isSingleLocked}
                     placeholder={
-                      isNonTextContent(selectedNode.content) ? 'Подпись (опционально)…' : undefined
+                      isNonTextContent(selectedNode.content)
+                        ? t('Подпись (опционально)…')
+                        : undefined
                     }
                     value={selectedNode.text}
                     onChange={(e) => editor.updateNodeText(selectedNode.id, e.target.value)}
@@ -1243,7 +1294,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       data-testid="parent-children-order-section"
                     >
                       <span className="field-label">
-                        Порядок дочерних ветвей ({childIds.length})
+                        {format('Порядок дочерних ветвей ({count})', { count: childIds.length })}
                       </span>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                         <button
@@ -1251,56 +1302,62 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           className="btn"
                           style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
                           onClick={() => editor.reorderSiblingNodes(childIds, 'rotate-ccw')}
-                          title="Сдвинуть дочерние ветви против часовой стрелки"
+                          title={t('Сдвинуть дочерние ветви против часовой стрелки')}
                         >
                           <RotateCcw size={13} />
-                          <span>Сдвиг ↺</span>
+                          <span>{t('Сдвиг ↺')}</span>
                         </button>
                         <button
                           type="button"
                           className="btn"
                           style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
                           onClick={() => editor.reorderSiblingNodes(childIds, 'rotate-cw')}
-                          title="Сдвинуть дочерние ветви по часовой стрелке"
+                          title={t('Сдвинуть дочерние ветви по часовой стрелке')}
                         >
                           <RotateCw size={13} />
-                          <span>Сдвиг ↻</span>
+                          <span>{t('Сдвиг ↻')}</span>
                         </button>
                         <button
                           type="button"
                           className="btn"
                           style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
                           onClick={() => editor.reorderSiblingNodes(childIds, 'sort-cw')}
-                          title="Отсортировать дочерние ветви (А→Я / 1→9) по часовой стрелке"
+                          title={t('Отсортировать дочерние ветви (А→Я / 1→9) по часовой стрелке')}
                         >
-                          <span>А→Я ↻</span>
+                          <span>{t('А→Я ↻')}</span>
                         </button>
                         <button
                           type="button"
                           className="btn"
                           style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
                           onClick={() => editor.reorderSiblingNodes(childIds, 'sort-ccw')}
-                          title="Отсортировать дочерние ветви (А→Я / 1→9) против часовой стрелки"
+                          title={t(
+                            'Отсортировать дочерние ветви (А→Я / 1→9) против часовой стрелки',
+                          )}
                         >
-                          <span>А→Я ↺</span>
+                          <span>{t('А→Я ↺')}</span>
                         </button>
                         <button
                           type="button"
                           className="btn"
                           style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
                           onClick={() => editor.reorderSiblingNodes(childIds, 'sort-created-cw')}
-                          title="Отсортировать дочерние ветви по очерёдности создания (по часовой стрелке)"
+                          title={t(
+                            'Отсортировать дочерние ветви по очерёдности создания (по часовой стрелке)',
+                          )}
                         >
-                          <span>По созданию ↻</span>
+                          <span>{t('По созданию ↻')}</span>
                         </button>
                         <button
                           type="button"
                           className="btn"
                           style={{ height: 28, fontSize: 11.5, padding: '0 8px' }}
                           onClick={() => editor.reorderSiblingNodes(childIds, 'sort-created-ccw')}
-                          title="Отсортировать дочерние ветви по очерёдности создания (против часовой стрелки)"
+                          title={t(
+                            'Отсортировать дочерние ветви по очерёдности создания (против часовой стрелки)',
+                          )}
                         >
-                          <span>По созданию ↺</span>
+                          <span>{t('По созданию ↺')}</span>
                         </button>
                       </div>
                     </div>
@@ -1329,8 +1386,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
               return (
                 <div className="field-group">
-                  <span className="field-label">Форма центральной идеи</span>
-                  <div className="box-shape-grid" role="group" aria-label="Форма центральной идеи">
+                  <span className="field-label">{t('Форма центральной идеи')}</span>
+                  <div className="box-shape-grid" role="group" aria-label={t('Форма центральной идеи')}>
                     {CENTRAL_SHAPES.map((meta) => {
                       const isActive = allSameCentralShape && primaryCentralShape === meta.id;
                       const previewGeom = buildCentralShapeGeometry(meta.id, 3, 2.5, 30, 17, 0);
@@ -1341,7 +1398,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           className={`box-shape-btn central-shape-btn ${isActive ? 'active' : ''}`}
                           disabled={allLocked}
                           aria-pressed={isActive}
-                          title={`${meta.label} — ${meta.purpose}`}
+                          title={`${t(meta.label)} — ${t(meta.purpose)}`}
                           onClick={() => editor.setCentralsShape(targetIds, meta.id)}
                         >
                           <svg
@@ -1363,7 +1420,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                               strokeLinejoin={previewGeom.strokeLinejoin}
                             />
                           </svg>
-                          <span>{meta.label}</span>
+                          <span>{t(meta.label)}</span>
                         </button>
                       );
                     })}
@@ -1371,8 +1428,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   {activeCentralMeta && (
                     <div className="box-shape-purpose">
                       {hasCentralCover
-                        ? `${activeCentralMeta.purpose} (отобразится, если убрать обложку во вкладке «Контент»)`
-                        : activeCentralMeta.purpose}
+                        ? format(
+                            '{purpose} (отобразится, если убрать обложку во вкладке «Контент»)',
+                            { purpose: t(activeCentralMeta.purpose) },
+                          )
+                        : t(activeCentralMeta.purpose)}
                     </div>
                   )}
                 </div>
@@ -1381,7 +1441,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
             {hasNonCentral && selectedNodes.some((n) => !isFreeRootNode(doc, n.id)) && (
               <div className="field-group">
-                <span className="field-label">Форма ветки</span>
+                <span className="field-label">{t('Форма ветки')}</span>
                 <div className="segmented-row">
                   <button
                     type="button"
@@ -1390,7 +1450,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     disabled={allLocked}
                     onClick={() => editor.setNodesKind(targetIds, 'organic')}
                   >
-                    Органическая
+                    {t('Органическая')}
                   </button>
                   <button
                     type="button"
@@ -1399,7 +1459,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     disabled={allLocked}
                     onClick={() => editor.setNodesKind(targetIds, 'box')}
                   >
-                    Блок (Box)
+                    {t('Блок (Box)')}
                   </button>
                 </div>
               </div>
@@ -1407,7 +1467,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
             {hasBox && selectedNodes.some((n) => isNonTextContent(n.content)) && (
               <div className="field-group">
-                <span className="field-label">Оформление медиа / файла</span>
+                <span className="field-label">{t('Оформление медиа / файла')}</span>
                 <div className="segmented-row">
                   <button
                     type="button"
@@ -1424,7 +1484,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       editor.setNodesPresentation(targetIds, nextPres);
                     }}
                   >
-                    Как есть / Глиф
+                    {t('Как есть / Глиф')}
                   </button>
                   <button
                     type="button"
@@ -1433,7 +1493,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     disabled={allLocked}
                     onClick={() => editor.setNodesPresentation(targetIds, 'box')}
                   >
-                    В рамке блока
+                    {t('В рамке блока')}
                   </button>
                 </div>
               </div>
@@ -1452,8 +1512,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
               return (
                 <div className="field-group">
-                  <span className="field-label">Фигура блока</span>
-                  <div className="box-shape-grid" role="group" aria-label="Фигура блока">
+                  <span className="field-label">{t('Фигура блока')}</span>
+                  <div className="box-shape-grid" role="group" aria-label={t('Фигура блока')}>
                     {BOX_SHAPES.map((meta) => {
                       const isActive = allSameShape && primaryShape === meta.id;
                       const previewGeom = buildBoxShapeGeometry(meta.id, 3, 2.5, 30, 17, 0);
@@ -1464,7 +1524,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           className={`box-shape-btn ${isActive ? 'active' : ''}`}
                           disabled={allLocked}
                           aria-pressed={isActive}
-                          title={`${meta.label} — ${meta.purpose}`}
+                          title={`${t(meta.label)} — ${t(meta.purpose)}`}
                           onClick={() => editor.setBoxesShape(targetIds, meta.id)}
                         >
                           <svg
@@ -1496,13 +1556,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                               />
                             )}
                           </svg>
-                          <span>{meta.label}</span>
+                          <span>{t(meta.label)}</span>
                         </button>
                       );
                     })}
                   </div>
                   {activeMeta && (
-                    <div className="box-shape-purpose">{activeMeta.purpose}</div>
+                    <div className="box-shape-purpose">{t(activeMeta.purpose)}</div>
                   )}
                 </div>
               );
@@ -1512,8 +1572,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               const nonCentralNodes = selectedNodes.filter((n) => n.kind !== 'central');
               return (
                 <div className="field-group">
-                  <span className="field-label">Пресеты ролей</span>
-                  <div className="role-preset-grid" role="group" aria-label="Пресеты ролей">
+                  <span className="field-label">{t('Пресеты ролей')}</span>
+                  <div className="role-preset-grid" role="group" aria-label={t('Пресеты ролей')}>
                     {BOX_ROLE_PRESETS.map((preset) => {
                       const isActive =
                         nonCentralNodes.length > 0 &&
@@ -1531,7 +1591,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           className={`role-preset-btn ${isActive ? 'active' : ''}`}
                           disabled={allLocked}
                           aria-pressed={isActive}
-                          title={`${preset.label} — ${preset.description}`}
+                          title={`${t(preset.label)} — ${t(preset.description)}`}
                           onClick={() => editor.applyBoxRolePreset(targetIds, preset.id)}
                         >
                           <svg
@@ -1559,7 +1619,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                               />
                             )}
                           </svg>
-                          <span>{preset.label}</span>
+                          <span>{t(preset.label)}</span>
                         </button>
                       );
                     })}
@@ -1569,7 +1629,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             })()}
 
             <div className="field-group">
-              <span className="field-label">Цвет ветки (Clean V4)</span>
+              <span className="field-label">{t('Цвет ветки (Clean V4)')}</span>
               <div className="color-swatches" style={allLocked ? { opacity: 0.45 } : undefined}>
                 {palette.map((hex) => (
                   <button
@@ -1591,7 +1651,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   disabled={allLocked}
                   value={selectedNode.style.branchColor}
                   onChange={(e) => editor.setBranchesColor(targetIds, e.target.value)}
-                  title="Произвольный цвет ветки"
+                  title={t('Произвольный цвет ветки')}
                   style={{ width: 28, height: 28, padding: 0, border: 'none', background: 'none' }}
                 />
               </div>
@@ -1600,7 +1660,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             {(hasBox || hasCentral) && (
               <div className="field-group">
                 <span className="field-label">
-                  {hasCentral && !hasBox ? 'Заливка центра' : 'Заливка блока'}
+                  {hasCentral && !hasBox ? t('Заливка центра') : t('Заливка блока')}
                 </span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <input
@@ -1617,7 +1677,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             )}
 
             <div className="field-group">
-              <span className="field-label">Типографика</span>
+              <span className="field-label">{t('Типографика')}</span>
               <select
                 className="input-control"
                 disabled={allLocked}
@@ -1678,7 +1738,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   onClick={() =>
                     editor.updateNodesStyle(targetIds, { bold: !selectedNode.style.bold })
                   }
-                  title="Жирный (Cmd/Ctrl + B)"
+                  title={t('Жирный (Cmd/Ctrl + B)')}
                 >
                   <Bold size={15} />
                 </button>
@@ -1689,7 +1749,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   onClick={() =>
                     editor.updateNodesStyle(targetIds, { italic: !selectedNode.style.italic })
                   }
-                  title="Курсив (Cmd/Ctrl + I)"
+                  title={t('Курсив (Cmd/Ctrl + I)')}
                 >
                   <Italic size={15} />
                 </button>
@@ -1700,29 +1760,29 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   onChange={(e) =>
                     editor.updateNodesStyle(targetIds, { textColor: e.target.value })
                   }
-                  title="Цвет текста"
+                  title={t('Цвет текста')}
                   style={{ width: 26, height: 26, border: 'none', background: 'none', padding: 0 }}
                 />
               </div>
             </div>
 
             <div className="field-group">
-              <span className="field-label">Геометрия и поведение</span>
+              <span className="field-label">{t('Геометрия и поведение')}</span>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 <button
                   type="button"
                   className={`btn ${allPinned ? 'btn-primary' : ''}`}
                   style={{ height: 32, fontSize: 12.5 }}
                   disabled={allLocked}
-                  title="Защищает позицию и изгиб ветки от авто-выравнивания Clean Up (Alt+P)"
+                  title={t('Защищает позицию и изгиб ветки от авто-выравнивания Clean Up (Alt+P)')}
                   onClick={() => editor.togglePinNodes(targetIds)}
                 >
                   <Pin size={14} />
                   <span>
                     {allPinned
                       ? isMulti
-                        ? 'Все закреплены'
-                        : 'Закреплена'
+                        ? t('Все закреплены')
+                        : t('Закреплена')
                       : 'Pin (Alt+P)'}
                   </span>
                 </button>
@@ -1731,17 +1791,17 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   type="button"
                   className={`btn ${allLocked ? 'btn-primary' : ''}`}
                   style={{ height: 32, fontSize: 12.5 }}
-                  title="Запрещает любые ручные изменения, перемещение и удаление узла (Alt+L)"
+                  title={t('Запрещает любые ручные изменения, перемещение и удаление узла (Alt+L)')}
                   onClick={() => editor.toggleLockNodes(targetIds)}
                 >
                   {allLocked ? <Lock size={14} /> : <Unlock size={14} />}
                   <span>
                     {allLocked
                       ? isMulti
-                        ? 'Разблокировать все'
-                        : 'Заблокирована'
+                        ? t('Разблокировать все')
+                        : t('Заблокирована')
                       : anyLocked
-                        ? 'Заблок. все'
+                        ? t('Заблок. все')
                         : 'Lock (Alt+L)'}
                   </span>
                 </button>
@@ -1754,7 +1814,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     onClick={() => editor.resetNodesControlPoints(targetIds)}
                   >
                     <RotateCcw size={14} />
-                    <span>Сбросить изгиб</span>
+                    <span>{t('Сбросить изгиб')}</span>
                   </button>
                 )}
 
@@ -1767,10 +1827,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       className="btn"
                       style={{ height: 32, fontSize: 12.5 }}
                       onClick={() => editor.resetNodeSizeAndRotation(targetIds)}
-                      title="Сбросить ручной масштаб и угол поворота узла"
+                      title={t('Сбросить ручной масштаб и угол поворота узла')}
                     >
                       <RotateCcw size={14} />
-                      <span>Сбросить размер и угол</span>
+                      <span>{t('Сбросить размер и угол')}</span>
                     </button>
                   )}
 
@@ -1786,9 +1846,11 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           preferStickyNoteForPlainText: true,
                         })
                       }
-                      title="Отсоединить ветку от родителя в свободный узел с сохранением ID, поддерева и связей (или Alt+Drag)"
+                      title={t(
+                        'Отсоединить ветку от родителя в свободный узел с сохранением ID, поддерева и связей (или Alt+Drag)',
+                      )}
                     >
-                      <span>🗒 В свободный узел</span>
+                      <span>{t('🗒 В свободный узел')}</span>
                     </button>
                   )}
               </div>
@@ -1804,7 +1866,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     }}
                   >
                     <span className="field-label" style={{ marginBottom: 0 }}>
-                      Поворот ({Math.round(selectedNode.geometry.rotation ?? 0)}°)
+                      {format('Поворот ({angle}°)', {
+                        angle: Math.round(selectedNode.geometry.rotation ?? 0),
+                      })}
                     </span>
                     {Boolean(selectedNode.geometry.rotation) && !allLocked && (
                       <button
@@ -1819,7 +1883,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   </div>
                   <input
                     type="range"
-                    aria-label="Угол поворота узла"
+                    aria-label={t('Угол поворота узла')}
                     min={-180}
                     max={180}
                     step={1}
@@ -1851,8 +1915,8 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   <Trash2 size={15} />
                   <span>
                     {isMulti
-                      ? `Удалить выделенные (${selectedNodes.length})`
-                      : 'Удалить узел с поддеревом'}
+                      ? format('Удалить выделенные ({count})', { count: selectedNodes.length })
+                      : t('Удалить узел с поддеревом')}
                   </span>
                 </button>
               </div>
@@ -1865,7 +1929,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               <div className="locked-inspector-banner">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, fontWeight: 650 }}>
                   <Lock size={14} />
-                  <span>Узел заблокирован (только чтение)</span>
+                  <span>{t('Узел заблокирован (только чтение)')}</span>
                 </div>
                 <button
                   type="button"
@@ -1873,18 +1937,18 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   style={{ height: 26, padding: '0 9px', fontSize: 11.5, flexShrink: 0 }}
                   onClick={() => editor.toggleLock(selectedNode!.id)}
                 >
-                  Разблокировать
+                  {t('Разблокировать')}
                 </button>
               </div>
             )}
 
             {selectedNode.attachments.notesFormat === 'markdown' ? (
               <label className="field-group">
-                <span className="field-label">Заметка · Markdown</span>
+                <span className="field-label">{t('Заметка · Markdown')}</span>
                 <textarea
                   className="input"
                   style={{ minHeight: 220, resize: 'vertical', fontFamily: 'monospace', lineHeight: 1.5 }}
-                  placeholder="Введите Markdown. Для просмотра нажмите 📝 на ветке."
+                  placeholder={t('Введите Markdown. Для просмотра нажмите 📝 на ветке.')}
                   disabled={isSingleLocked}
                   value={markdownSource(selectedNode.attachments.notesHtml)}
                   onChange={(e) => editor.setNotesHtml(selectedNode.id, markdownNoteHtml(e.target.value))}
@@ -1911,7 +1975,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
                 return (
                   <div className="field-group" data-testid="inspector-primary-image-card">
-                    <span className="field-label">Полноразмерное изображение узла</span>
+                    <span className="field-label">{t('Полноразмерное изображение узла')}</span>
                     <div
                       className="link-item"
                       style={{ alignItems: 'center', gap: 10, padding: '8px 10px' }}
@@ -1943,7 +2007,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           {origName}
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                          {natW && natH ? `${natW} × ${natH} px` : 'Оригинал'}
+                          {natW && natH ? `${natW} × ${natH} px` : t('Оригинал')}
                           {primaryMeta?.byteSize ? ` · ${formatByteSize(primaryMeta.byteSize)}` : ''}
                         </div>
                       </div>
@@ -1951,7 +2015,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         type="button"
                         className="icon-btn"
                         style={{ height: 28, minWidth: 28, padding: 0 }}
-                        title="Скачать полноразмерный оригинал"
+                        title={t('Скачать полноразмерный оригинал')}
                         onClick={() =>
                           void handleDownloadAttachedFile({
                             id: `primary-${primaryAssetId}`,
@@ -1970,28 +2034,86 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               })()}
 
             {/* Вложенная карта (Sub-map / Drill-down) */}
-            {onOpenLinkedMap && (
+            {onOpenLinkedMap && (() => {
+              const currentWorkspaceId = doc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID;
+              const linkedSummary = selectedNode.attachments.linkedMapId
+                ? availableMaps.find((m) => m.id === selectedNode.attachments.linkedMapId)
+                : undefined;
+              const linkedWorkspaceId = linkedSummary?.workspaceId ?? currentWorkspaceId;
+              const isCrossStarLink =
+                Boolean(linkedSummary) && linkedWorkspaceId !== currentWorkspaceId;
+              const linkedWorkspace = isCrossStarLink
+                ? workspaces.find((w) => w.id === linkedWorkspaceId)
+                : undefined;
+              const submapGroups = groupSubmapCandidatesByWorkspace({
+                maps: availableMaps,
+                currentMapId: doc.id,
+                currentWorkspaceId,
+                workspaces,
+              });
+              const useOptgroups = workspaces.length > 0 || submapGroups.length > 1;
+
+              return (
               <div className="field-group">
-                <span className="field-label">Вложенная карта (Sub-map)</span>
+                <span className="field-label">{t('Вложенная карта (Sub-map)')}</span>
                 {selectedNode.attachments.linkedMapId ? (
-                  <div className="submap-link-card">
+                  <div className="submap-link-card" data-testid="inspector-submap-card">
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div
                         style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
                           fontSize: 12.5,
                           fontWeight: 650,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
+                          minWidth: 0,
                         }}
-                        title={selectedNode.attachments.linkedMapTitle || 'Вложенная карта'}
-                      >
-                        🗺️{' '}
-                        {availableMaps.find((m) => m.id === selectedNode.attachments.linkedMapId)
-                          ?.title ??
+                        title={
+                          linkedSummary?.title ??
                           selectedNode.attachments.linkedMapTitle ??
-                          'Вложенная карта'}
+                          t('Вложенная карта')
+                        }
+                      >
+                        <MindMapixBrandMark size={16} />
+                        <span
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {linkedSummary?.title ??
+                            selectedNode.attachments.linkedMapTitle ??
+                            t('Вложенная карта')}
+                        </span>
                       </div>
+                      {isCrossStarLink && (
+                        <div
+                          data-testid="inspector-submap-star-badge"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            marginTop: 3,
+                            fontSize: 11,
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <span
+                            className="workspace-color-dot"
+                            style={{
+                              background: linkedWorkspace?.color ?? '#38bdf8',
+                              width: 6,
+                              height: 6,
+                            }}
+                          />
+                          <span>
+                            {format('Звезда: {name}', {
+                              name: linkedWorkspace?.name ?? t('Другая звезда'),
+                            })}
+                          </span>
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -1999,7 +2121,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       style={{ height: 28, padding: '0 10px', fontSize: 12 }}
                       onClick={() => onOpenLinkedMap(selectedNode.attachments.linkedMapId!)}
                     >
-                      Открыть →
+                      {t('Открыть →')}
                     </button>
                     <button
                       type="button"
@@ -2007,7 +2129,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       style={{ height: 28, minWidth: 28, padding: 0 }}
                       disabled={isSingleLocked}
                       onClick={() => editor.unlinkNodeSubmap(selectedNode.id)}
-                      title="Отвязать подкарту"
+                      title={t('Отвязать подкарту')}
                     >
                       <X size={13} />
                     </button>
@@ -2023,18 +2145,21 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           onExtractSubmap(selectedNode.id, selectedNode.childrenIds.length > 0)
                         }
                       >
+                        <MindMapixBrandMark size={15} />
                         <span>
-                          🗺️{' '}
                           {selectedNode.childrenIds.length > 0
-                            ? `Вынести поддерево (${selectedNode.childrenIds.length}) в подкарту`
-                            : 'Создать вложенную подкарту'}
+                            ? format('Вынести поддерево ({count}) в подкарту', {
+                                count: selectedNode.childrenIds.length,
+                              })
+                            : t('Создать вложенную подкарту')}
                         </span>
                       </button>
                     )}
 
-                    {availableMaps.filter((m) => m.id !== doc.id).length > 0 && (
+                    {submapGroups.length > 0 && (
                       <select
                         className="input-control"
+                        data-testid="inspector-submap-select"
                         disabled={isSingleLocked}
                         value=""
                         onChange={(e) => {
@@ -2044,14 +2169,33 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                           editor.linkNodeToSubmap(selectedNode.id, targetId, target?.title);
                         }}
                       >
-                        <option value="">Привязать существующую карту…</option>
-                        {availableMaps
-                          .filter((m) => m.id !== doc.id)
-                          .map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.title}
-                            </option>
-                          ))}
+                        <option value="">{t('Привязать существующую карту…')}</option>
+                        {useOptgroups
+                          ? submapGroups.map((group) => (
+                              <optgroup
+                                key={group.workspaceId}
+                                label={
+                                  group.isCurrentWorkspace
+                                    ? format('{name} (текущая звезда)', {
+                                        name: group.workspaceName,
+                                      })
+                                    : `★ ${group.workspaceName}`
+                                }
+                              >
+                                {group.maps.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.title}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))
+                          : submapGroups.flatMap((group) =>
+                              group.maps.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.title}
+                                </option>
+                              )),
+                            )}
                       </select>
                     )}
                   </div>
@@ -2063,17 +2207,20 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     className="btn"
                     style={{ marginTop: 4 }}
                     onClick={() => onSendNodesToHorizon([selectedNode.id])}
-                    title="Спроецировать этот узел на новый контекст на Поверхности Горизонта"
+                    title={t('Спроецировать этот узел на новый контекст на Поверхности Горизонта')}
                   >
-                    <span>✧ На Горизонт (проекция в контекст)…</span>
+                    <span>{t('✧ На Горизонт (проекция в контекст)…')}</span>
                   </button>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             <div className="field-group">
               <span className="field-label">
-                Прикреплённые файлы ({selectedNode!.attachments.attachedFiles?.length ?? 0})
+                {format('Прикреплённые файлы ({count})', {
+                  count: selectedNode!.attachments.attachedFiles?.length ?? 0,
+                })}
               </span>
               <input
                 ref={fileInputRef}
@@ -2088,7 +2235,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Paperclip size={15} />
-                <span>Прикрепить файл…</span>
+                <span>{t('Прикрепить файл…')}</span>
               </button>
 
               {fileError && (
@@ -2108,7 +2255,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                         ? onOpenAttachedFiles(arr, idx, selectedNode!.text)
                         : void handleDownloadAttachedFile(f)
                     }
-                    title={`Открыть «${f.name}» в режиме просмотра`}
+                    title={format('Открыть «{name}» в режиме просмотра', { name: f.name })}
                   >
                     <div className="attached-file-name">{f.name}</div>
                     <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
@@ -2121,7 +2268,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       className="icon-btn"
                       style={{ height: 26, minWidth: 26, padding: 0 }}
                       onClick={() => onOpenAttachedFiles(arr, idx, selectedNode!.text)}
-                      title="Открыть в режиме разделённого экрана"
+                      title={t('Открыть в режиме разделённого экрана')}
                     >
                       <Eye size={13} />
                     </button>
@@ -2131,7 +2278,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     className="icon-btn"
                     style={{ height: 26, minWidth: 26, padding: 0 }}
                     onClick={() => void handleDownloadAttachedFile(f)}
-                    title="Скачать прикреплённый файл"
+                    title={t('Скачать прикреплённый файл')}
                   >
                     <Download size={13} />
                   </button>
@@ -2141,7 +2288,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     style={{ height: 26, minWidth: 26, padding: 0 }}
                     disabled={isSingleLocked}
                     onClick={() => editor.removeFileFromNode(selectedNode!.id, f.id)}
-                    title="Удалить файл"
+                    title={t('Удалить файл')}
                   >
                     <Trash2 size={13} />
                   </button>
@@ -2150,7 +2297,9 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             </div>
 
             <div className="field-group">
-              <span className="field-label">Гиперссылки ({selectedNode.attachments.links.length})</span>
+              <span className="field-label">
+                {format('Гиперссылки ({count})', { count: selectedNode.attachments.links.length })}
+              </span>
               {selectedNode.attachments.links.map((link) => (
                 <div key={link.id} className="link-item">
                   <Link2 size={14} style={{ flexShrink: 0, color: 'var(--accent)' }} />
@@ -2172,7 +2321,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     </span>
                   )}
                   {link.kind === 'WEB' && (
-                    <a href={link.url} target="_blank" rel="noopener noreferrer" title="Открыть">
+                    <a href={link.url} target="_blank" rel="noopener noreferrer" title={t('Открыть')}>
                       <ExternalLink size={13} />
                     </a>
                   )}
@@ -2182,7 +2331,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     style={{ height: 24, minWidth: 24, padding: 0 }}
                     disabled={isSingleLocked}
                     onClick={() => editor.removeLink(selectedNode.id, link.id)}
-                    title="Удалить ссылку"
+                    title={t('Удалить ссылку')}
                   >
                     <Trash2 size={13} />
                   </button>
@@ -2255,8 +2404,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
             <div className="field-group">
               <span className="field-label">
                 {selectedNode.kind === 'central'
-                  ? 'Обложка Центральной идеи'
-                  : `Изображения на ветке (${selectedNode.attachments.branchImages.length})`}
+                  ? t('Обложка Центральной идеи')
+                  : format('Изображения на ветке ({count})', {
+                      count: selectedNode.attachments.branchImages.length,
+                    })}
               </span>
 
               <input
@@ -2274,7 +2425,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                 onClick={() => imageInputRef.current?.click()}
               >
                 <ImagePlus size={16} />
-                <span>Прикрепить изображение…</span>
+                <span>{t('Прикрепить изображение…')}</span>
               </button>
 
               {selectedNode.kind === 'central' && selectedNode.attachments.centralImageAssetId && (
@@ -2287,7 +2438,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     alt=""
                     style={{ width: 44, height: 32, objectFit: 'contain', borderRadius: 4 }}
                   />
-                  <span style={{ flex: 1, fontSize: 12 }}>Обложка центра</span>
+                  <span style={{ flex: 1, fontSize: 12 }}>{t('Обложка центра')}</span>
                   <button
                     type="button"
                     className="icon-btn"
@@ -2315,7 +2466,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       type="button"
                       className="icon-btn"
                       disabled={isSingleLocked}
-                      title="Сбросить поворот (0°)"
+                      title={t('Сбросить поворот (0°)')}
                       onClick={() =>
                         editor.updateBranchImage(selectedNode.id, bImg.id, { rotation: 0 })
                       }
@@ -2328,7 +2479,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     className="icon-btn"
                     disabled={isSingleLocked}
                     onClick={() => editor.removeImageAttachment(selectedNode.id, bImg.id)}
-                    title="Удалить изображение"
+                    title={t('Удалить изображение')}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -2350,7 +2501,10 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     }}
                   >
                     <span className="field-label">
-                      Исток фразы (#{streamOrigin.seq} · ×{streamOrigin.mass})
+                      {format('Исток фразы (#{seq} · ×{mass})', {
+                        seq: streamOrigin.seq,
+                        mass: streamOrigin.mass,
+                      })}
                     </span>
                     <button
                       type="button"
@@ -2360,7 +2514,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                       disabled={isSingleLocked}
                       onClick={() => editor.copyStreamOriginToNotes(selectedNode.id)}
                     >
-                      В заметку
+                      {t('В заметку')}
                     </button>
                   </div>
                   <div
@@ -2378,7 +2532,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                   {streamOrigin.facets.length > 1 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
                       <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>
-                        Грани повторов ({streamOrigin.facets.length}):
+                        {format('Грани повторов ({count}):', { count: streamOrigin.facets.length })}
                       </span>
                       {streamOrigin.facets.map((facet, fIdx) => {
                         const isCurrent =
@@ -2406,7 +2560,7 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                                   editor.promoteStreamOriginFacet(selectedNode.id, facet.text)
                                 }
                               >
-                                Заголовком
+                                {t('Заголовком')}
                               </button>
                             )}
                           </div>
@@ -2420,16 +2574,28 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
 
             {selectedNode.attachments.legacyTask && (
               <div className="field-group">
-                <span className="field-label">Метаданные задачи (.imx)</span>
+                <span className="field-label">{t('Метаданные задачи (.imx)')}</span>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
                   {selectedNode.attachments.legacyTask.startDate && (
-                    <div>Старт: {selectedNode.attachments.legacyTask.startDate}</div>
+                    <div>
+                      {format('Старт: {value}', {
+                        value: selectedNode.attachments.legacyTask.startDate,
+                      })}
+                    </div>
                   )}
                   {selectedNode.attachments.legacyTask.dueDate && (
-                    <div>Срок: {selectedNode.attachments.legacyTask.dueDate}</div>
+                    <div>
+                      {format('Срок: {value}', {
+                        value: selectedNode.attachments.legacyTask.dueDate,
+                      })}
+                    </div>
                   )}
                   {selectedNode.attachments.legacyTask.completion !== undefined && (
-                    <div>Готовность: {selectedNode.attachments.legacyTask.completion}%</div>
+                    <div>
+                      {format('Готовность: {value}%', {
+                        value: selectedNode.attachments.legacyTask.completion,
+                      })}
+                    </div>
                   )}
                 </div>
               </div>

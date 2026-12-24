@@ -2,6 +2,7 @@
 
 import { Check, Search, Sparkles, Trash2, X } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import {
   extractMapValenceHooks,
   extractSummaryValenceHooks,
@@ -82,6 +83,7 @@ export const SoilDrawerSheet: React.FC<SoilDrawerSheetProps> = ({
   targetWorkspaceId,
   onOpenMap,
 }) => {
+  const { t, format, locale } = useLanguage();
   const appSettings = useAppSettings();
   const lex = useActiveUiLexicon();
   const dropSeedMutation = useDropSoilSeedMutation();
@@ -373,8 +375,8 @@ export const SoilDrawerSheet: React.FC<SoilDrawerSheetProps> = ({
             type="button"
             className="dash-icon-btn"
             onClick={onClose}
-            title={`Закрыть ${lex.bufferName} (Esc)`}
-            aria-label={`Закрыть панель ${lex.bufferName}`}
+            title={format('Закрыть {name} (Esc)', { name: lex.bufferName })}
+            aria-label={format('Закрыть панель {name}', { name: lex.bufferName })}
           >
             <X size={16} />
           </button>
@@ -417,7 +419,7 @@ export const SoilDrawerSheet: React.FC<SoilDrawerSheetProps> = ({
               [
                 { id: 'active', label: lex.bufferTabActive },
                 { id: 'grafted', label: lex.bufferTabIntegrated },
-                { id: 'all', label: 'Все' },
+                { id: 'all', label: t('Все') },
               ] as const
             ).map((tab) => (
               <button
@@ -468,9 +470,9 @@ export const SoilDrawerSheet: React.FC<SoilDrawerSheetProps> = ({
                       <div className="soil-resonance-top">
                         <span
                           className={`soil-reaction-badge ${meta.className}`}
-                          title={meta.hint}
+                          title={t(meta.hint)}
                         >
-                          {meta.badge}
+                          {t(meta.badge)}
                         </span>
                         <span className="soil-resonance-target-map">→ «{m.mapTitle}»</span>
                       </div>
@@ -479,12 +481,12 @@ export const SoilDrawerSheet: React.FC<SoilDrawerSheetProps> = ({
 
                       <div className="soil-resonance-hook">
                         {m.hookKind === 'question'
-                          ? '? Вопрос: '
+                          ? t('? Вопрос: ')
                           : m.hookKind === 'assumption'
-                            ? 'Допущение: '
+                            ? t('Допущение: ')
                             : m.hookKind === 'goal'
-                              ? '✧ Цель: '
-                              : 'Контекст: '}
+                              ? t('✧ Цель: ')
+                              : t('Контекст: ')}
                         <span>{m.hookText}</span>
                       </div>
 
@@ -548,7 +550,7 @@ export const SoilDrawerSheet: React.FC<SoilDrawerSheetProps> = ({
 
                       <div className="soil-seed-meta">
                         <span>
-                          {new Date(seed.createdAt).toLocaleString('ru-RU', {
+                          {new Date(seed.createdAt).toLocaleString(locale, {
                             day: '2-digit',
                             month: 'short',
                             hour: '2-digit',
@@ -556,10 +558,10 @@ export const SoilDrawerSheet: React.FC<SoilDrawerSheetProps> = ({
                           })}
                         </span>
                         {seed.sourceKind === 'voice' && (
-                          <span className="dash-quiet-tag">🎙 Голос</span>
+                          <span className="dash-quiet-tag">{t('🎙 Голос')}</span>
                         )}
                         {seed.originMapTitle && (
-                          <span className="dash-quiet-tag">из «{seed.originMapTitle}»</span>
+                          <span className="dash-quiet-tag">{format('из «{title}»', { title: seed.originMapTitle })}</span>
                         )}
                         {seed.state === 'grafted' && (
                           <span className="dash-quiet-tag">{lex.bufferStatusIntegratedTag}</span>

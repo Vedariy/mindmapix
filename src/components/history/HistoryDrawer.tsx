@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { formatMessage, getLocaleTag, useLanguage } from '../../core/model/interfaceLanguage';
 import type { MapSnapshot } from '../../core/model/types';
 import {
   type EditorController,
@@ -31,7 +32,7 @@ interface HistoryDrawerProps {
 
 function formatTimeShort(iso: string): string {
   try {
-    return new Date(iso).toLocaleTimeString('ru-RU', {
+    return new Date(iso).toLocaleTimeString(getLocaleTag(), {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
@@ -43,17 +44,18 @@ function formatTimeShort(iso: string): string {
 
 function formatSnapshotDate(iso: string): string {
   try {
+    const loc = getLocaleTag();
     const d = new Date(iso);
     const now = new Date();
     const sameDay =
       d.getFullYear() === now.getFullYear() &&
       d.getMonth() === now.getMonth() &&
       d.getDate() === now.getDate();
-    const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const time = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
     if (sameDay) {
-      return `Сегодня, ${time}`;
+      return formatMessage('Сегодня, {time}', { time });
     }
-    return d.toLocaleString('ru-RU', {
+    return d.toLocaleString(loc, {
       day: '2-digit',
       month: 'short',
       hour: '2-digit',
@@ -71,6 +73,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   onForkSnapshotAsMap,
   snapshotsRevision = 0,
 }) => {
+  const { t, format } = useLanguage();
   const doc = useStore(editor.store, (s) => s.doc);
   const past = useStore(editor.store, (s) => s.past);
   const future = useStore(editor.store, (s) => s.future);
@@ -126,7 +129,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
       setNewLabel('');
       setSnapshots((prev) => [saved, ...prev]);
       setActiveTab('snapshots');
-      flashStatus(`Снимок «${saved.label}» сохранён`);
+      flashStatus(format('Снимок «{label}» сохранён', { label: saved.label }));
     } finally {
       setSavingSnapshot(false);
     }
@@ -141,14 +144,14 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
     // Перед откатом сохраняем страховочный автоснимок текущего состояния, чтобы ничего не пропало
     if (!alreadySaved) {
       const safety = await mapRepository.saveSnapshot(currentDoc, {
-        label: 'Перед восстановлением версии',
+        label: t('Перед восстановлением версии'),
         kind: 'auto',
       });
       setSnapshots((prev) => [safety, ...prev]);
     }
 
     editor.restoreDocumentSnapshot(snapshot.document, snapshot.label);
-    flashStatus(`Восстановлено: «${snapshot.label}» (можно отменить ⌘Z)`);
+    flashStatus(format('Восстановлено: «{label}» (можно отменить ⌘Z)', { label: snapshot.label }));
   };
 
   const handleCommitRename = async (snapshotId: string, draftValue?: string) => {
@@ -169,7 +172,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   const handleClearAutoSnapshots = async () => {
     await mapRepository.clearAutoSnapshots(doc.id);
     setSnapshots((prev) => prev.filter((s) => s.kind !== 'auto'));
-    flashStatus('Автоснимки очищены');
+    flashStatus(t('Автоснимки очищены'));
   };
 
   const timelineItems = useMemo(() => {
@@ -183,7 +186,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
       {
         index: 0,
         id: 'initial-state',
-        label: 'Исходное состояние карты',
+        label: t('Исходное состояние карты'),
         status: past.length === 0 ? 'current' : 'past',
       },
     ];
@@ -220,20 +223,20 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
   );
 
   return (
-    <aside className="floating-panel outline-drawer history-drawer" aria-label="История изменений и снимки версий">
+    <aside className="floating-panel outline-drawer history-drawer" aria-label={t('История изменений и снимки версий')}>
       <div className="inspector-header">
         {onSwitchToOutline ? (
-          <div className="spatial-memory-drawer-tabs" role="tablist" aria-label="Память пространства">
+          <div className="spatial-memory-drawer-tabs" role="tablist" aria-label={t('Память пространства')}>
             <button
               type="button"
               role="tab"
               aria-selected={false}
               className="spatial-memory-tab"
               onClick={onSwitchToOutline}
-              title="Переключить на Структуру карты и поиск (⌘K)"
+              title={t('Переключить на Структуру карты и поиск (⌘K)')}
             >
               <ListTree size={14} />
-              <span>Структура</span>
+              <span>{t('Структура')}</span>
             </button>
             <button
               type="button"
@@ -242,16 +245,16 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
               className="spatial-memory-tab active"
             >
               <History size={14} />
-              <span>История</span>
+              <span>{t('История')}</span>
             </button>
           </div>
         ) : (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13.5, fontWeight: 700 }}>
             <History size={15} />
-            История
+            {t('История')}
           </span>
         )}
-        <button type="button" className="icon-btn" onClick={onClose} title="Закрыть панель истории (⌥H)">
+        <button type="button" className="icon-btn" onClick={onClose} title={t('Закрыть панель истории (⌥H)')}>
           <X size={16} />
         </button>
       </div>
@@ -261,8 +264,8 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
         <input
           type="text"
           className="text-input history-label-input"
-          placeholder="Название снимка версии…"
-          aria-label="Название снимка версии"
+          placeholder={t('Название снимка версии…')}
+          aria-label={t('Название снимка версии')}
           value={newLabel}
           onChange={(e) => setNewLabel(e.target.value)}
           onKeyDown={(e) => {
@@ -278,10 +281,10 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
           className="btn btn-primary history-save-btn"
           disabled={savingSnapshot}
           onClick={() => void handleSaveManualSnapshot()}
-          title="Сохранить снимок текущей версии карты в локальную историю браузера"
+          title={t('Сохранить снимок текущей версии карты в локальную историю браузера')}
         >
           <BookmarkPlus size={14} />
-          <span>Снимок</span>
+          <span>{t('Снимок')}</span>
         </button>
       </div>
 
@@ -293,7 +296,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
       )}
 
       {/* Вкладки: Лента действий сессии / Сохранённые снимки версий */}
-      <div className="history-tabs" role="tablist" aria-label="Разделы истории">
+      <div className="history-tabs" role="tablist" aria-label={t('Разделы истории')}>
         <button
           type="button"
           role="tab"
@@ -301,7 +304,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
           className={`history-tab-btn ${activeTab === 'timeline' ? 'active' : ''}`}
           onClick={() => setActiveTab('timeline')}
         >
-          <span>Действия</span>
+          <span>{t('Действия')}</span>
           <span className="history-tab-count">{past.length + future.length}</span>
         </button>
         <button
@@ -311,7 +314,7 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
           className={`history-tab-btn ${activeTab === 'snapshots' ? 'active' : ''}`}
           onClick={() => setActiveTab('snapshots')}
         >
-          <span>Снимки версий</span>
+          <span>{t('Снимки версий')}</span>
           <span className="history-tab-count">{snapshots.length}</span>
         </button>
       </div>
@@ -326,9 +329,9 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                 style={{ height: 27, padding: '0 8px', fontSize: 11.5 }}
                 disabled={!canUndo}
                 onClick={() => editor.undo()}
-                title="Шаг назад (Cmd/Ctrl + Z)"
+                title={t('Шаг назад (Cmd/Ctrl + Z)')}
               >
-                <Undo2 size={13} /> Назад
+                <Undo2 size={13} /> {t('Назад')}
               </button>
               <button
                 type="button"
@@ -336,24 +339,22 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                 style={{ height: 27, padding: '0 8px', fontSize: 11.5 }}
                 disabled={!canRedo}
                 onClick={() => editor.redo()}
-                title="Шаг вперёд (Cmd/Ctrl + Shift + Z)"
+                title={t('Шаг вперёд (Cmd/Ctrl + Shift + Z)')}
               >
-                <Redo2 size={13} /> Вперёд
+                <Redo2 size={13} /> {t('Вперёд')}
               </button>
             </div>
             <span className="history-step-counter">
-              Шаг {past.length} / {past.length + future.length}
+              {format('Шаг {current} / {total}', { current: past.length, total: past.length + future.length })}
             </span>
           </div>
 
           {collabActive ? (
             <div className="history-empty-note">
-              В активной сессии <strong>Live P2P</strong> отмена/повтор управляются персонально
-              через Yjs (кнопки «Назад» / «Вперёд» выше). Для именованных контрольных точек
-              используйте вкладку <strong>«Снимки версий»</strong>.
+              {t('В активной сессии Live P2P отмена/повтор управляются персонально через Yjs (кнопки «Назад» / «Вперёд» выше). Для именованных контрольных точек используйте вкладку «Снимки версий».')}
             </div>
           ) : (
-            <div className="history-timeline-list" role="list" aria-label="Лента действий сессии">
+            <div className="history-timeline-list" role="list" aria-label={t('Лента действий сессии')}>
               {timelineItems.map((item) => (
                 <button
                   key={item.id}
@@ -365,20 +366,20 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                   onClick={() => editor.jumpToHistoryIndex(item.index)}
                   title={
                     item.status === 'current'
-                      ? 'Текущее состояние карты'
-                      : `Перейти к шагу #${item.index}: ${item.label}`
+                      ? t('Текущее состояние карты')
+                      : format('Перейти к шагу #{index}: {label}', { index: item.index, label: item.label })
                   }
                 >
                   <span className="history-step-dot" aria-hidden="true" />
                   <span className="history-step-main">
                     <span className="history-step-label">{item.label}</span>
                     <span className="history-step-meta">
-                      {item.index === 0 ? 'Старт сессии' : `Шаг #${item.index}`}
+                      {item.index === 0 ? t('Старт сессии') : format('Шаг #{index}', { index: item.index })}
                       {item.timestamp ? ` · ${formatTimeShort(item.timestamp)}` : ''}
                     </span>
                   </span>
                   {item.status === 'current' && (
-                    <span className="history-current-pill">Сейчас</span>
+                    <span className="history-current-pill">{t('Сейчас')}</span>
                   )}
                 </button>
               ))}
@@ -390,32 +391,31 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
           {autoSnapshotsCount >= 3 && (
             <div className="history-snapshots-toolbar">
               <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                Хранятся локально в IndexedDB
+                {t('Хранятся локально в IndexedDB')}
               </span>
               <button
                 type="button"
                 className="popup-chip"
                 style={{ fontSize: 11, padding: '2px 7px' }}
                 onClick={() => void handleClearAutoSnapshots()}
-                title="Удалить только автоматические снимки (именные сохранятся)"
+                title={t('Удалить только автоматические снимки (именные сохранятся)')}
               >
-                Очистить авто ({autoSnapshotsCount})
+                {format('Очистить авто ({count})', { count: autoSnapshotsCount })}
               </button>
             </div>
           )}
 
           {loadingSnapshots ? (
-            <div className="history-empty-note">Загрузка снимков версий…</div>
+            <div className="history-empty-note">{t('Загрузка снимков версий…')}</div>
           ) : snapshots.length === 0 ? (
             <div className="history-empty-note">
-              <strong>Пока нет сохранённых снимков.</strong>
+              <strong>{t('Пока нет сохранённых снимков.')}</strong>
               <p style={{ margin: '6px 0 0' }}>
-                Нажмите <strong>«Снимок»</strong> выше, чтобы зафиксировать контрольную точку, или
-                продолжайте редактировать — автоснимки создаются периодически автоматически.
+                {t('Нажмите «Снимок» выше, чтобы зафиксировать контрольную точку, или продолжайте редактировать — автоснимки создаются периодически автоматически.')}
               </p>
             </div>
           ) : (
-            <div className="history-snapshots-list" role="list" aria-label="Сохранённые снимки версий">
+            <div className="history-snapshots-list" role="list" aria-label={t('Сохранённые снимки версий')}>
               {snapshots.map((snap) => {
                 const diff = computeDocumentDiffSummary(doc, snap.document);
                 const isRenaming = renamingId === snap.id;
@@ -475,11 +475,11 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                               className={`history-kind-badge is-${snap.kind}`}
                               title={
                                 snap.kind === 'manual'
-                                  ? 'Именной снимок (не удаляется автоматически)'
-                                  : 'Автоматический снимок'
+                                  ? t('Именной снимок (не удаляется автоматически)')
+                                  : t('Автоматический снимок')
                               }
                             >
-                              {snap.kind === 'manual' ? 'Именной' : 'Авто'}
+                              {snap.kind === 'manual' ? t('Именной') : t('Авто')}
                             </span>
                           </div>
                         )}
@@ -488,43 +488,43 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                           <Clock size={11} />
                           <span>{formatSnapshotDate(snap.createdAt)}</span>
                           <span>·</span>
-                          <span>{snap.nodeCount} узл.</span>
+                          <span>{format('{nodes} узл.', { nodes: snap.nodeCount })}</span>
                         </div>
 
                         <div className="history-snapshot-diff">
                           {diff.identical ? (
-                            <span className="history-diff-pill is-same">Совпадает с текущей</span>
+                            <span className="history-diff-pill is-same">{t('Совпадает с текущей')}</span>
                           ) : (
                             <>
                               {diff.addedNodes > 0 && (
                                 <span
                                   className="history-diff-pill is-added"
-                                  title="На текущей карте больше узлов, чем в этом снимке"
+                                  title={t('На текущей карте больше узлов, чем в этом снимке')}
                                 >
-                                  +{diff.addedNodes} нов.
+                                  {format('+{count} нов.', { count: diff.addedNodes })}
                                 </span>
                               )}
                               {diff.removedNodes > 0 && (
                                 <span
                                   className="history-diff-pill is-removed"
-                                  title="Узлов, присутствовавших в снимке и удалённых на текущей карте"
+                                  title={t('Узлов, присутствовавших в снимке и удалённых на текущей карте')}
                                 >
-                                  −{diff.removedNodes} уд.
+                                  {format('−{count} уд.', { count: diff.removedNodes })}
                                 </span>
                               )}
                               {diff.modifiedNodes > 0 && (
                                 <span
                                   className="history-diff-pill is-modified"
-                                  title="Изменённых узлов относительно этого снимка"
+                                  title={t('Изменённых узлов относительно этого снимка')}
                                 >
-                                  ~{diff.modifiedNodes} изм.
+                                  {format('~{count} изм.', { count: diff.modifiedNodes })}
                                 </span>
                               )}
                               {diff.addedNodes === 0 &&
                                 diff.removedNodes === 0 &&
                                 diff.modifiedNodes === 0 && (
                                   <span className="history-diff-pill is-modified">
-                                    Отличаются стиль / связи
+                                    {t('Отличаются стиль / связи')}
                                   </span>
                                 )}
                             </>
@@ -539,10 +539,10 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         className="btn history-action-restore"
                         disabled={diff.identical}
                         onClick={() => void handleRestoreSnapshot(snap)}
-                        title="Восстановить эту версию на холсте (запишется как 1 шаг Undo)"
+                        title={t('Восстановить эту версию на холсте (запишется как 1 шаг Undo)')}
                       >
                         <RotateCcw size={12} />
-                        <span>Восстановить</span>
+                        <span>{t('Восстановить')}</span>
                       </button>
 
                       {onForkSnapshotAsMap && (
@@ -550,10 +550,10 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                           type="button"
                           className="btn history-action-secondary"
                           onClick={() => void onForkSnapshotAsMap(snap)}
-                          title="Открыть этот снимок как отдельную новую карту в текущем пространстве"
+                          title={t('Открыть этот снимок как отдельную новую карту в текущем пространстве')}
                         >
                           <CopyPlus size={12} />
-                          <span>Копия</span>
+                          <span>{t('Копия')}</span>
                         </button>
                       )}
 
@@ -566,8 +566,8 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                           setRenamingId(snap.id);
                           setRenameDraft(snap.label);
                         }}
-                        title="Переименовать снимок (закрепит как именной)"
-                        aria-label={`Переименовать снимок ${snap.label}`}
+                        title={t('Переименовать снимок (закрепит как именной)')}
+                        aria-label={format('Переименовать снимок {label}', { label: snap.label })}
                       >
                         <Edit3 size={13} />
                       </button>
@@ -577,8 +577,8 @@ export const HistoryDrawer: React.FC<HistoryDrawerProps> = ({
                         className="icon-btn history-action-icon"
                         style={{ color: 'var(--danger)' }}
                         onClick={() => void handleDeleteSnapshot(snap.id)}
-                        title="Удалить снимок"
-                        aria-label={`Удалить снимок ${snap.label}`}
+                        title={t('Удалить снимок')}
+                        aria-label={format('Удалить снимок {label}', { label: snap.label })}
                       >
                         <Trash2 size={13} />
                       </button>

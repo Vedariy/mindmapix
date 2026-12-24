@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { noteShape, clusters, moveNote, pinNote, placeNotes, type Point } from './noteLayout';
 import './noteField.css';
 import type { NoteTools } from './NoteTools';
@@ -7,6 +8,7 @@ import type { NoteTools } from './NoteTools';
 type Note = { id: string; text: string };
 
 export function NoteField({ notes, tools }: { notes: Note[]; tools: NoteTools }) {
+  const { t } = useLanguage();
   const viewport = useRef<HTMLDivElement>(null);
   const [size, resize] = useState({ width: 900, height: 500 });
   const [pins, setPins] = useState<Record<string, Point>>({});
@@ -86,7 +88,7 @@ export function NoteField({ notes, tools }: { notes: Note[]; tools: NoteTools })
     dropAt(point.id, point.x, point.y);
   }, [layout, width, height, tools.incoming]);
   return (
-    <div ref={viewport} className="note-viewport" role="region" aria-label="Поле заметок">
+    <div ref={viewport} className="note-viewport" role="region" aria-label={t('Поле заметок')}>
       <div ref={plane} className="note-plane" style={{ height: extent }}>
         <svg aria-hidden="true">
           {groups.map((g) => (

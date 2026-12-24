@@ -43,6 +43,7 @@ import type {
 } from '../../core/plugins/types';
 import type { EditorController } from '../../core/store/editorStore';
 import { HorizonCompassGlyph } from '../common/IntentionGlyphs';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { useAppSettings } from '../../core/store/appSettingsStore';
 
 const PRESET_CONTEXT_SURFACES = [
@@ -90,6 +91,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
   onPublishFieldProposals,
   onClose,
 }) => {
+  const { t, format } = useLanguage();
   const doc = useStore(editor.store, (s) => s.doc);
   const assumptionStressTestNodeId = useStore(editor.store, (s) => s.assumptionStressTestNodeId);
   const localPreviewVariantByNodeId = useStore(
@@ -120,10 +122,10 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
     () =>
       localParticipant ?? {
         participantId: 'local-author',
-        name: doc.meta.author?.trim() || 'Автор',
+        name: doc.meta.author?.trim() || t('Автор'),
         color: '#0284c7',
       },
-    [localParticipant, doc.meta.author],
+    [localParticipant, doc.meta.author, t],
   );
 
   const localExistingFacet = useMemo(
@@ -135,7 +137,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
   const [customGoalDraft, setCustomGoalDraft] = useState(horizon?.customGoal ?? '');
   const [facetDraft, setFacetDraft] = useState(localExistingFacet?.lensNote ?? '');
   const [facetEditorOpen, setFacetEditorOpen] = useState(false);
-  const [contextDraft, setContextDraft] = useState('Повседневность');
+  const [contextDraft, setContextDraft] = useState(() => t('Повседневность'));
   const [titleDraft, setTitleDraft] = useState('');
   const [summaryDraft, setSummaryDraft] = useState('');
   const [showDormant, setShowDormant] = useState(false);
@@ -202,7 +204,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
         isAgent: fromFacet.participantKind === 'agent',
       };
     }
-    return { name: 'Участник', color: '#64748b', isAgent: false };
+    return { name: t('Участник'), color: '#64748b', isAgent: false };
   };
 
   useEffect(() => {
@@ -228,7 +230,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
     const visible = possibilities.filter((p) => showDormant || p.state !== 'dormant');
     const map = new Map<string, HorizonPossibility[]>();
     for (const p of visible) {
-      const key = p.contextSurface || 'Общий контекст';
+      const key = p.contextSurface || t('Общий контекст');
       const list = map.get(key);
       if (list) list.push(p);
       else map.set(key, [p]);
@@ -247,7 +249,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
     const text =
       resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation)
         .replace(/\s+/g, ' ')
-        .trim() || 'Узел';
+        .trim() || t('Узел');
     return { text, color: node.style.branchColor };
   };
 
@@ -256,7 +258,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
     const cleanTitle = titleDraft.trim();
     if (!cleanTitle) return;
     editor.addHorizonPossibility({
-      contextSurface: contextDraft.trim() || 'Общий контекст',
+      contextSurface: contextDraft.trim() || t('Общий контекст'),
       title: cleanTitle,
       summary: summaryDraft.trim() || undefined,
       sourceNodeIds: pickedNodeIds,
@@ -317,7 +319,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
       );
     } catch (err) {
       setProjectorError(
-        err instanceof Error ? err.message : 'Не удалось кристаллизовать Мы-Намерение',
+        err instanceof Error ? err.message : t('Не удалось кристаллизовать Мы-Намерение'),
       );
     } finally {
       setCrystallizingIntention(false);
@@ -363,14 +365,17 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
             id: createId({ entity: 'note', origin: 'crystallized', traits: ['free', 'note'] }),
             morphology: 'soil-seed',
             authorId: effectiveLocalParticipant.participantId,
-            authorName: 'Проверка опор (Red Team)',
+            authorName: t('Проверка опор (Red Team)'),
             authorKind: 'human',
             authorColor: '#d97706',
             anchorNodeId: anchorId,
             sourceNodeIds: focusIds,
-            title: `Скрытое допущение для «${card.title.slice(0, 36)}»: что должно остаться верным?`,
-            rationale:
+            title: format('Скрытое допущение для «{title}»: что должно остаться верным?', {
+              title: card.title.slice(0, 36),
+            }),
+            rationale: t(
               'Сформулируйте неявное условие среды, ресурсов или поведения людей, без которого эта цель теряет опору.',
+            ),
             createdAt: now,
           },
         ];
@@ -379,19 +384,23 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
       if (onPublishFieldProposals) {
         onPublishFieldProposals(proposals);
         setRedTeamStatusNote(
-          `Появилось ${proposals.length} эфирных побега в почве — привьёте вручную при необходимости`,
+          format('Появилось {count} эфирных побега в почве — привьёте вручную при необходимости', {
+            count: proposals.length,
+          }),
         );
       } else {
         for (const proposal of proposals) {
           editor.graftFieldProposal(proposal, { mode: 'plant-as-seed' });
         }
         setRedTeamStatusNote(
-          `Добавлено ${proposals.length} узлов проверки опор прямо в почву карты`,
+          format('Добавлено {count} узлов проверки опор прямо в почву карты', {
+            count: proposals.length,
+          }),
         );
       }
     } catch (err) {
       setProjectorError(
-        err instanceof Error ? err.message : 'Не удалось найти скрытые допущения',
+        err instanceof Error ? err.message : t('Не удалось найти скрытые допущения'),
       );
     } finally {
       setRedTeamBusyCardId(null);
@@ -405,12 +414,12 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
     try {
       const drafts = await primaryProjector.projectKnowledgeToContext({
         doc,
-        targetContext: contextDraft.trim() || 'Новый контекст',
+        targetContext: contextDraft.trim() || t('Новый контекст'),
         focusNodeIds: pickedNodeIds.length > 0 ? pickedNodeIds : undefined,
       });
       for (const d of drafts) {
         editor.addHorizonPossibility({
-          contextSurface: d.contextSurface || contextDraft.trim() || 'Новый контекст',
+          contextSurface: d.contextSurface || contextDraft.trim() || t('Новый контекст'),
           title: d.title,
           summary: d.summary,
           sourceNodeIds: d.sourceNodeIds,
@@ -418,7 +427,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
         });
       }
     } catch (err) {
-      setProjectorError(err instanceof Error ? err.message : 'Не удалось выполнить проекцию');
+      setProjectorError(err instanceof Error ? err.message : t('Не удалось выполнить проекцию'));
     } finally {
       setProjectingLoading(false);
     }
@@ -435,7 +444,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
       });
       setSuggestedContexts(items.map((i) => i.contextSurface).filter(Boolean));
     } catch (err) {
-      setProjectorError(err instanceof Error ? err.message : 'Не удалось предложить контексты');
+      setProjectorError(err instanceof Error ? err.message : t('Не удалось предложить контексты'));
     } finally {
       setProjectingLoading(false);
     }
@@ -444,7 +453,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
   return (
     <aside
       className="floating-panel horizon-surface-sheet"
-      aria-label="Поверхность Горизонта и Намерения"
+      aria-label={t('Поверхность Горизонта и Намерения')}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <header className="horizon-sheet-header">
@@ -454,10 +463,10 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
           </span>
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 13.5, fontWeight: 700, lineHeight: 1.2 }}>
-              Намерение и Горизонт
+              {t('Намерение и Горизонт')}
             </div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              Проекция знаний на контексты и образы будущего
+              {t('Проекция знаний на контексты и образы будущего')}
             </div>
           </div>
         </div>
@@ -468,10 +477,10 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
               className="btn"
               style={{ height: 27, fontSize: 11.5, padding: '0 8px' }}
               onClick={onOpenRootsPopover}
-              title="Посмотреть или привить питающие корни из других карт"
+              title={t('Посмотреть или привить питающие корни из других карт')}
             >
               <Sprout size={13} />
-              <span>Корни ({doc.meta.rootOrigins?.length ?? 0})</span>
+              <span>{format('Корни ({count})', { count: doc.meta.rootOrigins?.length ?? 0 })}</span>
             </button>
           )}
           <button
@@ -479,8 +488,8 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
             className="icon-btn"
             style={{ height: 28, minWidth: 28, padding: '0 6px' }}
             onClick={onClose}
-            title="Закрыть панель Горизонта"
-            aria-label="Закрыть панель Горизонта"
+            title={t('Закрыть панель Горизонта')}
+            aria-label={t('Закрыть панель Горизонта')}
           >
             <X size={15} />
           </button>
@@ -505,8 +514,8 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
               style={{ margin: 0 }}
             >
               {isCollectiveCircle
-                ? 'Мы-Намерение (общее ядро поля)'
-                : 'Намерение (исходный вектор интереса)'}
+                ? t('Мы-Намерение (общее ядро поля)')
+                : t('Намерение (исходный вектор интереса)')}
             </label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               {canCrystallizeIntention && (
@@ -516,9 +525,11 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                   className="horizon-text-link"
                   disabled={crystallizingIntention}
                   onClick={() => void handleCrystallizeWeIntention()}
-                  title="Синтезировать общее Мы-Намерение из личных граней участников и структуры карты без авто-перезаписи"
+                  title={t(
+                    'Синтезировать общее Мы-Намерение из личных граней участников и структуры карты без авто-перезаписи',
+                  )}
                 >
-                  {crystallizingIntention ? '✦ Синтез…' : '✦ Кристаллизовать'}
+                  {crystallizingIntention ? t('✦ Синтез…') : t('✦ Кристаллизовать')}
                 </button>
               )}
               {canCrystallizeOffline && (
@@ -528,22 +539,24 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                   className="horizon-text-link"
                   disabled={crystallizingIntention}
                   onClick={() => void handleCrystallizeWeIntention()}
-                  title="Собрать варианты Намерения локально по структуре карты и граням (0 токенов, офлайн)"
+                  title={t(
+                    'Собрать варианты Намерения локально по структуре карты и граням (0 токенов, офлайн)',
+                  )}
                 >
-                  Собрать из карты
+                  {t('Собрать из карты')}
                 </button>
               )}
               <button
                 type="button"
                 className="horizon-text-link"
                 onClick={() => setFacetEditorOpen((v) => !v)}
-                title="Обозначить личный ракурс или грань внимания внутри общего поля"
+                title={t('Обозначить личный ракурс или грань внимания внутри общего поля')}
               >
                 {localExistingFacet
                   ? facetEditorOpen
-                    ? 'Скрыть грань'
-                    : 'Моя грань ✎'
-                  : '+ Моя грань'}
+                    ? t('Скрыть грань')
+                    : t('Моя грань ✎')
+                  : t('+ Моя грань')}
               </button>
             </div>
           </div>
@@ -551,7 +564,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
             id="horizon-intention-input"
             type="text"
             className="horizon-input"
-            placeholder="Например: Разобраться, как устроены блокчейн и криптовалюты…"
+            placeholder={t('Например: Разобраться, как устроены блокчейн и криптовалюты…')}
             value={intentionDraft}
             onChange={(e) => setIntentionDraft(e.target.value)}
             onBlur={() => editor.setMapIntention(intentionDraft)}
@@ -586,7 +599,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                   color: 'var(--text-secondary)',
                 }}
               >
-                <span>✦ Предложенные формулировки Мы-Намерения:</span>
+                <span>{t('✦ Предложенные формулировки Мы-Намерения:')}</span>
                 <button
                   type="button"
                   className="horizon-text-link"
@@ -595,7 +608,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                     setHorizonSpotlightNodeIds(null);
                   }}
                 >
-                  Скрыть
+                  {t('Скрыть')}
                 </button>
               </div>
 
@@ -637,7 +650,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                         setIntentionDraft(cand.intention);
                       }}
                     >
-                      ✎ В поле
+                      {t('✎ В поле')}
                     </button>
                     <button
                       type="button"
@@ -651,7 +664,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                         setHorizonSpotlightNodeIds(null);
                       }}
                     >
-                      <Check size={11} /> Принять
+                      <Check size={11} /> {t('Принять')}
                     </button>
                   </div>
                 </div>
@@ -692,12 +705,12 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                         <span className="horizon-root-tag-text">
                           {facet.participantKind === 'agent' ? '✦ ' : ''}
                           <b>{facet.participantName}:</b>{' '}
-                          {facet.lensNote || facet.opticId || 'в круге'}
+                          {facet.lensNote || facet.opticId || t('в круге')}
                         </span>
                         {isMine && (
                           <button
                             type="button"
-                            aria-label="Убрать мою грань намерения"
+                            aria-label={t('Убрать мою грань намерения')}
                             onClick={(e) => {
                               e.stopPropagation();
                               setFacetDraft('');
@@ -717,9 +730,11 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
               {facetEditorOpen && (
                 <input
                   type="text"
-                  aria-label="Личная грань намерения"
+                  aria-label={t('Личная грань намерения')}
                   className="horizon-input"
-                  placeholder="Мой ракурс в поле (например: Архитектура, Экономика и риски, Оптика ТРИЗ)…"
+                  placeholder={t(
+                    'Мой ракурс в поле (например: Архитектура, Экономика и риски, Оптика ТРИЗ)…',
+                  )}
                   value={facetDraft}
                   onChange={(e) => setFacetDraft(e.target.value)}
                   onBlur={() => {
@@ -750,7 +765,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
               }}
             >
               <span className="horizon-field-label" style={{ margin: 0 }}>
-                Текущая Цель (выбранный ориентир на Горизонте)
+                {t('Текущая Цель (выбранный ориентир на Горизонте)')}
               </span>
               {activeGoal && (
                 <button
@@ -762,7 +777,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                     setCustomGoalDraft('');
                   }}
                 >
-                  Снять фокус
+                  {t('Снять фокус')}
                 </button>
               )}
             </div>
@@ -773,16 +788,18 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ fontSize: 12.5, fontWeight: 650 }}>{activeGoal.label}</div>
                   <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    Контекст: {activeGoal.possibility.contextSurface}
+                    {format('Контекст: {context}', {
+                      context: t(activeGoal.possibility.contextSurface),
+                    })}
                   </div>
                 </div>
               </div>
             ) : (
               <input
                 type="text"
-                aria-label="Своя формулировка цели"
+                aria-label={t('Своя формулировка цели')}
                 className="horizon-input"
-                placeholder="Необязательно — можно выбрать из карточек Горизонта ниже…"
+                placeholder={t('Необязательно — можно выбрать из карточек Горизонта ниже…')}
                 value={customGoalDraft}
                 onChange={(e) => setCustomGoalDraft(e.target.value)}
                 onBlur={() => editor.setMapCustomGoal(customGoalDraft)}
@@ -808,7 +825,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
             }}
           >
             <span className="horizon-field-label" style={{ margin: 0 }}>
-              Поверхность контекста для проекции
+              {t('Поверхность контекста для проекции')}
             </span>
             {primaryProjector?.suggestContextSurfaces && (
               <button
@@ -817,13 +834,13 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                 disabled={projectingLoading}
                 onClick={() => void handleSuggestContexts()}
               >
-                ✧ Предложить контексты
+                {t('✧ Предложить контексты')}
               </button>
             )}
           </div>
 
           <div className="horizon-context-chips">
-            {[...PRESET_CONTEXT_SURFACES, ...suggestedContexts]
+            {[...PRESET_CONTEXT_SURFACES.map((c) => t(c)), ...suggestedContexts]
               .filter((v, idx, arr) => arr.indexOf(v) === idx)
               .map((ctxName) => (
                 <button
@@ -840,10 +857,10 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
 
           <input
             type="text"
-            aria-label="Контекст проекции"
+            aria-label={t('Контекст проекции')}
             className="horizon-input"
             style={{ marginTop: 6 }}
-            placeholder="Контекст (например: Садовое сообщество, Быт, Монетизация)…"
+            placeholder={t('Контекст (например: Садовое сообщество, Быт, Монетизация)…')}
             value={contextDraft}
             onChange={(e) => setContextDraft(e.target.value)}
           />
@@ -860,17 +877,21 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
               }}
             >
               <span className="horizon-field-label" style={{ margin: 0 }}>
-                Питающие ветки карты ({pickedNodeIds.length})
+                {format('Питающие ветки карты ({count})', { count: pickedNodeIds.length })}
               </span>
               <button
                 type="button"
                 className={`popup-chip ${pickingRootNodes ? 'active' : ''}`}
                 style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                 onClick={onTogglePickingRootNodes}
-                title="Кликайте по веткам на холсте, чтобы добавить или убрать их из корней возможности"
+                title={t(
+                  'Кликайте по веткам на холсте, чтобы добавить или убрать их из корней возможности',
+                )}
               >
                 <Crosshair size={11} />
-                <span>{pickingRootNodes ? 'Готово (клик на холсте)' : 'Добрать на холсте'}</span>
+                <span>
+                  {pickingRootNodes ? t('Готово (клик на холсте)') : t('Добрать на холсте')}
+                </span>
               </button>
             </div>
 
@@ -888,7 +909,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                       <span className="horizon-root-tag-text">{info.text}</span>
                       <button
                         type="button"
-                        aria-label={`Убрать корень ${info.text}`}
+                        aria-label={format('Убрать корень {text}', { text: info.text })}
                         onClick={() =>
                           onChangePickedNodeIds(pickedNodeIds.filter((id) => id !== nid))
                         }
@@ -901,27 +922,27 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
               </div>
             ) : (
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                Опирается на всю карту целиком (или выделите конкретные ветки)
+                {t('Опирается на всю карту целиком (или выделите конкретные ветки)')}
               </div>
             )}
           </div>
 
           <input
             type="text"
-            aria-label="Образ возможности"
+            aria-label={t('Образ возможности')}
             className="horizon-input"
             style={{ marginTop: 8 }}
-            placeholder="Что становится возможным в этом контексте?"
+            placeholder={t('Что становится возможным в этом контексте?')}
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
           />
 
           <input
             type="text"
-            aria-label="Краткое пояснение возможности"
+            aria-label={t('Краткое пояснение возможности')}
             className="horizon-input"
             style={{ marginTop: 5 }}
-            placeholder="Краткая гипотеза или заметка (необязательно)…"
+            placeholder={t('Краткая гипотеза или заметка (необязательно)…')}
             value={summaryDraft}
             onChange={(e) => setSummaryDraft(e.target.value)}
           />
@@ -948,7 +969,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
               disabled={!titleDraft.trim()}
             >
               <Plus size={14} />
-              <span>На Горизонт</span>
+              <span>{t('На Горизонт')}</span>
             </button>
 
             {primaryProjector && (
@@ -958,10 +979,10 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                 style={{ height: 31, fontSize: 12 }}
                 disabled={projectingLoading}
                 onClick={() => void handleRunProjector()}
-                title={primaryProjector.label}
+                title={t(primaryProjector.label)}
               >
                 <Sparkles size={13} style={{ color: 'var(--accent)' }} />
-                <span>{projectingLoading ? 'Проекция…' : 'Преломить ✧'}</span>
+                <span>{projectingLoading ? t('Проекция…') : t('Преломить ✧')}</span>
               </button>
             )}
           </div>
@@ -978,7 +999,9 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
             }}
           >
             <span className="horizon-field-label" style={{ margin: 0 }}>
-              Поверхность Горизонта ({possibilities.filter((p) => p.state !== 'dormant').length})
+              {format('Поверхность Горизонта ({count})', {
+                count: possibilities.filter((p) => p.state !== 'dormant').length,
+              })}
             </span>
             {dormantCount > 0 && (
               <button
@@ -986,7 +1009,9 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                 className="horizon-text-link"
                 onClick={() => setShowDormant((v) => !v)}
               >
-                {showDormant ? 'Скрыть тень' : `В тени (${dormantCount})`}
+                {showDormant
+                  ? t('Скрыть тень')
+                  : format('В тени ({count})', { count: dormantCount })}
               </button>
             )}
           </div>
@@ -995,15 +1020,16 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
             <div className="horizon-empty-hint">
               <Compass size={20} style={{ opacity: 0.45 }} />
               <div>
-                Горизонт пока чист. Приложите знания этой карты к новому контексту выше, чтобы
-                зафиксировать открывшиеся возможности.
+                {t(
+                  'Горизонт пока чист. Приложите знания этой карты к новому контексту выше, чтобы зафиксировать открывшиеся возможности.',
+                )}
               </div>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {groupedByContext.map(([ctxSurface, items]) => (
                 <div key={ctxSurface} className="horizon-context-group">
-                  <div className="horizon-context-group-title">{ctxSurface}</div>
+                  <div className="horizon-context-group-title">{t(ctxSurface)}</div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {items.map((card) => {
                       const isFocused =
@@ -1021,8 +1047,12 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                       }));
                       const resonanceTooltip =
                         resonatingVisuals.length > 0
-                          ? `В резонансе: ${resonatingVisuals.map((v) => v.name).join(', ')}`
-                          : 'Отметить созвучие своей орбитой присутствия (без голосования баллами)';
+                          ? format('В резонансе: {names}', {
+                              names: resonatingVisuals.map((v) => v.name).join(', '),
+                            })
+                          : t(
+                              'Отметить созвучие своей орбитой присутствия (без голосования баллами)',
+                            );
 
                       return (
                         <div
@@ -1053,7 +1083,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                             <div style={{ fontSize: 12.5, fontWeight: 650, lineHeight: 1.3 }}>
                               {card.title}
                             </div>
-                            {isFocused && <span className="badge">✧ Цель</span>}
+                            {isFocused && <span className="badge">{t('✧ Цель')}</span>}
                             {isSprouted && !isFocused && (
                               <span
                                 className="badge"
@@ -1062,7 +1092,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                                   color: '#10b981',
                                 }}
                               >
-                                🌱 Росток
+                                {t('🌱 Росток')}
                               </span>
                             )}
                           </div>
@@ -1086,8 +1116,10 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                             >
                               <ShieldAlert size={13} style={{ flexShrink: 0 }} />
                               <span>
-                                <strong>Теряет опору</strong> при отказе от допущения «
-                                {doc.nodes[stressImpact.testedNodeId]?.text ?? 'узел'}»
+                                <strong>{t('Теряет опору')}</strong>{' '}
+                                {format('при отказе от допущения «{text}»', {
+                                  text: doc.nodes[stressImpact.testedNodeId]?.text ?? t('узел'),
+                                })}
                                 {isFocused ? ' (Keystone Assumption)' : ''}
                               </span>
                             </div>
@@ -1135,10 +1167,10 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                             >
                               {isFocused ? (
                                 <>
-                                  <Check size={11} /> Цель
+                                  <Check size={11} /> {t('Цель')}
                                 </>
                               ) : (
-                                'Сделать целью'
+                                t('Сделать целью')
                               )}
                             </button>
 
@@ -1186,7 +1218,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                                   ))}
                                 </span>
                               ) : (
-                                <span>Созвучно</span>
+                                <span>{t('Созвучно')}</span>
                               )}
                             </button>
 
@@ -1197,7 +1229,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                                 style={{ fontSize: 11 }}
                                 onClick={() => onOpenSpawnedMap(card.spawnedMapId!)}
                               >
-                                <span>Открыть росток</span>
+                                <span>{t('Открыть росток')}</span>
                                 <ArrowUpRight size={11} />
                               </button>
                             ) : (
@@ -1210,7 +1242,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                                 }
                               >
                                 <Sprout size={11} />
-                                <span>Прорастить ✧</span>
+                                <span>{t('Прорастить ✧')}</span>
                               </button>
                             )}
 
@@ -1221,14 +1253,16 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                                 className="popup-chip"
                                 style={{ fontSize: 11 }}
                                 disabled={redTeamBusyCardId === card.id}
-                                title="System 2 Red Team: найти 1–2 упущенных скрытых допущения в эфирном слое почвы"
+                                title={t(
+                                  'System 2 Red Team: найти 1–2 упущенных скрытых допущения в эфирном слое почвы',
+                                )}
                                 onClick={() => void handleFindHiddenAssumptions(card)}
                               >
                                 <ShieldAlert size={11} />
                                 <span>
                                   {redTeamBusyCardId === card.id
-                                    ? 'Ищем льдину…'
-                                    : 'Найти скрытое допущение'}
+                                    ? t('Ищем льдину…')
+                                    : t('Найти скрытое допущение')}
                                 </span>
                               </button>
                             )}
@@ -1238,7 +1272,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                                 type="button"
                                 className="icon-btn"
                                 style={{ height: 24, minWidth: 24, padding: '0 4px' }}
-                                title={isDormant ? 'Вернуть из тени' : 'Увести в тень'}
+                                title={isDormant ? t('Вернуть из тени') : t('Увести в тень')}
                                 onClick={() =>
                                   editor.updateHorizonPossibility(card.id, {
                                     state: isDormant ? 'latent' : 'dormant',
@@ -1251,7 +1285,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                                 type="button"
                                 className="icon-btn"
                                 style={{ height: 24, minWidth: 24, padding: '0 4px' }}
-                                title="Удалить карточку возможности"
+                                title={t('Удалить карточку возможности')}
                                 onClick={() => editor.removeHorizonPossibility(card.id)}
                               >
                                 <Trash2 size={12} />
@@ -1261,9 +1295,11 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
 
                           {isSproutExpanded && (
                             <div className="horizon-sprout-drawer">
-                              <div className="horizon-field-label">Целевое пространство</div>
+                              <div className="horizon-field-label">
+                                {t('Целевое пространство')}
+                              </div>
                               <select
-                                aria-label="Целевое пространство для новой карты"
+                                aria-label={t('Целевое пространство для новой карты')}
                                 className="horizon-input"
                                 value={sproutWorkspaceId}
                                 onChange={(e) => setSproutWorkspaceId(e.target.value)}
@@ -1276,22 +1312,22 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                               </select>
 
                               <div className="horizon-field-label" style={{ marginTop: 6 }}>
-                                Способ посева питающих корней
+                                {t('Способ посева питающих корней')}
                               </div>
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 {(
                                   [
                                     {
                                       id: 'soil-leaflets',
-                                      label: 'Семенами-листками в почву холста',
+                                      label: t('Семенами-листками в почву холста'),
                                     },
                                     {
                                       id: 'initial-branches',
-                                      label: 'Стартовыми органическими ветвями',
+                                      label: t('Стартовыми органическими ветвями'),
                                     },
                                     {
                                       id: 'roots-only',
-                                      label: 'Чистый холст + корневой мост в шапке',
+                                      label: t('Чистый холст + корневой мост в шапке'),
                                     },
                                   ] as Array<{ id: SeedPlantingMode; label: string }>
                                 ).map((opt) => (
@@ -1330,7 +1366,7 @@ export const HorizonSurfaceSheet: React.FC<HorizonSurfaceSheetProps> = ({
                                 }}
                               >
                                 <Sprout size={13} />
-                                <span>Создать связанное пространство →</span>
+                                <span>{t('Создать связанное пространство →')}</span>
                               </button>
                             </div>
                           )}

@@ -11,6 +11,7 @@ import { BedDouble, MapPin, Ticket, Wallet } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { EpistemicOpticDescriptor } from '../../core/plugins/types';
 import type { WorkspaceViewMode } from '../../core/model/types';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import './viewHints.css';
 
 type Mode = WorkspaceViewMode | 'optics';
@@ -28,7 +29,7 @@ const hints: Record<Mode, string> = {
 };
 
 const colors = ['#55ceff', '#a99aff', '#62dfbf', '#ffb575'];
-function Preview({ mode }: { mode: Mode }) {
+function Preview({ mode, t }: { mode: Mode; t: (label: string) => string }) {
   return (
     <svg
       className="view-hint-art"
@@ -51,10 +52,10 @@ function Preview({ mode }: { mode: Mode }) {
           ))}
           <circle r="16" fill="#46577b" />
           <text x="-84" y="-19">
-            Билеты
+            {t('Билеты')}
           </text>
           <text x="85" y="27">
-            Отель
+            {t('Отель')}
           </text>
         </g>
       ) : mode === 'optics' ? (
@@ -79,10 +80,10 @@ function Preview({ mode }: { mode: Mode }) {
                 opacity=".12"
               />
               <text y="-3" fontWeight="bold" fill={colors[i]}>
-                {name}
+                {t(name)}
               </text>
               <text y="12">
-                {['Мои желания', 'Факты', 'Общие планы', 'Условия'][i]}
+                {t(['Мои желания', 'Факты', 'Общие планы', 'Условия'][i]!)}
               </text>
             </g>
           ))}
@@ -115,7 +116,7 @@ function Preview({ mode }: { mode: Mode }) {
                 fillOpacity=".18"
               />
               <text x={x} y={y + 4}>
-                {label}
+                {t(label)}
               </text>
             </g>
           ))}
@@ -152,7 +153,7 @@ function Preview({ mode }: { mode: Mode }) {
                 fill={color}
                 fillOpacity=".12"
               />
-              <text y="4">{label}</text>
+              <text y="4">{t(label)}</text>
             </g>
           ))}
         </>
@@ -188,11 +189,11 @@ function Preview({ mode }: { mode: Mode }) {
             fill="#182844"
           />
           <text x="140" y="60" fontWeight="bold">
-            Поездка
+            {t('Поездка')}
           </text>
           <MapPin x="13" y="11" size={15} color={colors[0]} />
           <text x="58" y="23">
-            Маршрут
+            {t('Маршрут')}
           </text>
           <rect
             x="191"
@@ -206,7 +207,7 @@ function Preview({ mode }: { mode: Mode }) {
           />
           <Ticket x="198" y="16" size={15} color={colors[1]} />
           <text x="240" y="27">
-            Билеты
+            {t('Билеты')}
           </text>
           <rect
             x="11"
@@ -220,11 +221,11 @@ function Preview({ mode }: { mode: Mode }) {
           />
           <BedDouble x="19" y="78" size={16} color={colors[2]} />
           <text x="59" y="90">
-            Отель
+            {t('Отель')}
           </text>
           <Wallet x="202" y="73" size={15} color={colors[3]} />
           <text x="244" y="86">
-            Бюджет
+            {t('Бюджет')}
           </text>
         </>
       )}
@@ -250,6 +251,7 @@ export function ViewHintButton({
   onClick,
   ...props
 }: Props) {
+  const { t } = useLanguage();
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -387,13 +389,13 @@ export function ViewHintButton({
                 {optic.hint.art}
               </svg>
             ) : (
-              !optic && <Preview mode={mode} />
+              !optic && <Preview mode={mode} t={t} />
             )}
-            <strong>{heading}</strong>
+            <strong>{t(heading)}</strong>
             <p>
               {optic
-                ? (optic.hint?.explanation ?? optic.description)
-                : hints[mode]}
+                ? t(optic.hint?.explanation ?? optic.description ?? '')
+                : t(hints[mode])}
             </p>
             {detail && <small>{detail}</small>}
           </div>,

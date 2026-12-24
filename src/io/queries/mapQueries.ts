@@ -469,6 +469,7 @@ export function useExtractSubtreeToSubmapMutation() {
       sourceDoc: MapDocument;
       nodeId: string;
       sourceAssetBlobs?: Record<string, Uint8Array>;
+      parentNodeIdOverride?: string;
     }) => {
       const bundle = createSubmapFromNode(params);
       await mapRepository.saveMap(bundle.document, bundle.assetBlobs);

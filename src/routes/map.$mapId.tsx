@@ -4,6 +4,7 @@ import { useStore } from '@tanstack/react-store';
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { KeyRound, LockKeyhole, LogOut, Save } from 'lucide-react';
 import { remember, returning } from '../components/dashboard/universeModel';
+import { CanvasMinimap } from '../components/canvas/CanvasMinimap';
 import { MindMapCanvas } from '../components/canvas/MindMapCanvas';
 import { useRegisteredFileViewers } from '../core/plugins/registry';
 import { markdownSource } from '../components/inspector/markdownNote';
@@ -38,6 +39,11 @@ import {
 import { NarrativeThreadSplitPane } from '../components/viewer/NarrativeThreadSplitPane';
 import { ReferenceMapSplitPane } from '../components/viewer/ReferenceMapSplitPane';
 import {
+  doesMapOverflowViewport,
+  resolveNextMinimapModeOnToggle,
+  shouldShowMinimap,
+} from '../core/geometry/minimap';
+import {
   VISUAL_VIEWPORT_ZOOM_THRESHOLD,
   getBrowserVisualViewportScale,
   shouldAllowBrowserPinchZoomOut,
@@ -48,7 +54,12 @@ import {
   resolveEffectiveMapTitle,
 } from '../core/model/document';
 import { isDarkBackgroundColor, isDarkThemeId } from '../core/model/palettes';
-import { buildMapBreadcrumbs, createForkSproutMap } from '../core/model/submap';
+import { formatMessage, useLanguage } from '../core/model/interfaceLanguage';
+import {
+  buildMapBreadcrumbs,
+  createForkSproutMap,
+  resolvePortalOriginCrumb,
+} from '../core/model/submap';
 import {
   type AttachedFile,
   DEFAULT_WORKSPACE_ID,
@@ -77,12 +88,14 @@ import {
 } from '../core/store/adminTuningStore';
 import {
   appSettingsStore,
+  updateAppSettings,
   useAppSettings,
   useResolvedUiDark,
 } from '../core/store/appSettingsStore';
 import {
   createEditorStore,
   getVisibleMapPaneSize,
+  resolveInheritedChildKind,
   resolveVisibleCanvasLocalCenter,
 } from '../core/store/editorStore';
 import { exportDocumentToOpml } from '../io/exporters/opmlExporter';
@@ -136,6 +149,8 @@ export interface MapEditorSearch {
   panel?: 'style' | 'content';
   guide?: string;
   horizon?: string;
+  from?: string;
+  fromNode?: string;
 }
 
 function searchText(value: unknown): string | undefined {
@@ -151,6 +166,8 @@ export const mapEditorRoute = createRoute({
     panel: search.panel === 'content' || search.panel === 'style' ? search.panel : undefined,
     guide: searchText(search.guide),
     horizon: searchText(search.horizon),
+    from: searchText(search.from),
+    fromNode: searchText(search.fromNode),
   }),
   component: MapEditorRoutePage,
 });
@@ -176,6 +193,7 @@ function MapEditorRoutePage(): React.ReactElement {
 }
 
 function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
+  const { t, format } = useLanguage();
   const search = mapEditorRoute.useSearch();
   const navigate = useNavigate();
   const returnHome = useCallback(() => {
@@ -225,7 +243,10 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const [editor] = useState(() =>
     createEditorStore(bundle?.document, (count) =>
       window.confirm(
-        `Сохранённых составов с этим материалом — ${count}. После удаления подписи останутся в них. Убрать выдержки можно в панели «Мысли». Удалить выбранное?`,
+        formatMessage(
+          'Сохранённых составов с этим материалом — {count}. После удаления подписи останутся в них. Убрать выдержки можно в панели «Мысли». Удалить выбранное?',
+          { count },
+        ),
       ),
     ),
   );
@@ -387,7 +408,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
             },
           });
           if (handled) {
-            flashDiskFeedback(`На холсте: ${entryFile.name}`);
+            flashDiskFeedback(format('На холсте: {name}', { name: entryFile.name }));
             return;
           }
         }
@@ -426,9 +447,9 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           },
         ],
       });
-      flashDiskFeedback(`На холсте: ${entryFile.name}`);
+      flashDiskFeedback(format('На холсте: {name}', { name: entryFile.name }));
     },
-    [editor, flashDiskFeedback, handleOpenAttachedFiles],
+    [editor, flashDiskFeedback, format, handleOpenAttachedFiles],
   );
 
   // Закрытие сплит-просмотра файла по Esc (когда не редактируется текст)
@@ -524,6 +545,15 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     uiIsDark || isDarkThemeId(docThemeId) || isDarkBackgroundColor(docBgColor);
 
   const breadcrumbs = buildMapBreadcrumbs(mapId, allMaps, docTitle);
+  const portalOrigin = resolvePortalOriginCrumb({
+    currentMapId: mapId,
+    currentWorkspaceId: docWorkspaceId,
+    fromMapId: search.from,
+    fromNodeId: search.fromNode,
+    maps: allMaps,
+    workspaces: allWorkspaces,
+    breadcrumbs,
+  });
   const currentWorkspace = allWorkspaces.find((w) => w.id === docWorkspaceId);
   const workspaceSiblingMaps = allMaps.filter(
     (m) => (m.workspaceId ?? DEFAULT_WORKSPACE_ID) === docWorkspaceId,
@@ -694,7 +724,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       ) {
         lastAutoSnapshotAtRef.current = nowMs;
         await mapRepository.saveSnapshot(currentDoc, {
-          label: 'Автоснимок',
+          label: t('Автоснимок'),
           kind: 'auto',
         });
         setSnapshotsRevision((r) => r + 1);
@@ -717,7 +747,9 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const handleForkSnapshotAsMap = useCallback(
     async (snapshot: MapSnapshot) => {
       if (isSafeMode) {
-        flashDiskFeedback('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)');
+        flashDiskFeedback(
+          t('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)'),
+        );
         return;
       }
       const blobs = collectAllAssetBlobs();
@@ -748,7 +780,11 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   );
 
   const handleOpenLinkedMap = useCallback(
-    async (targetMapId: string, focusNodeId?: string) => {
+    async (
+      targetMapId: string,
+      focusNodeId?: string,
+      options?: { isReturnJump?: boolean; recordPortalOrigin?: boolean },
+    ) => {
       const currentDoc = editor.store.state.doc;
       if (currentDoc.id === targetMapId) {
         if (focusNodeId && currentDoc.nodes[focusNodeId]) {
@@ -760,7 +796,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       if (isSafeMode) {
         if (
           safeSession?.dirty &&
-          !window.confirm('Есть несохранённые правки в Сейф-режиме. Перейти к другой карте?')
+          !window.confirm(t('Есть несохранённые правки в Сейф-режиме. Перейти к другой карте?'))
         ) {
           return;
         }
@@ -773,6 +809,23 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         );
         void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
       }
+      const shouldRecordOrigin =
+        !options?.isReturnJump && options?.recordPortalOrigin !== false;
+      const targetAlreadyHasCurrentInBreadcrumbs = shouldRecordOrigin
+        ? buildMapBreadcrumbs(targetMapId, allMaps).some((b) => b.id === currentDoc.id)
+        : true;
+      const selectedId = editor.store.state.selectedNodeId;
+      const portalNodeId =
+        shouldRecordOrigin && !targetAlreadyHasCurrentInBreadcrumbs
+          ? selectedId && currentDoc.nodes[selectedId]?.attachments.linkedMapId === targetMapId
+            ? selectedId
+            : Object.values(currentDoc.nodes).find(
+                (n) => n.attachments.linkedMapId === targetMapId,
+              )?.id
+          : undefined;
+      const nextFrom =
+        shouldRecordOrigin && !targetAlreadyHasCurrentInBreadcrumbs ? currentDoc.id : undefined;
+
       setFilePreview(null);
       setReferenceSplit(null);
       setHorizonOpen(false);
@@ -781,10 +834,15 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       await navigate({
         to: '/map/$mapId',
         params: { mapId: targetMapId },
-        search: ({ view }) => ({ view, focus: focusNodeId }),
+        search: ({ view }) => ({
+          view,
+          focus: focusNodeId,
+          from: nextFrom,
+          fromNode: nextFrom ? portalNodeId : undefined,
+        }),
       });
     },
-    [editor, navigate, queryClient],
+    [allMaps, editor, navigate, queryClient],
   );
 
   const handleSendNodesToHorizon = useCallback((nodeIds: string[]) => {
@@ -811,7 +869,9 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       plantingMode: SeedPlantingMode;
     }) => {
       if (isSafeMode) {
-        flashDiskFeedback('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)');
+        flashDiskFeedback(
+          t('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)'),
+        );
         return;
       }
       const sourceDoc = editor.store.state.doc;
@@ -845,7 +905,9 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const handleSproutForkVariant = useCallback(
     async (parentNodeId: string, variantId: string) => {
       if (isSafeMode) {
-        flashDiskFeedback('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)');
+        flashDiskFeedback(
+          t('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)'),
+        );
         return;
       }
       const sourceDoc = editor.store.state.doc;
@@ -874,6 +936,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const handleOpenReferenceSplit = useCallback(
     (req: ReferenceMapSplitRequest) => {
       setFilePreview(null);
+      setWebResource(null);
       setInspectorOpen(false);
       editor.setNarrativeSplitOpen(false);
       setReferenceSplit(req);
@@ -881,10 +944,32 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     [editor],
   );
 
+  const handleOpenLinkedMapInSplit = useCallback(
+    (params: { linkedMapId: string; linkedMapTitle?: string; portalNodeId: string }) => {
+      const targetSummary = allMaps.find((m) => m.id === params.linkedMapId);
+      const targetWsId = targetSummary?.workspaceId ?? DEFAULT_WORKSPACE_ID;
+      const targetWs =
+        targetWsId !== docWorkspaceId
+          ? allWorkspaces.find((w) => w.id === targetWsId)
+          : undefined;
+      handleOpenReferenceSplit({
+        sourceMapId: params.linkedMapId,
+        sourceMapTitle: targetSummary?.title ?? params.linkedMapTitle ?? t('Подкарта'),
+        highlightNodeIds: [],
+        mode: 'portal',
+        workspaceName: targetWs?.name,
+        workspaceColor: targetWs?.color,
+      });
+    },
+    [allMaps, allWorkspaces, docWorkspaceId, handleOpenReferenceSplit],
+  );
+
   const handleExtractSubmap = useCallback(
     async (nodeId: string, clearChildren: boolean) => {
       if (isSafeMode) {
-        flashDiskFeedback('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)');
+        flashDiskFeedback(
+          t('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)'),
+        );
         return;
       }
       const sourceDoc = editor.store.state.doc;
@@ -903,7 +988,46 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         search: ({ view }) => ({ view }),
       });
     },
-    [collectAllAssetBlobs, editor, extractSubmapMutation, navigate],
+    [collectAllAssetBlobs, editor, extractSubmapMutation, flashDiskFeedback, isSafeMode, navigate],
+  );
+
+  const handleNestCentralAsSubmap = useCallback(
+    async (sourceCentralId: string, targetParentId: string) => {
+      if (isSafeMode) {
+        flashDiskFeedback(
+          t('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)'),
+        );
+        return;
+      }
+      const sourceDoc = editor.store.state.doc;
+      if (
+        sourceDoc.rootIds.length <= 1 ||
+        !sourceDoc.rootIds.includes(sourceCentralId) ||
+        !sourceDoc.nodes[targetParentId]
+      ) {
+        return;
+      }
+      const portalNodeId = createId({ entity: 'node', origin: 'submap', traits: ['box'] });
+      const sourceBlobs = collectAllAssetBlobs();
+      const subDoc = await extractSubmapMutation.mutateAsync({
+        sourceDoc,
+        nodeId: sourceCentralId,
+        sourceAssetBlobs: sourceBlobs,
+        parentNodeIdOverride: portalNodeId,
+      });
+      const createdPortalId = editor.replaceCentralIdeaWithSubmapPortal(
+        sourceCentralId,
+        targetParentId,
+        subDoc.id,
+        subDoc.meta.title,
+        { portalNodeId },
+      );
+      if (createdPortalId) {
+        await mapRepository.saveMap(editor.store.state.doc);
+        flashDiskFeedback(format('Вложена подкарта «{title}»', { title: subDoc.meta.title }));
+      }
+    },
+    [collectAllAssetBlobs, editor, extractSubmapMutation, flashDiskFeedback, isSafeMode],
   );
 
   const flushActiveEditAndGetDoc = useCallback(() => {
@@ -929,9 +1053,9 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   const confirmPlainExport = useCallback(() => {
     if (!isSafeMode) return true;
     return window.confirm(
-      'Карта открыта в Сейф-режиме. Экспортируемый файл НЕ будет зашифрован. Продолжить?',
+      t('Карта открыта в Сейф-режиме. Экспортируемый файл НЕ будет зашифрован. Продолжить?'),
     );
-  }, [isSafeMode]);
+  }, [isSafeMode, t]);
 
   const handleLockSafeNow = useCallback(() => {
     if (!isSafeMode) return;
@@ -949,7 +1073,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   useEffect(() => {
     if (!isSafeMode || !safeSession || safeSession.locked) return;
     const prevTitle = document.title;
-    document.title = 'MindMapix · Сейф';
+    document.title = t('MindMapix · Сейф');
     let idleTimer: number;
     const resetIdle = () => {
       window.clearTimeout(idleTimer);
@@ -1015,10 +1139,12 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           });
           if (outcome.mode === 'disk-handle') {
             markEphemeralSaved(mapId, { fileName: outcome.fileName, fileHandle: outcome.handle });
-            flashDiskFeedback(`Зашифровано и сохранено: ${outcome.fileName}`);
+            flashDiskFeedback(format('Зашифровано и сохранено: {name}', { name: outcome.fileName }));
           } else if (outcome.mode === 'download') {
             markEphemeralSaved(mapId, { fileName: outcome.fileName });
-            flashDiskFeedback(`Зашифрованный файл скачан · ${outcome.fileName}`);
+            flashDiskFeedback(
+              format('Зашифрованный файл скачан · {name}', { name: outcome.fileName }),
+            );
           }
         } finally {
           pauseSafeAutoLockRef.current = false;
@@ -1038,10 +1164,10 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
       if (outcome.mode === 'disk-handle') {
         setLinkedDiskFileName(outcome.fileName);
-        flashDiskFeedback(`Сохранено: ${outcome.fileName}`);
+        flashDiskFeedback(format('Сохранено: {name}', { name: outcome.fileName }));
       } else if (outcome.mode === 'download') {
         setLinkedDiskFileName(await getLinkedLocalFileName(currentDoc.id));
-        flashDiskFeedback(`Отправлено на скачивание · ${outcome.fileName}`);
+        flashDiskFeedback(format('Отправлено на скачивание · {name}', { name: outcome.fileName }));
       }
     },
     [collectAllAssetBlobs, flashDiskFeedback, flushActiveEditAndGetDoc, isSafeMode, mapId, queryClient],
@@ -1052,8 +1178,8 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     const currentDoc = flushActiveEditAndGetDoc();
     const pdfBlob = await renderMapPdfBlob(currentDoc, collectAllAssetBlobs(), 3);
     triggerFileDownload(pdfBlob, `${sanitizeFileSlug(currentDoc.meta.title)}.pdf`);
-    flashDiskFeedback('PDF готов');
-  }, [collectAllAssetBlobs, confirmPlainExport, flashDiskFeedback, flushActiveEditAndGetDoc]);
+    flashDiskFeedback(t('PDF готов'));
+  }, [collectAllAssetBlobs, confirmPlainExport, flashDiskFeedback, flushActiveEditAndGetDoc, t]);
 
   const handlePrintVectorPdf = useCallback(() => {
     if (!confirmPlainExport()) return;
@@ -1067,7 +1193,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   } | null>(null);
   const openBackup = useCallback((request: BackupRequest = 'export') => {
     if (isSafeMode) {
-      flashDiskFeedback('Резервные копии библиотеки отключены в Сейф-режиме');
+      flashDiskFeedback(t('Резервные копии библиотеки отключены в Сейф-режиме'));
       return;
     }
     setBackup({
@@ -1366,6 +1492,22 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         return;
       }
 
+      if (!mod && !e.altKey && e.shiftKey && e.code === 'KeyM') {
+        const curView = editor.store.state.doc.settings.viewMode ?? 'organic';
+        if (curView !== 'radial' && curView !== 'capture') {
+          e.preventDefault();
+          const curDoc = editor.store.state.doc;
+          const pane = getVisibleMapPaneSize();
+          const curMode = appSettingsStore.state.minimapMode;
+          const isOverflowing = doesMapOverflowViewport(curDoc, pane.width, pane.height);
+          const isVisible = shouldShowMinimap(curMode, curDoc, pane.width, pane.height);
+          updateAppSettings({
+            minimapMode: resolveNextMinimapModeOnToggle(curMode, isVisible, isOverflowing),
+          });
+          return;
+        }
+      }
+
       const selectedId = editor.store.state.selectedNodeId;
       const selectedIds = editor.store.state.selectedNodeIds;
       const selectedRelIds = editor.store.state.selectedRelIds;
@@ -1533,7 +1675,9 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         ) {
           editor.addSiblingNode(selectedId);
         } else {
-          editor.addChildNode(selectedId, 'organic');
+          editor.addChildNode(selectedId, resolveInheritedChildKind(selectedNode), {
+            inheritParentStyle: true,
+          });
         }
         return;
       }
@@ -1697,7 +1841,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           color: 'var(--text-secondary)',
         }}
       >
-        Загрузка карты…
+        {t('Загрузка карты…')}
       </div>
     );
   }
@@ -1759,10 +1903,11 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         }}
       >
         <LockKeyhole size={28} />
-        <div style={{ fontSize: 17, fontWeight: 650 }}>Сейф-сессия закрыта</div>
+        <div style={{ fontSize: 17, fontWeight: 650 }}>{t('Сейф-сессия закрыта')}</div>
         <div style={{ fontSize: 13, maxWidth: 420, opacity: 0.78 }}>
-          Зашифрованные карты живут только в оперативной памяти вкладки и автоматически очищаются
-          при перезагрузке. Откройте защищённый .omx файл заново.
+          {t(
+            'Зашифрованные карты живут только в оперативной памяти вкладки и автоматически очищаются при перезагрузке. Откройте защищённый .omx файл заново.',
+          )}
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <button
@@ -1770,7 +1915,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
             className="btn btn-primary"
             onClick={() => void navigate({ to: '/', search: { view: search.view } })}
           >
-            Вернуться в Мои карты
+            {t('Вернуться в Мои карты')}
           </button>
         </div>
       </div>
@@ -1790,13 +1935,15 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           gap: 14,
         }}
       >
-        <div style={{ fontSize: 17, fontWeight: 650 }}>Карта не найдена в локальном хранилище</div>
+        <div style={{ fontSize: 17, fontWeight: 650 }}>
+          {t('Карта не найдена в локальном хранилище')}
+        </div>
         <button
           type="button"
           className="btn btn-primary"
           onClick={() => void navigate({ to: '/', search: { view: search.view } })}
         >
-          Вернуться в Мои карты
+          {t('Вернуться в Мои карты')}
         </button>
       </div>
     );
@@ -1837,10 +1984,21 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
               editor={editor}
               collabToolbarSlot={collabSession?.renderToolbarControl()}
               breadcrumbs={breadcrumbs}
+              portalOrigin={portalOrigin}
+              onReturnToPortalOrigin={
+                portalOrigin
+                  ? () =>
+                      void handleOpenLinkedMap(portalOrigin.mapId, portalOrigin.nodeId, {
+                        isReturnJump: true,
+                      })
+                  : undefined
+              }
               currentWorkspace={currentWorkspace ?? null}
               workspaceMaps={workspaceSiblingMaps}
               currentMapId={mapId}
-              onSwitchWorkspaceMap={(targetId) => void handleOpenLinkedMap(targetId)}
+              onSwitchWorkspaceMap={(targetId) =>
+                void handleOpenLinkedMap(targetId, undefined, { recordPortalOrigin: false })
+              }
               pluginExporters={pluginExporters}
               onRunPluginExporter={(exporter) => void handleRunPluginExporter(exporter)}
               inspectorOpen={inspectorOpen}
@@ -1880,7 +2038,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
                 isSafeMode
                   ? () =>
                       flashDiskFeedback(
-                        'Снимки истории отключены в Сейф-режиме (без записи в IndexedDB)',
+                        t('Снимки истории отключены в Сейф-режиме (без записи в IndexedDB)'),
                       )
                   : () =>
                       setHistoryOpen((v) => {
@@ -2056,12 +2214,30 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
                 handleOpenAttachedFiles(files, activeIndex, sourceLabel);
               }}
               onOpenLinkedMap={handleOpenLinkedMap}
+              onOpenLinkedMapInSplit={handleOpenLinkedMapInSplit}
+              onNestCentralAsSubmap={handleNestCentralAsSubmap}
               onPickHorizonRootNode={handlePickHorizonRootNode}
               onSproutForkVariant={handleSproutForkVariant}
               onSendNodesToHorizon={handleSendNodesToHorizon}
               availableMaps={allMaps}
             />
           )}
+
+          {!presenting &&
+            !activeProjectionStageOptic &&
+            viewMode !== 'radial' &&
+            viewMode !== 'capture' && (
+              <CanvasMinimap
+                editor={editor}
+                inspectorOpen={inspectorOpen}
+                onFitScreen={() => {
+                  const pane = splitContainerRef.current?.querySelector('.editor-map-pane');
+                  const w = pane ? pane.clientWidth : window.innerWidth;
+                  const h = pane ? pane.clientHeight : window.innerHeight;
+                  editor.fitToViewport(w, h);
+                }}
+              />
+            )}
 
           {!presenting &&
             (Boolean(activeProjectionStageOptic) ||
@@ -2107,6 +2283,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
                 handleOpenAttachedFiles(files, activeIndex, sourceLabel);
               }}
               availableMaps={allMaps}
+              workspaces={allWorkspaces}
               onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
               onExtractSubmap={(nid, clear) => void handleExtractSubmap(nid, clear)}
               onSendNodesToHorizon={handleSendNodesToHorizon}
@@ -2143,7 +2320,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         {webResource && showWebResource && (
           <>
             <div className="editor-split-resizer" role="separator" aria-orientation="vertical"
-              aria-label="Изменить ширину веб-ресурса" onPointerDown={startSplitResize} />
+              aria-label={t('Изменить ширину веб-ресурса')} onPointerDown={startSplitResize} />
             <WebResourcePane request={webResource} widthPercent={splitWidthPct} onClose={closeWebResource} />
           </>
         )}
@@ -2153,25 +2330,29 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
               className="editor-split-resizer"
               role="separator"
               aria-orientation="vertical"
-              aria-label="Изменить ширину панели просмотра файла"
+              aria-label={t('Изменить ширину панели просмотра файла')}
               onPointerDown={startSplitResize}
             />
             {filePreview.noteId ? (
-              <aside className="file-preview-split-pane" style={{ width: splitWidthPct + '%' }} aria-label="Просмотр заметки">
+              <aside className="file-preview-split-pane" style={{ width: splitWidthPct + '%' }} aria-label={t('Просмотр заметки')}>
                 <header className="fp-header">
-                  <div className="fp-header-filename">📝 {noteNode?.text || 'Заметка'}</div>
+                  <div className="fp-header-filename">📝 {noteNode?.text || t('Заметка')}</div>
                   <div className="fp-header-actions">
                     <button type="button" className="btn" onClick={() => {
                       editor.selectNode(filePreview.noteId!);
                       setFilePreview(null);
                       setInspectorTab('content');
                       setInspectorOpen(true);
-                    }}>К заметке</button>
-                    <button type="button" className="icon-btn" title="Закрыть просмотр (Esc)" onClick={() => setFilePreview(null)}>✕</button>
+                    }}>{t('К заметке')}</button>
+                    <button type="button" className="icon-btn" title={t('Закрыть просмотр (Esc)')} onClick={() => setFilePreview(null)}>✕</button>
                   </div>
                 </header>
                 <div className="fp-body" key={filePreview.noteId}>
-                  {noteViewer?.renderMarkdownNote?.(markdownSource(noteNode?.attachments.notesHtml)) ??
+                  {noteViewer?.renderMarkdownNote?.(markdownSource(noteNode?.attachments.notesHtml), {
+                    isDark: shellIsDark,
+                    sourceFileName: noteNode?.text || t('Заметка'),
+                    onExtractFileToCanvas: handleExtractFileToCanvas,
+                  }) ??
                     <pre className="fp-plain-pre">{markdownSource(noteNode?.attachments.notesHtml)}</pre>}
                 </div>
               </aside>
@@ -2244,7 +2425,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
               className="editor-split-resizer"
               role="separator"
               aria-orientation="vertical"
-              aria-label="Изменить ширину справочной панели корней"
+              aria-label={t('Изменить ширину справочной панели корней')}
               onPointerDown={startSplitResize}
             />
             <ReferenceMapSplitPane
@@ -2270,7 +2451,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
               className="editor-split-resizer"
               role="separator"
               aria-orientation="vertical"
-              aria-label="Изменить ширину панели маршрута рассказа"
+              aria-label={t('Изменить ширину панели маршрута рассказа')}
               onPointerDown={startSplitResize}
             />
             <NarrativeThreadSplitPane
@@ -2340,14 +2521,19 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           }}
         >
           <span>
-            <strong>Браузерный pinch-zoom ({Math.round(browserPinchViewport.scale * 100)}%)</strong>{' '}
-            — в меню браузера остаётся 100%. Сведите 2 пальца на трекпаде или сделайте 2× тап 2
-            пальцами, чтобы вернуть масштаб.
+            <strong>
+              {format('Браузерный pinch-zoom ({scale}%)', {
+                scale: Math.round(browserPinchViewport.scale * 100),
+              })}
+            </strong>{' '}
+            {t(
+              '— в меню браузера остаётся 100%. Сведите 2 пальца на трекпаде или сделайте 2× тап 2 пальцами, чтобы вернуть масштаб.',
+            )}
           </span>
           <button
             type="button"
             onClick={() => setBrowserPinchHintDismissed(true)}
-            title="Скрыть подсказку"
+            title={t('Скрыть подсказку')}
             style={{
               border: 'none',
               background: 'transparent',
@@ -2370,17 +2556,17 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         <div
           className={'mm-safe-banner' + (shellIsDark ? ' dark' : '')}
           role="region"
-          aria-label="Статус Сейф-режима"
+          aria-label={t('Статус Сейф-режима')}
         >
           <span className="mm-safe-banner-tag">
             <LockKeyhole size={13} />
-            Сейф (RAM)
+            {t('Сейф (RAM)')}
           </span>
           <span
             className={'mm-safe-banner-status' + (safeSession.dirty ? ' dirty' : '')}
             title={safeSession.fileName}
           >
-            {safeSession.fileName} · {safeSession.dirty ? 'не сохранено' : 'сохранено'}
+            {safeSession.fileName} · {safeSession.dirty ? t('не сохранено') : t('сохранено')}
           </span>
           <button
             type="button"
@@ -2396,21 +2582,23 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
             onClick={() => setVaultDialog({ mode: 'keys' })}
           >
             <KeyRound size={12} />
-            Ключи
+            {t('Ключи')}
           </button>
           <button type="button" className="mm-safe-pill-btn" onClick={handleLockSafeNow}>
             <LockKeyhole size={12} />
-            Блок
+            {t('Блок')}
           </button>
           <button
             type="button"
             className="mm-safe-pill-btn"
-            title="Закрыть сейф и очистить память"
+            title={t('Закрыть сейф и очистить память')}
             onClick={() => {
               if (
                 safeSession.dirty &&
                 !window.confirm(
-                  'Есть несохранённые правки в Сейф-режиме. Закрыть и очистить память без сохранения?',
+                  t(
+                    'Есть несохранённые правки в Сейф-режиме. Закрыть и очистить память без сохранения?',
+                  ),
                 )
               ) {
                 return;
@@ -2433,7 +2621,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           canOfferSafeMigration={!isSafeMode}
           onClose={() => setVaultDialog(null)}
           onEncryptedAndSaved={(saved) => {
-            flashDiskFeedback(`Зашифрованный файл сохранён: ${saved.fileName}`);
+            flashDiskFeedback(format('Зашифрованный файл сохранён: {name}', { name: saved.fileName }));
           }}
           onSwitchToSafeAndDeleteLocal={async (saved) => {
             const sessionId = openEphemeralSession({
@@ -2512,12 +2700,16 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
                     fileName: outcome.fileName,
                     fileHandle: outcome.handle,
                   });
-                  flashDiskFeedback(`Ключи обновлены и сохранены: ${outcome.fileName}`);
+                  flashDiskFeedback(
+                    format('Ключи обновлены и сохранены: {name}', { name: outcome.fileName }),
+                  );
                 } else if (outcome.mode === 'download') {
                   markEphemeralSaved(mapId, { fileName: outcome.fileName });
-                  flashDiskFeedback(`Скачана копия с новыми ключами · ${outcome.fileName}`);
+                  flashDiskFeedback(
+                    format('Скачана копия с новыми ключами · {name}', { name: outcome.fileName }),
+                  );
                 } else {
-                  flashDiskFeedback('Ключи обновлены в памяти — нажмите ⌘S для записи на диск');
+                  flashDiskFeedback(t('Ключи обновлены в памяти — нажмите ⌘S для записи на диск'));
                 }
               }
             } finally {

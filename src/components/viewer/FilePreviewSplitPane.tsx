@@ -17,6 +17,7 @@ import {
 import type { EditorController } from '../../core/store/editorStore';
 import { extractDocumentPlainText } from '../../io/documents/documentTextExtractor';
 import { triggerFileDownload } from '../../io/exporters/pngExporter';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { getCachedAssetBytes, mapRepository } from '../../io/storage/mapRepository';
 
 export interface FilePreviewRequest {
@@ -60,6 +61,7 @@ function resolvePreviewMime(file: AttachedFile): string {
   if (ext === 'gif') return 'image/gif';
   if (ext === 'svg') return 'image/svg+xml';
   if (ext === 'md' || ext === 'markdown') return 'text/markdown;charset=utf-8';
+  if (ext === 'mmd' || ext === 'mermaid') return 'text/vnd.mermaid;charset=utf-8';
   if (ext === 'txt') return 'text/plain;charset=utf-8';
   return 'application/octet-stream';
 }
@@ -147,6 +149,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
   collabSession,
   onCreateLinkedSubmap,
 }) => {
+  const { t, format } = useLanguage();
   const viewers = useRegisteredFileViewers();
   const safeIndex = Math.min(
     Math.max(0, request.activeIndex),
@@ -188,7 +191,9 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
           } else {
             setBytes(null);
             setErrorMsg(
-              `Файл «${activeFile.name}» ещё загружается по P2P или недоступен локально.`,
+              format('Файл «{name}» ещё загружается по P2P или недоступен локально.', {
+                name: activeFile.name,
+              }),
             );
           }
           setLoading(false);
@@ -196,7 +201,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
       } catch (err) {
         if (!cancelled) {
           setBytes(null);
-          setErrorMsg(err instanceof Error ? err.message : 'Не удалось прочитать файл');
+          setErrorMsg(err instanceof Error ? err.message : t('Не удалось прочитать файл'));
           setLoading(false);
         }
       }
@@ -206,7 +211,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [docId, activeFile]);
+  }, [docId, activeFile, format, t]);
 
   const extracted = useMemo(() => {
     if (!bytes || !activeFile) {
@@ -314,7 +319,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
     <aside
       className="file-preview-split-pane"
       style={{ width: `${widthPercent}%` }}
-      aria-label={`Просмотр файла ${activeFile.name}`}
+      aria-label={format('Просмотр файла {name}', { name: activeFile.name })}
     >
       <header className="fp-header">
         <div className="fp-header-main">
@@ -332,7 +337,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
                 </span>
               )}
               <span>{formatByteSize(activeFile.byteSize)}</span>
-              {matchedViewer && <span className="badge">{matchedViewer.label}</span>}
+              {matchedViewer && <span className="badge">{t(matchedViewer.label)}</span>}
             </div>
           </div>
         </div>
@@ -343,7 +348,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
             className="icon-btn"
             onClick={handleDownload}
             disabled={!bytes}
-            title="Скачать файл"
+            title={t('Скачать файл')}
           >
             <Download size={15} />
           </button>
@@ -351,7 +356,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
             type="button"
             className="icon-btn"
             onClick={onClose}
-            title="Закрыть просмотр (Esc)"
+            title={t('Закрыть просмотр (Esc)')}
           >
             <X size={16} />
           </button>
@@ -359,7 +364,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
       </header>
 
       {request.files.length > 1 && (
-        <div className="fp-file-tabs" role="tablist" aria-label="Прикреплённые файлы">
+        <div className="fp-file-tabs" role="tablist" aria-label={t('Прикреплённые файлы')}>
           {request.files.map((f, idx) => (
             <button
               key={f.id}
@@ -398,7 +403,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
         onKeyUp={captureDomSelection}
       >
         {loading ? (
-          <div className="fp-viewer-empty">Загрузка файла…</div>
+          <div className="fp-viewer-empty">{t('Загрузка файла…')}</div>
         ) : errorMsg ? (
           <div className="fp-viewer-empty" style={{ color: 'var(--danger)' }}>
             {errorMsg}
@@ -417,14 +422,16 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
           <div className="fp-viewer-empty">
             <FileText size={32} style={{ opacity: 0.45 }} />
             <div style={{ fontWeight: 650, fontSize: 14 }}>
-              Нет подключённого плагина-просмотрщика для «{activeFile.name}»
+              {format('Нет подключённого плагина-просмотрщика для «{name}»', {
+                name: activeFile.name,
+              })}
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', maxWidth: 320 }}>
-              Проверьте настройки модульных плагинов или скачайте файл на компьютер.
+              {t('Проверьте настройки модульных плагинов или скачайте файл на компьютер.')}
             </div>
             <button type="button" className="btn btn-primary" onClick={handleDownload}>
               <Download size={14} />
-              <span>Скачать файл</span>
+              <span>{t('Скачать файл')}</span>
             </button>
           </div>
         ) : null}

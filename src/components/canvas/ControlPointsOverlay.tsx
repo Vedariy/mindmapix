@@ -1,5 +1,6 @@
 import React from 'react';
 import type { CubicBezier } from '../../core/geometry/bezier';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 
 interface ControlPointsOverlayProps {
   nodeId: string;
@@ -22,6 +23,7 @@ export const ControlPointsOverlay: React.FC<ControlPointsOverlayProps> = ({
   onStartControlDrag,
   onResetControlPoints,
 }) => {
+  const { t } = useLanguage();
   const inv = (1 / Math.max(0.2, zoom)) * controlScale;
   const strokeDash = `${4 * inv} ${4 * inv}`;
 
@@ -65,7 +67,7 @@ export const ControlPointsOverlay: React.FC<ControlPointsOverlayProps> = ({
           onResetControlPoints(nodeId);
         }}
       >
-        <title>Контрольная точка C1 (двойной клик — сбросить изгиб)</title>
+        <title>{t('Контрольная точка C1 (двойной клик — сбросить изгиб)')}</title>
       </circle>
 
       <circle
@@ -85,7 +87,7 @@ export const ControlPointsOverlay: React.FC<ControlPointsOverlayProps> = ({
           onResetControlPoints(nodeId);
         }}
       >
-        <title>Контрольная точка C2 (двойной клик — сбросить изгиб)</title>
+        <title>{t('Контрольная точка C2 (двойной клик — сбросить изгиб)')}</title>
       </circle>
     </g>
   );

@@ -53,6 +53,7 @@ import {
 } from '../../core/layout/actionApplicability';
 import { canReorderSiblingNodes } from '../../core/layout/smartLayout';
 import { isDarkBackgroundColor, isDarkThemeId } from '../../core/model/palettes';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import {
   useRegisteredQuickActions,
   useRegisteredToolbarControls,
@@ -128,6 +129,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
   onSaveOmx,
   onFitScreen,
 }) => {
+  const { t, format } = useLanguage();
   const settings = useAppSettings();
   const uiIsDark = useResolvedUiDark();
   const doc = useStore(editor.store, (s) => s.doc);
@@ -270,8 +272,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       // Правка и холст
       {
         id: 'tool-pan',
-        label: 'Панорама',
-        category: 'Правка и холст',
+        label: t('Панорама'),
+        category: t('Правка и холст'),
         shortcut: 'H',
         icon: <Hand size={16} />,
         active: canvasTool === 'pan',
@@ -279,8 +281,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'tool-select',
-        label: 'Рамка выделения',
-        category: 'Правка и холст',
+        label: t('Рамка выделения'),
+        category: t('Правка и холст'),
         shortcut: 'V',
         icon: (
           <svg
@@ -302,10 +304,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'undo',
-        label: 'Отменить',
-        category: 'Правка и холст',
+        label: t('Отменить'),
+        category: t('Правка и холст'),
         shortcut: '⌘Z',
-        whenHint: 'Появляется при наличии шагов для отмены',
+        whenHint: t('Появляется при наличии шагов для отмены'),
         icon: <Undo2 size={16} />,
         applicable: canUndo,
         disabled: !canUndo,
@@ -313,10 +315,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'redo',
-        label: 'Повторить',
-        category: 'Правка и холст',
+        label: t('Повторить'),
+        category: t('Правка и холст'),
         shortcut: '⇧⌘Z',
-        whenHint: 'Появляется после отмены действия',
+        whenHint: t('Появляется после отмены действия'),
         icon: <Redo2 size={16} />,
         applicable: canRedo,
         disabled: !canRedo,
@@ -324,25 +326,25 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'fit-screen',
-        label: 'В экран',
-        category: 'Правка и холст',
+        label: t('В экран'),
+        category: t('Правка и холст'),
         shortcut: 'F',
         icon: <Maximize2 size={16} />,
         onRun: onFitScreen,
       },
       {
         id: 'save-omx',
-        label: 'Сохранить',
-        category: 'Правка и холст',
+        label: t('Сохранить'),
+        category: t('Правка и холст'),
         shortcut: '⌘S',
         icon: <Download size={16} />,
         onRun: onSaveOmx,
       },
       {
         id: 'toggle-bezier',
-        label: 'Точки Безье',
-        category: 'Правка и холст',
-        whenHint: 'Появляется при наличии ветвей в режимах Органика / Speed',
+        label: t('Точки Безье'),
+        category: t('Правка и холст'),
+        whenHint: t('Появляется при наличии ветвей в режимах Органика / Speed'),
         icon: <Spline size={16} />,
         active: doc.settings.controlPointsVisible,
         applicable:
@@ -355,8 +357,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'toggle-grid',
-        label: 'Сетка',
-        category: 'Правка и холст',
+        label: t('Сетка'),
+        category: t('Правка и холст'),
         icon: <Grid3X3 size={16} />,
         active: doc.settings.gridVisible,
         onRun: () => editor.updateSettings({ gridVisible: !doc.settings.gridVisible }),
@@ -365,8 +367,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       // Ветки и структура
       {
         id: 'add-organic',
-        label: 'Ветка',
-        category: 'Ветки и структура',
+        label: t('Ветка'),
+        category: t('Ветки и структура'),
         shortcut: 'Tab',
         icon: <GitBranchPlus size={16} />,
         disabled: !targetParentId,
@@ -379,8 +381,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'add-box',
-        label: 'Блок',
-        category: 'Ветки и структура',
+        label: t('Блок'),
+        category: t('Ветки и структура'),
         shortcut: '⇧⌘↵',
         icon: <SquarePlus size={16} />,
         disabled: !targetParentId,
@@ -393,8 +395,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'add-central',
-        label: 'Центр',
-        category: 'Ветки и структура',
+        label: t('Центр'),
+        category: t('Ветки и структура'),
         icon: <CircleDot size={16} />,
         onRun: () => {
           const createdId = editor.addCentralIdea();
@@ -403,9 +405,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'clean-up',
-        label: 'Выровнять',
-        category: 'Ветки и структура',
-        whenHint: 'Появляется, когда на карте есть незакреплённые ветви',
+        label: t('Выровнять'),
+        category: t('Ветки и структура'),
+        whenHint: t('Появляется, когда на карте есть незакреплённые ветви'),
         icon: <WandSparkles size={16} />,
         applicable: canCleanUp,
         disabled: !canCleanUp,
@@ -414,8 +416,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       {
         id: 'number-nodes',
         label: '1. 2. 3.',
-        category: 'Ветки и структура',
-        whenHint: 'Появляется при выделении 2+ узлов одного ранга',
+        category: t('Ветки и структура'),
+        whenHint: t('Появляется при выделении 2+ узлов одного ранга'),
         icon: <ListOrdered size={16} />,
         active: allActiveNumbered,
         applicable: canNumberActive,
@@ -431,9 +433,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'toggle-boundary',
-        label: 'Облако',
-        category: 'Ветки и структура',
-        whenHint: 'Появляется при выделении ветви / поддерева',
+        label: t('Облако'),
+        category: t('Ветки и структура'),
+        whenHint: t('Появляется при выделении ветви / поддерева'),
         icon: <Cloud size={16} />,
         active:
           eligibleBoundaryIds.length > 0 &&
@@ -446,10 +448,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'toggle-collapse',
-        label: selectedNode?.collapsed ? 'Развернуть' : 'Свернуть',
-        category: 'Ветки и структура',
+        label: selectedNode?.collapsed ? t('Развернуть') : t('Свернуть'),
+        category: t('Ветки и структура'),
         shortcut: '⌘/',
-        whenHint: 'Появляется при выделении узла с дочерними ветвями',
+        whenHint: t('Появляется при выделении узла с дочерними ветвями'),
         icon: selectedNode?.collapsed ? <ChevronsUpDown size={16} /> : <ChevronsDownUp size={16} />,
         active:
           activeIds.length > 0 &&
@@ -464,10 +466,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'expand-all',
-        label: 'Развернуть всё',
-        category: 'Ветки и структура',
+        label: t('Развернуть всё'),
+        category: t('Ветки и структура'),
         shortcut: '⌥0',
-        whenHint: 'Появляется, когда на карте есть свёрнутые ветви',
+        whenHint: t('Появляется, когда на карте есть свёрнутые ветви'),
         icon: <ChevronsUpDown size={16} />,
         applicable: mapHasCollapsed,
         disabled: !mapHasCollapsed,
@@ -475,10 +477,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'collapse-level-1',
-        label: 'Уровень 1',
-        category: 'Ветки и структура',
+        label: t('Уровень 1'),
+        category: t('Ветки и структура'),
         shortcut: '⌥1',
-        whenHint: 'Появляется при глубине дерева от 2 уровней',
+        whenHint: t('Появляется при глубине дерева от 2 уровней'),
         icon: <ChevronsDownUp size={16} />,
         applicable: mapHasDepth2,
         disabled: !mapHasDepth2,
@@ -486,10 +488,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'toggle-pin',
-        label: 'Закрепить',
-        category: 'Ветки и структура',
+        label: t('Закрепить'),
+        category: t('Ветки и структура'),
         shortcut: '⌥P',
-        whenHint: 'Появляется при выделении хотя бы одного разблокированного узла',
+        whenHint: t('Появляется при выделении хотя бы одного разблокированного узла'),
         icon: <Pin size={16} />,
         active:
           activeIds.length > 0 &&
@@ -503,9 +505,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       {
         id: 'toggle-lock',
         label: 'Lock',
-        category: 'Ветки и структура',
+        category: t('Ветки и структура'),
         shortcut: '⌥L',
-        whenHint: 'Появляется при выделении хотя бы одного узла',
+        whenHint: t('Появляется при выделении хотя бы одного узла'),
         icon: <Lock size={16} />,
         active:
           activeIds.length > 0 &&
@@ -518,10 +520,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'sibling-rotate-cw',
-        label: 'Сдвиг ↻',
-        category: 'Ветки и структура',
+        label: t('Сдвиг ↻'),
+        category: t('Ветки и структура'),
         shortcut: '⌥]',
-        whenHint: 'Появляется при выделении 2+ одноранговых сиблингов',
+        whenHint: t('Появляется при выделении 2+ одноранговых сиблингов'),
         icon: <RotateCw size={16} />,
         applicable: canReorderSiblingNodes(doc, activeIds),
         disabled: !canReorderSiblingNodes(doc, activeIds),
@@ -531,10 +533,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'sibling-rotate-ccw',
-        label: 'Сдвиг ↺',
-        category: 'Ветки и структура',
+        label: t('Сдвиг ↺'),
+        category: t('Ветки и структура'),
         shortcut: '⌥[',
-        whenHint: 'Появляется при выделении 2+ одноранговых сиблингов',
+        whenHint: t('Появляется при выделении 2+ одноранговых сиблингов'),
         icon: <RotateCcw size={16} />,
         applicable: canReorderSiblingNodes(doc, activeIds),
         disabled: !canReorderSiblingNodes(doc, activeIds),
@@ -544,10 +546,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'sibling-sort-cw',
-        label: 'Сорт. А→Я ↻',
-        category: 'Ветки и структура',
+        label: t('Сорт. А→Я ↻'),
+        category: t('Ветки и структура'),
         shortcut: '⌥⇧]',
-        whenHint: 'Появляется при выделении 2+ одноранговых сиблингов',
+        whenHint: t('Появляется при выделении 2+ одноранговых сиблингов'),
         icon: <RotateCw size={16} />,
         applicable: canReorderSiblingNodes(doc, activeIds),
         disabled: !canReorderSiblingNodes(doc, activeIds),
@@ -557,10 +559,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'sibling-sort-ccw',
-        label: 'Сорт. А→Я ↺',
-        category: 'Ветки и структура',
+        label: t('Сорт. А→Я ↺'),
+        category: t('Ветки и структура'),
         shortcut: '⌥⇧[',
-        whenHint: 'Появляется при выделении 2+ одноранговых сиблингов',
+        whenHint: t('Появляется при выделении 2+ одноранговых сиблингов'),
         icon: <RotateCcw size={16} />,
         applicable: canReorderSiblingNodes(doc, activeIds),
         disabled: !canReorderSiblingNodes(doc, activeIds),
@@ -570,9 +572,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'sibling-sort-created-cw',
-        label: 'По созданию ↻',
-        category: 'Ветки и структура',
-        whenHint: 'Появляется при выделении 2+ одноранговых сиблингов',
+        label: t('По созданию ↻'),
+        category: t('Ветки и структура'),
+        whenHint: t('Появляется при выделении 2+ одноранговых сиблингов'),
         icon: <RotateCw size={16} />,
         applicable: canReorderSiblingNodes(doc, activeIds),
         disabled: !canReorderSiblingNodes(doc, activeIds),
@@ -582,9 +584,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'sibling-sort-created-ccw',
-        label: 'По созданию ↺',
-        category: 'Ветки и структура',
-        whenHint: 'Появляется при выделении 2+ одноранговых сиблингов',
+        label: t('По созданию ↺'),
+        category: t('Ветки и структура'),
+        whenHint: t('Появляется при выделении 2+ одноранговых сиблингов'),
         icon: <RotateCcw size={16} />,
         applicable: canReorderSiblingNodes(doc, activeIds),
         disabled: !canReorderSiblingNodes(doc, activeIds),
@@ -596,8 +598,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       // Режимы и панели
       {
         id: 'view-organic',
-        label: 'Органика',
-        category: 'Режимы и панели',
+        label: t('Органика'),
+        category: t('Режимы и панели'),
         icon: <Sparkles size={16} />,
         active: viewMode === 'organic',
         onRun: () => editor.setViewMode('organic'),
@@ -605,31 +607,31 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       {
         id: 'view-speed',
         label: 'Speed',
-        category: 'Режимы и панели',
+        category: t('Режимы и панели'),
         icon: <Zap size={16} />,
         active: viewMode === 'speed',
         onRun: () => editor.setViewMode('speed'),
       },
       {
         id: 'view-radial',
-        label: 'Радиус',
-        category: 'Режимы и панели',
+        label: t('Радиус'),
+        category: t('Режимы и панели'),
         icon: <Disc3 size={16} />,
         active: viewMode === 'radial',
         onRun: () => editor.setViewMode('radial'),
       },
       {
         id: 'view-capture',
-        label: 'Пузыри',
-        category: 'Режимы и панели',
+        label: t('Пузыри'),
+        category: t('Режимы и панели'),
         icon: <CircleDot size={16} color="#f59e0b" />,
         active: viewMode === 'capture',
         onRun: () => editor.setViewMode('capture'),
       },
       {
         id: 'toggle-outline',
-        label: 'Структура',
-        category: 'Режимы и панели',
+        label: t('Структура'),
+        category: t('Режимы и панели'),
         shortcut: '⌘K',
         icon: <ListTree size={16} />,
         active: outlineOpen,
@@ -639,8 +641,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
         ? [
             {
               id: 'toggle-history',
-              label: 'История',
-              category: 'Режимы и панели',
+              label: t('История'),
+              category: t('Режимы и панели'),
               shortcut: '⌥H',
               icon: <History size={16} />,
               active: historyOpen,
@@ -650,16 +652,16 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
         : []),
       {
         id: 'toggle-inspector',
-        label: 'Инспектор',
-        category: 'Режимы и панели',
+        label: t('Инспектор'),
+        category: t('Режимы и панели'),
         icon: <PanelRight size={16} />,
         active: inspectorOpen,
         onRun: onToggleInspector,
       },
       {
         id: 'presentation',
-        label: 'Слайд-шоу',
-        category: 'Режимы и панели',
+        label: t('Слайд-шоу'),
+        category: t('Режимы и панели'),
         shortcut: 'F5',
         icon: <Play size={16} />,
         onRun: () => {
@@ -669,8 +671,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       },
       {
         id: 'toggle-dark',
-        label: uiIsDark ? 'Светлая' : 'Тёмная',
-        category: 'Режимы и панели',
+        label: uiIsDark ? t('Светлая') : t('Тёмная'),
+        category: t('Режимы и панели'),
         icon: uiIsDark ? <Sun size={16} color="#fbbf24" /> : <Moon size={16} />,
         active: uiIsDark,
         onRun: () => toggleUiDarkAppearance(),
@@ -681,10 +683,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       const applicable = qa.isApplicable ? qa.isApplicable(doc, activeIds) : true;
       return {
         id: qa.id,
-        label: qa.label,
-        category: qa.category,
+        label: t(qa.label),
+        category: t(qa.category),
         shortcut: qa.shortcut,
-        whenHint: qa.whenHint,
+        whenHint: qa.whenHint ? t(qa.whenHint) : undefined,
         icon: qa.renderIcon(),
         active: qa.isActive ? qa.isActive(doc, activeIds) : false,
         applicable,
@@ -726,6 +728,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
     outlineOpen,
     pluginQuickActions,
     selectedNode,
+    t,
     targetParentId,
     uiIsDark,
     viewMode,
@@ -806,11 +809,11 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       const creationEntries: CreationMenuItemDescriptor[] = [
         {
           id: 'create-organic-branch',
-          label: 'Ветка',
+          label: t('Ветка'),
           shortcut: 'Tab',
           accentColor: '#38bdf8',
           disabled: !targetParentId,
-          title: 'Добавить органическую ветку (Tab)',
+          title: t('Добавить органическую ветку (Tab)'),
           icon: <GitBranchPlus size={16} color="#38bdf8" />,
           onCreate: () => {
             if (!targetParentId) return null;
@@ -823,11 +826,11 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
           ? ([
               {
                 id: 'create-box-branch',
-                label: 'Блок',
+                label: t('Блок'),
                 shortcut: '⇧⌘↵',
                 accentColor: '#818cf8',
                 disabled: !targetParentId,
-                title: 'Добавить ветку-блок (Cmd/Ctrl + Shift + Enter)',
+                title: t('Добавить ветку-блок (Cmd/Ctrl + Shift + Enter)'),
                 icon: <SquarePlus size={16} color="#818cf8" />,
                 onCreate: () => {
                   if (!targetParentId) return null;
@@ -838,9 +841,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
               },
               {
                 id: 'create-central-idea',
-                label: 'Центральная идея',
+                label: t('Центральная идея'),
                 accentColor: '#34d399',
-                title: 'Добавить новую Центральную идею на холст (MultiMaps)',
+                title: t('Добавить новую Центральную идею на холст (MultiMaps)'),
                 icon: <CircleDot size={16} color="#34d399" />,
                 onCreate: () => {
                   const createdId = editor.addCentralIdea();
@@ -859,7 +862,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
         accentColor: '#38bdf8',
         priority: 130,
         className: 'create-hub-shelf',
-        ariaLabel: 'Дочерняя панель создания объектов',
+        ariaLabel: t('Дочерняя панель создания объектов'),
         onPointerEnter: openCreateMenu,
         onPointerLeave: () => scheduleCloseCreateMenu(170),
         content: (
@@ -871,7 +874,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                 data-create-item={entry.id}
                 className="btn dock-create-shelf-item"
                 disabled={entry.disabled}
-                title={entry.title ?? entry.label}
+                title={t(entry.title ?? entry.label)}
                 onClick={() => {
                   closeCreateMenuNow();
                   const worldPt = entry.onCreate();
@@ -881,7 +884,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                 }}
               >
                 <span className="dock-create-item-icon">{entry.icon}</span>
-                <span className="dock-create-item-label">{entry.label}</span>
+                <span className="dock-create-item-label">{t(entry.label)}</span>
                 {entry.badge !== undefined && (
                   <span className="dock-create-item-badge">{entry.badge}</span>
                 )}
@@ -898,18 +901,18 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
         anchorToolId: 'tool-select',
         accentColor: '#38bdf8',
         priority: 90,
-        ariaLabel: 'Контекст режима выделения рамкой',
+        ariaLabel: t('Контекст режима выделения рамкой'),
         content: (
           <>
-            <span className="dock-shelf-title">Рамка выделения</span>
+            <span className="dock-shelf-title">{t('Рамка выделения')}</span>
             <div className="toolbar-divider" />
             <button
               type="button"
               className="btn btn-primary dock-shelf-chip"
               onClick={() => editor.setCanvasTool('pan')}
-              title="Вернуться к панораме по пустому фону (H / Esc)"
+              title={t('Вернуться к панораме по пустому фону (H / Esc)')}
             >
-              <span>Панорама по фону (H)</span>
+              <span>{t('Панорама по фону (H)')}</span>
             </button>
           </>
         ),
@@ -919,10 +922,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
     if (totalSelectedObjects > 1) {
       const countLabel =
         isMultiNodeSelection && selectedRelIds.length === 0
-          ? `Выбрано узлов: ${selectedNodeIds.length}`
+          ? format('Выбрано узлов: {count}', { count: selectedNodeIds.length })
           : selectedNodeIds.length === 0
-            ? `Выбрано связей: ${selectedRelIds.length}`
-            : `Выделено объектов: ${totalSelectedObjects}`;
+            ? format('Выбрано связей: {count}', { count: selectedRelIds.length })
+            : format('Выделено объектов: {count}', { count: totalSelectedObjects });
       const canReorder = isMultiNodeSelection && canReorderSiblingNodes(doc, selectedNodeIds);
       const canNumberMulti =
         isMultiNodeSelection && getNumberableRankGroups(doc, selectedNodeIds).length > 0;
@@ -935,7 +938,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
         accentColor: '#38bdf8',
         priority: 100,
         className: 'multi-select-floating-bar multi-select-banner',
-        ariaLabel: 'Контекстная панель выбранных объектов',
+        ariaLabel: t('Контекстная панель выбранных объектов'),
         content: (
           <>
             <span className="dock-shelf-title">{countLabel}</span>
@@ -947,49 +950,57 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                   type="button"
                   className="btn dock-shelf-chip"
                   onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'rotate-ccw')}
-                  title="Сдвинуть одноранговые ветки на шаг против часовой стрелки (Alt + [)"
+                  title={t('Сдвинуть одноранговые ветки на шаг против часовой стрелки (Alt + [)')}
                 >
-                  <span>↺ Против час.</span>
+                  <span>{t('↺ Против час.')}</span>
                 </button>
                 <button
                   type="button"
                   className="btn dock-shelf-chip"
                   onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'rotate-cw')}
-                  title="Сдвинуть одноранговые ветки на шаг по часовой стрелке (Alt + ])"
+                  title={t('Сдвинуть одноранговые ветки на шаг по часовой стрелке (Alt + ])')}
                 >
-                  <span>↻ По часовой</span>
+                  <span>{t('↻ По часовой')}</span>
                 </button>
                 <button
                   type="button"
                   className="btn dock-shelf-chip"
                   onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-cw')}
-                  title="Отсортировать одноранговые ветки (А→Я / 1→9) по часовой стрелке (Alt + Shift + ])"
+                  title={t(
+                    'Отсортировать одноранговые ветки (А→Я / 1→9) по часовой стрелке (Alt + Shift + ])',
+                  )}
                 >
-                  <span>А→Я ↻</span>
+                  <span>{t('А→Я ↻')}</span>
                 </button>
                 <button
                   type="button"
                   className="btn dock-shelf-chip"
                   onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-ccw')}
-                  title="Отсортировать одноранговые ветки (А→Я / 1→9) против часовой стрелки (Alt + Shift + [)"
+                  title={t(
+                    'Отсортировать одноранговые ветки (А→Я / 1→9) против часовой стрелки (Alt + Shift + [)',
+                  )}
                 >
-                  <span>А→Я ↺</span>
+                  <span>{t('А→Я ↺')}</span>
                 </button>
                 <button
                   type="button"
                   className="btn dock-shelf-chip"
                   onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-created-cw')}
-                  title="Отсортировать одноранговые ветки по очерёдности создания (по часовой стрелке)"
+                  title={t(
+                    'Отсортировать одноранговые ветки по очерёдности создания (по часовой стрелке)',
+                  )}
                 >
-                  <span>По созданию ↻</span>
+                  <span>{t('По созданию ↻')}</span>
                 </button>
                 <button
                   type="button"
                   className="btn dock-shelf-chip"
                   onClick={() => editor.reorderSiblingNodes(selectedNodeIds, 'sort-created-ccw')}
-                  title="Отсортировать одноранговые ветки по очерёдности создания (против часовой стрелки)"
+                  title={t(
+                    'Отсортировать одноранговые ветки по очерёдности создания (против часовой стрелки)',
+                  )}
                 >
-                  <span>По созданию ↺</span>
+                  <span>{t('По созданию ↺')}</span>
                 </button>
               </>
             )}
@@ -1002,9 +1013,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                     type="button"
                     className="btn btn-primary dock-shelf-chip"
                     onClick={() => editor.numberNodes(selectedNodeIds)}
-                    title="Пронумеровать одноранговые выбранные узлы сверху вниз (1. 2. 3.)"
+                    title={t('Пронумеровать одноранговые выбранные узлы сверху вниз (1. 2. 3.)')}
                   >
-                    <span>1. 2. 3. Пронумеровать</span>
+                    <span>{t('1. 2. 3. Пронумеровать')}</span>
                   </button>
                 )}
                 {anyNumbered && (
@@ -1012,9 +1023,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                     type="button"
                     className="btn dock-shelf-chip"
                     onClick={() => editor.unnumberNodes(selectedNodeIds)}
-                    title="Убрать нумерацию с выбранных узлов"
+                    title={t('Убрать нумерацию с выбранных узлов')}
                   >
-                    <span>Снять нумерацию</span>
+                    <span>{t('Снять нумерацию')}</span>
                   </button>
                 )}
               </>
@@ -1027,9 +1038,11 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                   type="button"
                   className="btn dock-shelf-chip"
                   onClick={() => onSendNodesToHorizon(selectedNodeIds)}
-                  title="Спроецировать выбранные ветки на новый контекст на Поверхности Горизонта"
+                  title={t(
+                    'Спроецировать выбранные ветки на новый контекст на Поверхности Горизонта',
+                  )}
                 >
-                  <span>✧ На Горизонт</span>
+                  <span>{t('✧ На Горизонт')}</span>
                 </button>
               </>
             )}
@@ -1038,8 +1051,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
               type="button"
               className="icon-btn dock-shelf-dismiss"
               onClick={() => editor.selectNode(null)}
-              aria-label="Сбросить выделение (Esc)"
-              title="Сбросить групповое выделение (Esc)"
+              aria-label={t('Сбросить выделение (Esc)')}
+              title={t('Сбросить групповое выделение (Esc)')}
             >
               <X size={14} />
             </button>
@@ -1081,6 +1094,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
     effectiveDark,
     pluginShelfRevision,
     onSendNodesToHorizon,
+    t,
+    format,
   ]);
 
   const renderCoreCreationButtons = () => {
@@ -1097,10 +1112,12 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
               className={`icon-btn fast-toolbar-btn ${canvasTool === 'pan' ? 'active' : ''} ${
                 activeOriginId === 'tool-pan' ? 'is-shelf-origin' : ''
               }`}
-              aria-label="Режим панорамирования холста"
+              aria-label={t('Режим панорамирования холста')}
               aria-pressed={canvasTool === 'pan'}
               onClick={() => editor.setCanvasTool('pan')}
-              title="Свободный холст (по умолчанию · H): таскание / 3 пальца по пустому фону двигают холст, по узлам — правка · Shift + таскание — рамка выделения"
+              title={t(
+                'Свободный холст (по умолчанию · H): таскание / 3 пальца по пустому фону двигают холст, по узлам — правка · Shift + таскание — рамка выделения',
+              )}
             >
               <Hand size={16} />
             </button>
@@ -1111,10 +1128,12 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
               className={`icon-btn fast-toolbar-btn ${canvasTool === 'select' ? 'active' : ''} ${
                 activeOriginId === 'tool-select' ? 'is-shelf-origin' : ''
               }`}
-              aria-label="Режим выделения ветвей"
+              aria-label={t('Режим выделения ветвей')}
               aria-pressed={canvasTool === 'select'}
               onClick={() => editor.setCanvasTool(canvasTool === 'select' ? 'pan' : 'select')}
-              title="Инструмент «Рамка выделения» (V · или зажмите Shift при таскании по пустому фону)"
+              title={t(
+                'Инструмент «Рамка выделения» (V · или зажмите Shift при таскании по пустому фону)',
+              )}
             >
               <svg
                 width={16}
@@ -1140,7 +1159,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
           className="icon-btn fast-toolbar-btn"
           disabled={!canUndo}
           onClick={() => editor.undo()}
-          title="Отменить (Cmd/Ctrl + Z)"
+          title={t('Отменить (Cmd/Ctrl + Z)')}
         >
           <Undo2 size={16} />
         </button>
@@ -1149,7 +1168,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
           className="icon-btn fast-toolbar-btn"
           disabled={!canRedo}
           onClick={() => editor.redo()}
-          title="Повторить (Cmd/Ctrl + Shift + Z)"
+          title={t('Повторить (Cmd/Ctrl + Shift + Z)')}
         >
           <Redo2 size={16} />
         </button>
@@ -1163,14 +1182,14 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
           className={`icon-btn fast-toolbar-btn branded-create-plus-btn ${
             createMenuOpen ? 'active' : ''
           } ${activeOriginId === 'tool-create' ? 'is-shelf-origin' : ''}`}
-          aria-label="Создать объект на холсте"
+          aria-label={t('Создать объект на холсте')}
           aria-haspopup="true"
           aria-expanded={createMenuOpen}
           onPointerEnter={openCreateMenu}
           onPointerLeave={() => scheduleCloseCreateMenu(170)}
           onFocus={openCreateMenu}
           onClick={() => setCreateMenuOpen((v) => !v)}
-          title="Создать на холсте: Ветка, Блок, Центральная идея, Заметка"
+          title={t('Создать на холсте: Ветка, Блок, Центральная идея, Заметка')}
         >
           <MindMapixCreatePlusMark size={24} active={createMenuOpen || activeOriginId === 'tool-create'} />
         </button>
@@ -1196,7 +1215,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                   data-dock-tool-id="clean-up"
                   className="icon-btn fast-toolbar-btn"
                   onClick={() => editor.cleanUpLayout()}
-                  title="Авто-выравнивание раскладки (SmartLayout / Clean Up)"
+                  title={t('Авто-выравнивание раскладки (SmartLayout / Clean Up)')}
                 >
                   <WandSparkles size={16} />
                 </button>
@@ -1214,13 +1233,13 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
       <div
         className={`floating-panel fast-toolbar-customizer-popover dock-${popoverDock}`}
         role="dialog"
-        aria-label="Настройка Fast-панели инструментов"
+        aria-label={t('Настройка Fast-панели инструментов')}
       >
         <div className="fast-customizer-header">
           <div>
-            <div style={{ fontSize: 13.5, fontWeight: 750 }}>Fast-панель инструментов</div>
+            <div style={{ fontSize: 13.5, fontWeight: 750 }}>{t('Fast-панель инструментов')}</div>
             <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-              Персональные ускорители: встроены в нижний док без дублей или вынесены влево
+              {t('Персональные ускорители: встроены в нижний док без дублей или вынесены влево')}
             </div>
           </div>
           <button
@@ -1228,7 +1247,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
             className="icon-btn"
             style={{ width: 28, height: 28, minWidth: 28, padding: 0 }}
             onClick={() => setCustomizerOpen(false)}
-            title="Закрыть"
+            title={t('Закрыть')}
           >
             <X size={15} />
           </button>
@@ -1239,8 +1258,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
           <div style={{ display: 'inline-flex', gap: 4 }}>
             {(
               [
-                { id: 'bottom', label: 'В нижнем доке', Icon: ArrowDown },
-                { id: 'left', label: 'Слева отдельно', Icon: ArrowLeft },
+                { id: 'bottom', label: t('В нижнем доке'), Icon: ArrowDown },
+                { id: 'left', label: t('Слева отдельно'), Icon: ArrowLeft },
               ] as Array<{ id: FastToolbarDock; label: string; Icon: typeof ArrowDown }>
             ).map(({ id, label, Icon }) => (
               <button
@@ -1266,9 +1285,11 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
               onClick={() =>
                 updateAppSettings({ mainToolbarAutoHide: !settings.mainToolbarAutoHide })
               }
-              title="Дзен-режим: скрыть верхнюю шапку документа (показывается при наведении на угловой логотип)"
+              title={t(
+                'Дзен-режим: скрыть верхнюю шапку документа (показывается при наведении на угловой логотип)',
+              )}
             >
-              Дзен
+              {t('Дзен')}
             </button>
             <button
               type="button"
@@ -1277,9 +1298,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
               onClick={() =>
                 updateAppSettings({ fastToolbarShowLabels: !settings.fastToolbarShowLabels })
               }
-              title="Показывать текстовые подписи у быстрых действий"
+              title={t('Показывать текстовые подписи у быстрых действий')}
             >
-              Подписи
+              {t('Подписи')}
             </button>
             <button
               type="button"
@@ -1293,10 +1314,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                   fastToolbarShowLabels: false,
                 })
               }
-              title="Вернуть стандартный набор быстрых действий"
+              title={t('Вернуть стандартный набор быстрых действий')}
             >
               <RotateCcw size={11} style={{ marginRight: 3 }} />
-              Сброс
+              {t('Сброс')}
             </button>
             {settings.fastToolbarVisible && (
               <button
@@ -1307,10 +1328,12 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                   setCustomizerOpen(false);
                   updateAppSettings({ fastToolbarVisible: false });
                 }}
-                title="Скрыть пользовательские Fast-кнопки (основные инструменты создания останутся в доке)"
+                title={t(
+                  'Скрыть пользовательские Fast-кнопки (основные инструменты создания останутся в доке)',
+                )}
               >
                 <EyeOff size={11} style={{ marginRight: 3 }} />
-                Скрыть
+                {t('Скрыть')}
               </button>
             )}
           </div>
@@ -1320,7 +1343,9 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
         {pinnedItems.length > 0 && (
           <div className="fast-customizer-order-box">
             <div className="fast-customizer-cat-title">
-              Закреплено в Fast-панели ({pinnedItems.length}) — порядок кнопок
+              {format('Закреплено в Fast-панели ({count}) — порядок кнопок', {
+                count: pinnedItems.length,
+              })}
             </div>
             <div className="fast-customizer-pinned-strip">
               {pinnedItems.map((item, idx) => (
@@ -1330,7 +1355,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                     className="fast-order-arrow"
                     disabled={idx === 0}
                     onClick={() => movePinnedAction(item.id, -1)}
-                    title="Сдвинуть раньше"
+                    title={t('Сдвинуть раньше')}
                   >
                     <ArrowLeft size={11} />
                   </button>
@@ -1343,7 +1368,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                     className="fast-order-arrow"
                     disabled={idx === pinnedItems.length - 1}
                     onClick={() => movePinnedAction(item.id, 1)}
-                    title="Сдвинуть позже"
+                    title={t('Сдвинуть позже')}
                   >
                     <ArrowRight size={11} />
                   </button>
@@ -1351,7 +1376,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                     type="button"
                     className="fast-order-remove"
                     onClick={() => togglePinnedAction(item.id)}
-                    title="Убрать с панели"
+                    title={t('Убрать с панели')}
                   >
                     <X size={11} />
                   </button>
@@ -1380,7 +1405,10 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                         onClick={() => togglePinnedAction(item.id)}
                         title={
                           inCoreDock
-                            ? `${item.label} — уже есть в основном нижнем доке (отобразится отдельно при выносе Fast-панели влево)`
+                            ? format(
+                                '{label} — уже есть в основном нижнем доке (отобразится отдельно при выносе Fast-панели влево)',
+                                { label: item.label },
+                              )
                             : item.label
                         }
                       >
@@ -1443,7 +1471,7 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                 activeContextShelf ? 'has-fused-shelf' : ''
               }`}
               role="toolbar"
-              aria-label="Основные инструменты создания на холсте"
+              aria-label={t('Основные инструменты создания на холсте')}
             >
               {renderCoreCreationButtons()}
               {!settings.fastToolbarVisible && (
@@ -1456,8 +1484,8 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                       updateAppSettings({ fastToolbarVisible: true });
                       setCustomizerOpen(true);
                     }}
-                    title="Показать и настроить пользовательскую Fast-панель инструментов"
-                    aria-label="Настроить Fast-панель"
+                    title={t('Показать и настроить пользовательскую Fast-панель инструментов')}
+                    aria-label={t('Настроить Fast-панель')}
                   >
                     <SlidersHorizontal size={15} />
                   </button>
@@ -1496,14 +1524,14 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                 !isLeftDetached && activeContextShelf ? 'has-fused-shelf' : ''
               }`}
               role="toolbar"
-              aria-label="Быстрая панель инструментов (Fast Toolbar)"
+              aria-label={t('Быстрая панель инструментов (Fast Toolbar)')}
             >
               {!isLeftDetached && renderCoreCreationButtons()}
 
               {!isLeftDetached && showCoreStudioDock && renderedFastItems.length > 0 && (
                 <div
                   className="toolbar-divider fast-section-divider"
-                  title="Контекстные и закреплённые Fast-инструменты"
+                  title={t('Контекстные и закреплённые Fast-инструменты')}
                 />
               )}
 
@@ -1542,15 +1570,15 @@ export const FastToolbar: React.FC<FastToolbarProps> = ({
                 type="button"
                 className={`icon-btn fast-toolbar-customize-trigger ${customizerOpen ? 'active' : ''}`}
                 onClick={() => setCustomizerOpen((v) => !v)}
-                title="Настроить Fast-панель инструментов (закрепить ускорители или вынести влево)"
-                aria-label="Настроить Fast-панель"
+                title={t('Настроить Fast-панель инструментов (закрепить ускорители или вынести влево)')}
+                aria-label={t('Настроить Fast-панель')}
                 aria-expanded={customizerOpen}
               >
                 <SlidersHorizontal size={15} />
                 {(isLeftDetached
                   ? renderedFastItems.length === 0
                   : !showCoreStudioDock && renderedFastItems.length === 0) && (
-                  <span style={{ fontSize: 12 }}>Fast-панель</span>
+                  <span style={{ fontSize: 12 }}>{t('Fast-панель')}</span>
                 )}
               </button>
             </div>

@@ -2,13 +2,34 @@ import { act } from 'react';
 import ReactDOM from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
+import { MindMapCanvas } from '../../components/canvas/MindMapCanvas';
 import { PresentationOverlay } from '../../components/presentation/PresentationOverlay';
 import { NarrativeThreadSplitPane } from '../../components/viewer/NarrativeThreadSplitPane';
-import { getNodeExitDirection, getOutwardGizmoAnchor } from '../../core/geometry/bezier';
+import {
+  computeBranchCurve,
+  getNodeExitDirection,
+  getOutwardGizmoAnchor,
+  type CubicBezier,
+} from '../../core/geometry/bezier';
+import {
+  computeGentleTextOpacity,
+  computeGentleZoomLandmarks,
+  computeOpticalBranchWidths,
+  computeOpticalStrokeWidth,
+  shouldHideGentleMicroDetails,
+} from '../../core/geometry/gentleZoomOptics';
+import { computeBoxDimensions } from '../../core/geometry/textLayout';
 import { findCanvasObjectsInRect } from '../../core/geometry/hitTest';
+import {
+  buildAdaptiveZoomLayoutDoc,
+  computeAdaptiveZoomLayoutCoords,
+  interpolateAdaptiveCoords,
+  resolveProgressiveLodFocusWithAdaptiveLayout,
+} from '../../core/layout/adaptiveZoomLayout';
 import { createEmptyMapDocument } from '../../core/model/document';
 import {
   computeGardenPulseTree,
+  computeProgressiveLodFocusTarget,
   computeSubtreeDigest,
   estimateCanopyCapsuleTextPx,
   resolveSemanticLodState,
@@ -22,6 +43,7 @@ import {
 import type { MapSummary } from '../../core/model/types';
 import { getHorizonSpotlightNodeIds } from '../../core/plugins/registry';
 import { createEditorStore } from '../../core/store/editorStore';
+import { resetEntityVisualDefaults } from '../../core/store/entityVisualDefaultsStore';
 import { buildMapSummary } from '../../io/storage/mapRepository';
 import { GardenPulseAndNarrativeWorldOverlay } from '../../plugins/cognitive-physics/ui/GardenPulseAndNarrativeOverlays';
 import {
@@ -109,6 +131,56 @@ describe('Wave III Cognitive Physics: Semantic LOD, Garden Pulse & Narrative Thr
     expect(lodComfortAt048.minReadableScreenPx).toBe(17.6);
     expect(lodNormalAt048.isSatelliteCanopyZoom).toBe(false);
     expect(lodComfortAt048.isSatelliteCanopyZoom).toBe(true);
+
+    // 4. Связность дерева при масштабировании: если глубокий потомок читаем за счёт крупного шрифта,
+    // его промежуточный родитель с мелким шрифтом не втягивается отдельно и не «отрывает» ветку
+    const donatofon = editor.addChildNode(midBranch, 'organic', {
+      text: 'Донатофон',
+      startEdit: false,
+    })!;
+    const smallIntermediate = editor.addChildNode(donatofon, 'organic', {
+      text: 'Подгруппа',
+      startEdit: false,
+    })!;
+    const bigGrandChild = editor.addChildNode(smallIntermediate, 'box', {
+      text: 'Эффекты',
+      startEdit: false,
+    })!;
+    editor.updateNodeStyle(donatofon, { fontSize: 28 });
+    editor.updateNodeStyle(smallIntermediate, { fontSize: 12 });
+    editor.updateNodeStyle(bigGrandChild, { fontSize: 28 });
+
+    const lodMedium = resolveSemanticLodState(editor.store.state.doc, {
+      zoom: 0.5,
+      uiControlScale: 1,
+    });
+    const visibleSet = new Set(lodMedium.lodVisibleNodeIds);
+    // bigGrandChild читаем (28 * 0.5 = 14 >= 13) -> вся цепочка предков до корня обязана быть видимой
+    expect(visibleSet.has(bigGrandChild)).toBe(true);
+    expect(visibleSet.has(smallIntermediate)).toBe(true);
+    expect(visibleSet.has(donatofon)).toBe(true);
+    expect(lodMedium.retractedCountByHostId[donatofon]).toBeUndefined();
+    for (const id of lodMedium.lodVisibleNodeIds) {
+      const n = editor.store.state.doc.nodes[id]!;
+      if (n.parentId !== null) {
+        expect(visibleSet.has(n.parentId)).toBe(true);
+      }
+    }
+
+    // При дальнейшем отдалении (zoom = 0.25) все глубокие узлы втягиваются целиком без «оторванных» островов
+    const lodFar = resolveSemanticLodState(editor.store.state.doc, {
+      zoom: 0.25,
+      uiControlScale: 1,
+    });
+    const farSet = new Set(lodFar.lodVisibleNodeIds);
+    expect(farSet.has(bigGrandChild)).toBe(false);
+    expect(farSet.has(smallIntermediate)).toBe(false);
+    for (const id of lodFar.lodVisibleNodeIds) {
+      const n = editor.store.state.doc.nodes[id]!;
+      if (n.parentId !== null) {
+        expect(farSet.has(n.parentId)).toBe(true);
+      }
+    }
   });
 
   it('поднимает восходящий Пульс сада сквозь многоуровневые порталы Sub-maps 🗺️ (с защитой от циклов) и детектирует Трещину тезиса', () => {
@@ -565,16 +637,357 @@ describe('Wave III Cognitive Physics: Semantic LOD, Garden Pulse & Narrative Thr
       );
       expect(firstCap?.querySelector('clipPath')).not.toBeNull();
 
-      // Клик по пилюле ·2 фокусирует ветку по ширине .editor-map-pane (680), а не window.innerWidth
+      // Клик по пилюле ·N фокусирует ветку по ширине .editor-map-pane (680), а не window.innerWidth,
+      // используя плавный прогрессивный шаг зума
       act(() => {
         leftEl!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       });
-      expect(focusSpy).toHaveBeenCalledWith(leftBoxTrunkId, 680, 800, 0.88);
+      expect(focusSpy).toHaveBeenCalledWith(
+        leftBoxTrunkId,
+        680,
+        800,
+        expect.any(Number),
+        expect.objectContaining({
+          focusPoint: expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }),
+          durationMs: expect.any(Number),
+        }),
+      );
+      const calledZoom = focusSpy.mock.calls[0]![3]!;
+      expect(calledZoom).toBeGreaterThan(zoom);
+      expect(calledZoom).toBeLessThanOrEqual(0.88);
     } finally {
       act(() => {
         reactRoot.unmount();
       });
       pane.remove();
+    }
+  });
+
+  it('раскрывает большую многоуровневую ветку поэтапно (уровень 1 → 2 → 3 → детали) вместо резкого прыжка на 95%', () => {
+    resetEntityVisualDefaults();
+    const doc = createEmptyMapDocument('Большая ветвь');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+
+    const trunk = editor.addChildNode(rootId, 'organic', { text: 'Виджеты', startEdit: false })!;
+    const lvl2A = editor.addChildNode(trunk, 'box', { text: 'ВСЕ ВИДЖЕТЫ', startEdit: false })!;
+    const lvl2B = editor.addChildNode(trunk, 'box', { text: 'Сборы', startEdit: false })!;
+    const lvl3 = editor.addChildNode(lvl2A, 'organic', { text: 'Донатофон', startEdit: false })!;
+    const lvl4 = editor.addChildNode(lvl3, 'organic', { text: 'Настройки', startEdit: false })!;
+    const lvl5 = editor.addChildNode(lvl4, 'box', { text: 'Оформление', startEdit: false })!;
+    editor.addChildNode(lvl2B, 'box', { text: 'Прогресс-бар', startEdit: false });
+
+    const curDoc = editor.store.state.doc;
+
+    // Этап 1 (клик на ·N ствола со спутникового зума 0.30): открывает только уровень 2, оставляя уровень 3+ в своих ·N
+    const step1 = computeProgressiveLodFocusTarget(curDoc, trunk, {
+      currentZoom: 0.3,
+      uiControlScale: 1,
+      paneWidth: 1200,
+      paneHeight: 800,
+    })!;
+    expect(step1.hasMoreStages).toBe(true);
+    expect(step1.targetZoom).toBeGreaterThanOrEqual(0.42);
+    expect(step1.targetZoom).toBeLessThan(0.54);
+    expect(step1.durationMs).toBeGreaterThanOrEqual(460);
+
+    const lodAfterStep1 = resolveSemanticLodState(curDoc, { zoom: step1.targetZoom, uiControlScale: 1 });
+    expect(lodAfterStep1.isSatelliteCanopyZoom).toBe(false);
+    expect(lodAfterStep1.lodVisibleNodeIds).toContain(lvl2A);
+    expect(lodAfterStep1.lodVisibleNodeIds).toContain(lvl2B);
+    expect(lodAfterStep1.lodVisibleNodeIds).not.toContain(lvl3);
+    expect(lodAfterStep1.retractedCountByHostId[lvl2A]).toBe(3);
+
+    // Этап 2 (клик на ·N ветки уровня 2): открывает уровень 3, оставляя уровень 4+ в ·N
+    const step2 = computeProgressiveLodFocusTarget(curDoc, lvl2A, {
+      currentZoom: step1.targetZoom,
+      uiControlScale: 1,
+      paneWidth: 1200,
+      paneHeight: 800,
+    })!;
+    expect(step2.hasMoreStages).toBe(true);
+    expect(step2.targetZoom).toBeGreaterThanOrEqual(0.56);
+    expect(step2.targetZoom).toBeLessThan(0.68);
+
+    const lodAfterStep2 = resolveSemanticLodState(curDoc, { zoom: step2.targetZoom, uiControlScale: 1 });
+    expect(lodAfterStep2.lodVisibleNodeIds).toContain(lvl3);
+    expect(lodAfterStep2.lodVisibleNodeIds).not.toContain(lvl4);
+    expect(lodAfterStep2.retractedCountByHostId[lvl3]).toBe(2);
+
+    // Этап 3 (клик на ·N ветки уровня 3): плавно открывает финальные детали без прыжка на 95%+
+    const step3 = computeProgressiveLodFocusTarget(curDoc, lvl3, {
+      currentZoom: step2.targetZoom,
+      uiControlScale: 1,
+      paneWidth: 1200,
+      paneHeight: 800,
+    })!;
+    expect(step3.hasMoreStages).toBe(false);
+    expect(step3.targetZoom).toBeGreaterThanOrEqual(0.72);
+    expect(step3.targetZoom).toBeLessThanOrEqual(0.88);
+
+    const lodAfterStep3 = resolveSemanticLodState(curDoc, { zoom: step3.targetZoom, uiControlScale: 1 });
+    expect(lodAfterStep3.isLodActive).toBe(false);
+    expect(lodAfterStep3.lodVisibleNodeIds).toContain(lvl4);
+    expect(lodAfterStep3.lodVisibleNodeIds).toContain(lvl5);
+  });
+
+  it('динамически подтягивает далёкие ветви на спутниковом зуме через неразрушающую проекцию и возвращает точные координаты на полном масштабе', () => {
+    resetEntityVisualDefaults();
+    const doc = createEmptyMapDocument('Всплеск');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+
+    const topTrunk = editor.addChildNode(rootId, 'organic', {
+      text: 'Последние сообщения',
+      position: { x: 240, y: -60 },
+      startEdit: false,
+    })!;
+    const hugeTrunk = editor.addChildNode(rootId, 'organic', {
+      text: 'Виджеты',
+      position: { x: 240, y: 1450 },
+      startEdit: false,
+    })!;
+    // Навешиваем много глубоких карточек, из-за которых в раскрытом виде ветка ушла далеко вниз
+    for (let i = 0; i < 6; i++) {
+      const c = editor.addChildNode(hugeTrunk, 'box', {
+        text: `Виджет ${i + 1}`,
+        position: { x: 480, y: 1100 + i * 140 },
+        startEdit: false,
+      })!;
+      editor.addChildNode(c, 'box', {
+        text: `Настройки ${i + 1}`,
+        position: { x: 740, y: 1100 + i * 140 },
+        startEdit: false,
+      });
+    }
+    const rawDoc = editor.store.state.doc;
+    const rawY = rawDoc.nodes[hugeTrunk]!.geometry.y;
+    expect(rawY).toBeGreaterThan(900);
+
+    // 1. На спутниковом зуме (0.30) адаптивная проекция компактно подтягивает ствол ближе к центру, НЕ мутируя rawDoc
+    const satLod = resolveSemanticLodState(rawDoc, { zoom: 0.3, uiControlScale: 1 });
+    const satOverrides = computeAdaptiveZoomLayoutCoords(rawDoc, satLod);
+    expect(satOverrides).not.toBeNull();
+    const compactDoc = buildAdaptiveZoomLayoutDoc(rawDoc, satLod, true);
+    expect(Math.abs(compactDoc.nodes[hugeTrunk]!.geometry.y)).toBeLessThan(Math.abs(rawY) * 0.4);
+    expect(compactDoc.nodes[topTrunk]!.childrenIds).toEqual(rawDoc.nodes[topTrunk]!.childrenIds);
+    expect(compactDoc.nodes[hugeTrunk]!.childrenIds).toEqual(rawDoc.nodes[hugeTrunk]!.childrenIds);
+    // Исходный документ и история Undo абсолютно не тронуты
+    expect(rawDoc.nodes[hugeTrunk]!.geometry.y).toBe(rawY);
+    expect(editor.store.state.adaptiveZoomLayoutEnabled).toBe(true);
+
+    // 2. При выключении тумблера возвращается исходный rawDoc без проекции
+    editor.setAdaptiveZoomLayoutEnabled(false);
+    expect(editor.store.state.adaptiveZoomLayoutEnabled).toBe(false);
+    expect(buildAdaptiveZoomLayoutDoc(rawDoc, satLod, false)).toBe(rawDoc);
+
+    // 3. На полном масштабе (>= 0.68) проекция не активна и возвращает точно исходный rawDoc
+    const fullLod = resolveSemanticLodState(rawDoc, { zoom: 0.8, uiControlScale: 1 });
+    expect(computeAdaptiveZoomLayoutCoords(rawDoc, fullLod)).toBeNull();
+    expect(buildAdaptiveZoomLayoutDoc(rawDoc, fullLod, true)).toBe(rawDoc);
+
+    // 4. Интерполяция плавно переносит новораскрытого потомка от позиции родителя к целевой позиции
+    const startPositions = new Map<string, { x: number; y: number }>([
+      [rootId, { x: 0, y: 0 }],
+      [hugeTrunk, { x: compactDoc.nodes[hugeTrunk]!.geometry.x, y: compactDoc.nodes[hugeTrunk]!.geometry.y }],
+    ]);
+    const mid = interpolateAdaptiveCoords(
+      rawDoc,
+      fullLod.lodVisibleNodeIds,
+      startPositions,
+      null,
+      0.5,
+    );
+    expect(mid.get(hugeTrunk)!.y).toBeGreaterThan(compactDoc.nodes[hugeTrunk]!.geometry.y);
+    expect(mid.get(hugeTrunk)!.y).toBeLessThan(rawY);
+
+    // 5. Целевая точка фокуса при клике по ·N учитывает переложенные координаты следующего слоя
+    const adaptiveStep = resolveProgressiveLodFocusWithAdaptiveLayout(rawDoc, hugeTrunk, {
+      currentZoom: 0.3,
+      uiControlScale: 1,
+      paneWidth: 1200,
+      paneHeight: 800,
+      adaptiveZoomLayoutEnabled: true,
+    })!;
+    expect(Math.abs(adaptiveStep.focusPoint.y)).toBeLessThan(Math.abs(rawY) * 0.7);
+  });
+
+  it('оптика режима «Аккуратный» (gentle): компенсирует толщину линий, гасит микротекст, строит неперекрывающиеся маяки и не перекрывает картинки', () => {
+    resetEntityVisualDefaults();
+    const doc = createEmptyMapDocument('Центр карты');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+
+    const trunkA = editor.addChildNode(rootId, 'organic', {
+      text: 'Виджеты и сценарии',
+      position: { x: 260, y: -120 },
+      startEdit: false,
+    })!;
+    const imgBox = editor.addChildNode(trunkA, 'box', {
+      text: 'Оформление страницы доната',
+      position: { x: 560, y: -140 },
+      startEdit: false,
+    })!;
+    editor.setNodeContent(imgBox, {
+      type: 'image',
+      assetId: 'asset-demo-img',
+      width: 280,
+      height: 180,
+    });
+    editor.updateNodeText(imgBox, 'Оформление страницы доната');
+    editor.addChildNode(imgBox, 'box', { text: 'Фон', position: { x: 840, y: -200 }, startEdit: false });
+    editor.addChildNode(imgBox, 'box', { text: 'Кнопки', position: { x: 840, y: -80 }, startEdit: false });
+
+    const curDoc = editor.store.state.doc;
+
+    // 1. Anti-hairline ветвей и обводок работает только в gentle на дальнем зуме (< 0.72)
+    const farWidths = computeOpticalBranchWidths(6, 1.5, 0.25, true, 1);
+    expect(farWidths.endWidth * 0.25).toBeGreaterThanOrEqual(1.0);
+    expect(farWidths.startWidth).toBeGreaterThan(farWidths.endWidth);
+    expect(computeOpticalBranchWidths(6, 1.5, 0.25, false, 1)).toEqual({ startWidth: 6, endWidth: 1.5 });
+    expect(computeOpticalBranchWidths(6, 1.5, 0.85, true, 1)).toEqual({ startWidth: 6, endWidth: 1.5 });
+
+    expect(computeOpticalStrokeWidth(2, 0.25, true, 1)).toBeGreaterThan(2);
+    expect(computeOpticalStrokeWidth(2, 0.25, false, 1)).toBe(2);
+    expect(computeOpticalStrokeWidth(2, 0.8, true, 1)).toBe(2);
+
+    // 2. Плавное приглушение микротекста (100% на активном узле или при читаемом кегле, 0.12 для шума/маяка)
+    expect(computeGentleTextOpacity(14, 0.28, { isGentleZoom: false })).toBe(1);
+    expect(computeGentleTextOpacity(14, 0.28, { isGentleZoom: true, isProminent: true })).toBe(1);
+    expect(computeGentleTextOpacity(14, 0.9, { isGentleZoom: true })).toBe(1);
+    expect(computeGentleTextOpacity(14, 0.28, { isGentleZoom: true })).toBe(0.12);
+    const midOpacity = computeGentleTextOpacity(16, 0.5, { isGentleZoom: true });
+    expect(midOpacity).toBeGreaterThan(0.12);
+    expect(midOpacity).toBeLessThan(1);
+    expect(computeGentleTextOpacity(20, 0.45, { isGentleZoom: true, hasLandmark: true })).toBe(0.12);
+
+    // 3. Микро-шум (4 точки развилки, бейджи) скрывается только на дальнем зуме у пассивных узлов
+    expect(shouldHideGentleMicroDetails(0.35, true, false)).toBe(true);
+    expect(shouldHideGentleMicroDetails(0.35, true, true)).toBe(false);
+    expect(shouldHideGentleMicroDetails(0.6, true, false)).toBe(false);
+    expect(shouldHideGentleMicroDetails(0.35, false, false)).toBe(false);
+
+    // 4. Ориентиры-маяки верхних уровней не перекрываются и не ложатся поверх картинки
+    const visibleIds = Object.keys(curDoc.nodes);
+    const curves = new Map<string, CubicBezier>();
+    for (const id of visibleIds) {
+      const node = curDoc.nodes[id]!;
+      if (!node.parentId) continue;
+      const parent = curDoc.nodes[node.parentId];
+      if (!parent) continue;
+      curves.set(id, computeBranchCurve(node, parent));
+    }
+
+    expect(computeGentleZoomLandmarks(curDoc, visibleIds, curves, { zoom: 0.7 })).toEqual([]);
+    const landmarks = computeGentleZoomLandmarks(curDoc, visibleIds, curves, { zoom: 0.28 });
+    expect(landmarks.length).toBeGreaterThanOrEqual(2);
+    const imgLandmark = landmarks.find((l) => l.nodeId === imgBox);
+    expect(imgLandmark).toBeDefined();
+    expect(imgLandmark!.label).toContain('Оформление');
+    const imgNode = curDoc.nodes[imgBox]!;
+    const dims = computeBoxDimensions(imgNode, curDoc);
+    // Маяк карточки с изображением стоит строго под её нижней границей, не закрывая миниатюру
+    expect(imgLandmark!.worldY).toBeGreaterThan(imgNode.geometry.y + dims.height / 2);
+
+    // 5. Синхронизация zoomOpticsMode с semanticLodEnabled / adaptiveZoomLayoutEnabled
+    expect(editor.store.state.zoomOpticsMode).toBe('staged');
+    expect(editor.store.state.semanticLodEnabled).toBe(true);
+    expect(editor.store.state.adaptiveZoomLayoutEnabled).toBe(true);
+
+    editor.setZoomOpticsMode('gentle');
+    expect(editor.store.state.zoomOpticsMode).toBe('gentle');
+    expect(editor.store.state.semanticLodEnabled).toBe(false);
+    expect(editor.store.state.adaptiveZoomLayoutEnabled).toBe(false);
+
+    editor.setZoomOpticsMode('classic');
+    expect(editor.store.state.zoomOpticsMode).toBe('classic');
+    expect(editor.store.state.semanticLodEnabled).toBe(false);
+    expect(editor.store.state.adaptiveZoomLayoutEnabled).toBe(false);
+
+    editor.setSemanticLodEnabled(true);
+    expect(editor.store.state.zoomOpticsMode).toBe('staged');
+    expect(editor.store.state.semanticLodEnabled).toBe(true);
+
+    editor.setSemanticLodEnabled(false);
+    expect(editor.store.state.zoomOpticsMode).toBe('classic');
+  });
+
+  it('MindMapCanvas в режиме «Аккуратный» держит все дочерние узлы видимыми без схлопывания, прячет микро-точки развилок и рисует маяки', () => {
+    resetEntityVisualDefaults();
+    const doc = createEmptyMapDocument('Корень карты');
+    const rootId = doc.rootIds[0]!;
+    const editor = createEditorStore(doc);
+
+    const trunk = editor.addChildNode(rootId, 'organic', {
+      text: 'Главная ветка',
+      position: { x: 260, y: 0 },
+      startEdit: false,
+    })!;
+    const child = editor.addChildNode(trunk, 'box', {
+      text: 'Подветка',
+      position: { x: 560, y: -80 },
+      startEdit: false,
+    })!;
+    const leaf = editor.addChildNode(child, 'box', {
+      text: 'Глубокий лист',
+      position: { x: 860, y: -80 },
+      startEdit: false,
+    })!;
+    editor.setViewport({ x: 400, y: 300, zoom: 0.28 });
+    editor.selectNode(null);
+    editor.setZoomOpticsMode('gentle');
+
+    const rawLeafX = editor.store.state.doc.nodes[leaf]!.geometry.x;
+    const rawLeafY = editor.store.state.doc.nodes[leaf]!.geometry.y;
+
+    const host = document.createElement('div');
+    host.style.width = '1200px';
+    host.style.height = '800px';
+    document.body.appendChild(host);
+    const reactRoot = ReactDOM.createRoot(host);
+
+    try {
+      act(() => {
+        reactRoot.render(
+          <MindMapCanvas editor={editor} spacePressed={false} onOpenInspectorTab={() => {}} />,
+        );
+      });
+
+      // Все узлы (включая глубокий лист) присутствуют в DOM и не схлопнуты
+      expect(host.querySelector(`[data-branch-node-id="${trunk}"]`)).not.toBeNull();
+      expect(host.querySelector(`[data-node-id="${child}"]`)).not.toBeNull();
+      expect(host.querySelector(`[data-node-id="${leaf}"]`)).not.toBeNull();
+      expect(host.querySelector('[data-testid^="semantic-lod-membrane-"]')).toBeNull();
+
+      // Слой ориентиров-маяков верхнего уровня отрендерен
+      const landmarkLayer = host.querySelector('[data-testid="gentle-zoom-landmarks"]');
+      expect(landmarkLayer).not.toBeNull();
+      expect(
+        landmarkLayer!.querySelectorAll('[data-testid^="gentle-zoom-landmark-"]').length,
+      ).toBeGreaterThanOrEqual(1);
+
+      // Пассивные 4-точечные развилки скрыты на дальнем масштабе в gentle
+      expect(host.querySelectorAll('[data-junction-mode="gizmo"]').length).toBe(0);
+
+      // Переключение в «1:1» убирает маяки и возвращает обычные 4-точечные развилки
+      act(() => {
+        editor.setZoomOpticsMode('classic');
+      });
+      expect(host.querySelector('[data-testid="gentle-zoom-landmarks"]')).toBeNull();
+      expect(host.querySelectorAll('[data-junction-mode="gizmo"]').length).toBeGreaterThanOrEqual(1);
+
+      // Переключение в «Поэтапный» снова скрывает глубокий лист под Semantic LOD без мутации исходных координат
+      act(() => {
+        editor.setZoomOpticsMode('staged');
+      });
+      expect(host.querySelector(`[data-node-id="${leaf}"]`)).toBeNull();
+      expect(editor.store.state.doc.nodes[leaf]!.geometry.x).toBe(rawLeafX);
+      expect(editor.store.state.doc.nodes[leaf]!.geometry.y).toBe(rawLeafY);
+    } finally {
+      act(() => {
+        reactRoot.unmount();
+      });
+      host.remove();
     }
   });
 });

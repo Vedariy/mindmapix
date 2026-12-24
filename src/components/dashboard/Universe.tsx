@@ -4,6 +4,8 @@ import type { StarArchive } from './useStarArchive';
 import { horizonZone } from './horizonZone';
 import { createPortal } from 'react-dom';
 import { MapStorage, StorageLegend, storageHint } from './MapStorage';
+import { LanguageMenu } from './SpaceMenu';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
@@ -126,6 +128,7 @@ export function Universe({
   create,
   remove,
 }: Props) {
+  const { lang, t, format, locale } = useLanguage();
   const [resume] = useState(returning);
   const [saved, setSaved] = useState(readLayout);
   const layout = useMemo(() => reconcileLayout(saved, all), [saved, all]);
@@ -411,7 +414,7 @@ export function Universe({
       setHover('');
       reset();
     } catch {
-      setError('Не удалось удалить карту. Попробуйте ещё раз.');
+      setError(t('Не удалось удалить карту. Попробуйте ещё раз.'));
     } finally {
       setPending(false);
     }
@@ -426,7 +429,7 @@ export function Universe({
       persist(next);
       visit(id);
     } catch {
-      setError('Не удалось создать карту. Попробуйте ещё раз.');
+      setError(t('Не удалось создать карту. Попробуйте ещё раз.'));
       setPending(false);
     }
   }
@@ -508,7 +511,7 @@ export function Universe({
       inert={mode === 'delete'}
       ref={field}
       role="group"
-      aria-label="Карты в пространстве"
+      aria-label={t('Карты в пространстве')}
       onClick={(e) => {
         if (
           !expanded ||
@@ -521,6 +524,30 @@ export function Universe({
           reset();
           return;
         }
+        if (mode === 'move' && selected) {
+          const box = e.currentTarget.getBoundingClientRect();
+          place({
+            x: ((e.clientX - box.left) * 100) / (box.width || 800),
+            y: ((e.clientY - box.top) * 100) / (box.height || 500),
+            sector,
+          });
+          return;
+        }
+        if (panelOpen) {
+          setMore(false);
+          setCurrent('');
+        }
+      }}
+      onDoubleClick={(e) => {
+        if (
+          e.button !== 0 ||
+          !expanded ||
+          pending ||
+          mode === 'link' ||
+          mode === 'delete' ||
+          mode === 'move'
+        )
+          return;
         const box = e.currentTarget.getBoundingClientRect();
         place({
           x: ((e.clientX - box.left) * 100) / (box.width || 800),
@@ -569,7 +596,7 @@ export function Universe({
               stroke={tone(a)}
               vectorEffect="non-scaling-stroke"
             >
-              <title>{kind}</title>
+              <title>{t(kind)}</title>
             </path>
           );
         })}
@@ -604,7 +631,7 @@ export function Universe({
                 '--size': Math.min(35, spacing * 0.56, 17 + Math.sqrt(m.nodeCount) * 2) + 'px',
               } as React.CSSProperties
             }
-            aria-label={(expanded ? 'Выбрать карту «' : 'Открыть карту «') + m.title + '»'}
+            aria-label={format(expanded ? 'Выбрать карту «{title}»' : 'Открыть карту «{title}»', { title: m.title })}
             aria-description={storageHint(m)}
             title={m.title + ' · ' + storageHint(m)}
             aria-pressed={expanded ? current === m.id : undefined}
@@ -637,7 +664,7 @@ export function Universe({
             onClick={e => e.stopPropagation()}>
             <div className="uni-detail">
               <strong title={selected.title}>{selected.title}</strong>
-              <button aria-label="Снять выделение" title="Закрыть" onClick={() => {
+              <button aria-label={t('Снять выделение')} title={t('Закрыть')} onClick={() => {
                 setMore(false);
                 setCurrent('');
               }}><X /></button>
@@ -646,9 +673,9 @@ export function Universe({
               <div className="uni-focus">{selected.activeFocusLabel || selected.intentionLabel}</div>}
             <div className="uni-facts">
               <MapStorage map={selected} />
-              <span>Узлов · {selected.nodeCount}</span>
-              <time dateTime={selected.updatedAt} title="Последнее изменение">
-                {new Date(selected.updatedAt).toLocaleDateString('ru-RU', {
+              <span>{format('Узлов · {count}', { count: selected.nodeCount })}</span>
+              <time dateTime={selected.updatedAt} title={t('Последнее изменение')}>
+                {new Date(selected.updatedAt).toLocaleDateString(locale, {
                   day: 'numeric', month: 'short', year: 'numeric',
                 }).replace(/ г\.$/, '')}
               </time>
@@ -656,23 +683,23 @@ export function Universe({
             <div className="uni-buttons">
             {!more ? <>
               <button className="uni-primary" onClick={() => visit(current)}>
-                Открыть <ArrowRight />
+                {t('Открыть')} <ArrowRight />
               </button>
               {maps.length > 1 && (
-                <button aria-label="Связать" onClick={() => setMode('link')}>
+                <button aria-label={t('Связать')} onClick={() => setMode('link')}>
                   <Link2 />
                 </button>
               )}
               {spaceAction?.(selected)}
-              <button aria-label="Ещё" onClick={() => setMore(true)}><MoreHorizontal /></button>
+              <button aria-label={t('Ещё')} onClick={() => setMore(true)}><MoreHorizontal /></button>
             </> : <>
-              <button aria-label="Назад" onClick={() => setMore(false)}><ArrowLeft /></button>
+              <button aria-label={t('Назад')} onClick={() => setMore(false)}><ArrowLeft /></button>
               <button onClick={() => { setMore(false); setMode('move'); }}>
-                <Move /> Выбрать место на поле
+                <Move /> {t('Выбрать место на поле')}
               </button>
               {stars && (
                 <button
-                  title="Убрать с неба, оставить в библиотеке"
+                  title={t('Убрать с неба, оставить в библиотеке')}
                   onClick={() => {
                     const rect = field.current!.getBoundingClientRect();
                     const p = position(current);
@@ -691,16 +718,16 @@ export function Universe({
                   }}
                 >
                   <Archive />
-                  Убрать с неба
+                  {t('Убрать с неба')}
                 </button>
               )}
-              <button className="uni-danger" aria-label="Удалить карту"
+              <button className="uni-danger" aria-label={t('Удалить карту')}
                 onClick={() => {
                   setQuery('');
                   setMore(false);
                   setMode('delete');
                 }}>
-                <Trash2 /> Удалить
+                <Trash2 /> {t('Удалить')}
               </button>
             </>}
             </div>
@@ -713,19 +740,19 @@ export function Universe({
                     <span key={id}>
                       <button onClick={() => pick(id)}>
                         {kind === 'Связано вручную'
-                          ? 'Связано вручную'
+                          ? t('Связано вручную')
                           : kind === 'Подкарта'
                             ? a === current
-                              ? 'Подкарта'
-                              : 'Родительская карта'
+                              ? t('Подкарта')
+                              : t('Родительская карта')
                             : a === current
-                              ? 'Из Горизонта'
-                              : 'Источник'}{' '}
+                              ? t('Из Горизонта')
+                              : t('Источник')}{' '}
                         · {name}
                       </button>
                       {kind === 'Связано вручную' && (
                         <button
-                          aria-label={'Снять связь с картой «' + name + '»'}
+                          aria-label={format('Снять связь с картой «{name}»', { name: name ?? '' })}
                           onClick={() =>
                             setSaved({
                               ...layout,
@@ -772,14 +799,14 @@ export function Universe({
               disabled={pending}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="Назовите мысль"
-              aria-label="Название новой карты"
+              placeholder={t('Назовите мысль')}
+              aria-label={t('Название новой карты')}
               maxLength={160}
             />
             <button className="uni-primary" disabled={!draft.trim() || pending}>
-              Создать <ArrowRight />
+              {t('Создать')} <ArrowRight />
             </button>
-            <button type="button" disabled={pending} onClick={reset} aria-label="Отменить">
+            <button type="button" disabled={pending} onClick={reset} aria-label={t('Отменить')}>
               <X />
             </button>
           </form>
@@ -798,7 +825,7 @@ export function Universe({
     <section
       tabIndex={-1}
       className="universe"
-      aria-label="Мои карты"
+      aria-label={t('Мои карты')}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
@@ -812,15 +839,15 @@ export function Universe({
     >
       <header inert={mode === 'delete'}>
         <button onClick={home}>
-          <ArrowLeft /> К началу
+          <ArrowLeft /> {t('К началу')}
         </button>
         <div className="uni-search">
           <Search size={17} />
           <input
             ref={search}
             type="search"
-            aria-label="Найти карту"
-            placeholder="Найти карту"
+            aria-label={t('Найти карту')}
+            placeholder={t('Найти карту')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -835,33 +862,34 @@ export function Universe({
                       {m.title} <MapStorage map={m} />
                     </button>
                   ))
-                : 'Совпадений нет'}
+                : t('Совпадений нет')}
             </div>
           )}
         </div>
         <div className="uni-tools">
           {discover && (
-            <button onClick={discover} aria-haspopup="dialog" aria-label="Найти карты на диске">
-              <Radar /> На диске
+            <button onClick={discover} aria-haspopup="dialog" aria-label={t('Найти карты на диске')}>
+              <Radar /> {t('На диске')}
             </button>
           )}
           <button data-testid="universe-library" onClick={library}>
-            <List /> Библиотека
+            <List /> {t('Библиотека')}
           </button>
           {backups && (
             <button onClick={backups} aria-haspopup="dialog">
-              <Archive /> Резервные копии
+              <Archive /> {t('Резервные копии')}
             </button>
           )}
+          <LanguageMenu value={lang} variant="portal" />
         </div>
       </header>
       <div className="uni-context" inert={mode === 'delete'}>
         <span>
-          {workspaceTools ?? (workspace || 'Все пространства')} · {maps.length}
+          {workspaceTools ?? (workspace || t('Все пространства'))} · {maps.length}
           {backupIds && (
             <>
               {' '}
-              · В архиве {inScope.length} из {maps.length}
+              · {format('В архиве {inScope} из {total}', { inScope: inScope.length, total: maps.length })}
             </>
           )}
         </span>
@@ -870,39 +898,38 @@ export function Universe({
       {stage}
       <footer>
         {volatile && (
-          <small role="status">Позиции и ручные связи доступны только в этом сеансе.</small>
+          <small role="status">{t('Позиции и ручные связи доступны только в этом сеансе.')}</small>
         )}
         {error && <small role="alert">{error}</small>}
         {mode === 'create' ? null : mode === 'delete' && selected ? (
           <div className="uni-action uni-delete" role="alert">
             <span>
-              Удалить карту «{selected.title}» вместе со звездой, вложениями и историей? Отменить
-              удаление нельзя.
+              {format('Удалить карту «{title}» вместе со звездой, вложениями и историей? Отменить удаление нельзя.', { title: selected.title })}
             </span>
             <button autoFocus disabled={pending} onClick={cancel}>
-              Отменить
+              {t('Отменить')}
             </button>
             <button className="uni-danger" disabled={pending} onClick={() => void deleteSelected()}>
-              Удалить карту
+              {t('Удалить карту')}
             </button>
           </div>
         ) : mode !== 'browse' ? (
           <div className="uni-action">
             <span>
-              {mode === 'link' ? 'Выберите вторую карту' : 'Укажите свободное место'} ·{' '}
+              {mode === 'link' ? t('Выберите вторую карту') : t('Укажите свободное место')} ·{' '}
               {selected?.title}
             </span>
-            <button onClick={cancel}>Отменить</button>
+            <button onClick={cancel}>{t('Отменить')}</button>
           </div>
         ) : selected ? null : (
           <div className="uni-action">
             <span>
               {maps.length
-                ? 'Нажмите на свободное место или перетащите звезду'
-                : 'Выберите место для первой мысли'}
+                ? t('Нажмите на свободное место или перетащите звезду')
+                : t('Выберите место для первой мысли')}
             </span>
             <button className="uni-primary" onClick={() => place(freeSpot())}>
-              <Plus /> Новая карта
+              <Plus /> {t('Новая карта')}
             </button>
           </div>
         )}

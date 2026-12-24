@@ -25,6 +25,7 @@ import {
   type WritableFileHandleLike,
   saveBytesWithEphemeralHandle,
 } from '../../io/storage/localFileSync';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import './vault.css';
 
 export interface EncryptedUnlockResult {
@@ -85,6 +86,7 @@ export type EncryptedMapDialogProps =
     };
 
 export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => {
+  const { t, format } = useLanguage();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const controllerRef = useRef(new AbortController());
   const closeRef = useRef(props.onClose);
@@ -149,7 +151,7 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
     } catch (err) {
       if (!signal.aborted) {
         if (err instanceof DOMException && err.name === 'NotAllowedError') {
-          setError('Запрос Passkey отменён или ключ не поддерживает ES256 + PRF.');
+          setError(t('Запрос Passkey отменён или ключ не поддерживает ES256 + PRF.'));
         } else {
           setError(err instanceof Error && err.message ? err.message : fallbackMsg);
         }
@@ -166,28 +168,28 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
     e.preventDefault();
     if (props.mode !== 'encrypt') return;
     if (password.length < MIN_PASSWORD_LENGTH) {
-      setError(`Минимальная длина пароля — ${MIN_PASSWORD_LENGTH} символов.`);
+      setError(format('Минимальная длина пароля — {min} символов.', { min: MIN_PASSWORD_LENGTH }));
       return;
     }
     if (password !== confirmPassword) {
-      setError('Пароли не совпадают.');
+      setError(t('Пароли не совпадают.'));
       return;
     }
     await runGuarded(async (signal) => {
       const passkeys = [];
       if (withPasskey) {
-        setStatus('Подтвердите Passkey (создание и проверка PRF)…');
+        setStatus(t('Подтвердите Passkey (создание и проверка PRF)…'));
         const registered = await registerOmxPasskey(signal);
         passkeys.push(registered);
       }
-      setStatus('Шифруем карту (PBKDF2 600 000 + AES-256-GCM)…');
+      setStatus(t('Шифруем карту (PBKDF2 600 000 + AES-256-GCM)…'));
       const omxZipBytes = props.getOmxZipBytes();
       const encrypted = await encryptOmxPayload(omxZipBytes, {
         password,
         passkeys: passkeys.length > 0 ? passkeys : undefined,
       });
       signal.throwIfAborted();
-      setStatus('Сохраняем зашифрованный файл…');
+      setStatus(t('Сохраняем зашифрованный файл…'));
       const outcome = await saveBytesWithEphemeralHandle({
         bytes: encrypted.bytes,
         suggestedFileName: props.suggestedFileName,
@@ -213,18 +215,18 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
       } else {
         closeSafely();
       }
-    }, 'Не удалось зашифровать и сохранить файл карты.');
+    }, t('Не удалось зашифровать и сохранить файл карты.'));
   }
 
   async function handleUnlockPassword(e: React.FormEvent) {
     e.preventDefault();
     if (props.mode !== 'unlock') return;
     if (!password.length) {
-      setError('Введите пароль.');
+      setError(t('Введите пароль.'));
       return;
     }
     await runGuarded(async (signal) => {
-      setStatus('Проверяем пароль и расшифровываем карту…');
+      setStatus(t('Проверяем пароль и расшифровываем карту…'));
       const lockedBytes = toOwnBytes(props.encryptedBytes);
       const unlocked = await decryptOmxWithPassword(lockedBytes, password);
       signal.throwIfAborted();
@@ -236,7 +238,7 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
         fileHandle: props.fileHandle,
       });
       closeSafely();
-    }, 'Неверный пароль или повреждённый файл .omx.');
+    }, t('Неверный пароль или повреждённый файл .omx.'));
   }
 
   async function handleUnlockPasskey(credentialId: string) {
@@ -244,9 +246,9 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
     const envelope = unlockHeader.passkeys?.find((p) => p.binding.id === credentialId);
     if (!envelope) return;
     await runGuarded(async (signal) => {
-      setStatus('Подтвердите Passkey…');
+      setStatus(t('Подтвердите Passkey…'));
       const prf = await authenticateOmxPasskey(envelope.binding, signal);
-      setStatus('Расшифровываем карту…');
+      setStatus(t('Расшифровываем карту…'));
       const lockedBytes = toOwnBytes(props.encryptedBytes);
       const unlocked = await decryptOmxWithPasskeyPrf(lockedBytes, envelope.binding.id, prf);
       signal.throwIfAborted();
@@ -257,22 +259,22 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
         fileHandle: props.fileHandle,
       });
       closeSafely();
-    }, 'Не удалось открыть файл с помощью Passkey. Попробуйте пароль.');
+    }, t('Не удалось открыть файл с помощью Passkey. Попробуйте пароль.'));
   }
 
   async function handleAddPasskey(e: React.FormEvent) {
     e.preventDefault();
     if (props.mode !== 'keys') return;
     if (!password.length) {
-      setError('Введите текущий пароль файла для подтверждения.');
+      setError(t('Введите текущий пароль файла для подтверждения.'));
       return;
     }
     await runGuarded(async (signal) => {
       const omxZip = props.getOmxZipBytes();
-      if (!omxZip) throw new Error('Карта заблокирована.');
-      setStatus('Создаём и проверяем Passkey для этого сайта…');
+      if (!omxZip) throw new Error(t('Карта заблокирована.'));
+      setStatus(t('Создаём и проверяем Passkey для этого сайта…'));
       const newPasskey = await registerOmxPasskey(signal);
-      setStatus('Добавляем конверт Passkey без потери других доменов…');
+      setStatus(t('Добавляем конверт Passkey без потери других доменов…'));
       const updated = await addPasskeyEnvelopeWithPassword(
         omxZip,
         props.header,
@@ -283,29 +285,31 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
       await props.onKeysUpdated(updated);
       setPassword('');
       closeSafely();
-    }, 'Не удалось привязать Passkey. Проверьте текущий пароль и поддержку ES256 + PRF.');
+    }, t('Не удалось привязать Passkey. Проверьте текущий пароль и поддержку ES256 + PRF.'));
   }
 
   async function handleRotateKeys(e: React.FormEvent) {
     e.preventDefault();
     if (props.mode !== 'keys') return;
     if (password.length < MIN_PASSWORD_LENGTH) {
-      setError(`Минимальная длина нового пароля — ${MIN_PASSWORD_LENGTH} символов.`);
+      setError(
+        format('Минимальная длина нового пароля — {min} символов.', { min: MIN_PASSWORD_LENGTH }),
+      );
       return;
     }
     if (password !== confirmPassword) {
-      setError('Пароли не совпадают.');
+      setError(t('Пароли не совпадают.'));
       return;
     }
     await runGuarded(async (signal) => {
       const omxZip = props.getOmxZipBytes();
-      if (!omxZip) throw new Error('Карта заблокирована.');
+      if (!omxZip) throw new Error(t('Карта заблокирована.'));
       const passkeys = [];
       if (withPasskey) {
-        setStatus('Привязываем новый Passkey для этого сайта…');
+        setStatus(t('Привязываем новый Passkey для этого сайта…'));
         passkeys.push(await registerOmxPasskey(signal));
       }
-      setStatus('Выполняем ротацию ключа и перешифровываем файл…');
+      setStatus(t('Выполняем ротацию ключа и перешифровываем файл…'));
       const rotated = await rotateEncryptedOmxKeys(omxZip, {
         password,
         passkeys: passkeys.length > 0 ? passkeys : undefined,
@@ -315,15 +319,15 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
       setPassword('');
       setConfirmPassword('');
       closeSafely();
-    }, 'Не удалось сменить ключи файла.');
+    }, t('Не удалось сменить ключи файла.'));
   }
 
   const title =
     props.mode === 'encrypt'
-      ? 'Сохранить с шифрованием (.omx)'
+      ? t('Сохранить с шифрованием (.omx)')
       : props.mode === 'unlock'
-        ? `Открыть защищённую карту · ${props.fileName}`
-        : `Ключи шифрования · ${props.fileName}`;
+        ? format('Открыть защищённую карту · {name}', { name: props.fileName })
+        : format('Ключи шифрования · {name}', { name: props.fileName });
 
   const currentOrigin = typeof location !== 'undefined' ? location.origin : '';
 
@@ -343,7 +347,7 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
         <button
           type="button"
           className="mm-vault-close"
-          aria-label="Закрыть"
+          aria-label={t('Закрыть')}
           disabled={busy}
           onClick={closeSafely}
         >
@@ -355,12 +359,14 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
         {props.mode === 'encrypt' && savedOutcome ? (
           <div className="mm-vault-card">
             <p className="mm-vault-ok">
-              Зашифрованный файл <strong>{savedOutcome.fileName}</strong> сохранён на диск.
+              {format('Зашифрованный файл {name} сохранён на диск.', {
+                name: savedOutcome.fileName,
+              })}
             </p>
             <p>
-              Открытая рабочая копия карты всё ещё находится в локальной библиотеке этого браузера
-              (IndexedDB). Вы можете перейти в Сейф-режим (только RAM) и удалить открытую копию из
-              браузера.
+              {t(
+                'Открытая рабочая копия карты всё ещё находится в локальной библиотеке этого браузера (IndexedDB). Вы можете перейти в Сейф-режим (только RAM) и удалить открытую копию из браузера.',
+              )}
             </p>
             <div className="mm-vault-actions">
               <button
@@ -371,14 +377,14 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                   void runGuarded(async () => {
                     await props.onSwitchToSafeAndDeleteLocal?.(savedOutcome);
                     closeSafely();
-                  }, 'Не удалось переключиться в Сейф-режим.')
+                  }, t('Не удалось переключиться в Сейф-режим.'))
                 }
               >
                 <ShieldCheck size={16} />
-                Перейти в Сейф и удалить открытую копию
+                {t('Перейти в Сейф и удалить открытую копию')}
               </button>
               <button type="button" className="mm-vault-btn" disabled={busy} onClick={closeSafely}>
-                Оставить в библиотеке
+                {t('Оставить в библиотеке')}
               </button>
             </div>
             {error && <p className="mm-vault-alert" role="alert">{error}</p>}
@@ -387,12 +393,13 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
           <form onSubmit={(e) => void handleEncryptSubmit(e)}>
             <fieldset disabled={busy}>
               <p>
-                Архив .omx (текст, заметки, структура и все вложения) шифруется целиком алгоритмом
-                AES-256-GCM. Забытый пароль восстановить невозможно.
+                {t(
+                  'Архив .omx (текст, заметки, структура и все вложения) шифруется целиком алгоритмом AES-256-GCM. Забытый пароль восстановить невозможно.',
+                )}
               </p>
 
               <label className="mm-vault-label">
-                Пароль (от {MIN_PASSWORD_LENGTH} символов)
+                {format('Пароль (от {min} символов)', { min: MIN_PASSWORD_LENGTH })}
                 <div className="mm-vault-input-row">
                   <input
                     className="mm-vault-input"
@@ -400,13 +407,13 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                     autoComplete="new-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Надёжная парольная фраза"
+                    placeholder={t('Надёжная парольная фраза')}
                     autoFocus
                   />
                   <button
                     type="button"
                     className="mm-vault-btn"
-                    aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                    aria-label={showPassword ? t('Скрыть пароль') : t('Показать пароль')}
                     onClick={() => setShowPassword((v) => !v)}
                   >
                     {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -415,7 +422,7 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
               </label>
 
               <label className="mm-vault-label">
-                Повторите пароль
+                {t('Повторите пароль')}
                 <input
                   className="mm-vault-input"
                   type={showPassword ? 'text' : 'password'}
@@ -434,11 +441,16 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                     onChange={(e) => setWithPasskey(e.target.checked)}
                   />
                   <span>
-                    <strong>Также привязать Passkey (Touch ID / YubiKey, ES256 + PRF)</strong>
+                    <strong>
+                      {t('Также привязать Passkey (Touch ID / YubiKey, ES256 + PRF)')}
+                    </strong>
                     <br />
                     <span className="mm-vault-note">
                       {passkeyAvail.ok
-                        ? `Для сайта ${currentOrigin}. В открытый заголовок файла запишутся origin, ID и открытый ключ Passkey (название и текст карты всегда скрыты). Позже можно добавить Passkey для других доменов.`
+                        ? format(
+                            'Для сайта {origin}. В открытый заголовок файла запишутся origin, ID и открытый ключ Passkey (название и текст карты всегда скрыты). Позже можно добавить Passkey для других доменов.',
+                            { origin: currentOrigin },
+                          )
                         : describePasskeyUnavailable(passkeyAvail.reason)}
                     </span>
                   </span>
@@ -451,10 +463,10 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
               <div className="mm-vault-actions">
                 <button type="submit" className="mm-vault-btn primary">
                   <LockKeyhole size={15} />
-                  Зашифровать и сохранить
+                  {t('Зашифровать и сохранить')}
                 </button>
                 <button type="button" className="mm-vault-btn" onClick={closeSafely}>
-                  Отмена
+                  {t('Отмена')}
                 </button>
               </div>
             </fieldset>
@@ -463,19 +475,20 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
           !unlockHeader ? (
             <>
               <p className="mm-vault-alert" role="alert">
-                Зашифрованный файл .omx повреждён или имеет неподдерживаемую версию формата.
+                {t('Зашифрованный файл .omx повреждён или имеет неподдерживаемую версию формата.')}
               </p>
               <div className="mm-vault-actions">
                 <button type="button" className="mm-vault-btn" onClick={closeSafely}>
-                  Закрыть
+                  {t('Закрыть')}
                 </button>
               </div>
             </>
           ) : (
             <fieldset disabled={busy}>
               <p>
-                Карта откроется в <strong>Сейф-режиме (только в RAM)</strong>: без записи в
-                IndexedDB, без снимков, превью, «Почвы», ИИ и P2P.
+                {t(
+                  'Карта откроется в Сейф-режиме (только в RAM): без записи в IndexedDB, без снимков, превью, «Почвы», ИИ и P2P.',
+                )}
               </p>
 
               {matchingUnlockPasskeys.length > 0 && (
@@ -486,10 +499,10 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                     onClick={() => void handleUnlockPasskey(matchingUnlockPasskeys[0]!.binding.id)}
                   >
                     <ShieldCheck size={16} />
-                    Открыть с Passkey ({currentOrigin})
+                    {format('Открыть с Passkey ({origin})', { origin: currentOrigin })}
                   </button>
                   <span className="mm-vault-note">
-                    Или введите резервный пароль ниже.
+                    {t('Или введите резервный пароль ниже.')}
                   </span>
                 </div>
               )}
@@ -499,14 +512,20 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                   <span className="mm-vault-note">
                     {!passkeyAvail.ok
                       ? describePasskeyUnavailable(passkeyAvail.reason)
-                      : `Passkey в этом файле привязан к другому адресу (${unlockHeader.passkeys!.map((p) => p.binding.origin).join(', ')}). Откройте по паролю — после входа можно добавить Passkey для ${currentOrigin}.`}
+                      : format(
+                          'Passkey в этом файле привязан к другому адресу ({origins}). Откройте по паролю — после входа можно добавить Passkey для {currentOrigin}.',
+                          {
+                            origins: unlockHeader.passkeys!.map((p) => p.binding.origin).join(', '),
+                            currentOrigin,
+                          },
+                        )}
                   </span>
                 </div>
               )}
 
               <form onSubmit={(e) => void handleUnlockPassword(e)} style={{ display: 'contents' }}>
                 <label className="mm-vault-label">
-                  Пароль файла
+                  {t('Пароль файла')}
                   <div className="mm-vault-input-row">
                     <input
                       className="mm-vault-input"
@@ -519,7 +538,7 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                     <button
                       type="button"
                       className="mm-vault-btn"
-                      aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                      aria-label={showPassword ? t('Скрыть пароль') : t('Показать пароль')}
                       onClick={() => setShowPassword((v) => !v)}
                     >
                       {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -538,10 +557,10 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                     }
                   >
                     <KeyRound size={15} />
-                    Открыть по паролю
+                    {t('Открыть по паролю')}
                   </button>
                   <button type="button" className="mm-vault-btn" onClick={closeSafely}>
-                    Отмена
+                    {t('Отмена')}
                   </button>
                 </div>
               </form>
@@ -551,11 +570,13 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
           <fieldset disabled={busy}>
             <div className="mm-vault-card">
               <strong style={{ fontSize: 12.5 }}>
-                Привязанные Passkey ({props.header.passkeys?.length ?? 0} из 8)
+                {format('Привязанные Passkey ({count} из 8)', {
+                  count: props.header.passkeys?.length ?? 0,
+                })}
               </strong>
               {(props.header.passkeys?.length ?? 0) === 0 ? (
                 <span className="mm-vault-note">
-                  Сейчас файл защищён только паролем (открывается на любом сайте и устройстве).
+                  {t('Сейчас файл защищён только паролем (открывается на любом сайте и устройстве).')}
                 </span>
               ) : (
                 <div className="mm-vault-origins">
@@ -584,7 +605,7 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                   setError('');
                 }}
               >
-                Добавить Passkey для этого сайта
+                {t('Добавить Passkey для этого сайта')}
               </button>
               <button
                 type="button"
@@ -594,7 +615,7 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                   setError('');
                 }}
               >
-                Сменить пароль / сбросить ключи
+                {t('Сменить пароль / сбросить ключи')}
               </button>
             </div>
 
@@ -602,11 +623,14 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
               <form onSubmit={(e) => void handleAddPasskey(e)} style={{ display: 'contents' }}>
                 <p>
                   {passkeyAvail.ok
-                    ? `Привяжет Passkey для ${currentOrigin} к существующему ключу файла. Привязки других доменов (например localhost или vedariy.github.io) сохранятся.`
+                    ? format(
+                        'Привяжет Passkey для {origin} к существующему ключу файла. Привязки других доменов (например localhost или vedariy.github.io) сохранятся.',
+                        { origin: currentOrigin },
+                      )
                     : describePasskeyUnavailable(passkeyAvail.reason)}
                 </p>
                 <label className="mm-vault-label">
-                  Текущий пароль файла (для подтверждения)
+                  {t('Текущий пароль файла (для подтверждения)')}
                   <input
                     className="mm-vault-input"
                     type={showPassword ? 'text' : 'password'}
@@ -625,21 +649,22 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                     disabled={!passkeyAvail.ok || !password.length}
                   >
                     <ShieldCheck size={15} />
-                    Привязать Passkey для {currentOrigin}
+                    {format('Привязать Passkey для {origin}', { origin: currentOrigin })}
                   </button>
                   <button type="button" className="mm-vault-btn" onClick={closeSafely}>
-                    Закрыть
+                    {t('Закрыть')}
                   </button>
                 </div>
               </form>
             ) : (
               <form onSubmit={(e) => void handleRotateKeys(e)} style={{ display: 'contents' }}>
                 <p>
-                  Создаст новый ключ файла (`vaultId` и `fileKey`). Старый пароль и Passkey со всех
-                  других доменов перестанут открывать новые сохранения этого файла.
+                  {t(
+                    'Создаст новый ключ файла (`vaultId` и `fileKey`). Старый пароль и Passkey со всех других доменов перестанут открывать новые сохранения этого файла.',
+                  )}
                 </p>
                 <label className="mm-vault-label">
-                  Новый пароль (от {MIN_PASSWORD_LENGTH} символов)
+                  {format('Новый пароль (от {min} символов)', { min: MIN_PASSWORD_LENGTH })}
                   <input
                     className="mm-vault-input"
                     type={showPassword ? 'text' : 'password'}
@@ -649,7 +674,7 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                   />
                 </label>
                 <label className="mm-vault-label">
-                  Повторите новый пароль
+                  {t('Повторите новый пароль')}
                   <input
                     className="mm-vault-input"
                     type={showPassword ? 'text' : 'password'}
@@ -666,7 +691,7 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                     onChange={(e) => setWithPasskey(e.target.checked)}
                   />
                   <span>
-                    Привязать новый Passkey для {currentOrigin}
+                    {format('Привязать новый Passkey для {origin}', { origin: currentOrigin })}
                     {!passkeyAvail.ok ? ` (${describePasskeyUnavailable(passkeyAvail.reason)})` : ''}
                   </span>
                 </label>
@@ -675,10 +700,10 @@ export const EncryptedMapDialog: React.FC<EncryptedMapDialogProps> = (props) => 
                 <div className="mm-vault-actions">
                   <button type="submit" className="mm-vault-btn primary">
                     <KeyRound size={15} />
-                    Сменить ключи и перешифровать
+                    {t('Сменить ключи и перешифровать')}
                   </button>
                   <button type="button" className="mm-vault-btn" onClick={closeSafely}>
-                    Отмена
+                    {t('Отмена')}
                   </button>
                 </div>
               </form>

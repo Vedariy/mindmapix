@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useState } from 'react';
 import { Star, Trash2, Link2, Undo2 } from 'lucide-react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import type { FoundMap, StarPreferences } from '../../io/storage/discovery';
 
 export type StarAction = 'primary' | 'hide' | 'trash' | 'symlink';
@@ -18,20 +19,21 @@ export function DiscoveryControls({
   disabled: boolean;
   act: (action: StarAction, keep?: FoundMap) => void;
 }) {
+  const { t } = useLanguage();
   const [confirm, setConfirm] = useState<'trash' | 'symlink'>();
   const main = primary === file;
   const other = (!main && primary) || copies.find((c) => c !== file);
   const managed = !!file.manageable && !!other?.manageable;
   const removeLabel = other
     ? managed
-      ? 'Переместить копию в корзину'
-      : 'Для удаления копий запустите поиск по диску'
-    : 'Скрыть в «Мусор» без удаления файла';
-  const mainLabel = main ? 'Снять отметку основной' : 'Сделать основной';
-  const linkLabel = 'Заменить копию символьной ссылкой';
+      ? t('Переместить копию в корзину')
+      : t('Для удаления копий запустите поиск по диску')
+    : t('Скрыть в «Мусор» без удаления файла');
+  const mainLabel = main ? t('Снять отметку основной') : t('Сделать основной');
+  const linkLabel = t('Заменить копию символьной ссылкой');
   return (
     <>
-      <div className="star-tools" role="group" aria-label="Действия с выбранным файлом">
+      <div className="star-tools" role="group" aria-label={t('Действия с выбранным файлом')}>
         <button
           title={mainLabel}
           aria-label={mainLabel}
@@ -64,20 +66,20 @@ export function DiscoveryControls({
         </button>
       </div>
       {confirm && other && (
-        <div className="star-confirm" role="group" aria-label="Подтверждение операции">
+        <div className="star-confirm" role="group" aria-label={t('Подтверждение операции')}>
           <strong>
             {confirm === 'trash'
-              ? 'Переместить файл в системную корзину?'
-              : 'Заменить файл символьной ссылкой?'}
+              ? t('Переместить файл в системную корзину?')
+              : t('Заменить файл символьной ссылкой?')}
           </strong>
           <small>{file.path}</small>
           {confirm === 'symlink'
-            ? 'Копия отправится в корзину. Изменения по ссылке затронут основной файл. Смена отметки основной не перенаправит ссылку.'
-            : 'Останется идентичная копия. Ссылки вне области поиска могут перестать работать.'}
+            ? t('Копия отправится в корзину. Изменения по ссылке затронут основной файл. Смена отметки основной не перенаправит ссылку.')
+            : t('Останется идентичная копия. Ссылки вне области поиска могут перестать работать.')}
           <small>{other.path}</small>
           <div className="discover-actions">
             <button disabled={disabled} onClick={() => setConfirm(undefined)}>
-              Отмена
+              {t('Отмена')}
             </button>
             <button
               disabled={disabled}
@@ -86,7 +88,7 @@ export function DiscoveryControls({
                 act(confirm, other);
               }}
             >
-              {confirm === 'trash' ? 'В корзину' : 'Заменить ссылкой'}
+              {confirm === 'trash' ? t('В корзину') : t('Заменить ссылкой')}
             </button>
           </div>
         </div>
@@ -104,18 +106,19 @@ export function HiddenStars({
   restore: (entry: StarPreferences['hidden'][number]) => void;
   disabled: boolean;
 }) {
+  const { t, format } = useLanguage();
   if (!items.length) return null;
   return (
     <details className="hidden-stars">
-      <summary>Мусор · {items.length}</summary>
+      <summary>{format('Мусор · {count}', { count: items.length })}</summary>
       <small>
-        Файлы остались на диске. После восстановления они появятся в результатах поиска.
+        {t('Файлы остались на диске. После восстановления они появятся в результатах поиска.')}
       </small>
       {items.map((item) => (
         <button
           key={JSON.stringify([item.path, item.hash])}
           disabled={disabled}
-          title="Восстановить"
+          title={t('Восстановить')}
           onClick={() => restore(item)}
         >
           <Undo2 />

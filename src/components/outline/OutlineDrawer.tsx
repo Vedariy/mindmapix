@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import {
   getNodeContent,
   inferFileGlyphIcon,
@@ -107,6 +108,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
   onClose,
   onSwitchToHistory,
 }) => {
+  const { t, format } = useLanguage();
   const doc = useStore(editor.store, (s) => s.doc);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
   const selectedRelIds = useStore(editor.store, (s) => s.selectedRelIds);
@@ -225,8 +227,8 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
               className="outline-chevron"
               title={
                 node.collapsed
-                  ? 'Развернуть ветку (Alt+Клик — всё поддерево)'
-                  : 'Свернуть ветку (Alt+Клик — всё поддерево)'
+                  ? t('Развернуть ветку (Alt+Клик — всё поддерево)')
+                  : t('Свернуть ветку (Alt+Клик — всё поддерево)')
               }
               onClick={(e) => {
                 e.stopPropagation();
@@ -247,7 +249,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
           <span className="outline-label">
             {node.attachments.icons?.join('')}{' '}
             {resolveContentDisplaySummary(getNodeContent(node), node.fallbackRepresentation) ||
-              '(без текста)'}
+              t('(без текста)')}
           </span>
 
           {forkInfo && (
@@ -261,8 +263,8 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
               }}
               title={
                 forkInfo.isCommitted
-                  ? `Активная грань развилки «${forkInfo.variant.label}»`
-                  : `Альтернатива развилки «${forkInfo.variant.label}»`
+                  ? format('Активная грань развилки «{label}»', { label: forkInfo.variant.label })
+                  : format('Альтернатива развилки «{label}»', { label: forkInfo.variant.label })
               }
             >
               ⑂ {forkInfo.variant.label}
@@ -273,7 +275,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
             <span
               className="badge"
               style={{ fontSize: 10.5, padding: '1px 6px', cursor: 'pointer' }}
-              title="Развернуть поддерево"
+              title={t('Развернуть поддерево')}
               onClick={(e) => {
                 e.stopPropagation();
                 editor.toggleCollapse(nodeId, { recursive: e.altKey });
@@ -283,15 +285,15 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
             </span>
           )}
 
-          {node.locked && <span title="Заблокирован">🔒</span>}
-          {node.attachments.notesHtml && <span title="Заметка">📝</span>}
-          {(node.attachments.attachedFiles?.length ?? 0) > 0 && <span title="Файлы">📎</span>}
-          {node.attachments.links.length > 0 && <span title="Ссылка">🔗</span>}
+          {node.locked && <span title={t('Заблокирован')}>🔒</span>}
+          {node.attachments.notesHtml && <span title={t('Заметка')}>📝</span>}
+          {(node.attachments.attachedFiles?.length ?? 0) > 0 && <span title={t('Файлы')}>📎</span>}
+          {node.attachments.links.length > 0 && <span title={t('Ссылка')}>🔗</span>}
 
           <button
             type="button"
             className="outline-add-btn"
-            title="Добавить дочернюю ветку"
+            title={t('Добавить дочернюю ветку')}
             onClick={(e) => {
               e.stopPropagation();
               editor.addChildNode(nodeId, 'organic');
@@ -308,10 +310,10 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
   };
 
   return (
-    <aside className="floating-panel outline-drawer" aria-label="Структура карты и поиск">
+    <aside className="floating-panel outline-drawer" aria-label={t('Структура карты и поиск')}>
       <div className="inspector-header">
         {onSwitchToHistory ? (
-          <div className="spatial-memory-drawer-tabs" role="tablist" aria-label="Память пространства">
+          <div className="spatial-memory-drawer-tabs" role="tablist" aria-label={t('Память пространства')}>
             <button
               type="button"
               role="tab"
@@ -319,7 +321,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
               className="spatial-memory-tab active"
             >
               <ListTree size={14} />
-              <span>Структура</span>
+              <span>{t('Структура')}</span>
             </button>
             <button
               type="button"
@@ -327,16 +329,16 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
               aria-selected={false}
               className="spatial-memory-tab"
               onClick={onSwitchToHistory}
-              title="Переключить на Историю действий и снимков версий (⌥H)"
+              title={t('Переключить на Историю действий и снимков версий (⌥H)')}
             >
               <History size={14} />
-              <span>История</span>
+              <span>{t('История')}</span>
             </button>
           </div>
         ) : (
-          <span style={{ fontSize: 13.5, fontWeight: 700 }}>Структура и поиск</span>
+          <span style={{ fontSize: 13.5, fontWeight: 700 }}>{t('Структура и поиск')}</span>
         )}
-        <button type="button" className="icon-btn" onClick={onClose} title="Закрыть панель">
+        <button type="button" className="icon-btn" onClick={onClose} title={t('Закрыть панель')}>
           <X size={16} />
         </button>
       </div>
@@ -348,7 +350,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
             type="search"
             className="search-input"
             style={{ height: 34, fontSize: 13 }}
-            placeholder="Найти узел или заметку…"
+            placeholder={t('Найти узел или заметку…')}
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -363,37 +365,37 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
             type="button"
             className="popup-chip"
             style={{ fontSize: 11, padding: '2px 7px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-            title="Свернуть дерево до 1-го уровня (⌥1)"
+            title={t('Свернуть дерево до 1-го уровня (⌥1)')}
             onClick={() => editor.collapseToLevel(1)}
           >
-            <ChevronsDownUp size={12} /> Ур. 1
+            <ChevronsDownUp size={12} /> {t('Ур. 1')}
           </button>
           <button
             type="button"
             className="popup-chip"
             style={{ fontSize: 11, padding: '2px 7px' }}
-            title="Свернуть дерево до 2-го уровня (⌥2)"
+            title={t('Свернуть дерево до 2-го уровня (⌥2)')}
             onClick={() => editor.collapseToLevel(2)}
           >
-            Ур. 2
+            {t('Ур. 2')}
           </button>
           <button
             type="button"
             className="popup-chip"
             style={{ fontSize: 11, padding: '2px 7px' }}
-            title="Свернуть дерево до 3-го уровня (⌥3)"
+            title={t('Свернуть дерево до 3-го уровня (⌥3)')}
             onClick={() => editor.collapseToLevel(3)}
           >
-            Ур. 3
+            {t('Ур. 3')}
           </button>
           <button
             type="button"
             className="popup-chip"
             style={{ fontSize: 11, padding: '2px 7px', marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-            title="Развернуть все свёрнутые ветви (⌥0)"
+            title={t('Развернуть все свёрнутые ветви (⌥0)')}
             onClick={() => editor.expandAll()}
           >
-            <ChevronsUpDown size={12} /> Все
+            <ChevronsUpDown size={12} /> {t('Все')}
           </button>
         </div>
 
@@ -408,7 +410,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
               style={{ fontSize: 11, padding: '2px 8px' }}
               onClick={() => setActiveFilterId(null)}
             >
-              Все
+              {t('Все')}
             </button>
             {filterChips.map((chip) => {
               const isAct = activeChip?.id === chip.id;
@@ -450,7 +452,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
                 color: 'var(--text-secondary)',
               }}
             >
-              Свободные узлы ({freeRootIds.length})
+              {format('Свободные узлы ({count})', { count: freeRootIds.length })}
             </div>
             {freeRootIds.map((fid) => renderTreeItem(fid, 0))}
           </div>
@@ -468,7 +470,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
                 color: 'var(--text-secondary)',
               }}
             >
-              Соединительные линии ({filteredRelationships.length})
+              {format('Соединительные линии ({count})', { count: filteredRelationships.length })}
             </div>
             {filteredRelationships.map((rel) => {
               const endpoints = relationshipEndpointsLabel(doc, rel);
@@ -497,12 +499,12 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
                   <span className="outline-label" title={endpoints}>
                     {titleText}
                   </span>
-                  {rel.attachments?.notesHtml && <span title="Заметка связи">📝</span>}
+                  {rel.attachments?.notesHtml && <span title={t('Заметка связи')}>📝</span>}
                   {(rel.attachments?.attachedFiles?.length ?? 0) > 0 && (
-                    <span title="Прикреплённые файлы">📎</span>
+                    <span title={t('Прикреплённые файлы')}>📎</span>
                   )}
                   {(rel.attachments?.links?.length ?? 0) > 0 && (
-                    <span title="Ссылка связи">🔗</span>
+                    <span title={t('Ссылка связи')}>🔗</span>
                   )}
                 </div>
               );
@@ -512,7 +514,7 @@ export const OutlineDrawer: React.FC<OutlineDrawerProps> = ({
 
         {matchingIds && matchingIds.size === 0 && filteredRelationships.length === 0 && (
           <div style={{ padding: 20, textAlign: 'center', fontSize: 13, color: 'var(--text-muted)' }}>
-            Совпадений не найдено
+            {t('Совпадений не найдено')}
           </div>
         )}
       </div>

@@ -4,6 +4,7 @@ import { useStore } from '@tanstack/react-store';
 import { Lightbulb, X } from 'lucide-react';
 import React, { useMemo } from 'react';
 import { usePluginCatalog } from '../../core/plugins/registry';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import type { OnboardingBeaconTarget } from '../../core/plugins/types';
 import { useAppSettings } from '../../core/store/appSettingsStore';
 import type { EditorController } from '../../core/store/editorStore';
@@ -24,6 +25,7 @@ export const ContextualWhisperToast: React.FC<ContextualWhisperToastProps> = ({
   hasOpenedSplitPreview,
   onPulseBeacon,
 }) => {
+  const { t } = useLanguage();
   const appSettings = useAppSettings();
   const onboarding = useOnboardingState();
   const pluginCatalog = usePluginCatalog();
@@ -72,8 +74,8 @@ export const ContextualWhisperToast: React.FC<ContextualWhisperToastProps> = ({
         <Lightbulb size={15} />
       </div>
       <div className="contextual-whisper-copy">
-        <div className="contextual-whisper-title">{activeWhisper.title}</div>
-        <div className="contextual-whisper-msg">{activeWhisper.message}</div>
+        <div className="contextual-whisper-title">{t(activeWhisper.title)}</div>
+        <div className="contextual-whisper-msg">{t(activeWhisper.message)}</div>
       </div>
       <div className="contextual-whisper-actions">
         {activeWhisper.beacon && onPulseBeacon && (
@@ -86,7 +88,7 @@ export const ContextualWhisperToast: React.FC<ContextualWhisperToastProps> = ({
               markWhisperSeen(activeWhisper.id);
             }}
           >
-            Показать
+            {t('Показать')}
           </button>
         )}
         <button
@@ -95,8 +97,8 @@ export const ContextualWhisperToast: React.FC<ContextualWhisperToastProps> = ({
           className="icon-btn"
           style={{ width: 26, height: 26 }}
           onClick={() => markWhisperSeen(activeWhisper.id)}
-          title="Понятно, больше не показывать"
-          aria-label="Скрыть подсказку"
+          title={t('Понятно, больше не показывать')}
+          aria-label={t('Скрыть подсказку')}
         >
           <X size={14} />
         </button>

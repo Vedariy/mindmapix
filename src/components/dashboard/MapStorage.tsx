@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { Database, Download, FileClock, FileQuestion, HardDrive, HelpCircle } from 'lucide-react';
+import { getLocaleTag, translate, useLanguage } from '../../core/model/interfaceLanguage';
 import type { MapSummary } from '../../core/model/types';
 import './mapStorage.css';
 
@@ -35,8 +36,8 @@ function stateOf(map: MapSummary): keyof typeof states {
 
 export function storageHint(map: MapSummary) {
   const file = map.localFile;
-  const date = file?.savedAt && new Date(file.savedAt).toLocaleString('ru-RU');
-  return [states[stateOf(map)][2], file?.name, date].filter(Boolean).join(' · ');
+  const date = file?.savedAt && new Date(file.savedAt).toLocaleString(getLocaleTag());
+  return [translate(states[stateOf(map)][2]), file?.name, date].filter(Boolean).join(' · ');
 }
 
 export function MapStorage({
@@ -46,32 +47,34 @@ export function MapStorage({
   map: MapSummary;
   view?: 'icon' | 'label' | 'detail';
 }) {
+  const { t } = useLanguage();
   const state = stateOf(map);
   const [Icon, label] = states[state];
   const file = map.localFile;
   return (
     <small className="map-storage" data-storage={state} title={storageHint(map)}>
       <Icon aria-hidden="true" />
-      {view !== 'icon' && label}
+      {view !== 'icon' && t(label)}
       {view === 'detail' && (file?.name ? ' · ' + file.name : !file && ' · IndexedDB')}
     </small>
   );
 }
 
 export function StorageLegend({ maps }: { maps: MapSummary[] }) {
+  const { t } = useLanguage();
   const groups = new Map<keyof typeof states, number>();
   for (const map of maps) {
     const state = stateOf(map);
     groups.set(state, (groups.get(state) ?? 0) + 1);
   }
   return (
-    <div className="storage-legend" aria-label="Где сохранены карты">
+    <div className="storage-legend" aria-label={t('Где сохранены карты')}>
       {Array.from(groups, ([state, count]) => {
         const [Icon, label, hint] = states[state];
         return (
-          <small key={state} className="map-storage" data-storage={state} title={hint}>
+          <small key={state} className="map-storage" data-storage={state} title={t(hint)}>
             <Icon aria-hidden="true" />
-            {label} · {count}
+            {t(label)} · {count}
           </small>
         );
       })}

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 import React from 'react';
-import { BUILTIN_FALLBACK_ICON_SPECS } from '../../core/geometry/fallbackVisuals';
+import {
+  BUILTIN_FALLBACK_ICON_SPECS,
+  layoutContentCaption,
+  resolveContentTypography,
+} from '../../core/geometry/fallbackVisuals';
 import { wrapTextToLines } from '../../core/geometry/textLayout';
 import {
   type BuiltinFallbackIcon,
@@ -11,7 +15,7 @@ import {
 } from '../../core/model/content';
 import type { AttachedFile, MapDocument } from '../../core/model/types';
 import { useRegisteredContentHandlers } from '../../core/plugins/registry';
-import type { ContentRenderSurface } from '../../core/plugins/types';
+import type { ContentRenderSurface, ContentTextStyle } from '../../core/plugins/types';
 import type { EditorController } from '../../core/store/editorStore';
 import { getCachedAssetObjectUrl } from '../../io/storage/mapRepository';
 
@@ -22,21 +26,29 @@ export const FallbackRepresentationWorldSvg: React.FC<{
   height: number;
   accentColor: string;
   textColor: string;
+  textStyle?: ContentTextStyle;
   isDark: boolean;
   surface?: ContentRenderSurface;
-}> = ({ doc, fallback, width, height, accentColor, textColor, isDark, surface }) => {
+}> = ({ doc, fallback, width, height, accentColor, textColor, textStyle, isDark, surface }) => {
   const label = fallback.text?.trim() ?? '';
   const isFreeNodeSurface = surface === 'sticky-leaflet';
 
   if (fallback.visual.kind === 'asset') {
     const objectUrl = getCachedAssetObjectUrl(doc.id, fallback.visual.assetId);
     if (objectUrl) {
+      const cap = layoutContentCaption({
+        text: label,
+        maxWidth: isFreeNodeSurface ? Math.max(40, width - 8) : Math.max(40, width - 16),
+        containerHeight: height,
+        bottomPad: isFreeNodeSurface ? 5 : 9,
+        textStyle,
+        defaultFontSize: 11.5,
+      });
       const imgW = isFreeNodeSurface ? width : Math.max(40, width - 16);
       const imgH = isFreeNodeSurface
-        ? Math.max(32, height - (label ? 22 : 0))
-        : Math.max(32, height - (label ? 30 : 14));
-      const imgY = label ? -height / 2 + (isFreeNodeSurface ? 0 : 8) : -imgH / 2;
-      const clipped = label.length > 26 ? `${label.slice(0, 25)}…` : label;
+        ? Math.max(32, height - (cap ? cap.bandHeight : 0))
+        : Math.max(32, height - (cap ? cap.bandHeight + 8 : 14));
+      const imgY = cap ? -height / 2 + (isFreeNodeSurface ? 0 : 8) : -imgH / 2;
 
       return (
         <g className="fallback-asset-rep" data-fallback-kind="asset">
@@ -49,18 +61,26 @@ export const FallbackRepresentationWorldSvg: React.FC<{
             preserveAspectRatio="xMidYMid meet"
             pointerEvents="none"
           />
-          {label && (
+          {cap && (
             <text
               x={0}
-              y={height / 2 - (isFreeNodeSurface ? 5 : 9)}
+              y={cap.lines.length === 1 ? cap.firstBaselineY : undefined}
               textAnchor="middle"
-              fontFamily="Inter, sans-serif"
-              fontSize={11.5}
-              fontWeight={600}
+              fontFamily={`${cap.fontFamily}, sans-serif`}
+              fontSize={cap.fontSize}
+              fontWeight={cap.fontWeight}
+              fontStyle={cap.fontStyle}
               fill={textColor}
+              fillOpacity={cap.opacity}
               pointerEvents="none"
             >
-              {clipped}
+              {cap.lines.length === 1
+                ? cap.lines[0]
+                : cap.lines.map((ln, idx) => (
+                    <tspan key={idx} x={0} y={cap.firstBaselineY + idx * cap.lineHeight}>
+                      {ln}
+                    </tspan>
+                  ))}
             </text>
           )}
         </g>
@@ -81,10 +101,20 @@ export const FallbackRepresentationWorldSvg: React.FC<{
   const badgeFill = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.07)';
   const iconScale = isFreeNodeSurface && !hasLabel ? 1.12 : 0.78;
 
+  const typo = resolveContentTypography(textStyle, 12.5);
   const availW = Math.max(44, width - 52);
-  const lines = hasLabel ? wrapTextToLines(label, availW, 12.5, 'Inter', true).slice(0, 2) : [];
-  const lineH = 15;
-  const startY = -((lines.length - 1) * lineH) / 2 + 4;
+  const lines = hasLabel
+    ? wrapTextToLines(
+        label,
+        availW,
+        typo.fontSize,
+        typo.fontFamily,
+        typo.fontWeight,
+        typo.fontStyle === 'italic',
+      ).slice(0, 2)
+    : [];
+  const lineH = typo.fontSize * 1.2;
+  const startY = -((lines.length - 1) * lineH) / 2 + typo.fontSize * 0.34;
   const textX = badgeCx + badgeR + 9;
 
   return (
@@ -159,10 +189,12 @@ export const FallbackRepresentationWorldSvg: React.FC<{
       {hasLabel && (
         <text
           textAnchor="start"
-          fontFamily="Inter, sans-serif"
-          fontSize={12.5}
-          fontWeight={600}
+          fontFamily={`${typo.fontFamily}, sans-serif`}
+          fontSize={typo.fontSize}
+          fontWeight={typo.fontWeight}
+          fontStyle={typo.fontStyle}
           fill={textColor}
+          fillOpacity={typo.opacity}
           pointerEvents="none"
         >
           {lines.map((ln, idx) => (
@@ -192,6 +224,7 @@ export const ContentUnitWorldSvg: React.FC<{
   height: number;
   accentColor: string;
   textColor: string;
+  textStyle?: ContentTextStyle;
   isDark: boolean;
   surface: ContentRenderSurface;
   onOpenAttachedFiles?: (
@@ -210,6 +243,7 @@ export const ContentUnitWorldSvg: React.FC<{
   height,
   accentColor,
   textColor,
+  textStyle,
   isDark,
   surface,
   onOpenAttachedFiles,
@@ -232,6 +266,7 @@ export const ContentUnitWorldSvg: React.FC<{
       height,
       accentColor,
       textColor,
+      textStyle,
       isDark,
       surface,
       onOpenAttachedFiles,
@@ -249,6 +284,7 @@ export const ContentUnitWorldSvg: React.FC<{
       height={height}
       accentColor={accentColor}
       textColor={textColor}
+      textStyle={textStyle}
       isDark={isDark}
       surface={surface}
     />

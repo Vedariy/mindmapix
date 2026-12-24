@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Pause, Play, RotateCcw } from 'lucide-react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import { useNoteTools } from './NoteTools';
 import { pebble } from './noteLayout';
 import { countAt, progressAt, duration, maxNotes, phrase, shorePoints } from './shoreModel';
@@ -12,6 +13,7 @@ function viewport() {
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export default function ShoreLab() {
+  const { t } = useLanguage();
   const [size, resize] = useState(viewport);
   const { width: w, height: h } = size;
   const [organic, changeView] = useState(true);
@@ -202,9 +204,9 @@ export default function ShoreLab() {
     <main className="shore-lab">
       <header>
         <a href={location.pathname}>
-          <ArrowLeft size={17} /> На главную
+          <ArrowLeft size={17} /> {t('На главную')}
         </a>
-        <div className="shore-variants" role="group" aria-label="Расположение гальки">
+        <div className="shore-variants" role="group" aria-label={t('Расположение гальки')}>
           {[true, false].map((variant) => (
             <button
               key={String(variant)}
@@ -215,11 +217,11 @@ export default function ShoreLab() {
                 changeView(variant);
               }}
             >
-              {variant ? 'Скопления' : 'Равномерно'}
+              {variant ? t('Скопления') : t('Равномерно')}
             </button>
           ))}
         </div>
-        <span>Пример без сохранения</span>
+        <span>{t('Пример без сохранения')}</span>
       </header>
       <div className="thought-portal shore-anchor">
         <div className="field-horizon" style={tools.anchorStyle} onPointerDown={() => run(false)}>
@@ -231,7 +233,7 @@ export default function ShoreLab() {
         <canvas
           ref={canvas}
           tabIndex={0}
-          aria-label="Берег заметок. Стрелки для просмотра, Enter для переноса в центр."
+          aria-label={t('Берег заметок. Стрелки для просмотра, Enter для переноса в центр.')}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
               held.current = -1;
@@ -326,21 +328,21 @@ export default function ShoreLab() {
           {recalled && at ? (
             <div className="shore-memory">
               <h1>{phrase(selected)}</h1>
-              <button onClick={() => take(selected)}>В центр</button>
-              <button onClick={() => look(-1)}>Оставить на берегу</button>
+              <button onClick={() => take(selected)}>{t('В центр')}</button>
+              <button onClick={() => look(-1)}>{t('Оставить на берегу')}</button>
             </div>
           ) : !pool.length ? (
             <>
               <div className="shore-kernel" />
-              <h1>Что хочется сохранить?</h1>
-              <p>Проведи по гальке и перенеси мысль в центр</p>
+              <h1>{t('Что хочется сохранить?')}</h1>
+              <p>{t('Проведи по гальке и перенеси мысль в центр')}</p>
             </>
           ) : (
             <div className="shore-pool">
               {pool.map((i) => (
                 <button
                   key={i}
-                  title="Вернуть на берег"
+                  title={t('Вернуть на берег')}
                   onClick={() => collect((ids) => ids.filter((id) => id !== i))}
                 >
                   <svg viewBox="0 0 212 124" preserveAspectRatio="none">
@@ -349,7 +351,7 @@ export default function ShoreLab() {
                   {phrase(i)}
                 </button>
               ))}
-              <p>Нажми на мысль, чтобы вернуть её на берег</p>
+              <p>{t('Нажми на мысль, чтобы вернуть её на берег')}</p>
             </div>
           )}
         </div>
@@ -375,7 +377,7 @@ export default function ShoreLab() {
         )}
         <div className="shore-controls">
           <button
-            aria-label={play ? 'Пауза' : progress >= 1 ? 'Повторить' : 'Продолжить'}
+            aria-label={play ? t('Пауза') : progress >= 1 ? t('Повторить') : t('Продолжить')}
             onClick={() => {
               if (progress >= 1) {
                 setProgress(0);
@@ -390,7 +392,7 @@ export default function ShoreLab() {
             {play ? <Pause /> : progress >= 1 ? <RotateCcw /> : <Play />}
           </button>
           <input
-            aria-label="Количество заметок"
+            aria-label={t('Количество заметок')}
             type="range"
             min="5"
             max={maxNotes}
@@ -402,10 +404,10 @@ export default function ShoreLab() {
             {count} <span>/ 500</span>
           </output>
           <button className="shore-recall" onClick={recall}>
-            Вспомнить
+            {t('Вспомнить')}
           </button>
           <button
-            aria-label="Сбросить до пяти"
+            aria-label={t('Сбросить до пяти')}
             onClick={() => {
               seek(5);
               collect([]);

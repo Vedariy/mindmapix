@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { evalCubic } from '../../core/geometry/bezier';
-import { measureNonTextContentUnit } from '../../core/geometry/fallbackVisuals';
+import { getNodeContentTextStyle, measureNonTextContentUnit } from '../../core/geometry/fallbackVisuals';
 import { isNonTextContent } from '../../core/model/content';
 import { evalBranchWidthAt, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import {
@@ -96,6 +96,7 @@ function memberShapes(doc: MapDocument, members: Map<string, Box>, steepness?: n
           content: n.content!,
           explicitFallback: n.fallbackRepresentation,
           surface: 'node-organic',
+          textStyle: getNodeContentTextStyle(n),
         });
         const minX = n.geometry.x + (isLeftHemisphere(curve) ? 6 : -width - 6);
         const maxY = n.geometry.y - 7;

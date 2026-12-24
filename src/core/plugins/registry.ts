@@ -5,6 +5,7 @@ import { Store } from '@tanstack/store';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { computeRootLineageHighlightSet } from '../model/horizon';
 import { setPluginIdGeneratorResolver } from '../model/idGenerator';
+import { translate, useLanguage } from '../model/interfaceLanguage';
 import type { AttachedFile, ContentPayload, MapDocument } from '../model/types';
 import {
   DEFAULT_NEUTRAL_UI_LEXICON,
@@ -41,6 +42,7 @@ import type {
   HorizonProjectorContribution,
   InspectorSectionContribution,
   MapImporterContribution,
+  MarkdownCodeBlockContribution,
   MindMapixPlugin,
   NodeGizmoContribution,
   NodeGizmoRendererContribution,
@@ -308,6 +310,32 @@ export function findFileViewerFor(
   return getRegisteredFileViewers(state).find((viewer) => viewer.canHandle(file));
 }
 
+export function getRegisteredMarkdownCodeBlocks(
+  state: PluginRegistryState = pluginRegistryStore.state,
+): MarkdownCodeBlockContribution[] {
+  const out: MarkdownCodeBlockContribution[] = [];
+  for (const plugin of getEnabledPlugins(state)) {
+    if (plugin.markdownCodeBlocks) {
+      out.push(...plugin.markdownCodeBlocks);
+    }
+  }
+  return out.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+}
+
+export function findMarkdownCodeBlockRenderer(
+  language: string,
+  code = '',
+  state: PluginRegistryState = pluginRegistryStore.state,
+): MarkdownCodeBlockContribution | undefined {
+  const normalized = language.trim().toLowerCase();
+  return getRegisteredMarkdownCodeBlocks(state).find(
+    (renderer) =>
+      (normalized.length > 0 &&
+        renderer.languages.some((lang) => lang.trim().toLowerCase() === normalized)) ||
+      Boolean(renderer.canHandle?.(normalized, code)),
+  );
+}
+
 export function getActiveCollabProvider(
   state: PluginRegistryState = pluginRegistryStore.state,
 ): CollabProviderContribution | null {
@@ -387,6 +415,15 @@ export function useRegisteredFileViewers(): FileViewerContribution[] {
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
   return useMemo(
     () => getRegisteredFileViewers({ plugins, disabledPluginIds: disabledIds }),
+    [plugins, disabledIds],
+  );
+}
+
+export function useRegisteredMarkdownCodeBlocks(): MarkdownCodeBlockContribution[] {
+  const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
+  const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
+  return useMemo(
+    () => getRegisteredMarkdownCodeBlocks({ plugins, disabledPluginIds: disabledIds }),
     [plugins, disabledIds],
   );
 }
@@ -1453,6 +1490,7 @@ export function resolveActiveUiLexicon(
 }
 
 export function useActiveUiLexicon(): UiLexiconDictionary {
+  const { lang } = useLanguage();
   const uiLexiconId = useStore(appSettingsStore, (s) => s.uiLexiconId);
   const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
@@ -1461,32 +1499,37 @@ export function useActiveUiLexicon(): UiLexiconDictionary {
   const previewBaseLexiconId = useStore(adminTuningStore, (s) => s.previewBaseLexiconId);
   const lexiconOverrides = useStore(adminTuningStore, (s) => s.lexiconOverrides);
 
-  return useMemo(
-    () =>
-      resolveActiveUiLexicon(
-        uiLexiconId,
-        {
-          plugins,
-          disabledPluginIds: disabledIds,
-        },
-        {
-          adminModeEnabled,
-          applyLiveTuning,
-          previewBaseLexiconId,
-          lexiconOverrides,
-          workbenchOpen: false,
-        },
-      ),
-    [
+  return useMemo(() => {
+    const resolved = resolveActiveUiLexicon(
       uiLexiconId,
-      plugins,
-      disabledIds,
-      adminModeEnabled,
-      applyLiveTuning,
-      previewBaseLexiconId,
-      lexiconOverrides,
-    ],
-  );
+      {
+        plugins,
+        disabledPluginIds: disabledIds,
+      },
+      {
+        adminModeEnabled,
+        applyLiveTuning,
+        previewBaseLexiconId,
+        lexiconOverrides,
+        workbenchOpen: false,
+      },
+    );
+    if (lang === 'ru') return resolved;
+    const translated = {} as Record<string, string>;
+    for (const [k, v] of Object.entries(resolved)) {
+      translated[k] = translate(v, lang);
+    }
+    return translated as unknown as UiLexiconDictionary;
+  }, [
+    lang,
+    uiLexiconId,
+    plugins,
+    disabledIds,
+    adminModeEnabled,
+    applyLiveTuning,
+    previewBaseLexiconId,
+    lexiconOverrides,
+  ]);
 }
 
 export function getRegisteredAdminPanels(

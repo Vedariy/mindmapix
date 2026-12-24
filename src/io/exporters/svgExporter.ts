@@ -17,6 +17,7 @@ import {
 } from '../../core/geometry/boxShapes';
 import {
   buildStandaloneNonTextContentSvg,
+  getNodeContentTextStyle,
   measureNonTextContentUnit,
 } from '../../core/geometry/fallbackVisuals';
 import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
@@ -35,7 +36,7 @@ import {
   getVisibleNodeIds,
   isFramelessPresentationNode,
 } from '../../core/model/document';
-import { lightenHex, tintForTheme } from '../../core/model/palettes';
+import { adaptTextColorForDark, lightenHex, tintForTheme } from '../../core/model/palettes';
 import type { MapDocument, MindNode } from '../../core/model/types';
 import { getRegisteredCanvasOverlays } from '../../core/plugins/registry';
 
@@ -214,11 +215,13 @@ export function renderStandaloneSvg(
           : '';
         const displayLabel = `${iconPrefix}${node.text}`;
         if (node.kind === 'organic' && isNonTextContent(node.content)) {
+          const textStyle = getNodeContentTextStyle(node);
           const unitDims = measureNonTextContentUnit({
             doc,
             content: node.content!,
             explicitFallback: node.fallbackRepresentation,
             surface: 'node-organic',
+            textStyle,
           });
           const leftSide = isLeftHemisphere(curve);
           const cx = leftSide
@@ -234,6 +237,7 @@ export function renderStandaloneSvg(
             height: unitDims.height - 6,
             accentColor: node.style.branchColor,
             textColor: node.style.textColor,
+            textStyle,
             isDark: isDarkTheme,
             surface: 'node-organic',
             resolveAssetDataUrl: dataUrlForAsset,
@@ -290,7 +294,8 @@ export function renderStandaloneSvg(
           width: dims.width,
           height: dims.height,
           accentColor: node.style.branchColor,
-          textColor: isDarkTheme ? '#e6edf7' : '#0f172a',
+          textColor: adaptTextColorForDark(node.style.textColor, isDarkTheme),
+          textStyle: getNodeContentTextStyle(node),
           isDark: isDarkTheme,
           surface: 'sticky-leaflet',
           resolveAssetDataUrl: dataUrlForAsset,
@@ -329,6 +334,7 @@ export function renderStandaloneSvg(
             height: Math.max(36, dims.height - 12),
             accentColor: node.style.branchColor,
             textColor: node.style.textColor,
+            textStyle: getNodeContentTextStyle(node),
             isDark: isDarkTheme,
             surface: 'node-box',
             resolveAssetDataUrl: dataUrlForAsset,
@@ -385,6 +391,7 @@ export function renderStandaloneSvg(
           height: Math.max(48, h - 24),
           accentColor: node.style.branchColor,
           textColor: node.style.textColor,
+          textStyle: getNodeContentTextStyle(node),
           isDark: isDarkTheme,
           surface: 'node-central',
           resolveAssetDataUrl: dataUrlForAsset,

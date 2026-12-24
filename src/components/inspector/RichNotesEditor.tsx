@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { Bold, Code2, Italic, List, Underline } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 
 interface RichNotesEditorProps {
   nodeId: string;
@@ -57,6 +58,7 @@ export const RichNotesEditor: React.FC<RichNotesEditorProps> = ({
   onChange,
   disabled = false,
 }) => {
+  const { t } = useLanguage();
   const editorRef = useRef<HTMLDivElement | null>(null);
   const lastNodeIdRef = useRef<string>('');
   const lastEmittedRef = useRef<string>('');
@@ -112,14 +114,14 @@ export const RichNotesEditor: React.FC<RichNotesEditorProps> = ({
   return (
     <div className="field-group">
       <div className="notes-header-row">
-        <span className="field-label">Заметки (Notes)</span>
-        <div className="notes-toolbar" role="toolbar" aria-label="Форматирование заметки">
+        <span className="field-label">{t('Заметки (Notes)')}</span>
+        <div className="notes-toolbar" role="toolbar" aria-label={t('Форматирование заметки')}>
           {!sourceMode && !disabled && (
             <>
               <button
                 type="button"
                 className="notes-tool-btn"
-                title="Жирный (Cmd/Ctrl + B)"
+                title={t('Жирный (Cmd/Ctrl + B)')}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => applyFormatCommand('bold')}
               >
@@ -128,7 +130,7 @@ export const RichNotesEditor: React.FC<RichNotesEditorProps> = ({
               <button
                 type="button"
                 className="notes-tool-btn"
-                title="Курсив (Cmd/Ctrl + I)"
+                title={t('Курсив (Cmd/Ctrl + I)')}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => applyFormatCommand('italic')}
               >
@@ -137,7 +139,7 @@ export const RichNotesEditor: React.FC<RichNotesEditorProps> = ({
               <button
                 type="button"
                 className="notes-tool-btn"
-                title="Подчёркнутый (Cmd/Ctrl + U)"
+                title={t('Подчёркнутый (Cmd/Ctrl + U)')}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => applyFormatCommand('underline')}
               >
@@ -146,7 +148,7 @@ export const RichNotesEditor: React.FC<RichNotesEditorProps> = ({
               <button
                 type="button"
                 className="notes-tool-btn"
-                title="Маркированный список"
+                title={t('Маркированный список')}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => applyFormatCommand('insertUnorderedList')}
               >
@@ -157,7 +159,9 @@ export const RichNotesEditor: React.FC<RichNotesEditorProps> = ({
           <button
             type="button"
             className={`notes-tool-btn ${sourceMode ? 'active' : ''}`}
-            title={sourceMode ? 'Вернуться к визуальному редактору' : 'Показать исходный HTML'}
+            title={
+              sourceMode ? t('Вернуться к визуальному редактору') : t('Показать исходный HTML')
+            }
             onClick={() => {
               lastNodeIdRef.current = '';
               setSourceMode((v) => !v);
@@ -171,7 +175,7 @@ export const RichNotesEditor: React.FC<RichNotesEditorProps> = ({
       {sourceMode ? (
         <textarea
           className="textarea-control notes-source-textarea"
-          placeholder="<p>HTML-разметка заметки…</p>"
+          placeholder={t('<p>HTML-разметка заметки…</p>')}
           value={notesHtml ?? ''}
           disabled={disabled}
           onChange={(e) => {
@@ -193,10 +197,14 @@ export const RichNotesEditor: React.FC<RichNotesEditorProps> = ({
           suppressContentEditableWarning
           role="textbox"
           aria-multiline="true"
-          aria-label="Заметки узла"
+          aria-label={t('Заметки узла')}
           aria-readonly={disabled}
           data-empty={isEmpty ? 'true' : 'false'}
-          data-placeholder={disabled ? 'Заметка отсутствует (узел заблокирован)' : 'Добавьте заметку или конспект к ветке…'}
+          data-placeholder={
+            disabled
+              ? t('Заметка отсутствует (узел заблокирован)')
+              : t('Добавьте заметку или конспект к ветке…')
+          }
           style={disabled ? { opacity: 0.72, cursor: 'default', background: '#f8fafc' } : undefined}
           onInput={disabled ? undefined : syncDomToStore}
           onBlur={disabled ? undefined : syncDomToStore}

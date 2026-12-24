@@ -1,3 +1,4 @@
+import { Bold, Italic, Minus, Plus } from 'lucide-react';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { computeBranchCurve, evalCubic } from '../../core/geometry/bezier';
 import {
@@ -8,9 +9,27 @@ import {
   estimateTextWidth,
   wrapTextToLines,
 } from '../../core/geometry/textLayout';
+import { isGenericClipboardAutoName } from '../../core/model/content';
 import { isFramelessPresentationNode, isFreeRootNode } from '../../core/model/document';
-import { adaptBranchColorForDark, adaptTextColorForDark } from '../../core/model/palettes';
+import {
+  AVAILABLE_FONT_FAMILIES,
+  CLEAN_V4_PALETTE,
+  adaptBranchColorForDark,
+  adaptTextColorForDark,
+} from '../../core/model/palettes';
 import type { MapDocument, MindNode } from '../../core/model/types';
+import { useLanguage } from '../../core/model/interfaceLanguage';
+
+const INLINE_TEXT_COLOR_SWATCHES = [
+  '#1e293b',
+  '#ffffff',
+  '#38bdf8',
+  '#34d399',
+  '#fbbf24',
+  '#fb7185',
+  '#a78bfa',
+  '#f97316',
+];
 
 interface InlineEditorProps {
   doc: MapDocument;
@@ -22,6 +41,14 @@ interface InlineEditorProps {
   onDismiss?: (nodeId: string, currentText: string) => void;
   onCancel: () => void;
   onCommitAndAddChild: (nodeId: string, nextText: string) => void;
+  onPasteFiles?: (nodeId: string, files: File[], draftText: string) => void;
+  onUpdateStyle?: (
+    nodeId: string,
+    patch: Partial<
+      Pick<MindNode['style'], 'fontFamily' | 'fontSize' | 'bold' | 'italic' | 'textColor'>
+    >,
+  ) => void;
+  onSetBranchColor?: (nodeId: string, color: string) => void;
 }
 
 export const InlineEditor: React.FC<InlineEditorProps> = ({
@@ -34,9 +61,14 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
   onDismiss,
   onCancel,
   onCommitAndAddChild,
+  onPasteFiles,
+  onUpdateStyle,
+  onSetBranchColor,
 }) => {
+  const { t, format } = useLanguage();
   const effectiveInitialText = initialSeedText ?? node.text;
   const [draft, setDraft] = useState(effectiveInitialText);
+  const [textColorOpen, setTextColorOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const handledRef = useRef(false);
   const prevNodeIdRef = useRef(node.id);
@@ -140,7 +172,7 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
     let worldY = node.geometry.y;
     if (isFrameless) {
       const dims = computeBoxDimensions(node, doc);
-      worldY = node.geometry.y + dims.height / 2 + 12;
+      worldY = node.geometry.y + dims.height / 2 + 26 / Math.max(0.5, zoom);
     } else if (node.parentId && doc.nodes[node.parentId]) {
       const curve = computeBranchCurve(
         node,
@@ -198,6 +230,22 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
   const screenY = layout.worldY * zoom + doc.viewport.y;
   const inShapeTextColor = adaptTextColorForDark(node.style.textColor, isDarkTheme);
   const inShapeCaretColor = adaptBranchColorForDark(node.style.branchColor, isDarkTheme);
+  const hasStyleBar = Boolean((onUpdateStyle || onSetBranchColor) && !node.locked);
+  const palette = doc.settings.palette.length ? doc.settings.palette : CLEAN_V4_PALETTE;
+  const showStyleBarAbove =
+    typeof window !== 'undefined' &&
+    screenY + (isInShape ? layout.containerH / 2 : 34) + 104 > window.innerHeight &&
+    screenY > 120;
+  const nodeRotation = isInShape ? (node.geometry.rotation ?? 0) : 0;
+  const dismissOrCommit = () => {
+    if (handledRef.current) return;
+    handledRef.current = true;
+    if (onDismiss) {
+      onDismiss(node.id, draft);
+    } else {
+      onCommit(node.id, draft);
+    }
+  };
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
@@ -253,10 +301,10 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
             : layout.rows >= 10
               ? 'auto'
               : 'hidden',
+          color: inShapeTextColor,
+          caretColor: inShapeCaretColor,
           ...(isInShape
             ? {
-                color: inShapeTextColor,
-                caretColor: inShapeCaretColor,
                 lineHeight: isSpeedPill ? 1.32 : 1.28,
                 maxHeight: `${layout.maxScrollH}px`,
               }
@@ -267,23 +315,57 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
           setDraft(nextValue);
           onDraftChange?.(node.id, nextValue);
         }}
+        onPaste={(e) => {
+          if (!onPasteFiles) return;
+          const dt = e.clipboardData;
+          if (!dt) return;
+          const rawFiles: File[] =
+            dt.files && dt.files.length > 0
+              ? Array.from(dt.files)
+              : dt.items && dt.items.length > 0
+                ? Array.from(dt.items)
+                    .filter((item) => item.kind === 'file')
+                    .map((item) => item.getAsFile())
+                    .filter((f): f is File => Boolean(f))
+                : [];
+          const files = rawFiles.filter(
+            (f) => !/\.(imx|omx|mmx|mmap|xmind|mytx)$/i.test(f.name),
+          );
+          if (files.length === 0) return;
+          const rawText = dt.getData('text/plain') ?? '';
+          // Не перехватываем вставку текста из таблиц/офиса, где буфер дублирует текст техническим image.png
+          if (rawText.trim() && files.every((f) => isGenericClipboardAutoName(f.name))) {
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          handledRef.current = true;
+          onPasteFiles(node.id, files, draft);
+        }}
         onBlur={(e) => {
           if (handledRef.current) return;
           const relatedEl = e.relatedTarget as Element | null;
-          if (relatedEl?.closest?.('.sticky-dock-add-btn')) {
+          if (relatedEl?.closest?.('.sticky-dock-add-btn, .inline-style-toolbar')) {
             return;
           }
-          handledRef.current = true;
-          if (onDismiss) {
-            onDismiss(node.id, draft);
-          } else {
-            onCommit(node.id, draft);
-          }
+          dismissOrCommit();
         }}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.code === 'KeyS') {
             handledRef.current = true;
             onCommit(node.id, draft);
+            return;
+          }
+          if ((e.metaKey || e.ctrlKey) && e.code === 'KeyB' && onUpdateStyle && !node.locked) {
+            e.preventDefault();
+            e.stopPropagation();
+            onUpdateStyle(node.id, { bold: !node.style.bold });
+            return;
+          }
+          if ((e.metaKey || e.ctrlKey) && e.code === 'KeyI' && onUpdateStyle && !node.locked) {
+            e.preventDefault();
+            e.stopPropagation();
+            onUpdateStyle(node.id, { italic: !node.style.italic });
             return;
           }
           e.stopPropagation();
@@ -306,13 +388,176 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
           }
         }}
       />
+      {hasStyleBar && (
+        <div
+          className={`floating-panel inline-style-toolbar ${showStyleBarAbove ? 'is-above' : ''}`}
+          role="toolbar"
+          aria-label={t('Пульт стиля текста')}
+          data-testid="inline-style-toolbar"
+          style={
+            Math.abs(nodeRotation) >= 0.05
+              ? { transform: `translateX(-50%) rotate(${(-nodeRotation).toFixed(1)}deg)` }
+              : undefined
+          }
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            if (!(e.target instanceof HTMLSelectElement)) {
+              e.preventDefault();
+            }
+          }}
+          onMouseDown={(e) => {
+            if (!(e.target instanceof HTMLSelectElement)) {
+              e.preventDefault();
+            }
+          }}
+        >
+          {onUpdateStyle && (
+            <div className="inline-style-row">
+              <div className="inline-style-group">
+                <button
+                  type="button"
+                  className="btn inline-style-step-btn"
+                  aria-label={t('Уменьшить шрифт')}
+                  title={t('Уменьшить шрифт')}
+                  disabled={node.style.fontSize <= 10}
+                  onClick={() =>
+                    onUpdateStyle(node.id, { fontSize: node.style.fontSize - 2 })
+                  }
+                >
+                  <Minus size={13} />
+                </button>
+                <span className="inline-style-font-size" data-testid="inline-style-font-size">
+                  {node.style.fontSize} px
+                </span>
+                <button
+                  type="button"
+                  className="btn inline-style-step-btn"
+                  aria-label={t('Увеличить шрифт')}
+                  title={t('Увеличить шрифт')}
+                  disabled={node.style.fontSize >= 64}
+                  onClick={() =>
+                    onUpdateStyle(node.id, { fontSize: node.style.fontSize + 2 })
+                  }
+                >
+                  <Plus size={13} />
+                </button>
+              </div>
+              <div className="inline-style-group">
+                <button
+                  type="button"
+                  className={`icon-btn inline-style-icon-btn ${node.style.bold ? 'active' : ''}`}
+                  aria-label={t('Жирный')}
+                  aria-pressed={Boolean(node.style.bold)}
+                  title={t('Жирный (Cmd/Ctrl + B)')}
+                  onClick={() => onUpdateStyle(node.id, { bold: !node.style.bold })}
+                >
+                  <Bold size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={`icon-btn inline-style-icon-btn ${node.style.italic ? 'active' : ''}`}
+                  aria-label={t('Курсив')}
+                  aria-pressed={Boolean(node.style.italic)}
+                  title={t('Курсив (Cmd/Ctrl + I)')}
+                  onClick={() => onUpdateStyle(node.id, { italic: !node.style.italic })}
+                >
+                  <Italic size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={`icon-btn inline-style-icon-btn inline-style-text-color-btn ${textColorOpen ? 'active' : ''}`}
+                  aria-label={t('Цвет текста')}
+                  aria-expanded={textColorOpen}
+                  title={t('Цвет текста')}
+                  onClick={() => setTextColorOpen((prev) => !prev)}
+                >
+                  <span>A</span>
+                  <i
+                    className="inline-style-color-bar"
+                    style={{ background: inShapeTextColor }}
+                  />
+                </button>
+              </div>
+              <select
+                className="inline-style-font-select"
+                aria-label={t('Шрифт')}
+                title={t('Шрифт')}
+                value={node.style.fontFamily}
+                onChange={(e) => {
+                  onUpdateStyle(node.id, { fontFamily: e.target.value });
+                  textareaRef.current?.focus({ preventScroll: true });
+                }}
+                onBlur={(e) => {
+                  const next = e.relatedTarget as Element | null;
+                  if (
+                    next === textareaRef.current ||
+                    next?.closest?.('.inline-style-toolbar, .sticky-dock-add-btn')
+                  ) {
+                    return;
+                  }
+                  dismissOrCommit();
+                }}
+              >
+                {AVAILABLE_FONT_FAMILIES.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {onUpdateStyle && textColorOpen && (
+            <div className="inline-style-swatches-row" role="group" aria-label={t('Цвет текста')}>
+              {INLINE_TEXT_COLOR_SWATCHES.map((hex) => {
+                const active = node.style.textColor.toLowerCase() === hex.toLowerCase();
+                return (
+                  <button
+                    key={hex}
+                    type="button"
+                    className={`color-swatch${active ? ' selected' : ''}`}
+                    style={{ background: hex }}
+                    title={format('Цвет текста {hex}', { hex })}
+                    aria-label={format('Цвет текста {hex}', { hex })}
+                    aria-pressed={active}
+                    onClick={() => {
+                      onUpdateStyle(node.id, { textColor: hex });
+                      setTextColorOpen(false);
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {onSetBranchColor && (
+            <div className="inline-style-swatches-row" role="group" aria-label={t('Цвет ветки')}>
+              {palette.map((color) => {
+                const active = node.style.branchColor.toLowerCase() === color.toLowerCase();
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    className={`color-swatch${active ? ' selected' : ''}`}
+                    style={{ background: adaptBranchColorForDark(color, isDarkTheme) }}
+                    title={format('Цвет ветки {color}', { color })}
+                    aria-label={format('Цвет ветки {color}', { color })}
+                    aria-pressed={active}
+                    onClick={() => onSetBranchColor(node.id, color)}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
       {isFreeStickyNote && (
         <div
           style={{
             position: 'absolute',
             left: '50%',
-            top: '100%',
-            transform: 'translate(-50%, 6px)',
+            bottom: '100%',
+            transform: 'translate(-50%, -6px)',
             fontSize: 10.5,
             fontWeight: 600,
             color: isDarkTheme ? '#cbd5e1' : '#475569',
@@ -323,7 +568,7 @@ export const InlineEditor: React.FC<InlineEditorProps> = ({
             pointerEvents: 'none',
           }}
         >
-          Enter — готово · Tab — ещё листок рядом
+          {t('Enter — готово · Tab — ещё листок рядом')}
         </div>
       )}
     </div>

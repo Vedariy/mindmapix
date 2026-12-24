@@ -261,6 +261,8 @@ export interface ExternalUndoAdapter {
 
 export type CanvasToolMode = 'select' | 'pan';
 
+export type ZoomOpticsMode = 'staged' | 'gentle' | 'classic';
+
 export interface EditorState {
   doc: MapDocument;
   canvasTool: CanvasToolMode;
@@ -284,8 +286,12 @@ export interface EditorState {
   localPreviewVariantByNodeId: Record<string, string>;
   /** Строго локальный флаг оптики тепловизора «Пульс сада» (0 Undo, 0 Yjs) */
   gardenPulseOpticActive: boolean;
+  /** Локальный режим оптики масштабирования: 'staged' (поэтапный LOD + адаптация), 'gentle' (аккуратный без схлопывания), 'classic' (1:1) */
+  zoomOpticsMode: ZoomOpticsMode;
   /** Локальный флаг оптического Semantic LOD камеры (по умолчанию true, ≠ node.collapsed) */
   semanticLodEnabled: boolean;
+  /** Локальный флаг динамической перекладки ветвей под текущий слой Semantic LOD (0 Undo, 0 Yjs) */
+  adaptiveZoomLayoutEnabled: boolean;
   /** Локальный кэш 1-фразовых сводок крон от System 1 (`trunkNodeId -> summary`) */
   canopySummariesByNodeId: Record<string, string>;
   /** Локальный кэш обнаруженных «Трещин тезиса» от System 1 (`nodeId -> draft`) */
@@ -859,6 +865,40 @@ function applyRememberedTypographyDefaults(
   if (defaults.textColor !== undefined) node.style.textColor = defaults.textColor;
 }
 
+/**
+ * Определяет формат (блок или ветка) для нового узла, создаваемого по Tab / Enter от исходного узла.
+ */
+export function resolveInheritedChildKind(
+  node?: MindNode | null,
+): Exclude<NodeKind, 'central'> {
+  if (node && node.kind === 'box' && !isFramelessPresentationNode(node)) {
+    return 'box';
+  }
+  return 'organic';
+}
+
+function copyInheritedNodeStyle(
+  target: MindNode,
+  source: MindNode,
+  options: { inheritBranchColor: boolean; inheritFillColor: boolean },
+): void {
+  if (source.kind === 'central' || isFramelessPresentationNode(source)) return;
+  if (options.inheritBranchColor) {
+    target.style.branchColor = source.style.branchColor;
+  }
+  target.style.fontFamily = source.style.fontFamily;
+  target.style.fontSize = source.style.fontSize;
+  target.style.bold = source.style.bold;
+  target.style.italic = source.style.italic;
+  target.style.textColor = source.style.textColor;
+  if (target.kind === 'box' && source.kind === 'box') {
+    target.style.boxShape = source.style.boxShape;
+    if (options.inheritFillColor && source.style.fillColor !== undefined) {
+      target.style.fillColor = source.style.fillColor;
+    }
+  }
+}
+
 export function createEditorStore(
   initialDoc?: MapDocument,
   confirmSourceRemoval?: (count: number) => boolean,
@@ -895,7 +935,9 @@ export function createEditorStore(
     assumptionStressTestNodeId: null,
     localPreviewVariantByNodeId: {},
     gardenPulseOpticActive: false,
+    zoomOpticsMode: 'staged',
     semanticLodEnabled: true,
+    adaptiveZoomLayoutEnabled: true,
     canopySummariesByNodeId: {},
     thesisDriftsByNodeId: {},
     narrativeSplitOpen: false,
@@ -1219,7 +1261,9 @@ export function createEditorStore(
         assumptionStressTestNodeId: null,
         localPreviewVariantByNodeId: {},
         gardenPulseOpticActive: false,
+        zoomOpticsMode: prev.zoomOpticsMode,
         semanticLodEnabled: prev.semanticLodEnabled,
+        adaptiveZoomLayoutEnabled: prev.adaptiveZoomLayoutEnabled,
         canopySummariesByNodeId: {},
         thesisDriftsByNodeId: {},
         narrativeSplitOpen: false,
@@ -2147,6 +2191,7 @@ export function createEditorStore(
       idHint?: EntityIdHint;
       pluginData?: Record<string, unknown>;
       link?: string;
+      inheritStyleFromNodeId?: string;
       startEdit?: boolean;
       select?: boolean;
       inTransaction?: boolean;
@@ -2239,6 +2284,18 @@ export function createEditorStore(
           freeNode.style.fillColor = visualDefaults.fillColor;
         }
         applyRememberedTypographyDefaults(freeNode, visualDefaults);
+        if (!isFramelessTarget && options.inheritStyleFromNodeId) {
+          const sourceNode = draft.nodes[options.inheritStyleFromNodeId];
+          if (sourceNode) {
+            copyInheritedNodeStyle(freeNode, sourceNode, {
+              inheritBranchColor: options.colorTone === undefined && options.branchColor === undefined,
+              inheritFillColor: options.colorTone === undefined,
+            });
+            if (options.boxShape !== undefined) {
+              freeNode.style.boxShape = options.boxShape;
+            }
+          }
+        }
 
         if (!freeNode.geometry.userSized) {
           const dims = computeBoxDimensions(freeNode, draft);
@@ -2747,6 +2804,241 @@ export function createEditorStore(
       return demoted;
     },
 
+    /**
+     * Присоединяет самостоятельную центральную идею (вместе со всем её поддеревом)
+     * как дочернюю ветвь-блок к другому узлу/центральной идее на этой же карте.
+     */
+    attachCentralIdeaToParent(sourceCentralId: string, targetParentId: string): boolean {
+      const curDoc = store.state.doc;
+      const srcCheck = curDoc.nodes[sourceCentralId];
+      const targetCheck = curDoc.nodes[targetParentId];
+      if (
+        !srcCheck ||
+        !targetCheck ||
+        srcCheck.locked ||
+        targetCheck.locked ||
+        sourceCentralId === targetParentId ||
+        !isCentralRootNode(curDoc, sourceCentralId) ||
+        curDoc.rootIds.length <= 1
+      ) {
+        return false;
+      }
+      const ownSubtreeCheck = new Set(getSubtreeIds(curDoc, sourceCentralId, true));
+      if (ownSubtreeCheck.has(targetParentId)) {
+        return false;
+      }
+
+      let attached = false;
+      applyDocRecipe('Присоединение центральной идеи как ветки', (draft) => {
+        const src = draft.nodes[sourceCentralId];
+        const target = draft.nodes[targetParentId];
+        if (
+          !src ||
+          !target ||
+          src.locked ||
+          target.locked ||
+          !isCentralRootNode(draft, sourceCentralId) ||
+          draft.rootIds.length <= 1
+        ) {
+          return;
+        }
+        const ownSubtree = new Set(getSubtreeIds(draft, sourceCentralId, true));
+        if (ownSubtree.has(targetParentId)) return;
+
+        target.collapsed = false;
+        draft.rootIds = draft.rootIds.filter((rid) => rid !== sourceCentralId);
+
+        const isDark =
+          isDarkThemeId(draft.settings.themeId) ||
+          isDarkBackgroundColor(draft.settings.backgroundColor);
+        const branchColor =
+          target.kind === 'central'
+            ? src.style.branchColor || getNextPaletteColor(draft, target.id)
+            : target.style.branchColor;
+
+        src.kind = 'box';
+        src.parentId = targetParentId;
+        src.presentation = undefined;
+        src.projection = undefined;
+        src.geometry.controlPoints = undefined;
+        src.style.branchColor = branchColor;
+        src.style.fillColor = tintForTheme(branchColor, isDark);
+        if (!isNonTextContent(src.content) && src.style.fontSize > 18) {
+          src.style.fontSize = 16;
+        }
+        if (!src.geometry.userSized) {
+          const dims = computeBoxDimensions(src, draft);
+          src.geometry.width = dims.width;
+          src.geometry.height = dims.height;
+        }
+
+        const desiredPos = computeNewChildPlacement(draft, targetParentId, 'box');
+        const shiftX = round1(desiredPos.x - src.geometry.x);
+        const shiftY = round1(desiredPos.y - src.geometry.y);
+        for (const sid of ownSubtree) {
+          const sub = draft.nodes[sid];
+          if (!sub || sub.locked) continue;
+          sub.geometry.x = round1(sub.geometry.x + shiftX);
+          sub.geometry.y = round1(sub.geometry.y + shiftY);
+          if (sid !== sourceCentralId && target.kind !== 'central') {
+            sub.style.branchColor = branchColor;
+            if (sub.kind === 'box') {
+              sub.style.fillColor = tintForTheme(branchColor, isDark);
+            }
+          }
+        }
+
+        target.childrenIds.push(sourceCentralId);
+        src.geometry.quadrantSlot =
+          target.kind === 'central'
+            ? resolveCartesianQuadrant(src.geometry, target.geometry)
+            : undefined;
+        if (
+          target.kind !== 'central' &&
+          hasExplicitGrowthAngle(target.geometry.growthAngle)
+        ) {
+          src.geometry.growthAngle = target.geometry.growthAngle;
+        }
+
+        alignSubtreeToExitDirection(draft, sourceCentralId);
+        resolveTreeOverlapsFromNode(draft, targetParentId, { anchorChildId: sourceCentralId });
+        reanchorFreeNodesInDraft(draft, { onlyOrphaned: true });
+        attached = true;
+      });
+
+      if (attached) {
+        this.selectNode(sourceCentralId);
+      }
+      return attached;
+    },
+
+    /**
+     * Заменяет перенесённую центральную идею (и её поддерево, уже вынесенное в отдельную подкарту)
+     * дочерним узлом-порталом под целевым узлом/центральной идеей.
+     */
+    replaceCentralIdeaWithSubmapPortal(
+      sourceCentralId: string,
+      targetParentId: string,
+      linkedMapId: string,
+      linkedMapTitle: string,
+      options?: { portalNodeId?: string },
+    ): string | null {
+      const curDoc = store.state.doc;
+      const srcCheck = curDoc.nodes[sourceCentralId];
+      const targetCheck = curDoc.nodes[targetParentId];
+      if (
+        !srcCheck ||
+        !targetCheck ||
+        srcCheck.locked ||
+        targetCheck.locked ||
+        sourceCentralId === targetParentId ||
+        !isCentralRootNode(curDoc, sourceCentralId) ||
+        curDoc.rootIds.length <= 1
+      ) {
+        return null;
+      }
+      const ownSubtreeCheck = new Set(getSubtreeIds(curDoc, sourceCentralId, true));
+      if (ownSubtreeCheck.has(targetParentId)) {
+        return null;
+      }
+
+      let createdPortalId: string | null = null;
+      applyDocRecipe('Вложение центральной идеи как подкарты', (draft) => {
+        const src = draft.nodes[sourceCentralId];
+        const target = draft.nodes[targetParentId];
+        if (
+          !src ||
+          !target ||
+          src.locked ||
+          target.locked ||
+          !isCentralRootNode(draft, sourceCentralId) ||
+          draft.rootIds.length <= 1
+        ) {
+          return;
+        }
+        const toDelete = new Set(getSubtreeIds(draft, sourceCentralId, true));
+        if (toDelete.has(targetParentId)) return;
+
+        target.collapsed = false;
+        const pos = computeNewChildPlacement(draft, targetParentId, 'box');
+        const portalColor =
+          target.kind === 'central'
+            ? src.style.branchColor || getNextPaletteColor(draft, target.id)
+            : target.style.branchColor;
+        const portalText = src.text.trim() || linkedMapTitle || 'Вложенная карта';
+
+        const portalNode = createChildNode({
+          doc: draft,
+          parentId: targetParentId,
+          kind: 'box',
+          text: portalText,
+          idHint: { entity: 'node', origin: 'submap', traits: ['box'] },
+          x: pos.x,
+          y: pos.y,
+          branchColor: portalColor,
+        });
+        if (options?.portalNodeId && !draft.nodes[options.portalNodeId]) {
+          portalNode.id = options.portalNodeId;
+        }
+        portalNode.style.fontFamily = src.style.fontFamily;
+        portalNode.style.bold = src.style.bold;
+        portalNode.attachments.linkedMapId = linkedMapId;
+        portalNode.attachments.linkedMapTitle = linkedMapTitle;
+        const dims = computeBoxDimensions(portalNode, draft);
+        portalNode.geometry.width = dims.width;
+        portalNode.geometry.height = dims.height;
+
+        draft.nodes[portalNode.id] = portalNode;
+        target.childrenIds.push(portalNode.id);
+        portalNode.geometry.quadrantSlot =
+          target.kind === 'central'
+            ? resolveCartesianQuadrant(portalNode.geometry, target.geometry)
+            : undefined;
+
+        rebindNarrativeThreadsForSubmapPortal(draft, portalNode.id, toDelete);
+
+        // Внешние связи, ведущие к исходной центральной идее из других деревьев, бережно перепривязываем на портал
+        if (draft.relationships) {
+          const nextRels: Relationship[] = [];
+          for (const rel of draft.relationships) {
+            const srcInDel = toDelete.has(rel.sourceNodeId);
+            const dstInDel = toDelete.has(rel.targetNodeId);
+            if (srcInDel && dstInDel) continue;
+            if (srcInDel && rel.sourceNodeId === sourceCentralId && rel.targetNodeId !== targetParentId) {
+              nextRels.push({ ...rel, sourceNodeId: portalNode.id });
+            } else if (
+              dstInDel &&
+              rel.targetNodeId === sourceCentralId &&
+              rel.sourceNodeId !== targetParentId
+            ) {
+              nextRels.push({ ...rel, targetNodeId: portalNode.id });
+            } else if (!srcInDel && !dstInDel) {
+              nextRels.push(rel);
+            }
+          }
+          draft.relationships = nextRels;
+        }
+
+        if (draft.boundaries) {
+          draft.boundaries = draft.boundaries.filter((b) => !toDelete.has(b.nodeId));
+        }
+
+        draft.rootIds = draft.rootIds.filter((rid) => rid !== sourceCentralId);
+        for (const id of toDelete) {
+          delete draft.nodes[id];
+        }
+        removeOrigins(draft, toDelete);
+        resolveTreeOverlapsFromNode(draft, targetParentId, { anchorChildId: portalNode.id });
+        reanchorFreeNodesInDraft(draft, { onlyOrphaned: true });
+        createdPortalId = portalNode.id;
+      });
+
+      if (createdPortalId) {
+        this.selectNode(createdPortalId);
+      }
+      return createdPortalId;
+    },
+
     setFreeNodesTone(nodeIds: string[], tone: FreeNoteTone) {
       if (nodeIds.length === 0) return;
       const touchedKinds = new Set<NodeVisualKind>();
@@ -2818,6 +3110,8 @@ export function createEditorStore(
         attachedFiles?: AttachedFile[];
         icons?: string[];
         pluginData?: Record<string, unknown>;
+        /** Унаследовать визуальный стиль (цвет, заливку, форму блока, шрифт, B/I) от родительского узла */
+        inheritParentStyle?: boolean;
       },
     ): string | null {
       if (!store.state.doc.nodes[parentId]) return null;
@@ -2865,6 +3159,15 @@ export function createEditorStore(
             child.style.fillColor = childVisualDefaults.fillColor;
           }
           applyRememberedTypographyDefaults(child, childVisualDefaults);
+        }
+        if (options?.inheritParentStyle && !isFramelessChild) {
+          copyInheritedNodeStyle(child, parent, {
+            inheritBranchColor: !options?.branchColor,
+            inheritFillColor: !options?.branchColor,
+          });
+          if (options?.boxShape !== undefined && kind === 'box') {
+            child.style.boxShape = options.boxShape;
+          }
         }
         if (options?.quadrantSlot && parent.kind === 'central') {
           child.geometry.quadrantSlot = options.quadrantSlot;
@@ -2941,12 +3244,17 @@ export function createEditorStore(
           const rawTone = (
             refNode.pluginData?.['sticky-clusters'] as { colorTone?: FreeNoteTone } | undefined
           )?.colorTone;
+          const inheritFreeStyle = !isFramelessPresentationNode(refNode);
           return this.addFreeNode({
             position: {
               x: refNode.geometry.x,
               y: placeAbove ? refNode.geometry.y - stepY : refNode.geometry.y + stepY,
             },
+            presentation: inheritFreeStyle ? refNode.presentation : undefined,
+            boxShape: inheritFreeStyle ? refNode.style.boxShape : undefined,
             colorTone: rawTone,
+            branchColor: inheritFreeStyle && !rawTone ? refNode.style.branchColor : undefined,
+            inheritStyleFromNodeId: inheritFreeStyle ? referenceNodeId : undefined,
             anchorNodeId: refNode.projection?.anchorNodeId,
             startEdit: true,
           });
@@ -2961,7 +3269,7 @@ export function createEditorStore(
         const parent = draft.nodes[ref.parentId];
         if (!parent) return;
 
-        const kind = kindOverride ?? (ref.kind === 'box' ? 'box' : 'organic');
+        const kind = kindOverride ?? resolveInheritedChildKind(ref);
         const gap = parent.kind === 'central' ? 22 : 14;
         const newTopPad = kind === 'box' ? 32 : 34;
         const newBottomPad = kind === 'box' ? 32 : 20;
@@ -3012,6 +3320,13 @@ export function createEditorStore(
           child.style.fillColor = siblingVisualDefaults.fillColor;
         }
         applyRememberedTypographyDefaults(child, siblingVisualDefaults);
+        const defaultRefFill = lightenHex(ref.style.branchColor, 0.85);
+        const refHasCustomFill =
+          ref.style.fillColor !== undefined && ref.style.fillColor !== defaultRefFill;
+        copyInheritedNodeStyle(child, ref, {
+          inheritBranchColor: parent.kind !== 'central',
+          inheritFillColor: parent.kind !== 'central' || refHasCustomFill,
+        });
         if (parent.kind === 'central' && ref.geometry.quadrantSlot !== undefined) {
           child.geometry.quadrantSlot = ref.geometry.quadrantSlot;
         }
@@ -3113,19 +3428,55 @@ export function createEditorStore(
       options?: {
         fallbackRepresentation?: FallbackRepresentation;
         assetMetas?: AssetMeta[];
+        kind?: Exclude<NodeKind, 'central'>;
+        presentation?: NodePresentation;
+        attachedFiles?: AttachedFile[];
       },
     ) {
       applyDocRecipe('Обновление контента узла', (draft) => {
         const node = draft.nodes[nodeId];
         if (!node || node.locked) return;
         for (const meta of options?.assetMetas ?? []) {
-          draft.assets[meta.id] = meta;
+          draft.assets[meta.id] = clonePlainValue(meta);
         }
         // A pasted URL can also have a matching WEB attachment. Keep this mirror in the same undo step.
         if (content.type === 'link' && node.content?.type === 'link') {
           const previous = node.content.url;
           const mirror = node.attachments.links.find(link => link.kind === 'WEB' && link.url === previous);
           if (mirror) mirror.url = content.url;
+        }
+        const wasOrganic = node.kind === 'organic';
+        const wasStickyNote = node.presentation === 'sticky-note';
+        if (options?.kind && node.kind !== 'central') {
+          node.kind = options.kind;
+        }
+        if (options?.presentation !== undefined && node.kind !== 'central') {
+          node.presentation = options.presentation;
+          if (
+            options.presentation === 'frameless-media' ||
+            options.presentation === 'glyph'
+          ) {
+            node.kind = 'box';
+            node.style.fillColor = undefined;
+            node.style.boxShape = undefined;
+            if (wasStickyNote) {
+              node.geometry.rotation = undefined;
+            }
+          } else if (options.presentation === 'box' && node.kind === 'box') {
+            node.style.fillColor =
+              node.style.fillColor ?? lightenHex(node.style.branchColor, 0.85);
+          }
+        }
+        if (options?.attachedFiles && options.attachedFiles.length > 0) {
+          const existing = node.attachments.attachedFiles ?? [];
+          const existingAssetIds = new Set(existing.map((f) => f.assetId));
+          const merged = [...existing];
+          for (const f of options.attachedFiles) {
+            if (!existingAssetIds.has(f.assetId)) {
+              merged.push({ ...f });
+            }
+          }
+          node.attachments.attachedFiles = merged;
         }
         node.content = clonePlainValue(content);
         node.fallbackRepresentation = options?.fallbackRepresentation
@@ -3143,12 +3494,31 @@ export function createEditorStore(
 
         if (node.kind === 'organic') {
           adjustOrganicBranchLengthForText(draft, nodeId, { shrinkToFit: true });
-        } else if (node.kind === 'box' && !node.geometry.userSized) {
+        } else if (node.kind === 'box' && (!node.geometry.userSized || wasOrganic)) {
           node.geometry.width = undefined;
           node.geometry.height = undefined;
+          node.geometry.userSized = false;
           const dims = computeBoxDimensions(node, draft);
           node.geometry.width = dims.width;
           node.geometry.height = dims.height;
+
+          const parent = node.parentId ? draft.nodes[node.parentId] : undefined;
+          if (wasOrganic && parent && !node.pinned) {
+            const parentW =
+              parent.kind === 'central'
+                ? computeCentralDimensions(parent).width
+                : parent.kind === 'box'
+                  ? computeBoxDimensions(parent, draft).width
+                  : 0;
+            const dir = node.geometry.x >= parent.geometry.x ? 1 : -1;
+            const minCenterDist = parentW / 2 + dims.width / 2 + 52;
+            if (Math.abs(node.geometry.x - parent.geometry.x) < minCenterDist) {
+              node.geometry.x = round1(parent.geometry.x + dir * minCenterDist);
+            }
+          }
+          if (parent && !node.pinned) {
+            resolveTreeOverlapsFromNode(draft, parent.id, { anchorChildId: node.id });
+          }
         } else if (node.kind === 'central' && !node.geometry.userSized && isNonTextContent(content)) {
           node.geometry.width = Math.max(node.geometry.width ?? 220, 220);
           node.geometry.height = Math.max(node.geometry.height ?? 124, 132);
@@ -3221,7 +3591,7 @@ export function createEditorStore(
           if (node.kind === 'organic') {
             adjustOrganicBranchLengthForText(draft, node.id);
           } else if (node.kind === 'box' && !node.geometry.userSized) {
-            const dims = computeBoxDimensions(node);
+            const dims = computeBoxDimensions(node, draft);
             node.geometry.width = dims.width;
             node.geometry.height = dims.height;
           }
@@ -4840,7 +5210,7 @@ export function createEditorStore(
           if (node.kind === 'organic') {
             adjustOrganicBranchLengthForText(draft, nodeId);
           } else if (node.kind === 'box' && !node.geometry.userSized) {
-            const dims = computeBoxDimensions(node);
+            const dims = computeBoxDimensions(node, draft);
             node.geometry.width = dims.width;
             node.geometry.height = dims.height;
           }
@@ -5081,6 +5451,10 @@ export function createEditorStore(
       canvasWidth?: number,
       canvasHeight?: number,
       targetZoom?: number,
+      options?: {
+        focusPoint?: Point;
+        durationMs?: number;
+      },
     ) {
       const node = store.state.doc.nodes[nodeId];
       if (!node) return;
@@ -5110,35 +5484,53 @@ export function createEditorStore(
         );
       }
 
+      cancelViewportAnim();
       const startVp = { ...store.state.doc.viewport };
-      const endZoom = targetZoom ?? Math.max(0.95, Math.min(1.4, startVp.zoom));
-      const endX = effWidth / 2 - node.geometry.x * endZoom;
-      const endY = effHeight / 2 - node.geometry.y * endZoom;
+      const startZoom = Math.max(0.05, startVp.zoom || 1);
+      const endZoom = Math.max(0.05, targetZoom ?? Math.max(0.95, Math.min(1.4, startZoom)));
+      const endCenterX = options?.focusPoint?.x ?? node.geometry.x;
+      const endCenterY = options?.focusPoint?.y ?? node.geometry.y;
+      const endX = effWidth / 2 - endCenterX * endZoom;
+      const endY = effHeight / 2 - endCenterY * endZoom;
 
       if (
         typeof window === 'undefined' ||
         typeof window.requestAnimationFrame !== 'function' ||
         (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent))
       ) {
-        this.setViewport({ x: endX, y: endY, zoom: endZoom });
+        applyViewportImmediate({ x: endX, y: endY, zoom: endZoom });
         return;
       }
 
-      const durationMs = 340;
+      const startCenterX = (effWidth / 2 - startVp.x) / startZoom;
+      const startCenterY = (effHeight / 2 - startVp.y) / startZoom;
+      const zoomRatio = Math.abs(Math.log(endZoom / startZoom));
+      const durationMs =
+        options?.durationMs ??
+        Math.round(Math.min(680, Math.max(380, 360 + zoomRatio * 260)));
       const t0 = performance.now();
       const step = (now: number) => {
         const elapsed = Math.min(1, (now - t0) / durationMs);
-        const ease = 1 - Math.pow(1 - elapsed, 3);
-        this.setViewport({
-          x: startVp.x + (endX - startVp.x) * ease,
-          y: startVp.y + (endY - startVp.y) * ease,
-          zoom: startVp.zoom + (endZoom - startVp.zoom) * ease,
+        // Плавный ease-in-out cubic + логарифмический зум и линейный полёт мирового центра (без «дуги»)
+        const ease =
+          elapsed < 0.5
+            ? 4 * elapsed * elapsed * elapsed
+            : 1 - Math.pow(-2 * elapsed + 2, 3) / 2;
+        const curZoom = startZoom * Math.pow(endZoom / startZoom, ease);
+        const curCenterX = startCenterX + (endCenterX - startCenterX) * ease;
+        const curCenterY = startCenterY + (endCenterY - startCenterY) * ease;
+        applyViewportImmediate({
+          x: effWidth / 2 - curCenterX * curZoom,
+          y: effHeight / 2 - curCenterY * curZoom,
+          zoom: curZoom,
         });
         if (elapsed < 1) {
-          window.requestAnimationFrame(step);
+          viewportAnimFrameId = window.requestAnimationFrame(step);
+        } else {
+          viewportAnimFrameId = null;
         }
       };
-      window.requestAnimationFrame(step);
+      viewportAnimFrameId = window.requestAnimationFrame(step);
     },
 
     focusRelationshipInViewport(
@@ -6452,9 +6844,49 @@ export function createEditorStore(
       );
     },
 
+    setZoomOpticsMode(mode: ZoomOpticsMode) {
+      store.setState((prev) => {
+        const nextLod = mode === 'staged';
+        const nextAdaptive = mode === 'staged';
+        if (
+          prev.zoomOpticsMode === mode &&
+          prev.semanticLodEnabled === nextLod &&
+          prev.adaptiveZoomLayoutEnabled === nextAdaptive
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          zoomOpticsMode: mode,
+          semanticLodEnabled: nextLod,
+          adaptiveZoomLayoutEnabled: nextAdaptive,
+        };
+      });
+    },
+
     setSemanticLodEnabled(enabled: boolean) {
+      store.setState((prev) => {
+        const nextMode: ZoomOpticsMode = enabled
+          ? 'staged'
+          : prev.zoomOpticsMode === 'gentle'
+            ? 'gentle'
+            : 'classic';
+        if (prev.semanticLodEnabled === enabled && prev.zoomOpticsMode === nextMode) {
+          return prev;
+        }
+        return {
+          ...prev,
+          semanticLodEnabled: enabled,
+          zoomOpticsMode: nextMode,
+        };
+      });
+    },
+
+    setAdaptiveZoomLayoutEnabled(enabled: boolean) {
       store.setState((prev) =>
-        prev.semanticLodEnabled === enabled ? prev : { ...prev, semanticLodEnabled: enabled },
+        prev.adaptiveZoomLayoutEnabled === enabled
+          ? prev
+          : { ...prev, adaptiveZoomLayoutEnabled: enabled },
       );
     },
 

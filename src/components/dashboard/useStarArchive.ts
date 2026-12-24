@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useRef, useState } from 'react';
+import { translate } from '../../core/model/interfaceLanguage';
 import type { MapSummary } from '../../core/model/types';
 import { horizonField } from './noteLayout';
 
@@ -31,7 +32,7 @@ export function useStarArchive(maps: MapSummary[]) {
     try {
       localStorage.setItem(starArchiveKey, JSON.stringify([...next]));
     } catch {
-      setError('Не удалось сохранить видимость карты в этом браузере.');
+      setError(translate('Не удалось сохранить видимость карты в этом браузере.'));
       return false;
     }
     setError('');

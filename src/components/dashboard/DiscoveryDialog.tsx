@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Radar, FolderOpen, HardDrive, X, Square, House } from 'lucide-react';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import type { MapSummary } from '../../core/model/types';
 import {
   manageDuplicate,
@@ -48,6 +49,7 @@ export function DiscoveryDialog({
   saveCopy,
   showCopies,
 }: Props) {
+  const { t, format, locale } = useLanguage();
   const ref = useRef<HTMLDialogElement>(null),
     picker = useRef<HTMLInputElement>(null);
   const run = useRef<AbortController | null>(null);
@@ -505,9 +507,9 @@ export function DiscoveryDialog({
       )}
       <header>
         <h2 id="discover-title">
-          <Radar /> Найти карты на диске
+          <Radar /> {t('Найти карты на диске')}
         </h2>
-        <button disabled={importing} onClick={close} aria-label="Закрыть поиск">
+        <button disabled={importing} onClick={close} aria-label={t('Закрыть')}>
           <X />
         </button>
       </header>
@@ -527,20 +529,20 @@ export function DiscoveryDialog({
             />
             {busy ? (
               <button onClick={stop}>
-                <Square /> Остановить
+                <Square /> {t('Остановить')}
               </button>
             ) : (
               <>
                 <button disabled={importing} onClick={() => picker.current?.click()}>
-                  <FolderOpen /> Выбрать папку
+                  <FolderOpen /> {t('Выбрать папку')}
                 </button>
                 {local && (
                   <>
                     <button disabled={importing} onClick={() => void start('home')}>
-                      <House /> Домашняя папка
+                      <House /> {t('Домашняя папка')}
                     </button>
                     <button disabled={importing} onClick={() => void start('computer')}>
-                      <HardDrive /> Все диски
+                      <HardDrive /> {t('Все диски')}
                     </button>
                   </>
                 )}
@@ -551,11 +553,11 @@ export function DiscoveryDialog({
             <div className="last-scan">
               <small>
                 {snapshot.scope === 'home'
-                  ? 'Домашняя папка'
+                  ? t('Домашняя папка')
                   : snapshot.scope === 'computer'
-                    ? 'Все диски'
-                    : 'Выбранная папка'}{' '}
-                · {new Date(snapshot.time).toLocaleString('ru-RU')}
+                    ? t('Все диски')
+                    : t('Выбранная папка')}{' '}
+                · {new Date(snapshot.time).toLocaleString(locale)}
               </small>
               <div className="discover-actions">
                 <button
@@ -566,16 +568,16 @@ export function DiscoveryDialog({
                       : void start(snapshot.scope)
                   }
                 >
-                  Обновить
+                  {t('Обновить')}
                 </button>
                 <button
                   disabled={importing}
-                  title="Удалить только сохранённый список, файлы останутся на диске"
+                  title={t('Удалить только сохранённый список, файлы останутся на диске')}
                   onClick={() => {
                     try {
                       forgetSearch();
                     } catch {
-                      setError('Не удалось удалить снимок.');
+                      setError(t('Не удалось удалить снимок.'));
                       return;
                     }
                     verifyRun.current?.abort();
@@ -589,14 +591,14 @@ export function DiscoveryDialog({
                     setFeedback('');
                   }}
                 >
-                  Забыть список
+                  {t('Забыть список')}
                 </button>
               </div>
               {scanned.length > 0 && !hasFullScanTickets && !scanned[0].file && (
                 <small>
                   {canVerify
-                    ? 'Сохранённый обзор. При выборе звезды файл подтвердится автоматически; «Обновить» нужно для поиска новых карт и переноса.'
-                    : 'Сохранённый обзор. Для доступа к файлам обновите поиск.'}
+                    ? t('Сохранённый обзор. При выборе звезды файл подтвердится автоматически; «Обновить» нужно для поиска новых карт и переноса.')
+                    : t('Сохранённый обзор. Для доступа к файлам обновите поиск.')}
                 </small>
               )}
             </div>
@@ -609,34 +611,37 @@ export function DiscoveryDialog({
               disabled={busy || importing}
               onChange={(event) => setIncludeService(event.target.checked)}
             />
-            Показывать служебные файлы
+            {t('Показывать служебные файлы')}
           </label>
           <small>
-            При следующем поиске {includeService ? 'включу' : 'пропущу'} временные папки, сборки и
-            тестовые примеры.
+            {includeService
+              ? t('При следующем поиске включу временные папки, сборки и тестовые примеры.')
+              : t('При следующем поиске пропущу временные папки, сборки и тестовые примеры.')}
           </small>
           <HiddenStars items={preferences.hidden} restore={restore} disabled={busy || importing} />
           {feedback && <small role="status">{feedback}</small>}
           {error && <p role="alert">{error}</p>}
           <p role="status">
             {status === 'idle'
-              ? 'Выберите, где искать. Файлы останутся на месте.'
-              : (busy ? 'Ищу карты…' : status === 'stopped' ? 'Остановлено' : 'Готово') +
-                ' · Файлов ' +
-                files.length +
-                ' · Разных по содержимому ' +
-                groups.length}
+              ? t('Выберите, где искать. Файлы останутся на месте.')
+              : (busy ? t('Ищу карты…') : status === 'stopped' ? t('Остановлено') : t('Готово')) +
+                ' · ' +
+                format('Файлов {files} · Разных по содержимому {groups}', { files: files.length, groups: groups.length })}
           </p>
           {status !== 'idle' && (
             <small>
-              Папок {progress.folders} · Проверено {progress.checked} · Пропущено {progress.skipped}
+              {format('Папок {folders} · Проверено {checked} · Пропущено {skipped}', {
+                folders: progress.folders,
+                checked: progress.checked,
+                skipped: progress.skipped,
+              })}
             </small>
           )}
           {groups.length > 0 && (
             <input
               type="search"
-              aria-label="Фильтр найденных карт"
-              placeholder="Название или путь"
+              aria-label={t('Фильтр найденных карт')}
+              placeholder={t('Название или путь')}
               disabled={importing}
               value={query}
               onChange={(e) => {
@@ -647,7 +652,7 @@ export function DiscoveryDialog({
               }}
             />
           )}
-          <ul ref={list} aria-label="Найденные карты">
+          <ul ref={list} aria-label={t('Найденные карты')}>
             {results.map((g) => {
               const hit = g.copies.find((c) => matching.has(c.path))!;
               return (
@@ -663,8 +668,8 @@ export function DiscoveryDialog({
                   >
                     <strong>{hit.title}</strong>
                     <small>
-                      {hit.name} {g.copies.length > 1 && ' · Копий ' + g.copies.length}{' '}
-                      {g.variants > 1 && ' · Вариантов ' + g.variants}
+                      {hit.name} {g.copies.length > 1 && ' · ' + format('Копий {count}', { count: g.copies.length })}{' '}
+                      {g.variants > 1 && ' · ' + format('Вариантов {count}', { count: g.variants })}
                     </small>
                   </button>
                 </li>
@@ -674,25 +679,23 @@ export function DiscoveryDialog({
           {status === 'done' && !results.length && (
             <p>
               {query
-                ? 'Нет совпадений'
+                ? t('Нет совпадений')
                 : scanned.length
-                  ? 'Все найденные карты скрыты.'
-                  : 'В доступных папках карт не найдено'}
+                  ? t('Все найденные карты скрыты.')
+                  : t('В доступных папках карт не найдено')}
             </p>
           )}
           <small>
-            Поиск выполняется локально. Поддерживаются {accept.split(',').join(', ')}. Лимит файла
-            128 МиБ. При поиске по дискам пропускаются скрытые папки, кэши, символические ссылки и
-            недоступные пути.
+            {format('Поиск выполняется локально. Поддерживаются {accept}. Лимит файла 128 МиБ. При поиске по дискам пропускаются скрытые папки, кэши, символические ссылки и недоступные пути.', { accept: accept.split(',').join(', ') })}
           </small>
         </section>
         <section>
           {stars.length > 0 && !busy && (
             <div className="folder-modes">
               <label>
-                Контуры{' '}
+                {t('Контуры')}{' '}
                 <select
-                  aria-label="Контуры папок"
+                  aria-label={t('Контуры папок')}
                   value={outlines}
                   onChange={(event) => {
                     setOutlines(event.target.value);
@@ -703,13 +706,13 @@ export function DiscoveryDialog({
                     }
                   }}
                 >
-                  <option value="selected">Выбранная папка</option>
-                  <option value="all">Все папки</option>
-                  <option value="none">Без контуров</option>
+                  <option value="selected">{t('Выбранная папка')}</option>
+                  <option value="all">{t('Все папки')}</option>
+                  <option value="none">{t('Без контуров')}</option>
                 </select>
               </label>
               {hasFullScanTickets && (
-                <small>Потяните звезду в другую папку для переноса</small>
+                <small>{t('Потяните звезду в другую папку для переноса')}</small>
               )}
             </div>
           )}
@@ -729,14 +732,14 @@ export function DiscoveryDialog({
           />
           {stars.length > 0 && (
             <div className="orbit-key">
-              <span>Ближе к центру — моложе · Крупнее — больше узлов</span>
+              <span>{t('Ближе к центру — моложе · Крупнее — больше узлов')}</span>
               {stars.some((s) => s.alpha) && (
-                <span title="При равном числе узлов выбирается последняя изменённая карта">
-                  <b>α</b> · Самая крупная в папке
+                <span title={t('При равном числе узлов выбирается последняя изменённая карта')}>
+                  <b>α</b> · {t('Самая крупная в папке')}
                 </span>
               )}
               <span>
-                Правки недавно <i aria-hidden="true" /> давно
+                {t('Правки недавно')} <i aria-hidden="true" /> {t('давно')}
               </span>
             </div>
           )}
@@ -755,60 +758,62 @@ export function DiscoveryDialog({
                   />
                 )}
               </div>
-              <small title={'Файл изменён ' + new Date(file.modified).toLocaleString('ru-RU')}>
-                {file.nodes != null && file.nodes + ' узл. · '}
-                {Math.ceil(file.size / 1024)} КБ ·{' '}
+              <small title={format('Файл изменён {date}', { date: new Date(file.modified).toLocaleString(locale) })}>
+                {file.nodes != null && format('{nodes} узл.', { nodes: file.nodes }) + ' · '}
+                {format('{kb} КБ', { kb: Math.ceil(file.size / 1024) })} ·{' '}
                 {dates.created
-                  ? (dates.source === 'document'
-                      ? 'Создана '
-                      : dates.source === 'file'
-                        ? 'По дате создания файла ≈ '
-                        : 'По дате изменения ≈ ') +
-                    new Date(dates.created).toLocaleDateString('ru-RU')
-                  : 'Возраст неизвестен'}
-                {dates.updated && ' · Изменена ' + new Date(dates.updated).toLocaleString('ru-RU')}
+                  ? format(
+                      dates.source === 'document'
+                        ? 'Создана {date}'
+                        : dates.source === 'file'
+                          ? 'По дате создания файла ≈ {date}'
+                          : 'По дате изменения ≈ {date}',
+                      { date: new Date(dates.created).toLocaleDateString(locale) },
+                    )
+                  : t('Возраст неизвестен')}
+                {dates.updated && ' · ' + format('Изменена {date}', { date: new Date(dates.updated).toLocaleString(locale) })}
               </small>
               {fileState === 'checking' && (
                 <small className="verify-note" role="status">
-                  Проверяю файл на диске…
+                  {t('Проверяю файл на диске…')}
                 </small>
               )}
               {fileState === 'unchanged' && (
                 <small className="verify-note is-ok" role="status">
-                  Файл подтверждён на диске
+                  {t('Файл подтверждён на диске')}
                 </small>
               )}
               {fileState === 'changed' && (
                 <small className="verify-note is-changed" role="status">
-                  Файл изменился на диске — показаны актуальные данные
+                  {t('Файл изменился на диске — показаны актуальные данные')}
                 </small>
               )}
               {fileState === 'missing' && (
                 <small className="verify-note is-warn" role="alert">
-                  Файл не найден по прежнему пути. Обновите поиск, чтобы обновить галактику.
+                  {t('Файл не найден по прежнему пути. Обновите поиск, чтобы обновить галактику.')}
                 </small>
               )}
               {fileState === 'invalid' && (
                 <small className="verify-note is-warn" role="alert">
-                  Не удалось подтвердить файл. Обновите поиск на диске.
+                  {t('Не удалось подтвердить файл. Обновите поиск на диске.')}
                 </small>
               )}
               {existing && (
                 <p>
-                  В библиотеке · {existing.title} ·{' '}
+                  {t('В библиотеке')} · {existing.title} ·{' '}
                   {!file.updatedAt
-                    ? 'версия неизвестна'
+                    ? t('версия неизвестна')
                     : existing.updatedAt === file.updatedAt
-                      ? 'дата версии совпадает'
-                      : 'дата версии отличается'}
+                      ? t('дата версии совпадает')
+                      : t('дата версии отличается')}
                 </p>
               )}
-              {group.variants > 1 && <p>Один ID карты, разное содержимое файлов.</p>}
+              {group.variants > 1 && <p>{t('Один ID карты, разное содержимое файлов.')}</p>}
               <details open key={file.hash}>
                 <summary>
                   {group.copies.length > 1
-                    ? 'Идентичных копий · ' + group.copies.length
-                    : 'Расположение'}
+                    ? format('Идентичных копий · {count}', { count: group.copies.length })
+                    : t('Расположение')}
                 </summary>
                 {[file, ...group.copies.filter((c) => c !== file)].map((c) => (
                   <button
@@ -829,7 +834,7 @@ export function DiscoveryDialog({
               {saveCopy && !busy && !file.encrypted && (
                 <div className="discover-actions discover-batch">
                   {loadingCopy && notice ? (
-                    <button onClick={() => run.current?.abort()}>Остановить добавление</button>
+                    <button onClick={() => run.current?.abort()}>{t('Остановить добавление')}</button>
                   ) : (
                     <>
                       <button
@@ -837,37 +842,36 @@ export function DiscoveryDialog({
                         disabled={importing || verifying || readOnly || saved.has(file.hash)}
                         onClick={() => void collect([file])}
                       >
-                        {saved.has(file.hash) ? 'Уже добавлена' : 'Добавить карту'}
+                        {saved.has(file.hash) ? t('Уже добавлена') : t('Добавить карту')}
                       </button>
                       <button
-                        title={folder || 'Корневая папка'}
+                        title={folder || t('Корневая папка')}
                         disabled={importing || verifying || (readOnly && !canVerify) || !cluster.length}
                         onClick={() => void collect(cluster)}
                       >
-                        Всю папку · {cluster.length}
+                        {format('Всю папку · {count}', { count: cluster.length })}
                       </button>
                       <button
                         disabled={importing || verifying || (readOnly && !canVerify) || !pending.length}
                         onClick={() => void collect(pending.map((g) => g.file))}
                       >
-                        Все найденные · {pending.length}
+                        {format('Все найденные · {count}', { count: pending.length })}
                       </button>
                     </>
                   )}
                   {notice && <small role="status">{notice}</small>}
-                  {saved.size > 0 && !importing && <button onClick={close}>К моим картам</button>}
+                  {saved.size > 0 && !importing && <button onClick={close}>{t('К моим картам')}</button>}
                 </div>
               )}
               {file.encrypted && (
                 <p role="note">
-                  🔒 Зашифрованный файл .omx. Откроется только в Сейф-режиме (RAM) без записи в
-                  библиотеку браузера.
+                  {t('🔒 Зашифрованный файл .omx. Откроется только в Сейф-режиме (RAM) без записи в библиотеку браузера.')}
                 </p>
               )}
               <div className="discover-actions">
                 {existing && !file.encrypted && (
                   <button disabled={importing} onClick={() => open(existing.id)}>
-                    Открыть свою
+                    {t('Открыть свою')}
                   </button>
                 )}
                 <button
@@ -877,16 +881,16 @@ export function DiscoveryDialog({
                 >
                   {loadingCopy
                     ? file.encrypted
-                      ? 'Читаю файл…'
-                      : 'Добавляю…'
+                      ? t('Читаю файл…')
+                      : t('Добавляю…')
                     : file.encrypted
-                      ? 'Открыть в Сейф-режиме…'
-                      : 'Добавить копию и открыть'}
+                      ? t('Открыть в Сейф-режиме…')
+                      : t('Добавить копию и открыть')}
                 </button>
               </div>
             </div>
           ) : (
-            <p>Найденные карты появятся здесь. Вы сами решаете, какие добавить в библиотеку.</p>
+            <p>{t('Найденные карты появятся здесь. Вы сами решаете, какие добавить в библиотеку.')}</p>
           )}
         </section>
       </div>
@@ -905,6 +909,7 @@ function MoveConfirmation({
   cancel: () => void;
   confirm: () => void;
 }) {
+  const { t } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const node = dialog.current!;
@@ -915,26 +920,26 @@ function MoveConfirmation({
     <dialog
       className="move-confirm"
       ref={dialog}
-      aria-label="Переместить файл на диске"
+      aria-label={t('Переместить файл на диске')}
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();
         cancel();
       }}
     >
-      <h3>Переместить файл на диске?</h3>
+      <h3>{t('Переместить файл на диске?')}</h3>
       <p>{source.path}</p>
-      <small>Новое расположение</small>
+      <small>{t('Новое расположение')}</small>
       <p>{anchor.path.slice(0, -anchor.name.length) + source.name}</p>
       <small>
-        Ссылки на прежний путь могут перестать работать. Существующие файлы не заменяются.
+        {t('Ссылки на прежний путь могут перестать работать. Существующие файлы не заменяются.')}
       </small>
       <div className="discover-actions">
         <button autoFocus onClick={cancel}>
-          Отмена
+          {t('Отмена')}
         </button>
         <button className="discover-add" onClick={confirm}>
-          Переместить
+          {t('Переместить')}
         </button>
       </div>
     </dialog>

@@ -43,6 +43,7 @@ import {
   Zap,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { subscribeLiveCameraPreview } from '../../core/geometry/canvasRenderCache';
 import {
   doesMapOverflowViewport,
   resolveNextMinimapModeOnToggle,
@@ -172,6 +173,21 @@ interface EditorToolbarsProps {
   onOpenSettings?: () => void;
   onOpenGuides?: () => void;
 }
+
+const LiveZoomPercentLabel: React.FC<{ editor: EditorController }> = React.memo(({ editor }) => {
+  const zoom = useStore(editor.store, (s) => s.doc.viewport.zoom);
+  const spanRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    return subscribeLiveCameraPreview(editor, (liveVp) => {
+      if (spanRef.current) {
+        spanRef.current.textContent = `${Math.round(liveVp.zoom * 100)}%`;
+      }
+    });
+  }, [editor]);
+
+  return <span ref={spanRef}>{Math.round(zoom * 100)}%</span>;
+});
 
 export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   editor,
@@ -343,8 +359,17 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
     editor.store,
     (s) => s.doc.settings.themeId ?? 'clean-v4',
   );
-  const doc = useStore(editor.store, (s) => s.doc);
-  const zoom = useStore(editor.store, (s) => s.doc.viewport.zoom);
+  const docId = useStore(editor.store, (s) => s.doc.id);
+  const docNodes = useStore(editor.store, (s) => s.doc.nodes);
+  const docSettings = useStore(editor.store, (s) => s.doc.settings);
+  const docMeta = useStore(editor.store, (s) => s.doc.meta);
+  const docBoundaries = useStore(editor.store, (s) => s.doc.boundaries);
+  const docRelationships = useStore(editor.store, (s) => s.doc.relationships);
+  const docPluginData = useStore(editor.store, (s) => s.doc.pluginData);
+  const doc = useMemo(
+    () => editor.store.state.doc,
+    [docId, docNodes, docSettings, docMeta, docBoundaries, docRelationships, docPluginData, editor],
+  );
   const activeProjectionOpticId = useStore(editor.store, (s) => s.activeProjectionOpticId);
   const groundingOpticActive = useStore(editor.store, (s) => s.groundingOpticActive);
   const gardenPulseOpticActive = useStore(editor.store, (s) => s.gardenPulseOpticActive);
@@ -2546,7 +2571,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
             title={t('Масштаб 100%')}
             style={{ minWidth: 52 }}
           >
-            {Math.round(zoom * 100)}%
+            <LiveZoomPercentLabel editor={editor} />
           </button>
           <button
             type="button"

@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { Check, ChevronDown, Plus, Sparkles } from 'lucide-react';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { languages, setLanguage, useLanguage } from '../../core/model/interfaceLanguage';
+import {
+  LOCALE_META,
+  SUPPORTED_LANGUAGES,
+  loadLanguage,
+  setLanguage,
+  useLanguage,
+  type Language,
+} from '../../core/model/interfaceLanguage';
 import type { Workspace } from '../../core/model/types';
 import './spaceMenu.css';
 
@@ -257,7 +264,7 @@ export function SpaceMenu({
 }
 
 export interface LanguageMenuProps {
-  value?: keyof typeof languages;
+  value?: Language;
   onSelect?: (lang: string) => void;
   variant?: 'portal' | 'toolbar';
 }
@@ -304,7 +311,7 @@ export function LanguageMenu({ value, onSelect, variant = 'portal' }: LanguageMe
         onClick={() => setOpen((prev) => !prev)}
         onKeyDown={onTriggerKeyDown}
       >
-        <span aria-hidden="true">{languages[activeValue].split(' ')[0]}</span>
+        <span aria-hidden="true">{LOCALE_META[activeValue].badge}</span>
       </button>
 
       {open && (
@@ -320,9 +327,9 @@ export function LanguageMenu({ value, onSelect, variant = 'portal' }: LanguageMe
             role="listbox"
             aria-label={t('Язык интерфейса')}
           >
-            {Object.entries(languages).map(([id, label]) => {
+            {SUPPORTED_LANGUAGES.map((id) => {
+              const meta = LOCALE_META[id];
               const selected = activeValue === id;
-              const [flag, ...rest] = label.split(' ');
               return (
                 <button
                   key={id}
@@ -333,12 +340,14 @@ export function LanguageMenu({ value, onSelect, variant = 'portal' }: LanguageMe
                   data-lang-id={id}
                   className={`space-menu-item${selected ? ' is-selected' : ''}`}
                   style={{ '--item-color': '#9cebdc' } as React.CSSProperties}
+                  onMouseEnter={() => void loadLanguage(id)}
+                  onFocus={() => void loadLanguage(id)}
                   onClick={() => choose(id)}
                 >
                   <span className="space-menu-flag" aria-hidden="true">
-                    {flag}
+                    {meta.badge}
                   </span>
-                  <span className="space-menu-name">{rest.join(' ')}</span>
+                  <span className="space-menu-name">{meta.nativeName}</span>
                   <span className="space-menu-check" aria-hidden="true">
                     {selected && <Check size={14} />}
                   </span>

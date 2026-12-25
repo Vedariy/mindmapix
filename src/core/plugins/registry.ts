@@ -1490,7 +1490,7 @@ export function resolveActiveUiLexicon(
 }
 
 export function useActiveUiLexicon(): UiLexiconDictionary {
-  const { lang } = useLanguage();
+  const { lang, ready, version } = useLanguage();
   const uiLexiconId = useStore(appSettingsStore, (s) => s.uiLexiconId);
   const plugins = useStore(pluginRegistryStore, (s) => s.plugins);
   const disabledIds = useStore(pluginRegistryStore, (s) => s.disabledPluginIds);
@@ -1522,6 +1522,8 @@ export function useActiveUiLexicon(): UiLexiconDictionary {
     return translated as unknown as UiLexiconDictionary;
   }, [
     lang,
+    ready,
+    version,
     uiLexiconId,
     plugins,
     disabledIds,

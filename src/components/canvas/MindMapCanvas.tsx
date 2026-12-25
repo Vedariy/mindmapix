@@ -51,20 +51,21 @@ import { branchBadgePositions } from '../../core/geometry/branchBadges';
 import {
   computeGentleTextOpacity,
   computeGentleZoomLandmarks,
-  computeOpticalBranchWidths,
   computeOpticalStrokeWidth,
   shouldHideGentleMicroDetails,
 } from '../../core/geometry/gentleZoomOptics';
+import {
+  BranchRenderGeometryCache,
+  type CachedBranchRenderPath,
+  emitLiveCameraPreview,
+} from '../../core/geometry/canvasRenderCache';
 import { computeTaperedBranchPath, getBranchWidths } from '../../core/geometry/taperedPolygon';
 import { shouldAllowBrowserPinchZoomOut } from '../../core/geometry/viewportZoomGuard';
 import {
-  type OrganicTextGuide,
   computeBoxDimensions,
   computeShapeTextLayout,
   computeTextEditDimensions,
   computeCentralDimensions,
-  computeDisplayBranchCurve,
-  computeOrganicTextGuide,
   computeSpeedPillMetrics,
   estimateTextWidth,
   isLeftHemisphere,
@@ -72,7 +73,7 @@ import {
 } from '../../core/geometry/textLayout';
 import {
   type AdaptiveNodeGeometryOverride,
-  applyAdaptiveCoordsToDoc,
+  applyAdaptiveCoordsToNodes,
   computeAdaptiveZoomLayoutCoords,
   interpolateAdaptiveCoords,
 } from '../../core/layout/adaptiveZoomLayout';
@@ -411,6 +412,152 @@ const EMPTY_SPACE_HOLD_DRIFT_PX = 6;
 const TOUCH_DOUBLE_TAP_MAX_DELAY_MS = 300;
 const TOUCH_DOUBLE_TAP_MAX_DIST_PX = 20;
 
+interface TextPathDefRowProps {
+  id: string;
+  d: string;
+}
+
+const TextPathDefRow = React.memo<TextPathDefRowProps>(({ id, d }) => (
+  <path id={`live-tp-${id}`} d={d} />
+));
+
+interface BranchSvgRowProps {
+  id: string;
+  renderPath: CachedBranchRenderPath;
+  branchColor: string;
+  isDarkTheme: boolean;
+  isSpeedMode: boolean;
+  isParentCentral: boolean;
+  rootTopicIndex: number | undefined;
+  branchOpacity: number;
+  isOnboarding: boolean;
+  isSelected: boolean;
+  isDetaching: boolean;
+  invZoom: number;
+  onHoverEnter: (id: string) => void;
+  onHoverLeave: (id: string) => void;
+  onPointerDownNode: (id: string, e: React.PointerEvent) => void;
+  onDoubleClickNode: (id: string) => void;
+}
+
+/**
+ * Мемоизированная ветвь слоя 1: при перетаскивании одного узла на карте из сотен веток
+ * 99% остальных ветвей пропускают рендер и Fiber-дифф в O(1).
+ */
+const BranchSvgRow = React.memo<BranchSvgRowProps>(
+  ({
+    id,
+    renderPath,
+    branchColor,
+    isDarkTheme,
+    isSpeedMode,
+    isParentCentral,
+    rootTopicIndex,
+    branchOpacity,
+    isOnboarding,
+    isSelected,
+    isDetaching,
+    invZoom,
+    onHoverEnter,
+    onHoverLeave,
+    onPointerDownNode,
+    onDoubleClickNode,
+  }) => {
+    const { startWidth, polyD, strokePathD } = renderPath;
+    const adaptedColor = adaptBranchColorForDark(branchColor, isDarkTheme);
+    return (
+      <g
+        data-branch-node-id={id}
+        data-root-topic={rootTopicIndex}
+        opacity={branchOpacity}
+        onPointerEnter={() => onHoverEnter(id)}
+        onPointerLeave={() => onHoverLeave(id)}
+      >
+        {isOnboarding && (
+          <path
+            data-onboarding-branch={id}
+            d={strokePathD}
+            fill="none"
+            stroke="#0284c7"
+            strokeWidth={startWidth + 12 * invZoom}
+            strokeLinecap="round"
+            opacity={0.32}
+            pointerEvents="none"
+          />
+        )}
+        {isSelected && !isDetaching && (
+          <path
+            d={strokePathD}
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth={isSpeedMode ? 9 : Math.max(startWidth + 6, 12)}
+            strokeLinecap="round"
+            opacity={0.28}
+            pointerEvents="none"
+          />
+        )}
+        {isDetaching && (
+          <path
+            d={strokePathD}
+            fill="none"
+            stroke={adaptedColor}
+            strokeWidth={2.2 * invZoom}
+            strokeDasharray={`${6 * invZoom} ${5 * invZoom}`}
+            strokeLinecap="round"
+            pointerEvents="none"
+          />
+        )}
+        {isSpeedMode ? (
+          <path
+            d={strokePathD}
+            fill="none"
+            stroke={adaptedColor}
+            strokeWidth={isParentCentral ? 3.4 : 2.2}
+            strokeLinecap="round"
+            pointerEvents="none"
+          />
+        ) : (
+          <path d={polyD} fill={adaptedColor} pointerEvents="none" />
+        )}
+        <path
+          d={strokePathD}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={Math.max(18 * invZoom, isSpeedMode ? 14 : startWidth)}
+          strokeLinecap="round"
+          style={{ cursor: 'pointer' }}
+          onPointerDown={(e) => onPointerDownNode(id, e)}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onDoubleClickNode(id);
+          }}
+        />
+      </g>
+    );
+  },
+);
+
+interface WorldLayersMemoGateProps {
+  deps: readonly unknown[];
+  render: () => React.ReactNode;
+}
+
+/**
+ * Барьер мемоизации тяжёлых мировых SVG-слоёв (ветки, блоки, подписи, облака, связи):
+ * при панорамировании (`viewport.x/y`) и во время активного пинч/колесного зума
+ * React полностью пропускает обход тысяч SVG-элементов в O(1) и обновляет лишь `transform` у `<g>`.
+ */
+const WorldLayersMemoGate = React.memo<WorldLayersMemoGateProps>(
+  ({ render }) => <>{render()}</>,
+  (prev, next) => {
+    if (prev.deps.length !== next.deps.length) return false;
+    for (let i = 0; i < prev.deps.length; i += 1) {
+      if (!Object.is(prev.deps[i], next.deps[i])) return false;
+    }
+    return true;
+  },
+);
+
 export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   editor,
   collabSession,
@@ -464,6 +611,38 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     getPinnedGizmoSnapshot,
   );
   const [dragState, setDragState] = useState<DragState | null>(null);
+  const dragStateRef = useRef<DragState | null>(null);
+  dragStateRef.current = dragState;
+  const branchGeomCacheRef = useRef<BranchRenderGeometryCache | null>(null);
+  if (!branchGeomCacheRef.current) {
+    branchGeomCacheRef.current = new BranchRenderGeometryCache();
+  }
+  const worldGroupRef = useRef<SVGGElement | null>(null);
+  const gridPatternRef = useRef<SVGPatternElement | null>(null);
+  const gridLinesPathRef = useRef<SVGPathElement | null>(null);
+  const liveCameraRef = useRef<{
+    active: boolean;
+    x: number;
+    y: number;
+    zoom: number;
+    rafId: number | null;
+    settleTimerId: number | null;
+    lastWheelTs: number;
+  }>({
+    active: false,
+    x: 0,
+    y: 0,
+    zoom: 1,
+    rafId: null,
+    settleTimerId: null,
+    lastWheelTs: -Infinity,
+  });
+  const pendingNodeMoveRef = useRef<{
+    nodeIds: string[] | null;
+    dx: number;
+    dy: number;
+    rafId: number | null;
+  }>({ nodeIds: null, dx: 0, dy: 0, rafId: null });
   const multiFingerControllerRef = useRef<CanvasMultiFingerController | null>(null);
   const multiFingerCallbacksRef = useRef<CanvasMultiFingerCallbacks>({
     onZoomAtLocalPoint: () => {},
@@ -555,10 +734,17 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const canopySummariesByNodeId = useStore(editor.store, (s) => s.canopySummariesByNodeId);
   const lodVisibleIdsRef = useRef<string[]>([]);
 
+  useEffect(() => {
+    branchGeomCacheRef.current?.clear();
+  }, [rawDoc.id]);
+
+  const liveZoom = rawDoc.viewport.zoom;
+  const renderZoom = liveZoom;
+
   const semanticLod = useMemo(
     () =>
       resolveSemanticLodState(rawDoc, {
-        zoom: rawDoc.viewport.zoom,
+        zoom: renderZoom,
         uiControlScale: appSettings.uiControlScale,
         enabled: semanticLodEnabled,
         editingNodeId,
@@ -567,7 +753,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         canopySummariesByNodeId,
       }),
     [
-      rawDoc,
+      rawDoc.nodes,
+      rawDoc.rootIds,
+      rawDoc.settings,
+      renderZoom,
       appSettings.uiControlScale,
       semanticLodEnabled,
       editingNodeId,
@@ -736,9 +925,34 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     return animatedAdaptiveOverrides ?? targetAdaptiveOverrides;
   }, [isGeometryDragging, animatedAdaptiveOverrides, targetAdaptiveOverrides, rawDoc.nodes]);
 
+  // Сохраняем ссылочную идентичность `adaptiveNodes` и `worldDoc` при любом паннинге/зуме
+  const adaptiveNodes = useMemo(
+    () => applyAdaptiveCoordsToNodes(rawDoc.nodes, effectiveAdaptiveOverrides),
+    [rawDoc.nodes, effectiveAdaptiveOverrides],
+  );
+
+  const worldDoc = useMemo<MapDocument>(
+    () => ({
+      ...rawDoc,
+      nodes: adaptiveNodes,
+    }),
+    [
+      rawDoc.id,
+      rawDoc.schemaVersion,
+      rawDoc.meta,
+      rawDoc.rootIds,
+      adaptiveNodes,
+      rawDoc.relationships,
+      rawDoc.boundaries,
+      rawDoc.settings,
+      rawDoc.assets,
+      rawDoc.pluginData,
+    ],
+  );
+
   const doc = useMemo(
-    () => applyAdaptiveCoordsToDoc(rawDoc, effectiveAdaptiveOverrides),
-    [rawDoc, effectiveAdaptiveOverrides],
+    () => (adaptiveNodes === rawDoc.nodes ? rawDoc : { ...rawDoc, nodes: adaptiveNodes }),
+    [rawDoc, adaptiveNodes],
   );
 
   const displayDocRef = useRef<MapDocument>(doc);
@@ -938,16 +1152,216 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     }
   }, [forceCapturePanMode, cancelEmptySpaceHold]);
 
-  const clientToWorld = (clientX: number, clientY: number): Point => {
-    const rect = svgRef.current?.getBoundingClientRect();
-    const localX = clientX - (rect?.left ?? 0);
-    const localY = clientY - (rect?.top ?? 0);
-    const vp = editor.store.state.doc.viewport;
-    return {
-      x: (localX - vp.x) / vp.zoom,
-      y: (localY - vp.y) / vp.zoom,
+  const clientToWorld = useCallback(
+    (clientX: number, clientY: number): Point => {
+      const rect = svgRef.current?.getBoundingClientRect();
+      const localX = clientX - (rect?.left ?? 0);
+      const localY = clientY - (rect?.top ?? 0);
+      const vp = liveCameraRef.current.active
+        ? liveCameraRef.current
+        : editor.store.state.doc.viewport;
+      return {
+        x: (localX - vp.x) / vp.zoom,
+        y: (localY - vp.y) / vp.zoom,
+      };
+    },
+    [editor],
+  );
+
+  const applyLiveCameraToDom = useCallback(
+    (x: number, y: number, zoomVal: number) => {
+      const gEl = worldGroupRef.current;
+      if (gEl) {
+        gEl.setAttribute('transform', `translate(${x}, ${y}) scale(${zoomVal})`);
+        if (gEl.style.willChange !== 'transform') {
+          gEl.style.willChange = 'transform';
+        }
+      }
+      const patEl = gridPatternRef.current;
+      if (patEl) {
+        const step = appSettingsStore.state.gridStep * zoomVal;
+        if (step > 0.5) {
+          const ox = ((x % step) + step) % step;
+          const oy = ((y % step) + step) % step;
+          patEl.setAttribute('width', String(step));
+          patEl.setAttribute('height', String(step));
+          patEl.setAttribute('x', String(ox));
+          patEl.setAttribute('y', String(oy));
+          if (gridLinesPathRef.current) {
+            gridLinesPathRef.current.setAttribute('d', `M ${step} 0 L 0 0 0 ${step}`);
+          }
+        }
+      }
+      emitLiveCameraPreview(editor, { x, y, zoom: zoomVal });
+    },
+    [editor],
+  );
+
+  const scheduleLiveCameraRaf = useCallback(() => {
+    const cam = liveCameraRef.current;
+    if (cam.rafId !== null) return;
+    if (typeof window.requestAnimationFrame === 'function') {
+      cam.rafId = window.requestAnimationFrame(() => {
+        cam.rafId = null;
+        if (cam.active) {
+          applyLiveCameraToDom(cam.x, cam.y, cam.zoom);
+        }
+      });
+    } else if (cam.active) {
+      applyLiveCameraToDom(cam.x, cam.y, cam.zoom);
+    }
+  }, [applyLiveCameraToDom]);
+
+  const flushLiveCameraToStore = useCallback(() => {
+    const cam = liveCameraRef.current;
+    if (cam.rafId !== null) {
+      window.cancelAnimationFrame(cam.rafId);
+      cam.rafId = null;
+    }
+    if (cam.settleTimerId !== null) {
+      window.clearTimeout(cam.settleTimerId);
+      cam.settleTimerId = null;
+    }
+    if (worldGroupRef.current && worldGroupRef.current.style.willChange === 'transform') {
+      worldGroupRef.current.style.willChange = '';
+    }
+    if (!cam.active) return;
+    const finalVp = { x: cam.x, y: cam.y, zoom: cam.zoom };
+    cam.active = false;
+    editor.setViewport(finalVp);
+  }, [editor]);
+
+  const scheduleCoalescedWheelZoom = useCallback(
+    (zoomFactor: number, localX: number, localY: number) => {
+      if (zoomFactor === 1) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const cam = liveCameraRef.current;
+      const isBurst = cam.active || now - cam.lastWheelTs <= 170;
+      cam.lastWheelTs = now;
+
+      // Одиночный тик колеса (или юнит-тест): синхронный коммит сразу
+      if (!isBurst) {
+        editor.zoomAtScreenPoint(zoomFactor, localX, localY);
+        return;
+      }
+
+      // Непрерывная серия зума/пинча: 60–120 FPS прямой DOM-глайд без ререндеров React
+      if (!cam.active) {
+        const cur = editor.store.state.doc.viewport;
+        cam.x = cur.x;
+        cam.y = cur.y;
+        cam.zoom = cur.zoom;
+        cam.active = true;
+      }
+      const nextZoom = Math.max(0.12, Math.min(4, cam.zoom * zoomFactor));
+      const worldX = (localX - cam.x) / cam.zoom;
+      const worldY = (localY - cam.y) / cam.zoom;
+      cam.x = localX - worldX * nextZoom;
+      cam.y = localY - worldY * nextZoom;
+      cam.zoom = nextZoom;
+
+      scheduleLiveCameraRaf();
+
+      if (cam.settleTimerId !== null) {
+        window.clearTimeout(cam.settleTimerId);
+      }
+      cam.settleTimerId = window.setTimeout(() => {
+        cam.settleTimerId = null;
+        flushLiveCameraToStore();
+      }, 150);
+    },
+    [editor, scheduleLiveCameraRaf, flushLiveCameraToStore],
+  );
+
+  const flushCoalescedPan = flushLiveCameraToStore;
+
+  const scheduleCoalescedPan = useCallback(
+    (dx: number, dy: number, immediateFirst = false) => {
+      if (dx === 0 && dy === 0) return;
+      const cam = liveCameraRef.current;
+      if (immediateFirst && !cam.active) {
+        editor.panBy(dx, dy);
+        return;
+      }
+      if (!cam.active) {
+        const cur = editor.store.state.doc.viewport;
+        cam.x = cur.x;
+        cam.y = cur.y;
+        cam.zoom = cur.zoom;
+        cam.active = true;
+      }
+      cam.x += dx;
+      cam.y += dy;
+      scheduleLiveCameraRaf();
+    },
+    [editor, scheduleLiveCameraRaf],
+  );
+
+  const flushCoalescedNodeMove = useCallback(() => {
+    const pending = pendingNodeMoveRef.current;
+    if (pending.rafId !== null) {
+      window.cancelAnimationFrame(pending.rafId);
+      pending.rafId = null;
+    }
+    if (pending.nodeIds && (Math.abs(pending.dx) > 1e-6 || Math.abs(pending.dy) > 1e-6)) {
+      const nodeIds = pending.nodeIds;
+      const dx = pending.dx;
+      const dy = pending.dy;
+      pending.nodeIds = null;
+      pending.dx = 0;
+      pending.dy = 0;
+      editor.moveNodesBy(nodeIds, dx, dy, true);
+    } else {
+      pending.nodeIds = null;
+      pending.dx = 0;
+      pending.dy = 0;
+    }
+  }, [editor]);
+
+  const scheduleCoalescedNodeMove = useCallback(
+    (nodeIds: string[], dx: number, dy: number, isFirstMove = false) => {
+      if (Math.abs(dx) <= 1e-6 && Math.abs(dy) <= 1e-6) return;
+      if (isFirstMove || typeof window.requestAnimationFrame !== 'function') {
+        editor.moveNodesBy(nodeIds, dx, dy, true);
+        return;
+      }
+      // Строго vsync-выровненное накопление: ровно 1 апдейт стора на кадр дисплея (без beat aliasing)
+      const pending = pendingNodeMoveRef.current;
+      pending.nodeIds = nodeIds;
+      pending.dx += dx;
+      pending.dy += dy;
+      if (pending.rafId === null) {
+        pending.rafId = window.requestAnimationFrame(() => {
+          pending.rafId = null;
+          if (pending.nodeIds && (Math.abs(pending.dx) > 1e-6 || Math.abs(pending.dy) > 1e-6)) {
+            const ids = pending.nodeIds;
+            const accDx = pending.dx;
+            const accDy = pending.dy;
+            pending.nodeIds = null;
+            pending.dx = 0;
+            pending.dy = 0;
+            editor.moveNodesBy(ids, accDx, accDy, true);
+          } else {
+            pending.nodeIds = null;
+            pending.dx = 0;
+            pending.dy = 0;
+          }
+        });
+      }
+    },
+    [editor],
+  );
+
+  useEffect(() => {
+    return () => {
+      const cam = liveCameraRef.current;
+      if (cam.settleTimerId !== null) window.clearTimeout(cam.settleTimerId);
+      if (cam.rafId !== null) window.cancelAnimationFrame(cam.rafId);
+      if (pendingNodeMoveRef.current.rafId !== null) {
+        window.cancelAnimationFrame(pendingNodeMoveRef.current.rafId);
+      }
     };
-  };
+  }, []);
 
   const createStickyNoteAtWorldPoint = useCallback(
     (
@@ -1023,31 +1437,36 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
       const zoomFactor = computeWheelZoomFactor(e, appSettingsStore.state.zoomSensitivity);
       if (zoomFactor !== 1) {
-        editor.zoomAtScreenPoint(zoomFactor, localX, localY);
+        scheduleCoalescedWheelZoom(zoomFactor, localX, localY);
       }
     };
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, [cancelEmptySpaceHold, editor, collabSession]);
+  }, [cancelEmptySpaceHold, scheduleCoalescedWheelZoom, collabSession]);
 
   multiFingerCallbacksRef.current = {
     onGestureInterrupt: () => {
       cancelEmptySpaceHold();
       setCreatePadState(null);
       setPopupNodeId(null);
+      flushLiveCameraToStore();
+      flushCoalescedNodeMove();
       if (editor.store.state.activeTransaction) {
         editor.cancelTransaction();
       }
       setDragState((prev) => (prev && prev.type !== 'threeFingerPan' ? null : prev));
     },
+    onGestureEnd: () => {
+      flushLiveCameraToStore();
+    },
     onZoomAtLocalPoint: (zoomFactor, localX, localY) => {
       collabSession?.onManualViewportInteraction();
-      editor.zoomAtScreenPoint(zoomFactor, localX, localY);
+      scheduleCoalescedWheelZoom(zoomFactor, localX, localY);
     },
     onPanBy: (dx, dy) => {
       collabSession?.onManualViewportInteraction();
-      editor.panBy(dx, dy);
+      scheduleCoalescedPan(dx, dy);
     },
     onThreeFingerPanStateChange: (active, centroid) => {
       if (active) {
@@ -1076,10 +1495,19 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
   }, []);
 
+  const isDraggingActive = dragState !== null;
+
   useEffect(() => {
-    if (!dragState) return;
+    if (!isDraggingActive) return;
+
+    const commitDragState = (next: DragState | null) => {
+      dragStateRef.current = next;
+      setDragState(next);
+    };
 
     const onPointerMove = (e: PointerEvent) => {
+      const dragState = dragStateRef.current;
+      if (!dragState) return;
       if (
         dragState.type === 'threeFingerPan' ||
         multiFingerControllerRef.current?.isMultiFingerActive()
@@ -1090,12 +1518,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       if (dragState.type === 'pan') {
         const dx = e.clientX - dragState.lastClientX;
         const dy = e.clientY - dragState.lastClientY;
-        editor.panBy(dx, dy);
-        setDragState({
+        dragStateRef.current = {
           ...dragState,
           lastClientX: e.clientX,
           lastClientY: e.clientY,
-        });
+        };
+        scheduleCoalescedPan(dx, dy);
         return;
       }
 
@@ -1117,16 +1545,21 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         const refY = dragState.moved ? dragState.lastClientY : dragState.startClientY;
         const dx = e.clientX - refX;
         const dy = e.clientY - refY;
-        if (dx !== 0 || dy !== 0) {
-          collabSession?.onManualViewportInteraction();
-          editor.panBy(dx, dy);
-        }
-        setDragState({
+        const nextBgPan: DragState = {
           ...dragState,
           lastClientX: e.clientX,
           lastClientY: e.clientY,
           moved: true,
-        });
+        };
+        if (!dragState.moved) {
+          commitDragState(nextBgPan);
+        } else {
+          dragStateRef.current = nextBgPan;
+        }
+        if (dx !== 0 || dy !== 0) {
+          collabSession?.onManualViewportInteraction();
+          scheduleCoalescedPan(dx, dy, !dragState.moved);
+        }
         return;
       }
 
@@ -1161,7 +1594,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             phase: 'move',
           });
         }
-        setDragState({
+        commitDragState({
           ...dragState,
           currentClientX: e.clientX,
           currentClientY: e.clientY,
@@ -1178,7 +1611,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         );
         if (!dragState.moved && screenDist < 4) {
           if (e.altKey !== dragState.altPressed) {
-            setDragState({ ...dragState, altPressed: e.altKey });
+            commitDragState({ ...dragState, altPressed: e.altKey });
           }
           return;
         }
@@ -1199,38 +1632,45 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         if (!dragState.shiftCloneFree) {
           const dx = world.x - dragState.lastWorld.x;
           const dy = world.y - dragState.lastWorld.y;
-          editor.moveNodesBy(dragState.dragNodeIds, dx, dy, true);
+          scheduleCoalescedNodeMove(dragState.dragNodeIds, dx, dy, !dragState.moved);
         }
 
-        const curDoc = editor.store.state.doc;
-        const forbidden = computeMoveNodeForbiddenIds(curDoc, dragState.dragNodeIds);
-        const hitNodeId =
-          e.altKey && !dragState.isPureFreeRootDrag
-            ? findCanvasDropTargetNodeId(curDoc, world, {
-                excludedIds: forbidden,
-              })
-            : null;
-        const freeDropTargetId = dragState.isPureFreeRootDrag
-          ? findCanvasDropTargetNodeId(curDoc, world, {
+        const needAltDrop = e.altKey && !dragState.isPureFreeRootDrag;
+        const needFreeDrop = dragState.isPureFreeRootDrag;
+        const needCentralDrop = Boolean(dragState.centralRootDragId && !e.altKey);
+        let hitNodeId: string | null = null;
+        let freeDropTargetId: string | null = null;
+        let centralDropTargetId: string | null = null;
+
+        if (needAltDrop || needFreeDrop || needCentralDrop) {
+          const curDoc = editor.store.state.doc;
+          const forbidden = computeMoveNodeForbiddenIds(curDoc, dragState.dragNodeIds);
+          if (needAltDrop) {
+            hitNodeId = findCanvasDropTargetNodeId(curDoc, world, {
+              excludedIds: forbidden,
+            });
+          }
+          if (needFreeDrop) {
+            freeDropTargetId = findCanvasDropTargetNodeId(curDoc, world, {
               excludedIds: forbidden,
               onlyTreeNodes: true,
               captureRadius: 34,
-            })
-          : null;
-        const rawCentralDropTargetId =
-          dragState.centralRootDragId && !e.altKey
-            ? findCanvasDropTargetNodeId(curDoc, world, {
-                excludedIds: forbidden,
-                onlyTreeNodes: true,
-                captureRadius: 34,
-              })
-            : null;
-        const centralDropTargetId =
-          rawCentralDropTargetId && !curDoc.nodes[rawCentralDropTargetId]?.locked
-            ? rawCentralDropTargetId
-            : null;
+            });
+          }
+          if (needCentralDrop) {
+            const rawCentralDropTargetId = findCanvasDropTargetNodeId(curDoc, world, {
+              excludedIds: forbidden,
+              onlyTreeNodes: true,
+              captureRadius: 34,
+            });
+            centralDropTargetId =
+              rawCentralDropTargetId && !curDoc.nodes[rawCentralDropTargetId]?.locked
+                ? rawCentralDropTargetId
+                : null;
+          }
+        }
 
-        setDragState({
+        const nextMoveDrag: DragState = {
           ...dragState,
           lastWorld: world,
           moved: true,
@@ -1238,7 +1678,20 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           hitNodeId,
           freeDropTargetId,
           centralDropTargetId,
-        });
+        };
+        const visualDragStateChanged =
+          !dragState.moved ||
+          dragState.shiftCloneFree ||
+          dragState.altPressed !== e.altKey ||
+          dragState.hitNodeId !== hitNodeId ||
+          dragState.freeDropTargetId !== freeDropTargetId ||
+          dragState.centralDropTargetId !== centralDropTargetId;
+
+        if (visualDragStateChanged) {
+          commitDragState(nextMoveDrag);
+        } else {
+          dragStateRef.current = nextMoveDrag;
+        }
         return;
       }
 
@@ -1261,7 +1714,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 captureRadius: 38,
               })
             : null;
-        setDragState({
+        commitDragState({
           ...dragState,
           currentWorld: world,
           hitFreeNodeId,
@@ -1325,7 +1778,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         if (!dragState.moved) {
           setPopupNodeId(null);
           editor.beginTransaction('Перемещение изображения');
-          setDragState({ ...dragState, moved: true });
+          commitDragState({ ...dragState, moved: true });
         }
         editor.updateBranchImage(
           dragState.nodeId,
@@ -1422,7 +1875,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         if (!dragState.moved) {
           setPopupNodeId(null);
           editor.beginTransaction('Перемещение изображения связи');
-          setDragState({ ...dragState, moved: true });
+          commitDragState({ ...dragState, moved: true });
         }
         editor.updateRelationshipImage(
           dragState.relId,
@@ -1437,9 +1890,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      flushCoalescedPan();
+      flushCoalescedNodeMove();
+      const dragState = dragStateRef.current;
+      if (!dragState) return;
       if (dragState.type === 'threeFingerPan') {
         if (!multiFingerControllerRef.current?.isMultiFingerActive()) {
-          setDragState(null);
+          commitDragState(null);
         }
         return;
       }
@@ -1691,10 +2148,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
 
     const onKeyChange = (e: KeyboardEvent) => {
+      const dragState = dragStateRef.current;
+      if (!dragState) return;
       if (dragState.type === 'bgPan') {
         if (e.key === 'Escape') {
+          flushCoalescedPan();
           cancelEmptySpaceHold();
-          setDragState(null);
+          commitDragState(null);
         }
         return;
       }
@@ -1706,17 +2166,18 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             nodeIds: dragState.baseNodeIds,
             relIds: dragState.baseRelIds,
           });
-          setDragState(null);
+          commitDragState(null);
         }
         return;
       }
       if (dragState.type !== 'moveNode') return;
       if (e.key === 'Escape') {
         e.preventDefault();
+        flushCoalescedNodeMove();
         if (dragState.moved && !dragState.shiftCloneFree) {
           editor.cancelTransaction();
         }
-        setDragState(null);
+        commitDragState(null);
         return;
       }
       if (e.key === 'Alt' && e.type === 'keydown') {
@@ -1730,7 +2191,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                 excludedIds: computeMoveNodeForbiddenIds(curDoc, dragState.dragNodeIds),
               })
             : null;
-        setDragState({
+        commitDragState({
           ...dragState,
           altPressed: e.altKey,
           hitNodeId,
@@ -1739,8 +2200,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
 
     const onPointerCancel = () => {
+      flushCoalescedPan();
+      flushCoalescedNodeMove();
       cancelEmptySpaceHold();
-      setDragState(null);
+      commitDragState(null);
     };
 
     window.addEventListener('pointermove', onPointerMove);
@@ -1755,7 +2218,19 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       window.removeEventListener('keydown', onKeyChange);
       window.removeEventListener('keyup', onKeyChange);
     };
-  }, [dragState, editor, canvasOverlays, cancelEmptySpaceHold, createStickyNoteAtWorldPoint]);
+  }, [
+    isDraggingActive,
+    editor,
+    canvasOverlays,
+    cancelEmptySpaceHold,
+    createStickyNoteAtWorldPoint,
+    clientToWorld,
+    collabSession,
+    scheduleCoalescedPan,
+    flushCoalescedPan,
+    scheduleCoalescedNodeMove,
+    flushCoalescedNodeMove,
+  ]);
 
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   const toggleGroup = useCallback((id: string) => {
@@ -1803,53 +2278,66 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const collapsedHiddenFreeByHost = useMemo(
     () =>
       new Map(
-        getCollapsedHiddenFreeNodesByHost(doc).map((b) => [b.hostNodeId, b.hiddenCount]),
+        getCollapsedHiddenFreeNodesByHost(worldDoc).map((b) => [b.hostNodeId, b.hiddenCount]),
       ),
-    [doc],
+    [worldDoc],
   );
 
-  const effectiveSteepness = doc.settings.branchSteepness ?? appSettings.branchSteepness;
+  const effectiveSteepness = worldDoc.settings.branchSteepness ?? appSettings.branchSteepness;
 
-  const branchCurves = useMemo(() => {
-    const map = new Map<string, CubicBezier>();
-    for (const id of visibleIds) {
-      const node = doc.nodes[id];
-      if (!node || !node.parentId || !visibleSet.has(node.parentId)) continue;
-      const parent = doc.nodes[node.parentId];
-      if (!parent) continue;
-      map.set(id, computeDisplayBranchCurve(doc, node, parent, effectiveSteepness));
+  const branchCurves = useMemo(
+    () =>
+      branchGeomCacheRef.current!.resolveCurves(
+        worldDoc,
+        visibleIds,
+        visibleSet,
+        effectiveSteepness,
+      ),
+    [
+      worldDoc.nodes,
+      worldDoc.settings.organicness,
+      worldDoc.settings.viewMode,
+      effectiveSteepness,
+      visibleIds,
+      visibleSet,
+    ],
+  );
+
+  const organicTextGuides = useMemo(
+    () =>
+      branchGeomCacheRef.current!.resolveOrganicTextGuides(
+        worldDoc.nodes,
+        worldDoc.settings.branchThickness,
+        worldDoc.settings.viewMode,
+        visibleIds,
+        branchCurves,
+      ),
+    [
+      worldDoc.nodes,
+      worldDoc.settings.branchThickness,
+      worldDoc.settings.viewMode,
+      visibleIds,
+      branchCurves,
+    ],
+  );
+
+  const cloudBoundaryPaths = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeSubtreeCloudPath>>();
+    const boundaries = worldDoc.boundaries ?? [];
+    if (boundaries.length === 0) return map;
+    for (const b of boundaries) {
+      if (hiddenGroups.has(b.nodeId)) continue;
+      const cloud = computeSubtreeCloudPath(worldDoc, b.nodeId);
+      if (cloud) map.set(b.id, cloud);
     }
     return map;
-  }, [doc, visibleIds, visibleSet, effectiveSteepness]);
+  }, [worldDoc, hiddenGroups]);
 
-  const organicTextGuides = useMemo(() => {
-    const map = new Map<string, OrganicTextGuide>();
-    if (doc.settings.viewMode === 'speed') return map;
-    for (const id of visibleIds) {
-      const node = doc.nodes[id];
-      const curve = branchCurves.get(id);
-      if (!node || node.kind !== 'organic' || !node.parentId || !curve) continue;
-      const parent = doc.nodes[node.parentId];
-      if (!parent) continue;
-      const iconPrefix = node.attachments.icons?.length
-        ? node.attachments.icons.join('') + ' '
-        : '';
-      map.set(
-        id,
-        computeOrganicTextGuide(
-          node,
-          parent,
-          curve,
-          doc.settings.branchThickness,
-          `${iconPrefix}${node.text}`,
-          doc.nodes,
-        ),
-      );
+  const startNodeMoveImplRef = useRef<(nodeId: string, e: React.PointerEvent) => void>(() => {});
+  startNodeMoveImplRef.current = (nodeId: string, e: React.PointerEvent) => {
+    if (liveCameraRef.current.active) {
+      flushLiveCameraToStore();
     }
-    return map;
-  }, [doc.nodes, doc.settings.branchThickness, doc.settings.viewMode, visibleIds, branchCurves]);
-
-  const startNodeMove = (nodeId: string, e: React.PointerEvent) => {
     editor.dismissActiveEditing();
     blurActiveExternalTextControl(e.target);
     if (e.button === 1 || forceCapturePanMode) {
@@ -1960,6 +2448,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       centralDropTargetId: null,
     });
   };
+  const startNodeMove = useCallback((nodeId: string, e: React.PointerEvent) => {
+    startNodeMoveImplRef.current(nodeId, e);
+  }, []);
 
   const altDetachIntent = useMemo(():
     | {
@@ -2034,26 +2525,53 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const [directBadgeId, setDirectBadgeId] = useState<string | null>(null);
   const showGizmo = !(directBadgeId && directBadgeId === activeGizmoNodeId) && !editingNodeId && !dragState && !connectingSourceId;
 
-  const zoom = doc.viewport.zoom;
+  const zoom = renderZoom;
   const invZoom = 1 / Math.max(0.2, zoom);
   const controlScale = appSettings.canvasControlScale;
   const ctrlInvZoom = invZoom * controlScale;
+  const isSpeedMode = worldDoc.settings.viewMode === 'speed';
+
+  const branchRenderPaths = useMemo(
+    () =>
+      branchGeomCacheRef.current!.resolveBranchPaths(
+        worldDoc.nodes,
+        worldDoc.settings.branchThickness,
+        visibleIds,
+        branchCurves,
+        {
+          zoom: renderZoom,
+          isGentleZoom,
+          uiControlScale: appSettings.uiControlScale,
+          isSpeedMode,
+        },
+      ),
+    [
+      worldDoc.nodes,
+      worldDoc.settings.branchThickness,
+      visibleIds,
+      branchCurves,
+      renderZoom,
+      isGentleZoom,
+      appSettings.uiControlScale,
+      isSpeedMode,
+    ],
+  );
 
   const gentleLandmarks = useMemo(
     () =>
       isGentleZoom
-        ? computeGentleZoomLandmarks(doc, visibleIds, branchCurves, {
-            zoom,
+        ? computeGentleZoomLandmarks(worldDoc, visibleIds, branchCurves, {
+            zoom: renderZoom,
             uiControlScale: appSettings.uiControlScale,
             editingNodeId,
           })
         : [],
     [
       isGentleZoom,
-      doc,
+      worldDoc,
       visibleIds,
       branchCurves,
-      zoom,
+      renderZoom,
       appSettings.uiControlScale,
       editingNodeId,
     ],
@@ -2062,20 +2580,22 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     () => new Set(gentleLandmarks.map((l) => l.nodeId)),
     [gentleLandmarks],
   );
-  const resolveGentleContentTextStyle = (node: MindNode, isProminent: boolean) => {
-    const base = getNodeContentTextStyle(node);
-    if (!isGentleZoom || !base) return base;
-    const opacity = computeGentleTextOpacity(node.style.fontSize, zoom, {
-      isGentleZoom,
-      uiControlScale: appSettings.uiControlScale,
-      isProminent,
-      hasLandmark: gentleLandmarkIdSet.has(node.id),
-    });
-    return opacity < 0.999 ? { ...base, opacity } : base;
-  };
-  const isSpeedMode = doc.settings.viewMode === 'speed';
+  const resolveGentleContentTextStyle = useCallback(
+    (node: MindNode, isProminent: boolean) => {
+      const base = getNodeContentTextStyle(node);
+      if (!isGentleZoom || !base) return base;
+      const opacity = computeGentleTextOpacity(node.style.fontSize, renderZoom, {
+        isGentleZoom,
+        uiControlScale: appSettings.uiControlScale,
+        isProminent,
+        hasLandmark: gentleLandmarkIdSet.has(node.id),
+      });
+      return opacity < 0.999 ? { ...base, opacity } : base;
+    },
+    [isGentleZoom, renderZoom, appSettings.uiControlScale, gentleLandmarkIdSet],
+  );
   const attentionMask = useResolvedCanvasAttentionMask({
-    doc,
+    doc: worldDoc,
     selectedNodeIds,
     hoveredNodeId,
     editingNodeId,
@@ -2085,35 +2605,38 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   const effectiveCanvasBg = useMemo(
     () =>
       resolveCanvasBackground(
-        doc.settings.backgroundColor,
-        doc.settings.themeId,
+        worldDoc.settings.backgroundColor,
+        worldDoc.settings.themeId,
         uiIsDark,
       ),
-    [doc.settings.backgroundColor, doc.settings.themeId, uiIsDark],
+    [worldDoc.settings.backgroundColor, worldDoc.settings.themeId, uiIsDark],
   );
   const isDarkCanvas = useMemo(
-    () => isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(effectiveCanvasBg),
-    [doc.settings.themeId, effectiveCanvasBg],
+    () => isDarkThemeId(worldDoc.settings.themeId) || isDarkBackgroundColor(effectiveCanvasBg),
+    [worldDoc.settings.themeId, effectiveCanvasBg],
   );
   const isDarkTheme = isDarkCanvas;
-  const effectiveGridVisible = doc.settings.gridVisible && appSettings.gridStyle !== 'none';
-  const gridStep = appSettings.gridStep * zoom;
-  const gridOffsetX = ((doc.viewport.x % gridStep) + gridStep) % gridStep;
-  const gridOffsetY = ((doc.viewport.y % gridStep) + gridStep) % gridStep;
+  const renderedVpX = liveCameraRef.current.active ? liveCameraRef.current.x : doc.viewport.x;
+  const renderedVpY = liveCameraRef.current.active ? liveCameraRef.current.y : doc.viewport.y;
+  const renderedVpZoom = liveCameraRef.current.active ? liveCameraRef.current.zoom : liveZoom;
+  const effectiveGridVisible = worldDoc.settings.gridVisible && appSettings.gridStyle !== 'none';
+  const gridStep = appSettings.gridStep * renderedVpZoom;
+  const gridOffsetX = ((renderedVpX % gridStep) + gridStep) % gridStep;
+  const gridOffsetY = ((renderedVpY % gridStep) + gridStep) % gridStep;
   const gridColor = isDarkCanvas ? '#475569' : '#cbd5e1';
   const gridOpacity = isDarkCanvas ? appSettings.gridOpacityDark : appSettings.gridOpacityLight;
 
   const gizmoDirection: 1 | -1 = useMemo(() => {
     if (!activeGizmoNode || !activeGizmoNode.parentId) return 1;
-    return getNodeExitDirection(doc, activeGizmoNode.id);
-  }, [activeGizmoNode, doc]);
+    return getNodeExitDirection(worldDoc, activeGizmoNode.id);
+  }, [activeGizmoNode, worldDoc]);
 
   const gizmoGrowthAngle = useMemo(() => {
     if (!activeGizmoNode || activeGizmoNode.kind === 'central') {
       return gizmoDirection === 1 ? 0 : Math.PI;
     }
-    return getEffectiveNodeGrowthAngle(doc, activeGizmoNode.id);
-  }, [activeGizmoNode, doc, gizmoDirection]);
+    return getEffectiveNodeGrowthAngle(worldDoc, activeGizmoNode.id);
+  }, [activeGizmoNode, worldDoc, gizmoDirection]);
 
   const gizmoAnchor = useMemo(() => {
     if (!activeGizmoNode) return null;
@@ -2240,10 +2763,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     const { hubWorld, visibleOrbs, invScale } = resolvedGizmoModel;
     const menu = visibleOrbs.find((orb) => orb.intent.id === 'core:menu');
     return {
-      x: (hubWorld.x + (menu?.x ?? 0) * invScale) * zoom + doc.viewport.x,
-      y: (hubWorld.y + (menu?.y ?? 0) * invScale) * zoom + doc.viewport.y,
+      x: (hubWorld.x + (menu?.x ?? 0) * invScale) * liveZoom + doc.viewport.x,
+      y: (hubWorld.y + (menu?.y ?? 0) * invScale) * liveZoom + doc.viewport.y,
     };
-  }, [resolvedGizmoModel, zoom, doc.viewport]);
+  }, [resolvedGizmoModel, liveZoom, doc.viewport]);
 
   const rubberBandPreview = useMemo(() => {
     if (!dragState || dragState.type !== 'createBranch') return null;
@@ -2295,7 +2818,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     };
   }, [dragState, doc, effectiveSteepness]);
 
-  const tryStartInlineEdit = (nodeId: string) => {
+  const tryStartInlineEditImplRef = useRef<(nodeId: string) => void>(() => {});
+  tryStartInlineEditImplRef.current = (nodeId: string) => {
     if (editor.store.state.doc.nodes[nodeId]?.content?.type === 'link') {
       requestWebResource(editor, nodeId);
       return;
@@ -2305,6 +2829,62 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     }
     editor.startEditing(nodeId);
   };
+  const tryStartInlineEdit = useCallback((nodeId: string) => {
+    tryStartInlineEditImplRef.current(nodeId);
+  }, []);
+
+  const memoizedRelMarkersDefs = useMemo(
+    () =>
+      (worldDoc.relationships ?? []).map((rel) => {
+        const relColor = adaptBranchColorForDark(rel.color || '#65a30d', isDarkTheme);
+        return (
+          <React.Fragment key={`rel-markers-${rel.id}`}>
+            <marker
+              id={`rel-arrow-end-${rel.id}`}
+              markerWidth="9"
+              markerHeight="9"
+              refX="8"
+              refY="4.5"
+              orient="auto"
+            >
+              <path d="M 1 1 L 8 4.5 L 1 8 Z" fill={relColor} />
+            </marker>
+            <marker
+              id={`rel-arrow-start-${rel.id}`}
+              markerWidth="9"
+              markerHeight="9"
+              refX="8"
+              refY="4.5"
+              orient="auto-start-reverse"
+            >
+              <path d="M 1 1 L 8 4.5 L 1 8 Z" fill={relColor} />
+            </marker>
+          </React.Fragment>
+        );
+      }),
+    [worldDoc.relationships, isDarkTheme],
+  );
+
+  const memoizedTextPathDefs = useMemo(
+    () =>
+      visibleIds.map((id) => {
+        const guide = organicTextGuides.get(id);
+        if (!guide) return null;
+        return <TextPathDefRow key={`tp-${id}`} id={id} d={guide.pathD} />;
+      }),
+    [visibleIds, organicTextGuides],
+  );
+
+  const isViewportNonZero = doc.viewport.x !== 0 || doc.viewport.y !== 0;
+  const freeAttachDragNodeIds =
+    dragState?.type === 'moveNode' &&
+    dragState.moved &&
+    !dragState.shiftCloneFree &&
+    dragState.freeDropTargetId
+      ? dragState.dragNodeIds
+      : null;
+  const createBranchHitFreeNodeId =
+    dragState?.type === 'createBranch' ? dragState.hitFreeNodeId : null;
 
   const lastPointerRef = useRef<{
     clientX: number;
@@ -2679,6 +3259,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           }
         }}
         onPointerDown={(e) => {
+          if (liveCameraRef.current.active) {
+            flushLiveCameraToStore();
+          }
           if (multiFingerControllerRef.current?.isMultiFingerActive()) {
             cancelEmptySpaceHold();
             return;
@@ -2807,6 +3390,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         <defs>
           {effectiveGridVisible && (
             <pattern
+              ref={gridPatternRef}
               id="mindmap-dot-grid"
               x={gridOffsetX}
               y={gridOffsetY}
@@ -2816,6 +3400,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             >
               {appSettings.gridStyle === 'lines' ? (
                 <path
+                  ref={gridLinesPathRef}
                   d={`M ${gridStep} 0 L 0 0 0 ${gridStep}`}
                   fill="none"
                   stroke={gridColor}
@@ -2845,39 +3430,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             <path d="M 1 1 L 8 4.5 L 1 8 Z" fill="#65a30d" />
           </marker>
 
-          {(doc.relationships ?? []).map((rel) => {
-            const relColor = adaptBranchColorForDark(rel.color || '#65a30d', isDarkTheme);
-            return (
-              <React.Fragment key={`rel-markers-${rel.id}`}>
-                <marker
-                  id={`rel-arrow-end-${rel.id}`}
-                  markerWidth="9"
-                  markerHeight="9"
-                  refX="8"
-                  refY="4.5"
-                  orient="auto"
-                >
-                  <path d="M 1 1 L 8 4.5 L 1 8 Z" fill={relColor} />
-                </marker>
-                <marker
-                  id={`rel-arrow-start-${rel.id}`}
-                  markerWidth="9"
-                  markerHeight="9"
-                  refX="8"
-                  refY="4.5"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 1 1 L 8 4.5 L 1 8 Z" fill={relColor} />
-                </marker>
-              </React.Fragment>
-            );
-          })}
+          {memoizedRelMarkersDefs}
 
-          {visibleIds.map((id) => {
-            const guide = organicTextGuides.get(id);
-            if (!guide) return null;
-            return <path key={`tp-${id}`} id={`live-tp-${id}`} d={guide.pathD} />;
-          })}
+          {memoizedTextPathDefs}
         </defs>
 
         {effectiveGridVisible && (
@@ -2891,7 +3446,10 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           />
         )}
 
-        <g transform={`translate(${doc.viewport.x}, ${doc.viewport.y}) scale(${zoom})`}>
+        <g
+          ref={worldGroupRef}
+          transform={`translate(${renderedVpX}, ${renderedVpY}) scale(${renderedVpZoom})`}
+        >
           {/* Подложки плагинов в мировых координатах (например, AQAL-компас и контуры кластеров) */}
           {canvasOverlays.map((ov) =>
             ov.renderWorldUnderlay ? (
@@ -2901,7 +3459,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   doc,
                   editor,
                   isDark: isDarkTheme,
-                  zoom,
+                  zoom: liveZoom,
                   spacePressed: forceCapturePanMode,
                   onOpenAttachedFiles,
                   onOpenInspectorTab,
@@ -2910,10 +3468,57 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
             ) : null,
           )}
 
+          <WorldLayersMemoGate
+            deps={[
+              worldDoc,
+              visibleIds,
+              visibleSet,
+              hiddenGroups,
+              branchCurves,
+              organicTextGuides,
+              branchRenderPaths,
+              cloudBoundaryPaths,
+              collapsedHiddenFreeByHost,
+              semanticLod,
+              renderZoom,
+              invZoom,
+              controlScale,
+              ctrlInvZoom,
+              isGentleZoom,
+              gentleLandmarkIdSet,
+              isSpeedMode,
+              isDarkTheme,
+              appSettings.uiControlScale,
+              selectedSet,
+              selectedRelSet,
+              selectedNodeId,
+              isMultiNodeSelection,
+              detachingBranchSet,
+              attentionMask,
+              hoveredNodeId,
+              directFrameHoverId,
+              editingNodeId,
+              editingDraft,
+              editingRelId,
+              onboardingNodeId,
+              selectedImageRef,
+              altKeyHeld,
+              altHoveredJunctionId,
+              freeAttachDragNodeIds,
+              createBranchHitFreeNodeId,
+              isViewportNonZero,
+              t,
+              format,
+              onOpenAttachedFiles,
+              onOpenInspectorTab,
+              resolveGentleContentTextStyle,
+            ]}
+            render={() => (
+              <>
           {/* Слой 0: Облачные границы (Cloud Boundaries) вокруг поддеревьев */}
-          {(doc.boundaries ?? []).map((b) => {
+          {(worldDoc.boundaries ?? []).map((b) => {
             if (hiddenGroups.has(b.nodeId)) return null;
-            const cloud = computeSubtreeCloudPath(doc, b.nodeId);
+            const cloud = cloudBoundaryPaths.get(b.id);
             if (!cloud) return null;
             return (
               <path
@@ -2950,105 +3555,39 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
 
           {/* Слой 1: Ветки (органические сужающиеся в Organic-режиме, чистые линии в Speed-режиме) */}
           {visibleIds.map((id) => {
-            const node = doc.nodes[id];
-            const curve = branchCurves.get(id);
-            if (!node || !node.parentId || !curve) return null;
-            const parent = doc.nodes[node.parentId];
+            const node = worldDoc.nodes[id];
+            const renderPath = branchRenderPaths.get(id);
+            if (!node || !node.parentId || !renderPath) return null;
+            const parent = worldDoc.nodes[node.parentId];
             if (!parent) return null;
 
-            const rawWidths = getBranchWidths(
-              parent,
-              doc.settings.branchThickness,
-              doc.nodes,
-            );
-            const { startWidth, endWidth } = computeOpticalBranchWidths(
-              rawWidths.startWidth,
-              rawWidths.endWidth,
-              zoom,
-              isGentleZoom,
-              appSettings.uiControlScale,
-            );
-            const polyD = computeTaperedBranchPath(curve, startWidth, endWidth, 28);
-            const strokePathD = cubicToSvgPath(curve);
             const isSelected = selectedSet.has(id);
             const isDetaching = detachingBranchSet.has(id);
-
             const branchOpacity =
               (isDetaching ? 0.24 : 1) * (attentionMask ? attentionMask.getBranchOpacity(id) : 1);
 
             return (
-              <g
+              <BranchSvgRow
                 key={`branch-${id}`}
-                data-branch-node-id={id}
-                data-root-topic={parent.id === doc.rootIds[0] ? parent.childrenIds.indexOf(id) : undefined}
-                opacity={branchOpacity}
-                onPointerEnter={() => enterNodeHover(id)}
-                onPointerLeave={() => scheduleLeaveNodeHover(id)}
-              >
-                {onboardingNodeId === id && (
-                  <path
-                    data-onboarding-branch={id}
-                    d={strokePathD}
-                    fill="none"
-                    stroke="#0284c7"
-                    strokeWidth={startWidth + 12 * invZoom}
-                    strokeLinecap="round"
-                    opacity={0.32}
-                    pointerEvents="none"
-                  />
-                )}
-                {isSelected && !isDetaching && (
-                  <path
-                    d={strokePathD}
-                    fill="none"
-                    stroke="#38bdf8"
-                    strokeWidth={isSpeedMode ? 9 : Math.max(startWidth + 6, 12)}
-                    strokeLinecap="round"
-                    opacity={0.28}
-                    pointerEvents="none"
-                  />
-                )}
-                {isDetaching && (
-                  <path
-                    d={strokePathD}
-                    fill="none"
-                    stroke={adaptBranchColorForDark(node.style.branchColor, isDarkTheme)}
-                    strokeWidth={2.2 * invZoom}
-                    strokeDasharray={`${6 * invZoom} ${5 * invZoom}`}
-                    strokeLinecap="round"
-                    pointerEvents="none"
-                  />
-                )}
-                {isSpeedMode ? (
-                  <path
-                    d={strokePathD}
-                    fill="none"
-                    stroke={adaptBranchColorForDark(node.style.branchColor, isDarkTheme)}
-                    strokeWidth={parent.kind === 'central' ? 3.4 : 2.2}
-                    strokeLinecap="round"
-                    pointerEvents="none"
-                  />
-                ) : (
-                  <path
-                    d={polyD}
-                    fill={adaptBranchColorForDark(node.style.branchColor, isDarkTheme)}
-                    pointerEvents="none"
-                  />
-                )}
-                <path
-                  d={strokePathD}
-                  fill="none"
-                  stroke="transparent"
-                  strokeWidth={Math.max(18 * invZoom, isSpeedMode ? 14 : startWidth)}
-                  strokeLinecap="round"
-                  style={{ cursor: 'pointer' }}
-                  onPointerDown={(e) => startNodeMove(id, e)}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    tryStartInlineEdit(id);
-                  }}
-                />
-              </g>
+                id={id}
+                renderPath={renderPath}
+                branchColor={node.style.branchColor}
+                isDarkTheme={isDarkTheme}
+                isSpeedMode={isSpeedMode}
+                isParentCentral={parent.kind === 'central'}
+                rootTopicIndex={
+                  parent.id === worldDoc.rootIds[0] ? parent.childrenIds.indexOf(id) : undefined
+                }
+                branchOpacity={branchOpacity}
+                isOnboarding={onboardingNodeId === id}
+                isSelected={isSelected}
+                isDetaching={isDetaching}
+                invZoom={invZoom}
+                onHoverEnter={enterNodeHover}
+                onHoverLeave={scheduleLeaveNodeHover}
+                onPointerDownNode={startNodeMove}
+                onDoubleClickNode={tryStartInlineEdit}
+              />
             );
           })}
 
@@ -3317,16 +3856,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               const isFrameless = isFramelessPresentationNode(node);
               const nodeContent = getNodeContent(node);
               const isConvertingPreview =
-                Boolean(
-                  dragState?.type === 'moveNode' &&
-                    dragState.moved &&
-                    !dragState.shiftCloneFree &&
-                    dragState.freeDropTargetId &&
-                    dragState.dragNodeIds.includes(id),
-                ) ||
-                Boolean(
-                  dragState?.type === 'createBranch' && dragState.hitFreeNodeId === id,
-                );
+                Boolean(freeAttachDragNodeIds?.includes(id)) ||
+                createBranchHitFreeNodeId === id;
 
               if (isFrameless) {
                 const anchorId = isFreeRoot ? node.projection?.anchorNodeId : node.parentId;
@@ -3600,7 +4131,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               return (
                 <g
                   key={`central-${id}`}
-                  data-map-center={id === doc.rootIds[0] && (doc.viewport.x !== 0 || doc.viewport.y !== 0) ? true : undefined}
+                  data-map-center={id === worldDoc.rootIds[0] && isViewportNonZero ? true : undefined}
                   data-node-id={id}
                   opacity={attentionMask ? attentionMask.getNodeOpacity(id) : undefined}
                   transform={
@@ -4644,6 +5175,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               </g>
             );
           })}
+              </>
+            )}
+          />
 
           {/* Слой 5: Контрольные точки кривых Безье */}
           {visibleIds.map((id) => {
@@ -5682,8 +6216,40 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           )}
 
           {/* Значки поверх подписей и прозрачной области пульта остаются доступны для клика. */}
+          <WorldLayersMemoGate
+            deps={[
+              worldDoc,
+              visibleIds,
+              branchCurves,
+              organicTextGuides,
+              renderZoom,
+              controlScale,
+              ctrlInvZoom,
+              isGentleZoom,
+              isSpeedMode,
+              isDarkTheme,
+              selectedSet,
+              hoveredNodeId,
+              editingNodeId,
+              attentionMask,
+              showGizmo,
+              resolvedGizmoModel,
+              isDraggingActive,
+              directBadgeId,
+              availableMaps,
+              canvasOverlays,
+              t,
+              format,
+              onOpenLinkedMap,
+              onOpenLinkedMapInSplit,
+              onOpenMarkdownNote,
+              onOpenAttachedFiles,
+              onOpenInspectorTab,
+            ]}
+            render={() => (
+              <>
           {visibleIds.map((id) => {
-            const node = doc.nodes[id];
+            const node = worldDoc.nodes[id];
             if (!node) return null;
             if (
               shouldHideGentleMicroDetails(
@@ -5982,6 +6548,9 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
               </g>
             );
           })}
+              </>
+            )}
+          />
 
           {/* Прямоугольник рамки выделения ЛКМ (Marquee Selection) */}
           {dragState?.type === 'marquee' &&
@@ -6142,12 +6711,12 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           const tgt = doc.nodes[rel.targetNodeId];
           if (!src || !tgt) return null;
           const { midPoint } = computeRelationshipCurve(src, tgt, rel.curvatureOffset ?? -60);
-          const screenX = midPoint.x * zoom + doc.viewport.x;
-          const screenY = midPoint.y * zoom + doc.viewport.y;
+          const screenX = midPoint.x * liveZoom + doc.viewport.x;
+          const screenY = midPoint.y * liveZoom + doc.viewport.y;
           const relColor = adaptBranchColorForDark(rel.color || '#65a30d', isDarkTheme);
           const relFontSizePx = Math.max(
             12.5,
-            (rel.style?.fontSize ?? 12.5) * Math.min(1.3, Math.max(0.88, zoom)),
+            (rel.style?.fontSize ?? 12.5) * Math.min(1.3, Math.max(0.88, liveZoom)),
           );
           const relFontFamily = rel.style?.fontFamily ?? 'Inter';
           const relBold = rel.style?.bold ?? true;
@@ -6293,8 +6862,8 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           const srcTitle = (srcNode.text || t('Центральная идея')).replace(/\s+/g, ' ').trim();
           const targetTitle = (targetNode.text || t('узел')).replace(/\s+/g, ' ').trim();
           const subtreeCount = getDescendantCount(doc, srcNode.id) + 1;
-          const screenX = targetNode.geometry.x * zoom + doc.viewport.x;
-          const screenY = targetNode.geometry.y * zoom + doc.viewport.y;
+          const screenX = targetNode.geometry.x * liveZoom + doc.viewport.x;
+          const screenY = targetNode.geometry.y * liveZoom + doc.viewport.y;
           const containerW = containerRef.current?.clientWidth || 1200;
           const containerH = containerRef.current?.clientHeight || 800;
           const cardW = 296;

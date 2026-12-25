@@ -3,13 +3,22 @@
 import { useStore } from '@tanstack/react-store';
 import { Pin, PinOff, X } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { subscribeLiveCameraPreview } from '../../core/geometry/canvasRenderCache';
 import {
-  buildMinimapScene,
+  areMinimapTransformsEqual,
+  buildMinimapStaticGeometry,
+  computeMinimapMapBounds,
+  computeMinimapTransform,
+  computeMinimapViewportBox,
   computeViewportCenteredOnWorldPoint,
   computeViewportFromMinimapDrag,
+  computeViewportWorldRect,
+  doesMapBoundsOverflowViewport,
   findHoveredMinimapNode,
   minimapToWorld,
-  shouldShowMinimap,
+  type MinimapEdgeItem,
+  type MinimapNodeItem,
+  type MinimapScene,
   type MinimapTransform,
   type MinimapViewportState,
 } from '../../core/geometry/minimap';
@@ -57,13 +66,124 @@ type MinimapDragState =
       moved: boolean;
     };
 
+interface MinimapStaticSvgLayersProps {
+  edges: readonly MinimapEdgeItem[];
+  nodes: readonly MinimapNodeItem[];
+  isDarkCanvas: boolean;
+  vpStroke: string;
+}
+
+const MinimapStaticSvgLayers = React.memo<MinimapStaticSvgLayersProps>(
+  ({ edges, nodes, isDarkCanvas, vpStroke }) => (
+    <>
+      {/* Слой ветвей */}
+      <g className="canvas-minimap-edges" pointerEvents="none">
+        {edges.map((edge) => {
+          const stroke = adaptBranchColorForDark(edge.color, isDarkCanvas);
+          return (
+            <path
+              key={`mm-e-${edge.id}`}
+              d={edge.pathD}
+              fill="none"
+              stroke={edge.selected ? vpStroke : stroke}
+              strokeWidth={edge.selected ? 1.85 : edge.depth <= 1 ? 1.5 : 1.05}
+              strokeLinecap="round"
+              opacity={edge.selected ? 0.98 : edge.depth <= 1 ? 0.88 : 0.68}
+            />
+          );
+        })}
+      </g>
+
+      {/* Слой узлов и векторных медиа-карточек */}
+      <g className="canvas-minimap-nodes" pointerEvents="none">
+        {nodes.map((item) => {
+          const accent = adaptBranchColorForDark(item.color, isDarkCanvas);
+          if (item.kind === 'central') {
+            return (
+              <g key={`mm-n-${item.id}`} data-minimap-node-id={item.id}>
+                <rect
+                  x={item.x - item.width / 2}
+                  y={item.y - item.height / 2}
+                  width={item.width}
+                  height={item.height}
+                  rx={Math.min(item.height / 2, 5)}
+                  fill={accent}
+                  stroke={item.selected ? vpStroke : isDarkCanvas ? '#f8fafc' : '#ffffff'}
+                  strokeWidth={item.selected ? 1.5 : 1}
+                />
+              </g>
+            );
+          }
+
+          if (item.kind === 'box') {
+            const x = item.x - item.width / 2;
+            const y = item.y - item.height / 2;
+            return (
+              <g
+                key={`mm-n-${item.id}`}
+                data-minimap-node-id={item.id}
+                data-minimap-media={item.isMedia ? 'true' : undefined}
+              >
+                <rect
+                  x={x}
+                  y={y}
+                  width={item.width}
+                  height={item.height}
+                  rx={1.5}
+                  fill={
+                    item.isMedia
+                      ? isDarkCanvas
+                        ? 'rgba(30, 41, 59, 0.92)'
+                        : 'rgba(255, 255, 255, 0.94)'
+                      : accent
+                  }
+                  fillOpacity={item.isMedia ? 1 : item.selected ? 0.95 : 0.72}
+                  stroke={item.selected ? vpStroke : accent}
+                  strokeWidth={item.selected ? 1.4 : item.isMedia ? 1.15 : 0.8}
+                />
+                {item.isMedia && item.width >= 7 && item.height >= 5 && (
+                  <rect
+                    x={x + 1.4}
+                    y={y + 1.4}
+                    width={Math.max(2, item.width - 2.8)}
+                    height={Math.max(1.6, item.height - 2.8)}
+                    rx={0.8}
+                    fill={accent}
+                    fillOpacity={0.28}
+                  />
+                )}
+              </g>
+            );
+          }
+
+          return (
+            <circle
+              key={`mm-n-${item.id}`}
+              data-minimap-node-id={item.id}
+              cx={item.x}
+              cy={item.y}
+              r={Math.max(1.1, item.width / 2)}
+              fill={item.selected ? vpStroke : accent}
+              opacity={item.selected || item.hovered ? 1 : item.depth <= 1 ? 0.9 : 0.65}
+            />
+          );
+        })}
+      </g>
+    </>
+  ),
+);
+
 export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
   editor,
   inspectorOpen,
   onFitScreen,
 }) => {
   const { t } = useLanguage();
-  const doc = useStore(editor.store, (s) => s.doc);
+  const docNodes = useStore(editor.store, (s) => s.doc.nodes);
+  const docRootIds = useStore(editor.store, (s) => s.doc.rootIds);
+  const docSettings = useStore(editor.store, (s) => s.doc.settings);
+  const viewport = useStore(editor.store, (s) => s.doc.viewport);
+  const isDraggingTransaction = useStore(editor.store, (s) => s.activeTransaction !== null);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);
   const hoveredNodeId = useStore(editor.store, (s) => s.hoveredNodeId);
   const appSettings = useAppSettings();
@@ -76,6 +196,7 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
   const [dragging, setDragging] = useState(false);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const viewportRectRef = useRef<SVGRectElement | null>(null);
   const dragRef = useRef<MinimapDragState | null>(null);
   const paneSizeRef = useRef(paneSize);
   paneSizeRef.current = paneSize;
@@ -108,10 +229,28 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
     };
   }, []);
 
-  const isVisible = useMemo(
-    () => shouldShowMinimap(appSettings.minimapMode, doc, paneSize.width, paneSize.height),
-    [appSettings.minimapMode, doc, paneSize.width, paneSize.height],
-  );
+  // Мировые границы карты НЕ зависят от камеры; во время перетаскивания узла не перестраиваем их на каждый кадр
+  const lastOverflowBoundsRef = useRef<ReturnType<typeof computeMinimapMapBounds>>(null);
+  const overflowBounds = useMemo(() => {
+    if (appSettings.minimapMode === 'hidden') return null;
+    if (isDraggingTransaction && lastOverflowBoundsRef.current) {
+      return lastOverflowBoundsRef.current;
+    }
+    const next = computeMinimapMapBounds(editor.store.state.doc, 28);
+    lastOverflowBoundsRef.current = next;
+    return next;
+  }, [appSettings.minimapMode, isDraggingTransaction, docNodes, docRootIds, docSettings, editor]);
+
+  const isVisible = useMemo(() => {
+    if (appSettings.minimapMode === 'hidden') return false;
+    if (appSettings.minimapMode === 'always') return true;
+    return doesMapBoundsOverflowViewport(
+      overflowBounds,
+      viewport,
+      paneSize.width,
+      paneSize.height,
+    );
+  }, [appSettings.minimapMode, overflowBounds, viewport, paneSize.width, paneSize.height]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -136,34 +275,113 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
   }, [isVisible, editor]);
 
   const effectiveCanvasBg = useMemo(
-    () => resolveCanvasBackground(doc.settings.backgroundColor, doc.settings.themeId, uiIsDark),
-    [doc.settings.backgroundColor, doc.settings.themeId, uiIsDark],
+    () => resolveCanvasBackground(docSettings.backgroundColor, docSettings.themeId, uiIsDark),
+    [docSettings.backgroundColor, docSettings.themeId, uiIsDark],
   );
   const isDarkCanvas = useMemo(
-    () => isDarkThemeId(doc.settings.themeId) || isDarkBackgroundColor(effectiveCanvasBg),
-    [doc.settings.themeId, effectiveCanvasBg],
+    () => isDarkThemeId(docSettings.themeId) || isDarkBackgroundColor(effectiveCanvasBg),
+    [docSettings.themeId, effectiveCanvasBg],
   );
 
-  const scene = useMemo(() => {
+  const lastSceneBoundsRef = useRef<ReturnType<typeof computeMinimapMapBounds>>(null);
+  const sceneBounds = useMemo(() => {
     if (!isVisible) return null;
-    return buildMinimapScene(doc, {
-      canvasWidth: MINIMAP_WIDTH,
-      canvasHeight: MINIMAP_HEIGHT,
-      paneWidth: paneSize.width,
-      paneHeight: paneSize.height,
+    if (isDraggingTransaction && lastSceneBoundsRef.current) {
+      return lastSceneBoundsRef.current;
+    }
+    const next = computeMinimapMapBounds(editor.store.state.doc, 32);
+    lastSceneBoundsRef.current = next;
+    return next;
+  }, [isVisible, isDraggingTransaction, docNodes, docRootIds, docSettings, editor]);
+
+  const vpWorld = useMemo(
+    () => (isVisible ? computeViewportWorldRect(viewport, paneSize.width, paneSize.height) : null),
+    [isVisible, viewport, paneSize.width, paneSize.height],
+  );
+
+  const stableTransformRef = useRef<MinimapTransform | null>(null);
+  const stableTransform = useMemo(() => {
+    if (!isVisible || !sceneBounds || !vpWorld) return null;
+    const next = computeMinimapTransform(
+      sceneBounds,
+      vpWorld,
+      MINIMAP_WIDTH,
+      MINIMAP_HEIGHT,
+      10,
+    );
+    if (areMinimapTransformsEqual(stableTransformRef.current, next)) {
+      return stableTransformRef.current!;
+    }
+    stableTransformRef.current = next;
+    return next;
+  }, [isVisible, sceneBounds, vpWorld]);
+
+  // Тяжёлый слой всех ветвей и узлов пересобирается ТОЛЬКО вне активного драга и при смене геометрии/проекции
+  const lastStaticGeometryRef = useRef<ReturnType<typeof buildMinimapStaticGeometry> | null>(null);
+  const staticGeometry = useMemo(() => {
+    if (!isVisible || !stableTransform) return null;
+    if (isDraggingTransaction && lastStaticGeometryRef.current) {
+      return lastStaticGeometryRef.current;
+    }
+    const next = buildMinimapStaticGeometry(editor.store.state.doc, stableTransform, {
       selectedNodeIds,
       hoveredNodeId,
       branchSteepness: appSettings.branchSteepness,
     });
+    lastStaticGeometryRef.current = next;
+    return next;
   }, [
     isVisible,
-    doc,
-    paneSize.width,
-    paneSize.height,
+    isDraggingTransaction,
+    stableTransform,
+    docNodes,
+    docRootIds,
+    docSettings,
     selectedNodeIds,
     hoveredNodeId,
     appSettings.branchSteepness,
+    editor,
   ]);
+
+  // Во время прямого DOM-глайда камеры обновляем только 1 <rect> рамки вьюпорта без ререндера React
+  useEffect(() => {
+    if (!isVisible) return;
+    return subscribeLiveCameraPreview(editor, (liveVp) => {
+      const rectEl = viewportRectRef.current;
+      const transform = stableTransformRef.current;
+      if (!rectEl || !transform) return;
+      const liveWorld = computeViewportWorldRect(
+        liveVp,
+        paneSizeRef.current.width,
+        paneSizeRef.current.height,
+      );
+      const box = computeMinimapViewportBox(liveWorld, transform, MINIMAP_WIDTH, MINIMAP_HEIGHT);
+      rectEl.setAttribute('x', String(box.x));
+      rectEl.setAttribute('y', String(box.y));
+      rectEl.setAttribute('width', String(box.width));
+      rectEl.setAttribute('height', String(box.height));
+      if (box.coversAll) {
+        rectEl.setAttribute('stroke-dasharray', '4 3');
+      } else {
+        rectEl.removeAttribute('stroke-dasharray');
+      }
+    });
+  }, [isVisible, editor]);
+
+  const scene = useMemo((): MinimapScene | null => {
+    if (!isVisible || !stableTransform || !staticGeometry || !vpWorld) return null;
+    return {
+      transform: stableTransform,
+      edges: staticGeometry.edges,
+      nodes: staticGeometry.nodes,
+      viewportBox: computeMinimapViewportBox(
+        vpWorld,
+        stableTransform,
+        MINIMAP_WIDTH,
+        MINIMAP_HEIGHT,
+      ),
+    };
+  }, [isVisible, stableTransform, staticGeometry, vpWorld]);
 
   if (!isVisible || !scene) return null;
 
@@ -326,102 +544,16 @@ export const CanvasMinimap: React.FC<CanvasMinimapProps> = ({
           fill={isDarkCanvas ? 'rgba(11, 17, 32, 0.72)' : 'rgba(248, 250, 252, 0.76)'}
         />
 
-        {/* Слой ветвей */}
-        <g className="canvas-minimap-edges" pointerEvents="none">
-          {scene.edges.map((edge) => {
-            const stroke = adaptBranchColorForDark(edge.color, isDarkCanvas);
-            return (
-              <path
-                key={`mm-e-${edge.id}`}
-                d={edge.pathD}
-                fill="none"
-                stroke={edge.selected ? vpStroke : stroke}
-                strokeWidth={edge.selected ? 1.85 : edge.depth <= 1 ? 1.5 : 1.05}
-                strokeLinecap="round"
-                opacity={edge.selected ? 0.98 : edge.depth <= 1 ? 0.88 : 0.68}
-              />
-            );
-          })}
-        </g>
-
-        {/* Слой узлов и векторных медиа-карточек */}
-        <g className="canvas-minimap-nodes" pointerEvents="none">
-          {scene.nodes.map((item) => {
-            const accent = adaptBranchColorForDark(item.color, isDarkCanvas);
-            if (item.kind === 'central') {
-              return (
-                <g key={`mm-n-${item.id}`} data-minimap-node-id={item.id}>
-                  <rect
-                    x={item.x - item.width / 2}
-                    y={item.y - item.height / 2}
-                    width={item.width}
-                    height={item.height}
-                    rx={Math.min(item.height / 2, 5)}
-                    fill={accent}
-                    stroke={item.selected ? vpStroke : isDarkCanvas ? '#f8fafc' : '#ffffff'}
-                    strokeWidth={item.selected ? 1.5 : 1}
-                  />
-                </g>
-              );
-            }
-
-            if (item.kind === 'box') {
-              const x = item.x - item.width / 2;
-              const y = item.y - item.height / 2;
-              return (
-                <g
-                  key={`mm-n-${item.id}`}
-                  data-minimap-node-id={item.id}
-                  data-minimap-media={item.isMedia ? 'true' : undefined}
-                >
-                  <rect
-                    x={x}
-                    y={y}
-                    width={item.width}
-                    height={item.height}
-                    rx={1.5}
-                    fill={
-                      item.isMedia
-                        ? isDarkCanvas
-                          ? 'rgba(30, 41, 59, 0.92)'
-                          : 'rgba(255, 255, 255, 0.94)'
-                        : accent
-                    }
-                    fillOpacity={item.isMedia ? 1 : item.selected ? 0.95 : 0.72}
-                    stroke={item.selected ? vpStroke : accent}
-                    strokeWidth={item.selected ? 1.4 : item.isMedia ? 1.15 : 0.8}
-                  />
-                  {item.isMedia && item.width >= 7 && item.height >= 5 && (
-                    <rect
-                      x={x + 1.4}
-                      y={y + 1.4}
-                      width={Math.max(2, item.width - 2.8)}
-                      height={Math.max(1.6, item.height - 2.8)}
-                      rx={0.8}
-                      fill={accent}
-                      fillOpacity={0.28}
-                    />
-                  )}
-                </g>
-              );
-            }
-
-            return (
-              <circle
-                key={`mm-n-${item.id}`}
-                data-minimap-node-id={item.id}
-                cx={item.x}
-                cy={item.y}
-                r={Math.max(1.1, item.width / 2)}
-                fill={item.selected ? vpStroke : accent}
-                opacity={item.selected || item.hovered ? 1 : item.depth <= 1 ? 0.9 : 0.65}
-              />
-            );
-          })}
-        </g>
+        <MinimapStaticSvgLayers
+          edges={scene.edges}
+          nodes={scene.nodes}
+          isDarkCanvas={isDarkCanvas}
+          vpStroke={vpStroke}
+        />
 
         {/* Рамка текущей области видимости камеры */}
         <rect
+          ref={viewportRectRef}
           className="canvas-minimap-viewport"
           data-testid="minimap-viewport-rect"
           x={scene.viewportBox.x}

@@ -117,7 +117,10 @@ export const InteractiveOnboardingHud: React.FC<InteractiveOnboardingHudProps> =
   const pluginTracks = useRegisteredOnboardingTracks();
   const pluginCatalog = usePluginCatalog();
 
-  const doc = useStore(editor.store, (s) => s.doc);
+  const docId = useStore(editor.store, (s) => s.doc.id);
+  const revision = useStore(editor.store, (s) => s.revision);
+  const docSettings = useStore(editor.store, (s) => s.doc.settings);
+  const doc = useMemo(() => editor.store.state.doc, [docId, revision, docSettings, editor]);
   const editingNodeId = useStore(editor.store, (s) => s.editingNodeId);
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const selectedNodeIds = useStore(editor.store, (s) => s.selectedNodeIds);

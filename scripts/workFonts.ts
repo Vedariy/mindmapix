@@ -42,7 +42,11 @@ export function workFonts(root: string): Plugin {
         if (
           output.type === 'chunk' &&
           (output.isEntry ||
-            output.moduleIds.some((id) => id.includes('/plugins/work-tools/')) ||
+            output.moduleIds.some(
+              (id) =>
+                id.includes('/plugins/work-tools/') ||
+                id.includes('/core/model/locales/'),
+            ) ||
             /\/(ru-RU|file-open|file-save|directory-open|roundRect)-/.test(output.fileName))
         )
           include(output.fileName);

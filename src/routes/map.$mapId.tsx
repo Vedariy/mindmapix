@@ -487,7 +487,6 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   useIdleGuide(editor, revision, !bundle || presenting || settingsOpen || guidesOpen || horizonOpen || quickSeedDropOpen);
   const selectedNodeId = useStore(editor.store, (s) => s.selectedNodeId);
   const editingNodeId = useStore(editor.store, (s) => s.editingNodeId);
-  const viewport = useStore(editor.store, (s) => s.doc.viewport);
   const viewMode = useStore(editor.store, (s) => s.doc.settings.viewMode ?? 'organic');
   const narrativeSplitOpen = useStore(editor.store, (s) => s.narrativeSplitOpen);
   useEffect(() => {
@@ -673,23 +672,48 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     }
   }, [bundle, syncedInitialDoc, mapId, editor, queryClient]);
 
-  // Трансляция локального выделения, редактирования, вида и камеры в Awareness
+  // Трансляция локального выделения, редактирования и вида в Awareness
   useEffect(() => {
     if (collabStatus === 'idle' || !collabSession) return;
     collabSession.publishAwareness({});
-  }, [collabSession, collabStatus, selectedNodeId, editingNodeId, viewMode, viewport]);
+  }, [collabSession, collabStatus, selectedNodeId, editingNodeId, viewMode]);
 
-  // Тихое сохранение позиции камеры (pan/zoom) без мигания индикатора «Не сохранено»
+  // Отслеживаем сдвиги камеры (pan/zoom) напрямую через store.subscribe, чтобы не ререндерить всю страницу на каждый кадр
   useEffect(() => {
-    if (isSafeMode) return;
-    const canPersist = Boolean(bundle) || syncedInitialDoc;
-    if (!canPersist) return;
-    const timer = window.setTimeout(() => {
-      const currentDoc = editor.store.state.doc;
-      void mapRepository.saveMap(currentDoc);
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [viewport.x, viewport.y, viewport.zoom, bundle, syncedInitialDoc, editor, isSafeMode]);
+    let lastVp = editor.store.state.doc.viewport;
+    let saveTimer: number | null = null;
+    const canPersist = !isSafeMode && (Boolean(bundle) || syncedInitialDoc);
+
+    const unsubscribe = editor.store.subscribe(() => {
+      const nextVp = editor.store.state.doc.viewport;
+      if (
+        nextVp.x === lastVp.x &&
+        nextVp.y === lastVp.y &&
+        nextVp.zoom === lastVp.zoom
+      ) {
+        return;
+      }
+      lastVp = nextVp;
+
+      if (collabStatus !== 'idle' && collabSession) {
+        collabSession.publishAwareness({});
+      }
+
+      if (canPersist) {
+        if (saveTimer !== null) window.clearTimeout(saveTimer);
+        saveTimer = window.setTimeout(() => {
+          saveTimer = null;
+          const currentDoc = editor.store.state.doc;
+          void mapRepository.saveMap(currentDoc);
+        }, 900);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      if (saveTimer !== null) window.clearTimeout(saveTimer);
+    };
+  }, [collabSession, collabStatus, bundle, syncedInitialDoc, editor, isSafeMode]);
 
   // Debounced автосохранение (400 мс) в IndexedDB (или только в RAM для Сейф-режима)
   useEffect(() => {

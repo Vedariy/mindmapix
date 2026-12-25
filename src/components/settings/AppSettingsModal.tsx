@@ -16,7 +16,13 @@ import {
   X,
 } from 'lucide-react';
 import React, { useEffect } from 'react';
-import { languages, setLanguage, useLanguage } from '../../core/model/interfaceLanguage';
+import {
+  LOCALE_META,
+  SUPPORTED_LANGUAGES,
+  loadLanguage,
+  setLanguage,
+  useLanguage,
+} from '../../core/model/interfaceLanguage';
 import {
   AVAILABLE_FONT_FAMILIES,
   MAP_THEME_PRESETS,
@@ -376,21 +382,29 @@ export const AppSettingsModal: React.FC<AppSettingsModalProps> = ({ open, onClos
 
             <div className="field-group" data-testid="settings-interface-language-group">
               <span className="field-label">{t('Язык интерфейса')}</span>
-              <div className="segmented-row" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
-                {Object.entries(languages).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    lang={id}
-                    data-interface-language={id}
-                    aria-pressed={lang === id}
-                    className={`btn ${lang === id ? 'btn-primary' : ''}`}
-                    style={{ height: 34, fontSize: 12.5, padding: '0 8px' }}
-                    onClick={() => setLanguage(id)}
-                  >
-                    <span>{label}</span>
-                  </button>
-                ))}
+              <div
+                className="segmented-row"
+                style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(128px, 1fr))' }}
+              >
+                {SUPPORTED_LANGUAGES.map((id) => {
+                  const meta = LOCALE_META[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      lang={id}
+                      data-interface-language={id}
+                      aria-pressed={lang === id}
+                      className={`btn ${lang === id ? 'btn-primary' : ''}`}
+                      style={{ height: 34, fontSize: 12.5, padding: '0 8px' }}
+                      onMouseEnter={() => void loadLanguage(id)}
+                      onFocus={() => void loadLanguage(id)}
+                      onClick={() => void setLanguage(id)}
+                    >
+                      <span>{meta.label}</span>
+                    </button>
+                  );
+                })}
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>
                 {t('Язык сохраняется локально и применяется на всех экранах и панелях приложения.')}

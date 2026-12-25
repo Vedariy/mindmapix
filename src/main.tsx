@@ -6,6 +6,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { initAppUpdateMonitor } from './io/appUpdate';
+import { ensureInitialLanguageLoaded, getLanguage } from './core/model/interfaceLanguage';
 import { registerBuiltinPlugins } from './plugins';
 import { Incoming } from './plugins/work-tools/Incoming';
 import { queryClient, router } from './router';
@@ -20,19 +21,27 @@ const ShoreLab =
     ? React.lazy(() => import('./components/dashboard/ShoreLab'))
     : null;
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    {ShoreLab ? (
-      <React.Suspense fallback={null}>
-        <ShoreLab />
-      </React.Suspense>
-    ) : (
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-        <Incoming />
-      </QueryClientProvider>
-    )}
-  </React.StrictMode>,
-);
+function mountApp(): void {
+  ReactDOM.createRoot(document.getElementById('root')!).render(
+    <React.StrictMode>
+      {ShoreLab ? (
+        <React.Suspense fallback={null}>
+          <ShoreLab />
+        </React.Suspense>
+      ) : (
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider router={router} />
+          <Incoming />
+        </QueryClientProvider>
+      )}
+    </React.StrictMode>,
+  );
 
-initAppUpdateMonitor();
+  initAppUpdateMonitor();
+}
+
+if (getLanguage() !== 'ru') {
+  void ensureInitialLanguageLoaded().finally(mountApp);
+} else {
+  mountApp();
+}

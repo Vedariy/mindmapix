@@ -78,6 +78,7 @@ export interface CanvasMultiFingerCallbacks {
   onZoomAtLocalPoint: (zoomFactor: number, localX: number, localY: number) => void;
   onPanBy: (dx: number, dy: number) => void;
   onGestureInterrupt?: () => void;
+  onGestureEnd?: () => void;
   onThreeFingerPanStateChange?: (active: boolean, centroid?: Point) => void;
 }
 
@@ -214,6 +215,7 @@ export function attachCanvasMultiFingerGestures(
       if (wasThree) {
         cb.onThreeFingerPanStateChange?.(false);
       }
+      cb.onGestureEnd?.();
     } else if (e.touches.length === 3 && touchState.mode === 'threeFingerPan') {
       const c = getThreeTouchesCentroid(e.touches);
       touchState.lastX = c.x;
@@ -221,8 +223,10 @@ export function attachCanvasMultiFingerGestures(
     } else if (e.touches.length < 3 && touchState.mode === 'threeFingerPan') {
       touchState.mode = 'lifting';
       cb.onThreeFingerPanStateChange?.(false);
+      cb.onGestureEnd?.();
     } else if (e.touches.length < 2 && touchState.mode === 'twoFingerZoom') {
       touchState.mode = 'lifting';
+      cb.onGestureEnd?.();
     }
   };
 
@@ -349,6 +353,7 @@ export function attachCanvasMultiFingerGestures(
 
   const onSafariGestureEnd = () => {
     safariLastScale = null;
+    callbacksRef.current.onGestureEnd?.();
   };
 
   el.addEventListener('touchstart', onTouchStart, { passive: false });

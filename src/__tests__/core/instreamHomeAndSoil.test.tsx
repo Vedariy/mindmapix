@@ -210,8 +210,10 @@ describe('InStream Home Sanctuary, Emergence Mouth, Soil & Open Valences (Wave I
         await act(async () => container.querySelector<HTMLButtonElement>(`.home-language [role="option"][data-lang-id="${value}"]`)!.click());
       };
       await choose('en');
-      expect(container.textContent).toContain('Map view');
-      expect(container.textContent).toContain('Guide');
+      await vi.waitFor(() => {
+        expect(container.textContent).toContain('Map view');
+        expect(container.textContent).toContain('Guide');
+      });
       await act(async () => { setNativeControlValue(input, 'Мой текст'); });
       await choose('zh-CN');
       expect(input.value).toBe('Мой текст');

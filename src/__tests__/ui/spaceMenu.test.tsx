@@ -106,6 +106,8 @@ describe('SpaceMenu & LanguageMenu', () => {
     await act(async () => trigger.click());
     const enOption = container.querySelector<HTMLButtonElement>('[data-lang-id="en"]')!;
     expect(enOption.textContent).toContain('English');
+    const swOption = container.querySelector<HTMLButtonElement>('[data-lang-id="sw"]')!;
+    expect(swOption.textContent).toContain('Kiswahili');
     await act(async () => enOption.click());
     expect(onSelect).toHaveBeenCalledWith('en');
     expect(container.querySelector('.space-menu')).toBeNull();

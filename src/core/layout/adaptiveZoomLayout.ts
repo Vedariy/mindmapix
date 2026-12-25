@@ -94,20 +94,16 @@ export function computeAdaptiveZoomLayoutCoords(
   return overrides.size > 0 ? overrides : null;
 }
 
-/**
- * Накладывает проекционные координаты на документ без мутации исходного `doc`
- * (сохраняя настоящие `childrenIds`, `collapsed`, `style`, `content`, `viewport`).
- */
-export function applyAdaptiveCoordsToDoc(
-  doc: MapDocument,
+export function applyAdaptiveCoordsToNodes(
+  nodes: Record<string, MindNode>,
   overrides: ReadonlyMap<string, AdaptiveNodeGeometryOverride> | null,
-): MapDocument {
-  if (!overrides || overrides.size === 0) return doc;
-  const nextNodes: Record<string, MindNode> = { ...doc.nodes };
+): Record<string, MindNode> {
+  if (!overrides || overrides.size === 0) return nodes;
+  const nextNodes: Record<string, MindNode> = { ...nodes };
   let changed = false;
 
   for (const [id, ov] of overrides) {
-    const orig = doc.nodes[id];
+    const orig = nodes[id];
     if (!orig) continue;
     nextNodes[id] = {
       ...orig,
@@ -121,7 +117,19 @@ export function applyAdaptiveCoordsToDoc(
     changed = true;
   }
 
-  return changed ? { ...doc, nodes: nextNodes } : doc;
+  return changed ? nextNodes : nodes;
+}
+
+/**
+ * Накладывает проекционные координаты на документ без мутации исходного `doc`
+ * (сохраняя настоящие `childrenIds`, `collapsed`, `style`, `content`, `viewport`).
+ */
+export function applyAdaptiveCoordsToDoc(
+  doc: MapDocument,
+  overrides: ReadonlyMap<string, AdaptiveNodeGeometryOverride> | null,
+): MapDocument {
+  const nextNodes = applyAdaptiveCoordsToNodes(doc.nodes, overrides);
+  return nextNodes === doc.nodes ? doc : { ...doc, nodes: nextNodes };
 }
 
 /**

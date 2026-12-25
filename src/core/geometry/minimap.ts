@@ -77,11 +77,39 @@ export interface MinimapViewportBox {
   coversAll: boolean;
 }
 
+export interface MinimapStaticGeometry {
+  edges: MinimapEdgeItem[];
+  nodes: MinimapNodeItem[];
+}
+
 export interface MinimapScene {
   transform: MinimapTransform;
   edges: MinimapEdgeItem[];
   nodes: MinimapNodeItem[];
   viewportBox: MinimapViewportBox;
+}
+
+/**
+ * Проверяет, идентичны ли две аффинные проекции миникарты (чтобы при панорамировании
+ * внутри границ карты не перестраивать все сотни кривых и узлов миникарты).
+ */
+export function areMinimapTransformsEqual(
+  a: MinimapTransform | null | undefined,
+  b: MinimapTransform | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.scale - b.scale) < 1e-6 &&
+    Math.abs(a.offsetX - b.offsetX) < 1e-3 &&
+    Math.abs(a.offsetY - b.offsetY) < 1e-3 &&
+    a.canvasWidth === b.canvasWidth &&
+    a.canvasHeight === b.canvasHeight &&
+    Math.abs(a.worldBounds.minX - b.worldBounds.minX) < 1e-3 &&
+    Math.abs(a.worldBounds.minY - b.worldBounds.minY) < 1e-3 &&
+    Math.abs(a.worldBounds.width - b.worldBounds.width) < 1e-3 &&
+    Math.abs(a.worldBounds.height - b.worldBounds.height) < 1e-3
+  );
 }
 
 /**
@@ -110,6 +138,40 @@ export function computeViewportWorldRect(
 }
 
 /**
+ * O(1)-проверка выхода заранее вычисленного bounding box карты за границы вьюпорта.
+ */
+export function doesMapBoundsOverflowViewport(
+  mapBounds: MinimapBounds | null,
+  viewport: MinimapViewportState,
+  paneWidth: number,
+  paneHeight: number,
+  marginRatio = 0.03,
+): boolean {
+  if (!mapBounds) return false;
+  const vpRect = computeViewportWorldRect(viewport, paneWidth, paneHeight);
+  const tolX = vpRect.width * marginRatio;
+  const tolY = vpRect.height * marginRatio;
+  return (
+    mapBounds.minX < vpRect.minX - tolX ||
+    mapBounds.maxX > vpRect.maxX + tolX ||
+    mapBounds.minY < vpRect.minY - tolY ||
+    mapBounds.maxY > vpRect.maxY + tolY
+  );
+}
+
+/**
+ * Вычисляет мировые границы карты для миникарты (не зависит от положения камеры `viewport`).
+ */
+export function computeMinimapMapBounds(
+  doc: MapDocument,
+  padding = 32,
+): MinimapBounds | null {
+  const visibleIds = getVisibleNodeIds(doc);
+  if (visibleIds.length === 0) return null;
+  return computeMapBoundingBox(doc, padding);
+}
+
+/**
  * Проверяет, выходит ли содержимое карты за текущие границы экрана (с мягким допуском).
  * В режиме `auto` миникарта появляется автоматически, когда часть карты скрыта за пределами вьюпорта.
  */
@@ -119,18 +181,8 @@ export function doesMapOverflowViewport(
   paneHeight: number,
   marginRatio = 0.03,
 ): boolean {
-  const visibleIds = getVisibleNodeIds(doc);
-  if (visibleIds.length === 0) return false;
-  const mapBounds = computeMapBoundingBox(doc, 28);
-  const vpRect = computeViewportWorldRect(doc.viewport, paneWidth, paneHeight);
-  const tolX = vpRect.width * marginRatio;
-  const tolY = vpRect.height * marginRatio;
-  return (
-    mapBounds.minX < vpRect.minX - tolX ||
-    mapBounds.maxX > vpRect.maxX + tolX ||
-    mapBounds.minY < vpRect.minY - tolY ||
-    mapBounds.maxY > vpRect.maxY + tolY
-  );
+  const mapBounds = computeMinimapMapBounds(doc, 28);
+  return doesMapBoundsOverflowViewport(mapBounds, doc.viewport, paneWidth, paneHeight, marginRatio);
 }
 
 /**
@@ -293,34 +345,54 @@ function resolveMinimapNodeLabel(node: MindNode): string {
 }
 
 /**
- * Собирает полную векторную сцену миникарты (силуэт всех не свёрнутых вручную ветвей + рамку камеры).
- * Оптическое схлопывание Semantic LOD намеренно игнорируется, чтобы миникарта всегда показывала
- * полную географию карты и контекст вокруг текущей зоны внимания.
+ * O(1)-вычисление рамки текущего вьюпорта на миникарте без перестроения ветвей и узлов.
  */
-export function buildMinimapScene(
+export function computeMinimapViewportBox(
+  vpWorld: MinimapViewportWorldRect,
+  transform: MinimapTransform,
+  canvasWidth: number,
+  canvasHeight: number,
+): MinimapViewportBox {
+  const vpTopLeft = worldToMinimap({ x: vpWorld.minX, y: vpWorld.minY }, transform);
+  const vpBottomRight = worldToMinimap({ x: vpWorld.maxX, y: vpWorld.maxY }, transform);
+  const rawW = vpBottomRight.x - vpTopLeft.x;
+  const rawH = vpBottomRight.y - vpTopLeft.y;
+  const coversAll =
+    vpTopLeft.x <= 2 &&
+    vpTopLeft.y <= 2 &&
+    vpBottomRight.x >= canvasWidth - 2 &&
+    vpBottomRight.y >= canvasHeight - 2;
+
+  const clampedX1 = clampNum(vpTopLeft.x, 1.5, canvasWidth - 11.5);
+  const clampedY1 = clampNum(vpTopLeft.y, 1.5, canvasHeight - 9.5);
+  const clampedX2 = clampNum(vpBottomRight.x, clampedX1 + 10, canvasWidth - 1.5);
+  const clampedY2 = clampNum(vpBottomRight.y, clampedY1 + 8, canvasHeight - 1.5);
+
+  return {
+    x: clampedX1,
+    y: clampedY1,
+    width: Math.max(10, Math.min(canvasWidth - 3, rawW < 10 ? 10 : clampedX2 - clampedX1)),
+    height: Math.max(8, Math.min(canvasHeight - 3, rawH < 8 ? 8 : clampedY2 - clampedY1)),
+    coversAll,
+  };
+}
+
+/**
+ * Строит статический слой ветвей и узлов миникарты для заданной проекции `transform`.
+ * Не зависит от `viewport` — пока `transform` и узлы не меняются, слой можно полностью переиспользовать.
+ */
+export function buildMinimapStaticGeometry(
   doc: MapDocument,
+  transform: MinimapTransform,
   options: {
-    canvasWidth: number;
-    canvasHeight: number;
-    paneWidth: number;
-    paneHeight: number;
     selectedNodeIds?: readonly string[];
     hoveredNodeId?: string | null;
     branchSteepness?: number;
-  },
-): MinimapScene {
+  } = {},
+): MinimapStaticGeometry {
   const visibleIds = getVisibleNodeIds(doc);
   const visibleSet = new Set(visibleIds);
   const selectedSet = new Set(options.selectedNodeIds ?? []);
-  const mapBounds = computeMapBoundingBox(doc, 32);
-  const vpWorld = computeViewportWorldRect(doc.viewport, options.paneWidth, options.paneHeight);
-  const transform = computeMinimapTransform(
-    mapBounds,
-    vpWorld,
-    options.canvasWidth,
-    options.canvasHeight,
-    10,
-  );
 
   const steepness = doc.settings.branchSteepness ?? options.branchSteepness;
   const edges: MinimapEdgeItem[] = [];
@@ -428,28 +500,42 @@ export function buildMinimapScene(
     }
   }
 
-  const vpTopLeft = worldToMinimap({ x: vpWorld.minX, y: vpWorld.minY }, transform);
-  const vpBottomRight = worldToMinimap({ x: vpWorld.maxX, y: vpWorld.maxY }, transform);
-  const rawW = vpBottomRight.x - vpTopLeft.x;
-  const rawH = vpBottomRight.y - vpTopLeft.y;
-  const coversAll =
-    vpTopLeft.x <= 2 &&
-    vpTopLeft.y <= 2 &&
-    vpBottomRight.x >= options.canvasWidth - 2 &&
-    vpBottomRight.y >= options.canvasHeight - 2;
+  return { edges, nodes };
+}
 
-  const clampedX1 = clampNum(vpTopLeft.x, 1.5, options.canvasWidth - 11.5);
-  const clampedY1 = clampNum(vpTopLeft.y, 1.5, options.canvasHeight - 9.5);
-  const clampedX2 = clampNum(vpBottomRight.x, clampedX1 + 10, options.canvasWidth - 1.5);
-  const clampedY2 = clampNum(vpBottomRight.y, clampedY1 + 8, options.canvasHeight - 1.5);
-
-  const viewportBox: MinimapViewportBox = {
-    x: clampedX1,
-    y: clampedY1,
-    width: Math.max(10, Math.min(options.canvasWidth - 3, rawW < 10 ? 10 : clampedX2 - clampedX1)),
-    height: Math.max(8, Math.min(options.canvasHeight - 3, rawH < 8 ? 8 : clampedY2 - clampedY1)),
-    coversAll,
-  };
+/**
+ * Собирает полную векторную сцену миникарты (силуэт всех не свёрнутых вручную ветвей + рамку камеры).
+ * Оптическое схлопывание Semantic LOD намеренно игнорируется, чтобы миникарта всегда показывала
+ * полную географию карты и контекст вокруг текущей зоны внимания.
+ */
+export function buildMinimapScene(
+  doc: MapDocument,
+  options: {
+    canvasWidth: number;
+    canvasHeight: number;
+    paneWidth: number;
+    paneHeight: number;
+    selectedNodeIds?: readonly string[];
+    hoveredNodeId?: string | null;
+    branchSteepness?: number;
+  },
+): MinimapScene {
+  const mapBounds = computeMapBoundingBox(doc, 32);
+  const vpWorld = computeViewportWorldRect(doc.viewport, options.paneWidth, options.paneHeight);
+  const transform = computeMinimapTransform(
+    mapBounds,
+    vpWorld,
+    options.canvasWidth,
+    options.canvasHeight,
+    10,
+  );
+  const { edges, nodes } = buildMinimapStaticGeometry(doc, transform, options);
+  const viewportBox = computeMinimapViewportBox(
+    vpWorld,
+    transform,
+    options.canvasWidth,
+    options.canvasHeight,
+  );
 
   return {
     transform,

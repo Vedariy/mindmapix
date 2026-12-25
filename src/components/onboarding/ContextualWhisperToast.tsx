@@ -30,7 +30,8 @@ export const ContextualWhisperToast: React.FC<ContextualWhisperToastProps> = ({
   const onboarding = useOnboardingState();
   const pluginCatalog = usePluginCatalog();
 
-  const doc = useStore(editor.store, (s) => s.doc);
+  const docId = useStore(editor.store, (s) => s.doc.id);
+  const revision = useStore(editor.store, (s) => s.revision);
   const editingNodeId = useStore(editor.store, (s) => s.editingNodeId);
 
   const enabledPluginIds = useMemo(() => {
@@ -46,14 +47,16 @@ export const ContextualWhisperToast: React.FC<ContextualWhisperToastProps> = ({
     if (onboarding.activeTrackId !== null) return null;
     if (editingNodeId !== null) return null;
     return resolveNextContextualWhisper({
-      doc,
+      doc: editor.store.state.doc,
       seenWhisperIds: onboarding.seenWhisperIds,
       hasOpenedSplitPreview,
       enabledPluginIds,
     });
   }, [
     appSettings.onboardingWhispersEnabled,
-    doc,
+    docId,
+    revision,
+    editor,
     editingNodeId,
     enabledPluginIds,
     hasOpenedSplitPreview,

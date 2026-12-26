@@ -8,6 +8,7 @@
 <br />
 
 [![CI & GitHub Pages](https://github.com/Vedariy/mindmapix/actions/workflows/ci-and-pages.yml/badge.svg)](https://github.com/Vedariy/mindmapix/actions/workflows/ci-and-pages.yml)
+[![npm version](https://img.shields.io/npm/v/mindmapix?color=cb3837)](https://www.npmjs.com/package/mindmapix)
 [![License: MIT + Apache-2.0](https://img.shields.io/badge/License-MIT%20%2B%20Apache--2.0-0284c7.svg)](./LICENSE)
 [![TypeScript 5](https://img.shields.io/badge/TypeScript-5.7-3178c6.svg)](https://www.typescriptlang.org/)
 [![React 19](https://img.shields.io/badge/React-19-149eca.svg)](https://react.dev/)
@@ -23,9 +24,17 @@
   <a href="#quick-start">⚡ Quick Start</a>
   &nbsp;·&nbsp;
   <a href="#clean-architecture--modular-plugins">🧩 Plugins</a>
+</h3>
+
+<p>
+  <strong>🇬🇧 English</strong>
   &nbsp;·&nbsp;
   <a href="./README.ru.md">🇷🇺 Русский</a>
-</h3>
+  &nbsp;·&nbsp;
+  <a href="./README.zh-CN.md">🇨🇳 简体中文</a>
+  &nbsp;·&nbsp;
+  <a href="./README.sw.md">🌍 Kiswahili</a>
+</p>
 
 <p>
   Start with a question, map out ideas and pick up where you left off. MindMapix saves maps in your browser without an account. Save a file to keep a separate copy or invite someone to work with you.
@@ -37,15 +46,13 @@
 
 ## Your first five minutes with MindMapix
 
-These steps describe the current source tree. In [v0.7.0](https://github.com/Vedariy/mindmapix/releases/tag/v0.7.0), use **Cmd/Ctrl+Enter** to create a map from a topic. Plain Enter saves a note in that release.
-
-1. **Start with a question.** Type “Can my garden go a month without watering?” on Home and press **Enter** to open a map. Add two branches, “What I know” and “What to test”. Or open the [sample garden map](./docs/examples/garden.omx). To save a note and stay on Home, choose **В записи** or press **Alt+Enter** (Option+Enter on Mac).
-2. **Plan a test.** Select a branch and open **Инструменты** (Tools) (⌥⇧W on Mac, Alt+Shift+W on Windows and Linux). Add a checklist or sketch. The [work tools guide](./docs/work-tools.md) includes exercises and optional local MCP setup in Russian.
+1. **Start with a question.** Type “Can my garden go a month without watering?” on Home and press **Enter** to open a map. Add two branches, “What I know” and “What to test”. Or open the [sample garden map](./docs/examples/garden.omx). To save a note and stay on Home, choose **Save note** or press **Alt+Enter** (Option+Enter on Mac).
+2. **Plan a test.** Select a branch and open **Tools** (`⌥⇧W` on Mac, `Alt+Shift+W` on Windows and Linux). Add a checklist or sketch. The [work tools guide](./docs/work-tools.md) includes exercises and optional local MCP setup.
 3. **Pick up where you left off.** Check **My maps** for the file status. Stars you hide still have a map in the library. Save browser-only maps to disk before clearing site data.
 
 ### Sort through an archive
 
-Open **Мои карты → Найти карты на диске** (My maps → Find maps on disk) and choose a folder. Files from the same folder cluster together. Larger stars represent maps with more nodes. Select a star to outline its folder and trace lines to identical copies.
+Open **My maps → Find maps on disk** and choose a folder. Files from the same folder cluster together. Larger stars represent maps with more nodes. Select a star to outline its folder and trace lines to identical copies.
 
 For home directory or drive searches, [run MindMapix locally](#quick-start) on your computer. Once the search finishes or you stop it, select a file by its path.
 
@@ -81,7 +88,11 @@ Check both paths before confirming a disk change. MindMapix blocks removal and r
 | **📦 Universal Archive Rescue** | Open legacy **`.imx`** (v7 / v10 / v11), **MindManager (`.mmap`)**, **ThinkIt / MyThoughts (`.mytx`)**, **`.omx`**, and full-library **`.mindmapix.zip`** backups 100% client-side — preserving MultiMaps, notes, links, tasks, relationships, and embedded images. |
 | **🧠 4 Synchronized Thinking Modes** | Switch the same graph instantaneously between **Organic**, **Speed Map**, **360° Radial Sunburst**, and **Fast Capture (Idea Bubbles)** with hierarchical cluster packing. |
 | **Home, workspaces and notes** | Create a map with Enter, save a note with Alt+Enter or insert a line break with Shift+Enter. Connect stars, browse the library and export a backup in My maps. Backups include notes in Trash. Private entries have a separate archive. |
-| **📄 Split-Screen Document Preview** | Click any `📎` attachment (`.md`, `.docx`/`.docs`, `.txt`, `.pdf`) to auto-hide the formatting panel and split the screen — **mind map on the left, live document reader on the right** (resizable divider, plugin-extensible). |
+| **📄 Split-Screen Preview** | Click any `📎` attachment (`.md`, `.mmd`, `.docx`/`.docs`, `.txt`, `.pdf`), Markdown node note, web resource, or YouTube link (`youtube-nocookie`) to split the screen — **mind map on the left, live reader/preview on the right** (resizable divider, plugin-extensible). |
+| **📊 Mermaid Diagrams & 🌀 Portal Deck** | Author and preview **Mermaid diagrams** inline on nodes or via the live Mermaid Studio; drag any central idea onto another node to nest it as a linked sub-map, and navigate cross-star sub-map portals via **Portal Deck** or Split-Screen. |
+| **🗺️ Minimap & Gentle Zoom Optics** | Navigate large maps with an interactive **Canvas Minimap** (`Shift+M`), **Gentle Zoom Optics** & adaptive zoom layout, and cached SVG geometry rendering for smooth panning. |
+| **🔒 Encrypted `.omx` Vault (RAM-Only)** | Encrypt whole `.omx` archives (structure, notes, and binary attachments) with **AES-256-GCM + PBKDF2 (600,000 iterations)** and optional multi-domain **Passkeys (`ES256 + PRF`: Touch ID / YubiKey)**. Unlocked vaults stay strictly in RAM with zero IndexedDB, snapshot, AI, or P2P writes. |
+| **🌍 Multi-Language UI (`RU` · `EN` · `简体中文` · `Kiswahili`)** | Instant language switching across Home, Universe, Library, Editor, and Settings with lazy per-locale chunks precached for 100% offline PWA use. |
 | **🔐 E2EE P2P Collaboration** | WebRTC + Yjs, live cursors, per-user undo, camera follow and 32 KB attachment chunks. [Invite a guest from localhost](./docs/user-guide.en.md#10-real-time-multiplayer-live-p2p--end-to-end-encrypted) or use your own server. |
 | **🔢 Power-User Editing** | Free-canvas panning on empty space (3-finger trackpad / `LMB` on background, `MMB` / `Space+Drag` anywhere), `Shift+Drag` or dock `Marquee` (`V`) box selection, 2-finger / wheel cursor-anchored zoom, **context-aware `Cmd/Ctrl+V` paste** (into selected branch, sticky cluster, or cursor position), fused contextual dock shelves & `+` creation menu, `1. 2. 3.` numbering, `Alt+H` History timeline & version snapshots, `Alt+L` node locking, presentation (`F5`), and **Obsidian Velvet** Dark Theme. |
 
@@ -150,6 +161,8 @@ The diagram shows a selection. The [built-in registry](./src/plugins/index.ts) i
 | `branch-rotation` | `Apache-2.0` | 2D subtree canopy rotation (`↺` gizmo orb, live SVG Protractor Compass HUD, magnetic 45°/90° & `Shift` 15° snapping, `•••` orientation presets) |
 | `sticky-clusters` | `Apache-2.0` | Freeform sticky leaflets with automatic organic cluster hulls, branch tethering, adaptive `+🗒` cluster gizmo orb, `Shift+Drag` cloning, and `Alt+Drag` leaf-to-note conversion |
 | `media-content` | `Apache-2.0` | Polymorphic canvas content handlers (frameless images, inline audio/video players, file cards) and smart clipboard/drop ingestion |
+| `mermaid-diagrams` | `Apache-2.0` | Inline Mermaid diagram blocks on canvas nodes, live Mermaid Studio editor modal, and `.mmd` split-screen file preview |
+| `portal-deck` | `Apache-2.0` | Cross-star sub-map portal deck, central idea nesting previews, and fast portal navigation |
 | `map-importers` | `Apache-2.0` | Client-side MindManager (`.mmap`: FloatingTopics, notes, links, tasks, relationships) & ThinkIt (`.mytx`: curves, colors, images) importers |
 | `file-viewers` | `Apache-2.0` | Split-screen document preview for Markdown (`.md`), Word (`.docx`/`.docs`), PDF (`.pdf`), and code/text (`.txt`, `.json`, `.csv`, etc.) |
 | `aqal-methodology` | `Apache-2.0` | AQAL 2.0 Integral Thinking Map & Workspace (4-quadrant compass, blind-spot radar, Cynefin router, 63 Centaur playbooks, dialectical synthesis) |
@@ -161,21 +174,17 @@ Every plugin can be toggled on/off at runtime via **App Settings → Modular Plu
 
 ## Quick Start
 
-### 1. Run locally from source
+### 1. Instant One-Command CLI (`npx`)
 
-Use Node.js 22 and pnpm 9. If you already have the project, start with the install step at the project root.
+Run MindMapix locally with zero cloning or build steps (`Node.js >= 20`):
 
 ```bash
-git clone https://github.com/Vedariy/mindmapix.git
-cd mindmapix
-pnpm install --frozen-lockfile
-npm run build
-node bin/mindmapix.mjs
+npx mindmapix
 ```
 
-Open the address printed by the server (default `http://127.0.0.1:4173`). It includes `/ws-signaling` and accepts `--port`, `--lan` and `--no-open`. Repeat the last command to restart it. Rebuild after source changes.
+Open the address printed by the server (default `http://127.0.0.1:4173`). It includes `/ws-signaling`, disk discovery, and accepts `--port`, `--lan`, and `--no-open`.
 
-**Sharing from localhost, Docker or Vite.** Open **Live P2P**, start an Internet session and use **Copy link**. The guest opens [MindMapix on GitHub Pages](https://vedariy.github.io/mindmapix/). Nostr handles discovery and WebRTC carries the map. Keep your local tab open and share the secret link only with trusted editors. For LAN / VPN select **На этом сервере** on a shared HTTPS address with WebSocket signaling.
+**Sharing from localhost, Docker or Vite.** Open **Live P2P**, start an Internet session and use **Copy link**. The guest opens [MindMapix on GitHub Pages](https://vedariy.github.io/mindmapix/). Nostr handles discovery and WebRTC carries the map. Keep your local tab open and share the secret link only with trusted editors. For LAN / VPN select **This server** on a shared HTTPS address with WebSocket signaling.
 
 ### 2. One-Command Self-Hosting with Docker (GHCR, Port `8080`)
 
@@ -233,6 +242,7 @@ In same-server mode, configure the relay URL on both devices. Clients hash room 
 | `Shift + Click` / `Cmd/Ctrl + Click` | Multi-select nodes (batch style & `1. 2. 3.` numbering) |
 | `3-Finger` / Empty-Space Drag / `MMB` / `Space + Drag` | Pan canvas (`2-Finger` / Wheel to zoom; `Shift + Drag` or `V` for Marquee selection) |
 | `F` or `Cmd/Ctrl + 0` | Fit entire mind map to viewport |
+| `Shift + M` | Toggle Canvas navigation minimap |
 | `Cmd/Ctrl + K` | Toggle Outline & live search drawer |
 | `F5` | Start Presentation fly-over mode |
 | `Cmd/Ctrl + /` (`Shift + Cmd/Ctrl + /`) | Fold / unfold selected subtree (with `Shift` — recursively all nested branches) |

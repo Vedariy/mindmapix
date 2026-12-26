@@ -24,7 +24,9 @@
     "NOTICE",
     "src/plugins/LICENSE",
     "README.md",
-    "README.ru.md"
+    "README.ru.md",
+    "README.zh-CN.md",
+    "README.sw.md"
   ],
   "homepage": "https://vedariy.github.io/mindmapix/",
   "repository": {

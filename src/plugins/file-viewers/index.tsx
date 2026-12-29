@@ -1,8 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { unzipSync } from 'fflate';
-import { Archive, Code2, Download, Eye, FilePlus2, Folder, WrapText } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import {
+  Archive,
+  Code2,
+  Download,
+  Eye,
+  FilePlus2,
+  Folder,
+  Maximize2,
+  Minimize2,
+  Play,
+  Shield,
+  ShieldCheck,
+  WrapText,
+} from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useLanguage } from '../../core/model/interfaceLanguage';
 import type { AttachedFile } from '../../core/model/types';
 import { useRegisteredMarkdownCodeBlocks } from '../../core/plugins/registry';
 import type {
@@ -214,6 +229,163 @@ const DocxFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => 
   );
 };
 
+const HTML_INTERACTIVE_SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups';
+
+const HtmlFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => {
+  const { t } = useLanguage();
+  const [viewMode, setViewMode] = useState<'page' | 'code'>('page');
+  const [interactive, setInteractive] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  const sourceText = useMemo(
+    () => new TextDecoder('utf-8', { fatal: false }).decode(ctx.bytes),
+    [ctx.bytes],
+  );
+
+  useEffect(() => {
+    setViewMode('page');
+    setInteractive(false);
+    setFullscreen(false);
+  }, [ctx.file.id]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setFullscreen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [fullscreen]);
+
+  const sandboxBar = (
+    <div
+      className={`fp-html-sandbox-bar ${interactive ? 'is-interactive' : ''}`}
+      data-html-sandbox-mode={interactive ? 'interactive' : 'static'}
+    >
+      <span className="fp-html-sandbox-status">
+        {interactive ? <ShieldCheck size={13} /> : <Shield size={13} />}
+        <span>
+          {interactive
+            ? t('Интерактивный режим в изолированной песочнице')
+            : t('Скрипты отключены для безопасности')}
+        </span>
+      </span>
+      <button
+        type="button"
+        className={`btn fp-mini-btn ${interactive ? '' : 'btn-primary'}`}
+        data-html-toggle-interactive="true"
+        onClick={() => setInteractive((v) => !v)}
+      >
+        {!interactive && <Play size={12} />}
+        <span>{interactive ? t('Отключить скрипты') : t('Включить интерактив')}</span>
+      </button>
+    </div>
+  );
+
+  const iframeEl = (
+    <iframe
+      key={`${ctx.file.id}:${interactive ? 'interactive' : 'static'}`}
+      title={ctx.file.name}
+      srcDoc={sourceText}
+      sandbox={interactive ? HTML_INTERACTIVE_SANDBOX : ''}
+      referrerPolicy="no-referrer"
+      className="fp-html-frame"
+    />
+  );
+
+  return (
+    <div className="fp-viewer-column" data-testid="html-file-viewer">
+      <div className="fp-viewer-subbar" style={{ flexWrap: 'wrap' }}>
+        <span className="fp-viewer-hint">{t('HTML-страница')}</span>
+        <div className="fp-subbar-actions">
+          <button
+            type="button"
+            className={`btn fp-mini-btn ${viewMode === 'page' ? 'btn-primary' : ''}`}
+            onClick={() => setViewMode('page')}
+          >
+            <Eye size={13} />
+            <span>{t('Страница')}</span>
+          </button>
+          <button
+            type="button"
+            className={`btn fp-mini-btn ${viewMode === 'code' ? 'btn-primary' : ''}`}
+            onClick={() => {
+              setFullscreen(false);
+              setViewMode('code');
+            }}
+          >
+            <Code2 size={13} />
+            <span>{t('Код')}</span>
+          </button>
+          {viewMode === 'page' && (
+            <button
+              type="button"
+              className="btn fp-mini-btn"
+              data-html-fullscreen-btn="true"
+              onClick={() => setFullscreen(true)}
+            >
+              <Maximize2 size={12} />
+              <span>{t('Во всё окно')}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {viewMode === 'code' ? (
+        <PlainTextFileViewer ctx={ctx} />
+      ) : (
+        <>
+          {sandboxBar}
+          {!fullscreen && iframeEl}
+        </>
+      )}
+
+      {fullscreen &&
+        viewMode === 'page' &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fp-html-fullscreen-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={ctx.file.name}
+            data-testid="html-fullscreen-overlay"
+          >
+            <div className="fp-html-fullscreen-sheet">
+              <div className="fp-viewer-subbar" style={{ flexWrap: 'wrap' }}>
+                <span className="fp-viewer-hint" style={{ fontSize: 13 }}>
+                  {ctx.file.name}
+                </span>
+                <div className="fp-subbar-actions">
+                  <button type="button" className="btn fp-mini-btn" onClick={ctx.onDownload}>
+                    <Download size={12} />
+                    <span>{t('Скачать файл')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn fp-mini-btn"
+                    data-html-exit-fullscreen="true"
+                    onClick={() => setFullscreen(false)}
+                  >
+                    <Minimize2 size={12} />
+                    <span>{t('Свернуть')}</span>
+                  </button>
+                </div>
+              </div>
+              {sandboxBar}
+              {iframeEl}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+};
+
 const PdfFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => {
   if (!ctx.objectUrl) {
     return (
@@ -265,6 +437,16 @@ const TEXT_EXTENSIONS = new Set([
 function isMarkdownFile(file: AttachedFile): boolean {
   const ext = getFileExtension(file.name);
   return ext === 'md' || ext === 'markdown' || file.mimeType.includes('markdown');
+}
+
+function isHtmlFile(file: AttachedFile): boolean {
+  const ext = getFileExtension(file.name);
+  return (
+    ext === 'html' ||
+    ext === 'htm' ||
+    file.mimeType === 'text/html' ||
+    file.mimeType.startsWith('text/html;')
+  );
 }
 
 function isPdfFile(file: AttachedFile): boolean {
@@ -319,6 +501,7 @@ function inferMimeFromEntryName(name: string): string {
   if (ext === 'svg') return 'image/svg+xml';
   if (ext === 'pdf') return 'application/pdf';
   if (ext === 'md' || ext === 'markdown') return 'text/markdown';
+  if (ext === 'html' || ext === 'htm') return 'text/html;charset=utf-8';
   if (ext === 'mmd' || ext === 'mermaid') return 'text/vnd.mermaid;charset=utf-8';
   if (ext === 'mp3') return 'audio/mpeg';
   if (ext === 'wav') return 'audio/wav';
@@ -629,6 +812,13 @@ export const fileViewersPlugin: MindMapixPlugin = {
       priority: 95,
       canHandle: isPdfFile,
       renderViewer: (ctx) => <PdfFileViewer ctx={ctx} />,
+    },
+    {
+      id: 'viewer-html',
+      label: 'HTML',
+      priority: 92,
+      canHandle: isHtmlFile,
+      renderViewer: (ctx) => <HtmlFileViewer ctx={ctx} />,
     },
     {
       id: 'viewer-docx',

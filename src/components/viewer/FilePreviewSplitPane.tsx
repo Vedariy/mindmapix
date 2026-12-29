@@ -61,6 +61,7 @@ function resolvePreviewMime(file: AttachedFile): string {
   if (ext === 'gif') return 'image/gif';
   if (ext === 'svg') return 'image/svg+xml';
   if (ext === 'md' || ext === 'markdown') return 'text/markdown;charset=utf-8';
+  if (ext === 'html' || ext === 'htm') return 'text/html;charset=utf-8';
   if (ext === 'mmd' || ext === 'mermaid') return 'text/vnd.mermaid;charset=utf-8';
   if (ext === 'txt') return 'text/plain;charset=utf-8';
   return 'application/octet-stream';

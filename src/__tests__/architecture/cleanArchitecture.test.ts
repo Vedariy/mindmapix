@@ -400,6 +400,7 @@ describe('Clean Architecture Boundary & Modular Licensing (MIT Core + Apache-2.0
     expect(findFileViewerFor(makeFile('notes.docs'))?.id).toBe('viewer-docx');
     expect(findFileViewerFor(makeFile('readme.txt', 'text/plain'))?.id).toBe('viewer-text');
     expect(findFileViewerFor(makeFile('slides.pdf', 'application/pdf'))?.id).toBe('viewer-pdf');
+    expect(findFileViewerFor(makeFile('studio.html', 'text/html'))?.id).toBe('viewer-html');
 
     // Проверяем Markdown + XSS-санитизацию
     const mdHtml = renderMarkdownToSafeHtml(

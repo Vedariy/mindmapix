@@ -61,6 +61,7 @@ interface StoredFileHandleRecord {
   mapId: string;
   handle: unknown;
   fileName: string;
+  filePath?: string;
   updatedAt: string;
 }
 
@@ -407,7 +408,15 @@ export const mapRepository = {
         const state = !file.handle ? 'download'
           : !file.documentUpdatedAt ? 'linked'
           : file.documentUpdatedAt === map.updatedAt ? 'saved' : 'changed';
-        return { ...map, localFile: { state, name: file.fileName, savedAt: file.updatedAt } };
+        return {
+          ...map,
+          localFile: {
+            state,
+            name: file.fileName,
+            ...(file.filePath ? { path: file.filePath } : {}),
+            savedAt: file.updatedAt,
+          },
+        };
       });
     } catch {
       return summaries.map(map => ({ ...map, localFile: { state: 'unknown' } }));
@@ -704,14 +713,28 @@ export const mapRepository = {
   },
 
   async saveFileHandle(
-    mapId: string, handle: unknown, fileName: string, documentUpdatedAt?: string,
+    mapId: string,
+    handle: unknown,
+    fileName: string,
+    documentUpdatedAt?: string,
+    filePath?: string,
   ): Promise<void> {
     if (isEphemeralMap(mapId)) return;
+    let resolvedPath = filePath;
+    if (resolvedPath === undefined) {
+      const existing = hasIndexedDB()
+        ? await (await getDb()).get('fileHandles', mapId)
+        : memoryFileHandles.get(mapId);
+      if (existing?.filePath && existing.fileName === fileName) {
+        resolvedPath = existing.filePath;
+      }
+    }
     const rec: StoredFileHandleRecord = {
       mapId,
       handle,
       documentUpdatedAt,
       fileName,
+      ...(resolvedPath ? { filePath: resolvedPath } : {}),
       updatedAt: new Date().toISOString(),
     };
     if (!hasIndexedDB()) {

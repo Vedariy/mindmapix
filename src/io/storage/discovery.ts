@@ -3,6 +3,24 @@ import { candidate, inspectMap, maxBytes, type MapInfo } from '../../../bin/map-
 
 import { isServiceFolder } from '../../../bin/discovery-folders.mjs';
 
+export interface ReadableFileHandleLike {
+  readonly kind: 'file';
+  readonly name: string;
+  getFile: () => Promise<File>;
+  createWritable?: () => Promise<{
+    write: (data: Blob | Uint8Array) => Promise<void>;
+    close: () => Promise<void>;
+  }>;
+  queryPermission?: (desc: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: (desc: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+}
+
+export interface DirectoryHandleLike {
+  readonly kind: 'directory';
+  readonly name: string;
+  entries: () => AsyncIterable<[string, DirectoryHandleLike | ReadableFileHandleLike]>;
+}
+
 export type FoundMap = MapInfo & {
   path: string;
   name: string;
@@ -14,10 +32,21 @@ export type FoundMap = MapInfo & {
   manageable?: boolean;
   verifiedOnly?: boolean;
   file?: File;
+  handle?: ReadableFileHandleLike;
 };
 export type ScanProgress = { checked: number; skipped: number; folders: number; done: boolean };
 export const emptyScan: ScanProgress = { checked: 0, skipped: 0, folders: 0, done: false };
-export type ScanSource = 'computer' | 'home' | File[];
+export type ScanSource = 'computer' | 'home' | File[] | DirectoryHandleLike;
+
+function isDirectoryHandle(source: ScanSource): source is DirectoryHandleLike {
+  return (
+    typeof source === 'object' &&
+    source !== null &&
+    !Array.isArray(source) &&
+    source.kind === 'directory' &&
+    typeof source.entries === 'function'
+  );
+}
 const request = (action: string, signal?: AbortSignal, includeService = false) =>
   fetch('/map-discovery/' + action, {
     method: 'POST',
@@ -107,19 +136,16 @@ export async function scanMaps(
     return;
   }
   const folders = new Set<string>();
-  for (const file of source) {
-    if (signal.aborted) return;
-    const path = file.webkitRelativePath || file.name;
-    const folder = path.substring(0, path.lastIndexOf('/'));
-    if (!includeService && folder.split('/').some(isServiceFolder)) continue;
-    if (folder) folders.add(folder);
-    progress.folders = folders.size;
-    if (!candidate(file.name) || !supported(file.name)) continue;
+  const inspectCandidateFile = async (
+    file: File,
+    path: string,
+    handle?: ReadableFileHandleLike,
+  ) => {
     progress.checked++;
     try {
       if (file.size > maxBytes) {
         progress.skipped++;
-        continue;
+        return;
       }
       const data = await file.arrayBuffer();
       const info = inspectMap(file.name, new Uint8Array(data));
@@ -132,6 +158,7 @@ export async function scanMaps(
           ...info,
           path,
           file,
+          ...(handle ? { handle } : {}),
           name: file.name,
           hash,
           size: file.size,
@@ -142,6 +169,54 @@ export async function scanMaps(
       progress.skipped++;
     }
     update();
+  };
+
+  if (isDirectoryHandle(source)) {
+    const walk = async (dir: DirectoryHandleLike, prefix: string) => {
+      if (signal.aborted) return;
+      if (prefix) {
+        folders.add(prefix);
+        progress.folders = folders.size;
+      }
+      try {
+        for await (const [entryName, entry] of dir.entries()) {
+          if (signal.aborted) return;
+          if (!entryName || entryName.startsWith('.')) continue;
+          const entryPath = prefix ? `${prefix}/${entryName}` : entryName;
+          if (entry.kind === 'directory') {
+            if (!includeService && isServiceFolder(entryName)) continue;
+            await walk(entry, entryPath);
+          } else if (entry.kind === 'file') {
+            if (!candidate(entryName) || !supported(entryName)) continue;
+            try {
+              const file = await entry.getFile();
+              await inspectCandidateFile(file, entryPath, entry);
+            } catch {
+              progress.skipped++;
+              update();
+            }
+          }
+        }
+      } catch {
+        progress.skipped++;
+        update();
+      }
+    };
+    await walk(source, source.name);
+    progress.done = true;
+    update();
+    return;
+  }
+
+  for (const file of source) {
+    if (signal.aborted) return;
+    const path = file.webkitRelativePath || file.name;
+    const folder = path.substring(0, path.lastIndexOf('/'));
+    if (!includeService && folder.split('/').some(isServiceFolder)) continue;
+    if (folder) folders.add(folder);
+    progress.folders = folders.size;
+    if (!candidate(file.name) || !supported(file.name)) continue;
+    await inspectCandidateFile(file, path);
   }
   progress.done = true;
   update();

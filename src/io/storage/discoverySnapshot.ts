@@ -16,7 +16,7 @@ let current: Snapshot | undefined;
 
 export function rememberSearch(snapshot: Snapshot) {
   current = snapshot;
-  const files = snapshot.files.map(({ file, ticket, manageable, verifiedOnly, ...metadata }) => metadata);
+  const files = snapshot.files.map(({ file, handle, ticket, manageable, verifiedOnly, ...metadata }) => metadata);
   try {
     localStorage.setItem(key, JSON.stringify({ ...snapshot, files }));
     // Bind short-lived tickets to this tab and to these exact paths.
@@ -60,6 +60,7 @@ export function lastSearch(): Snapshot | undefined {
           typeof f.title === 'string' &&
           typeof f.name === 'string' &&
           !f.file &&
+          !f.handle &&
           !f.ticket &&
           !f.manageable &&
           !f.verifiedOnly,

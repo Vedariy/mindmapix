@@ -34,10 +34,17 @@ function stateOf(map: MapSummary): keyof typeof states {
   return map.localFile?.state ?? 'browser';
 }
 
+export function storageLocation(map: MapSummary): string | undefined {
+  const file = map.localFile;
+  if (!file) return undefined;
+  return file.path || file.name || undefined;
+}
+
 export function storageHint(map: MapSummary) {
   const file = map.localFile;
+  const location = storageLocation(map);
   const date = file?.savedAt && new Date(file.savedAt).toLocaleString(getLocaleTag());
-  return [translate(states[stateOf(map)][2]), file?.name, date].filter(Boolean).join(' · ');
+  return [translate(states[stateOf(map)][2]), location, date].filter(Boolean).join(' · ');
 }
 
 export function MapStorage({
@@ -45,17 +52,30 @@ export function MapStorage({
   view = 'label',
 }: {
   map: MapSummary;
-  view?: 'icon' | 'label' | 'detail';
+  view?: 'icon' | 'label' | 'path' | 'detail';
 }) {
   const { t } = useLanguage();
   const state = stateOf(map);
   const [Icon, label] = states[state];
   const file = map.localFile;
+  const location = storageLocation(map);
+  const showLocation = view === 'path' || view === 'detail';
   return (
     <small className="map-storage" data-storage={state} title={storageHint(map)}>
       <Icon aria-hidden="true" />
-      {view !== 'icon' && t(label)}
-      {view === 'detail' && (file?.name ? ' · ' + file.name : !file && ' · IndexedDB')}
+      {view !== 'icon' && <span className="map-storage-label">{t(label)}</span>}
+      {showLocation && location && (
+        <>
+          <span className="map-storage-sep" aria-hidden="true">·</span>
+          <span className="map-storage-path">{location}</span>
+        </>
+      )}
+      {view === 'detail' && !file && (
+        <>
+          <span className="map-storage-sep" aria-hidden="true">·</span>
+          <span className="map-storage-path">IndexedDB</span>
+        </>
+      )}
     </small>
   );
 }

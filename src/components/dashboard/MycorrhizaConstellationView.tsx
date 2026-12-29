@@ -529,7 +529,7 @@ export const MycorrhizaConstellationView: React.FC<MycorrhizaConstellationViewPr
           <div className="mycorrhiza-hover-inspector">
             <div className="mycorrhiza-hover-main">
               <strong>{hoveredSummary.title}</strong>
-              <MapStorage map={hoveredSummary} />
+              <MapStorage map={hoveredSummary} view="path" />
               <span className="dash-quiet-tag">{format('{count} узлов', { count: hoveredSummary.nodeCount })}</span>
               {hoveredSummary.activeFocusLabel && (
                 <span className="dash-quiet-tag is-horizon">

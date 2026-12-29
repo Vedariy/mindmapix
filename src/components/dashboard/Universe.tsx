@@ -680,7 +680,7 @@ export function Universe({
             {(selected.activeFocusLabel || selected.intentionLabel) &&
               <div className="uni-focus">{selected.activeFocusLabel || selected.intentionLabel}</div>}
             <div className="uni-facts">
-              <MapStorage map={selected} />
+              <MapStorage map={selected} view="path" />
               <span>{format('Узлов · {count}', { count: selected.nodeCount })}</span>
               <time dateTime={selected.updatedAt} title={t('Последнее изменение')}>
                 {new Date(selected.updatedAt).toLocaleDateString(locale, {

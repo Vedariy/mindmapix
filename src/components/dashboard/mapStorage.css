@@ -7,6 +7,24 @@
   font-weight: 450;
   line-height: 1.4;
   color: inherit;
+  max-width: 100%;
+  min-width: 0;
+}
+.map-storage-label,
+.map-storage-sep {
+  flex: none;
+}
+.map-storage-sep {
+  opacity: 0.55;
+}
+.map-storage-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.78;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
 }
 .map-storage[data-storage] > svg {
   width: 14px;

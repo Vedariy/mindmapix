@@ -779,6 +779,7 @@ export interface MapSummary {
   localFile?: {
     state: 'saved' | 'changed' | 'linked' | 'download' | 'unknown' | 'found';
     name?: string;
+    path?: string;
     savedAt?: string;
   };
   id: string;

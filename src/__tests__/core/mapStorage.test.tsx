@@ -40,6 +40,18 @@ it('reports successful OMX writes separately from browser edits, cancellations a
     const saved = await read();
     expect(saved.localFile).toMatchObject({ state: 'saved', name: 'sea.omx' });
     expect(renderToStaticMarkup(<MapStorage map={saved} view="detail" />)).toContain('sea.omx');
+    expect(renderToStaticMarkup(<MapStorage map={saved} view="path" />)).toContain('sea.omx');
+    expect(renderToStaticMarkup(<MapStorage map={initial} view="path" />)).not.toContain('map-storage-path');
+    await mapRepository.saveFileHandle(doc.id, handle, 'sea.omx', doc.meta.updatedAt, '/Users/me/Maps/sea.omx');
+    const withPath = await read();
+    expect(withPath.localFile).toMatchObject({ state: 'saved', name: 'sea.omx', path: '/Users/me/Maps/sea.omx' });
+    expect(renderToStaticMarkup(<MapStorage map={withPath} view="path" />)).toContain('/Users/me/Maps/sea.omx');
+    // Повторное сохранение того же файла сохраняет известный путь, а смена имени файла сбрасывает устаревший путь
+    await mapRepository.saveFileHandle(doc.id, handle, 'sea.omx', doc.meta.updatedAt);
+    expect((await read()).localFile?.path).toBe('/Users/me/Maps/sea.omx');
+    await mapRepository.saveFileHandle(doc.id, handle, 'other.omx', doc.meta.updatedAt);
+    expect((await read()).localFile?.path).toBeUndefined();
+    await mapRepository.saveFileHandle(doc.id, handle, 'sea.omx', doc.meta.updatedAt);
     await mapRepository.saveMap({
       ...doc,
       meta: { ...doc.meta, updatedAt: '2030-01-01T12:00:00.000Z' },

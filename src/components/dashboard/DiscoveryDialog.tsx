@@ -15,7 +15,9 @@ import {
   readFound,
   scanMaps,
   verifyFound,
+  type DirectoryHandleLike,
   type FoundMap,
+  type ReadableFileHandleLike,
   type ScanSource,
 } from '../../io/storage/discovery';
 import { DiscoveryControls, HiddenStars, type StarAction } from './DiscoveryControls';
@@ -29,15 +31,20 @@ import {
 } from '../../io/storage/discoverySnapshot';
 import './discovery.css';
 
+export type DiscoveryFileMeta = {
+  path?: string;
+  handle?: ReadableFileHandleLike;
+};
+
 type Props = {
   maps: MapSummary[];
   accept: string;
   matches?: (files: FoundMap[]) => void;
   close: () => void;
   open: (id: string) => void;
-  saveCopy?: (file: File) => Promise<string>;
+  saveCopy?: (file: File, meta?: DiscoveryFileMeta) => Promise<string>;
   showCopies?: (added: Map<string, string>) => Promise<void>;
-  add: (file: File) => Promise<void>;
+  add: (file: File, meta?: DiscoveryFileMeta) => Promise<void>;
 };
 export function DiscoveryDialog({
   maps,
@@ -53,6 +60,7 @@ export function DiscoveryDialog({
   const ref = useRef<HTMLDialogElement>(null),
     picker = useRef<HTMLInputElement>(null),
     filePicker = useRef<HTMLInputElement>(null);
+  const lastDirHandleRef = useRef<DirectoryHandleLike | null>(null);
   const run = useRef<AbortController | null>(null);
   const verifyRun = useRef<AbortController | null>(null);
   const [snapshot, setSnapshot] = useState(() => {
@@ -276,7 +284,29 @@ export function DiscoveryDialog({
     run.current?.abort();
     restorePrevious();
   }
+  async function chooseFolder() {
+    const dirPicker = (
+      window as Window & {
+        showDirectoryPicker?: (options?: { mode?: 'read' | 'readwrite' }) => Promise<DirectoryHandleLike>;
+      }
+    ).showDirectoryPicker;
+    if (typeof dirPicker === 'function') {
+      try {
+        const dirHandle = await dirPicker({ mode: 'read' });
+        lastDirHandleRef.current = dirHandle;
+        void start(dirHandle, 'picker');
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    }
+    lastDirHandleRef.current = null;
+    picker.current?.click();
+  }
   async function start(source: ScanSource, pickerScope: 'picker' | 'files' = 'picker') {
+    if (typeof source === 'string' || Array.isArray(source)) {
+      lastDirHandleRef.current = null;
+    }
     run.current?.abort();
     verifyRun.current?.abort();
     const controller = new AbortController();
@@ -449,8 +479,10 @@ export function DiscoveryDialog({
         try {
           const source = await readOrVerify(item, controller.signal);
           if (controller.signal.aborted) break;
-          const id = await saveCopy(source);
           const fresh = scannedRef.current.find((f) => f.path === item.path) ?? item;
+          const id = fresh.handle
+            ? await saveCopy(source, { path: fresh.path, handle: fresh.handle })
+            : await saveCopy(source);
           next.set(fresh.hash, id);
           added.set(id, folderOf(fresh.path));
         } catch (e) {
@@ -482,7 +514,14 @@ export function DiscoveryDialog({
     run.current = controller;
     try {
       const item = await readOrVerify(file, controller.signal);
-      if (!controller.signal.aborted) await add(item);
+      if (!controller.signal.aborted) {
+        const fresh = scannedRef.current.find((f) => f.path === file.path) ?? file;
+        if (fresh.handle) {
+          await add(item, { path: fresh.path, handle: fresh.handle });
+        } else {
+          await add(item);
+        }
+      }
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message);
     } finally {
@@ -548,7 +587,7 @@ export function DiscoveryDialog({
               </button>
             ) : (
               <>
-                <button disabled={importing} onClick={() => picker.current?.click()}>
+                <button disabled={importing} onClick={() => void chooseFolder()}>
                   <FolderOpen /> {t('Выбрать папку')}
                 </button>
                 <button disabled={importing} onClick={() => filePicker.current?.click()}>
@@ -584,7 +623,9 @@ export function DiscoveryDialog({
                   disabled={importing || (isDiskScope(snapshot.scope) && !local)}
                   onClick={() =>
                     snapshot.scope === 'picker'
-                      ? picker.current?.click()
+                      ? lastDirHandleRef.current
+                        ? void start(lastDirHandleRef.current, 'picker')
+                        : void chooseFolder()
                       : snapshot.scope === 'files'
                         ? filePicker.current?.click()
                         : void start(snapshot.scope)

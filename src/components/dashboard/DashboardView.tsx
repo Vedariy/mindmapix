@@ -7,6 +7,7 @@ import { libraryChanged } from '../../io/storage/libraryChanges';
 
 import { translate, useLanguage } from '../../core/model/interfaceLanguage';
 import { MapStorage } from './MapStorage';
+import { lastSearch } from '../../io/storage/discoverySnapshot';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowUp,
@@ -293,11 +294,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
   const { lang, t, format, locale } = useLanguage();
   const queryClient = useQueryClient();
   const { data: summaries = [], isLoading } = useQuery(mapsListQueryOptions());
-  const [foundFiles, setFoundFiles] = useState(new Map<string, string>());
+  const [foundFiles, setFoundFiles] = useState<Map<string, { name: string; path: string }>>(() => {
+    const initial = new Map<string, { name: string; path: string }>();
+    const snap = lastSearch();
+    if (snap) {
+      for (const file of snap.files) {
+        if (file.id) initial.set(file.id, { name: file.name, path: file.path });
+      }
+    }
+    return initial;
+  });
   const maps = useMemo(() => summaries.map((map): MapSummary => {
-    const name = foundFiles.get(map.id);
-    if (!name || (map.localFile && map.localFile.state !== 'download')) return map;
-    return { ...map, localFile: { state: 'found', name } };
+    const found = foundFiles.get(map.id);
+    if (!found) return map;
+    if (map.localFile && map.localFile.state !== 'download') {
+      if (!map.localFile.path && found.path && (!map.localFile.name || found.name === map.localFile.name)) {
+        return { ...map, localFile: { ...map.localFile, path: found.path } };
+      }
+      return map;
+    }
+    return { ...map, localFile: { state: 'found', name: found.name, path: found.path } };
   }), [summaries, foundFiles]);
   const { data: workspaces = [] } = useQuery(workspacesListQueryOptions());
   const { data: soilSeeds = [], isLoading: loadingNotes } = useQuery(soilSeedsListQueryOptions());
@@ -836,7 +852,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
           file,
           workspaceId: targetWorkspaceId,
         });
-        if (bundle) lastId = bundle.document.id;
+        if (bundle) {
+          lastId = bundle.document.id;
+          if (batch.length === 1 && pickedHandle && name.endsWith('.omx')) {
+            try {
+              await mapRepository.saveFileHandle(
+                bundle.document.id,
+                pickedHandle,
+                pickedHandle.name || file.name,
+                bundle.document.meta.updatedAt,
+              );
+              await queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+            } catch {
+              /* optional disk handle link */
+            }
+          }
+        }
       }
 
       if (archives.length) {
@@ -3059,7 +3090,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <h3 className="map-card-title">{m.title}</h3>
                           <div className="map-card-subline">
-                            <MapStorage map={m} />
+                            <MapStorage map={m} view="path" />
                             <span className="map-card-date">
                               {new Date(m.updatedAt).toLocaleString(locale, {
                                 day: '2-digit',
@@ -3245,7 +3276,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                   />
                   <div className="maps-list-main">
                     <div className="maps-list-title">{m.title}</div>
-                    <MapStorage map={m} />
+                    <MapStorage map={m} view="path" />
                     {(m.parentMapId ||
                       m.activeFocusLabel ||
                       m.intentionLabel ||
@@ -3338,18 +3369,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
           maps={maps}
           accept={importAccept}
           matches={files => {
-            const matches = new Map<string, string>();
-            for (const file of files) if (file.id) matches.set(file.id, file.name);
+            const matches = new Map<string, { name: string; path: string }>();
+            for (const file of files) if (file.id) matches.set(file.id, { name: file.name, path: file.path });
             setFoundFiles(matches);
           }}
           close={() => setDiscovering(false)}
           open={id => { setDiscovering(false); onOpenMap(id); }}
-          saveCopy={async file => {
+          saveCopy={async (file, meta) => {
             const bundle = await parseAnyMapFile(file, true);
             bundle.document.id = createId({ entity: 'map', origin: 'import' });
             bundle.document.meta.workspaceId = targetWorkspaceId;
             delete bundle.document.meta.additionalWorkspaceIds;
             await mapRepository.insertBackup([], [bundle], []);
+            if (
+              file.name.toLowerCase().endsWith('.omx') &&
+              meta?.handle &&
+              typeof meta.handle.createWritable === 'function'
+            ) {
+              try {
+                await mapRepository.saveFileHandle(
+                  bundle.document.id,
+                  meta.handle,
+                  meta.handle.name || file.name,
+                  bundle.document.meta.updatedAt,
+                  meta.path,
+                );
+              } catch {
+                /* optional disk handle link */
+              }
+            }
             return bundle.document.id;
           }}
           showCopies={async added => {
@@ -3359,7 +3407,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
             libraryChanged();
             setDiscoveryVersion(v => v + 1);
           }}
-          add={async file => {
+          add={async (file, meta) => {
+            const writableHandle =
+              meta?.handle && typeof meta.handle.createWritable === 'function'
+                ? (meta.handle as WritableFileHandleLike)
+                : null;
             if (file.name.toLowerCase().endsWith('.omx')) {
               const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
               if (isEncryptedOmx(head)) {
@@ -3368,7 +3420,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
                 setPendingUnlock({
                   fileName: file.name,
                   encryptedBytes,
-                  fileHandle: null,
+                  fileHandle: writableHandle,
                 });
                 return;
               }
@@ -3376,6 +3428,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenMap, surface
             const result = await importFileMutation.mutateAsync({ file, workspaceId: targetWorkspaceId });
             if (!result) return;
             const { document } = result;
+            if (file.name.toLowerCase().endsWith('.omx') && writableHandle) {
+              try {
+                await mapRepository.saveFileHandle(
+                  document.id,
+                  writableHandle,
+                  writableHandle.name || file.name,
+                  document.meta.updatedAt,
+                  meta?.path,
+                );
+                await queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+              } catch {
+                /* optional disk handle link */
+              }
+            }
             setDiscovering(false);
             if (isInStream) remember({ id: document.id, expanded: true });
             onOpenMap(document.id);

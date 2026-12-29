@@ -672,3 +672,128 @@ it('allows picking individual map files alongside folders, saves files scope, an
     vi.unstubAllGlobals();
   }
 });
+
+it('scans folders via showDirectoryPicker when available and forwards relative path + writable file handle', async () => {
+  if (!globalThis.crypto?.subtle) {
+    vi.stubGlobal('crypto', webcrypto);
+  }
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  forgetSearch();
+
+  const makeHandle = (name: string) => {
+    const file = new File([new Uint8Array(bytes)], name, { lastModified: 1700000000000 });
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => Buffer.alloc(bytes.length).fill(bytes).buffer,
+    });
+    return {
+      kind: 'file' as const,
+      name,
+      getFile: vi.fn(async () => file),
+      createWritable: vi.fn(async () => ({ write: vi.fn(), close: vi.fn() })),
+    };
+  };
+
+  const onePlusHandle = makeHandle('OnePlus.omx');
+  const hiddenHandle = makeHandle('secret.omx');
+  const buildHandle = makeHandle('artifact.omx');
+
+  const dirHandle = {
+    kind: 'directory' as const,
+    name: 'MyMaps',
+    entries: async function* () {
+      yield [
+        'Phones',
+        {
+          kind: 'directory' as const,
+          name: 'Phones',
+          entries: async function* () {
+            yield ['OnePlus.omx', onePlusHandle] as const;
+          },
+        },
+      ] as const;
+      yield [
+        '.git',
+        {
+          kind: 'directory' as const,
+          name: '.git',
+          entries: async function* () {
+            yield ['secret.omx', hiddenHandle] as const;
+          },
+        },
+      ] as const;
+      yield [
+        'build',
+        {
+          kind: 'directory' as const,
+          name: 'build',
+          entries: async function* () {
+            yield ['artifact.omx', buildHandle] as const;
+          },
+        },
+      ] as const;
+    },
+  };
+
+  const showDirectoryPicker = vi.fn(async () => dirHandle);
+  vi.stubGlobal('showDirectoryPicker', showDirectoryPicker);
+
+  const el = document.createElement('div');
+  const root = createRoot(el);
+  const saveCopy = vi.fn(async () => 'copy-1');
+  const showCopies = vi.fn(async () => {});
+  const add = vi.fn(async () => {});
+
+  try {
+    await act(async () => {
+      root.render(
+        <DiscoveryDialog
+          maps={[]}
+          accept=".omx,.imx"
+          close={vi.fn()}
+          open={vi.fn()}
+          add={add}
+          saveCopy={saveCopy}
+          showCopies={showCopies}
+        />,
+      );
+    });
+
+    const findButton = (label: string) =>
+      Array.from(el.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+        b.textContent?.includes(label),
+      )!;
+
+    await act(async () => {
+      findButton('Выбрать папку').click();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+
+    expect(showDirectoryPicker).toHaveBeenCalledWith({ mode: 'read' });
+    expect(hiddenHandle.getFile).not.toHaveBeenCalled();
+    expect(buildHandle.getFile).not.toHaveBeenCalled();
+    expect(el.querySelectorAll('.found-star')).toHaveLength(1);
+    expect(el.textContent).toContain('MyMaps/Phones/OnePlus.omx');
+    expect(localStorage.getItem('mindmapix-discovery-last-v1')).not.toContain('"handle"');
+
+    await act(async () => {
+      findButton('Добавить карту').click();
+    });
+    expect(saveCopy).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'OnePlus.omx' }),
+      { path: 'MyMaps/Phones/OnePlus.omx', handle: onePlusHandle },
+    );
+
+    await act(async () => {
+      findButton('Добавить копию и открыть').click();
+    });
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'OnePlus.omx' }),
+      { path: 'MyMaps/Phones/OnePlus.omx', handle: onePlusHandle },
+    );
+  } finally {
+    await act(() => root.unmount());
+    forgetSearch();
+    vi.unstubAllGlobals();
+  }
+});

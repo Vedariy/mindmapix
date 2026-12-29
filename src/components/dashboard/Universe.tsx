@@ -649,6 +649,13 @@ export function Universe({
               }
               pick(m.id);
             }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              if (!expanded || pending || mode === 'link' || mode === 'delete' || mode === 'move') {
+                return;
+              }
+              visit(m.id);
+            }}
           >
             <i />
             <span>
@@ -661,7 +668,8 @@ export function Universe({
       {panelOpen && selected && (
           <div className="uni-panel" ref={panelRef} role="group" aria-label={selected.title}
             style={{ '--star-tint': tone(current) } as React.CSSProperties}
-            onClick={e => e.stopPropagation()}>
+            onClick={e => e.stopPropagation()}
+            onDoubleClick={e => e.stopPropagation()}>
             <div className="uni-detail">
               <strong title={selected.title}>{selected.title}</strong>
               <button aria-label={t('Снять выделение')} title={t('Закрыть')} onClick={() => {
@@ -789,6 +797,7 @@ export function Universe({
               top: point.y + '%',
             }}
             onClick={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
               void submit();

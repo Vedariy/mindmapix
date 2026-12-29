@@ -440,3 +440,60 @@ it('keeps the panel inside the sky and off the selected star at the edges', () =
     }
   }
 });
+
+it('opens a star on double-click without triggering the background create-thought form', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const el = document.createElement('div');
+  const root = createRoot(el);
+  const open = vi.fn();
+  try {
+    await act(() =>
+      root.render(
+        <Universe
+          maps={maps.slice(0, 3)}
+          all={maps.slice(0, 3)}
+          expanded
+          open={open}
+          remove={vi.fn()}
+          home={vi.fn()}
+          library={vi.fn()}
+          create={vi.fn()}
+        />,
+      ),
+    );
+    const field = el.querySelector<HTMLElement>('.uni-field')!;
+    field.getBoundingClientRect = () => ({ width: 1000, height: 500, left: 0, top: 0 }) as DOMRect;
+    const star = el.querySelector<HTMLButtonElement>('[data-map-star="0"]')!;
+
+    // Одиночный клик выделяет звезду и открывает панель; двойной клик по панели не создаёт новую мысль
+    await act(() => {
+      star.click();
+    });
+    const panel = el.querySelector<HTMLElement>('.uni-panel')!;
+    expect(panel).not.toBeNull();
+    await act(() => {
+      panel.dispatchEvent(new MouseEvent('dblclick', { clientX: 200, clientY: 200, button: 0, bubbles: true }));
+    });
+    expect(el.querySelector('.uni-create')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+
+    // Двойной клик по самой звезде открывает карту и не открывает форму создания рядом
+    await act(() => {
+      star.dispatchEvent(new MouseEvent('dblclick', { clientX: 330, clientY: 125, button: 0, bubbles: true }));
+    });
+    expect(open).toHaveBeenCalledExactlyOnceWith('0');
+    expect(el.querySelector('.uni-create')).toBeNull();
+    expect(returning()).toEqual({ id: '0', expanded: true });
+
+    // Двойной клик по пустому пространству по-прежнему открывает форму создания
+    await act(() => {
+      field.dispatchEvent(new MouseEvent('dblclick', { clientX: 120, clientY: 120, button: 0, bubbles: true }));
+    });
+    expect(el.querySelector('.uni-create')).not.toBeNull();
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+    localStorage.removeItem(layoutKey);
+    sessionStorage.removeItem(returnKey);
+  }
+});

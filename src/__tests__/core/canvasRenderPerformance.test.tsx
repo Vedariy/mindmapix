@@ -207,4 +207,145 @@ describe('Производительность рендера холста пр�
     expect(editor.store.state.doc.viewport.zoom).toBeCloseTo(liveDomZoom, 4);
     expect(svg.querySelectorAll('[data-branch-node-id]').length).toBe(16);
   });
+
+  it('перетаскивание ветки через несколько кадров rAF перемещает её точно на дельту курсора без улёта за экран', async () => {
+    vi.useFakeTimers();
+    const doc = createEmptyMapDocument('Drag Accuracy Test');
+    const editor = createEditorStore(doc);
+    const rootId = doc.rootIds[0]!;
+    const branchId = editor.addChildNode(rootId, 'organic', {
+      text: 'Тестовая ветвь',
+      startEdit: false,
+    })!;
+
+    await act(async () => {
+      root.render(
+        <MindMapCanvas
+          editor={editor}
+          spacePressed={false}
+          onOpenInspectorTab={() => {}}
+        />,
+      );
+    });
+
+    const branchGroup = container.querySelector<SVGGElement>(
+      `[data-branch-node-id="${branchId}"]`,
+    )!;
+    expect(branchGroup).not.toBeNull();
+    const branchPath = branchGroup.querySelector('path[stroke="transparent"]')!;
+    expect(branchPath).not.toBeNull();
+
+    const startNode = editor.store.state.doc.nodes[branchId]!;
+    const startX = startNode.geometry.x;
+    const startY = startNode.geometry.y;
+    const zoom = editor.store.state.doc.viewport.zoom;
+
+    // 1. pointerdown на ветке
+    await act(async () => {
+      branchPath.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 300,
+          clientY: 200,
+        }),
+      );
+    });
+
+    // 2. Серия из 5 кадров перетаскивания (по 10px вправо и 6px вниз за кадр -> итого +50px, +30px)
+    // После каждого кадра срабатывает rAF -> editor.moveNodesBy -> ререндер MindMapCanvas.
+    // Регрессия: ранее dragStateRef.current сбрасывался на устаревший dragState при ререндере,
+    // и каждый кадр повторно прибавлял смещение от 1-го шага, унося ветвь за пределы экрана.
+    const steps = [
+      { x: 310, y: 206 },
+      { x: 320, y: 212 },
+      { x: 330, y: 218 },
+      { x: 340, y: 224 },
+      { x: 350, y: 230 },
+    ];
+    for (const pt of steps) {
+      await act(async () => {
+        window.dispatchEvent(
+          new MouseEvent('pointermove', {
+            bubbles: true,
+            cancelable: true,
+            clientX: pt.x,
+            clientY: pt.y,
+          }),
+        );
+        vi.advanceTimersByTime(20);
+      });
+    }
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointerup', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 350,
+          clientY: 230,
+        }),
+      );
+    });
+
+    const endNode = editor.store.state.doc.nodes[branchId]!;
+    expect(endNode.geometry.x - startX).toBeCloseTo(50 / zoom, 3);
+    expect(endNode.geometry.y - startY).toBeCloseTo(30 / zoom, 3);
+  });
+
+  it('панорамирование фона (bgPan) не прыгает при постороннем ререндере в середине жеста', async () => {
+    vi.useFakeTimers();
+    const { editor, topIds } = buildLargeTestEditor(2, 1);
+
+    await act(async () => {
+      root.render(
+        <MindMapCanvas
+          editor={editor}
+          spacePressed={false}
+          onOpenInspectorTab={() => {}}
+        />,
+      );
+    });
+
+    const svg = container.querySelector('svg.canvas-stage')!;
+    const vp0 = { ...editor.store.state.doc.viewport };
+
+    await act(async () => {
+      svg.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: 100,
+          clientY: 100,
+        }),
+      );
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 120, clientY: 110 }),
+      );
+      window.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 150, clientY: 125 }),
+      );
+      // Провоцируем ререндер MindMapCanvas в середине bgPan
+      editor.setHoveredNode(topIds[0]!);
+      vi.advanceTimersByTime(20);
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MouseEvent('pointermove', { bubbles: true, clientX: 170, clientY: 135 }),
+      );
+      window.dispatchEvent(
+        new MouseEvent('pointerup', { bubbles: true, clientX: 170, clientY: 135 }),
+      );
+    });
+
+    const vp1 = editor.store.state.doc.viewport;
+    expect(vp1.x - vp0.x).toBeCloseTo(70, 3);
+    expect(vp1.y - vp0.y).toBeCloseTo(35, 3);
+  });
 });

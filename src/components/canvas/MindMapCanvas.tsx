@@ -610,9 +610,21 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     getPinnedGizmoSnapshot,
     getPinnedGizmoSnapshot,
   );
-  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [dragState, setDragStateRaw] = useState<DragState | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
-  dragStateRef.current = dragState;
+  const setDragState = useCallback(
+    (next: DragState | null | ((prev: DragState | null) => DragState | null)) => {
+      if (typeof next === 'function') {
+        const resolved = next(dragStateRef.current);
+        dragStateRef.current = resolved;
+        setDragStateRaw(resolved);
+      } else {
+        dragStateRef.current = next;
+        setDragStateRaw(next);
+      }
+    },
+    [],
+  );
   const branchGeomCacheRef = useRef<BranchRenderGeometryCache | null>(null);
   if (!branchGeomCacheRef.current) {
     branchGeomCacheRef.current = new BranchRenderGeometryCache();
@@ -1501,7 +1513,6 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     if (!isDraggingActive) return;
 
     const commitDragState = (next: DragState | null) => {
-      dragStateRef.current = next;
       setDragState(next);
     };
 
@@ -1682,6 +1693,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         const visualDragStateChanged =
           !dragState.moved ||
           dragState.shiftCloneFree ||
+          needAltDrop ||
           dragState.altPressed !== e.altKey ||
           dragState.hitNodeId !== hitNodeId ||
           dragState.freeDropTargetId !== freeDropTargetId ||

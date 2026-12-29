@@ -112,7 +112,7 @@ export async function scanMaps(
     const path = file.webkitRelativePath || file.name;
     const folder = path.substring(0, path.lastIndexOf('/'));
     if (!includeService && folder.split('/').some(isServiceFolder)) continue;
-    folders.add(folder);
+    if (folder) folders.add(folder);
     progress.folders = folders.size;
     if (!candidate(file.name) || !supported(file.name)) continue;
     progress.checked++;

@@ -573,3 +573,102 @@ it('auto-verifies a selected star from a saved snapshot and adds it without resc
     vi.unstubAllGlobals();
   }
 });
+
+it('allows picking individual map files alongside folders, saves files scope, and handles unsupported files', async () => {
+  if (!globalThis.crypto?.subtle) {
+    vi.stubGlobal('crypto', webcrypto);
+  }
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  forgetSearch();
+  const el = document.createElement('div');
+  const root = createRoot(el);
+  const saveCopy = vi.fn(async () => 'imported-single-1');
+  const showCopies = vi.fn(async () => {});
+  const add = vi.fn(async () => {});
+
+  const makeMockFile = (name: string, payload: Uint8Array) => {
+    const copy = new Uint8Array(payload);
+    const file = new File([copy], name, { lastModified: Date.now() });
+    Object.defineProperty(file, 'arrayBuffer', {
+      value: async () => Buffer.alloc(payload.length).fill(payload).buffer,
+    });
+    return file;
+  };
+
+  try {
+    await act(async () => {
+      root.render(
+        <DiscoveryDialog
+          maps={[]}
+          accept=".omx,.imx,.json,.zip"
+          close={vi.fn()}
+          open={vi.fn()}
+          add={add}
+          saveCopy={saveCopy}
+          showCopies={showCopies}
+        />,
+      );
+    });
+
+    const inputs = Array.from(el.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+    expect(inputs).toHaveLength(2);
+    const folderInput = inputs.find((i) => i.hasAttribute('webkitdirectory'))!;
+    const fileInput = inputs.find((i) => !i.hasAttribute('webkitdirectory'))!;
+    expect(folderInput).toBeTruthy();
+    expect(fileInput).toBeTruthy();
+    expect(fileInput.getAttribute('accept')).toBe('.omx,.imx,.json,.zip');
+    expect(fileInput.multiple).toBe(true);
+
+    const fileClickSpy = vi.spyOn(fileInput, 'click').mockImplementation(() => {});
+    const folderClickSpy = vi.spyOn(folderInput, 'click').mockImplementation(() => {});
+
+    const findButton = (label: string) =>
+      Array.from(el.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+        b.textContent?.includes(label),
+      )!;
+
+    await act(async () => findButton('Выбрать папку').click());
+    expect(folderClickSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => findButton('Выбрать файл').click());
+    expect(fileClickSpy).toHaveBeenCalledTimes(1);
+
+    // Загружаем отдельный валидный файл .omx (без webkitRelativePath)
+    const validFile = makeMockFile('Море.omx', bytes);
+    Object.defineProperty(fileInput, 'files', { value: [validFile], configurable: true });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(el.querySelectorAll('.found-star')).toHaveLength(1);
+    expect(el.querySelector('.discover-detail h3')?.textContent).toBe('Море');
+    expect(el.querySelector('.last-scan small')?.textContent).toContain('Выбранные файлы');
+    expect(lastSearch()?.scope).toBe('files');
+    expect(lastSearch()?.progress.folders).toBe(0);
+
+    // «Обновить» для снимка из файлов снова открывает файловый пикер
+    await act(async () => findButton('Обновить').click());
+    expect(fileClickSpy).toHaveBeenCalledTimes(2);
+
+    // Добавление выбранного файла работает без ошибок
+    await act(async () => findButton('Добавить карту').click());
+    expect(saveCopy).toHaveBeenCalledTimes(1);
+    expect(showCopies).toHaveBeenCalledWith(new Map([['imported-single-1', '']]));
+
+    // Выбор неподдерживаемого файла показывает понятное сообщение
+    const badFile = makeMockFile('random.json', strToU8('{"hello":"world"}'));
+    Object.defineProperty(fileInput, 'files', { value: [badFile], configurable: true });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(el.querySelectorAll('.found-star')).toHaveLength(0);
+    expect(el.textContent).toContain('Выбранный файл не является поддерживаемой картой');
+  } finally {
+    await act(() => root.unmount());
+    forgetSearch();
+    vi.unstubAllGlobals();
+  }
+});

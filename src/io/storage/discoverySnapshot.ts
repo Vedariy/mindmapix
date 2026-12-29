@@ -4,10 +4,12 @@ import type { FoundMap, ScanProgress } from './discovery';
 export type Snapshot = {
   files: FoundMap[];
   progress: ScanProgress;
-  scope: 'home' | 'computer' | 'picker';
+  scope: 'home' | 'computer' | 'picker' | 'files';
   time: number;
   includeService: boolean;
 };
+const isDiskScope = (scope: Snapshot['scope']): scope is 'home' | 'computer' =>
+  scope === 'home' || scope === 'computer';
 const key = 'mindmapix-discovery-last-v1';
 // File references and temporary server capabilities never go into localStorage.
 let current: Snapshot | undefined;
@@ -18,7 +20,7 @@ export function rememberSearch(snapshot: Snapshot) {
   try {
     localStorage.setItem(key, JSON.stringify({ ...snapshot, files }));
     // Bind short-lived tickets to this tab and to these exact paths.
-    if (snapshot.scope === 'picker' || !snapshot.files.some((f) => f.ticket)) {
+    if (!isDiskScope(snapshot.scope) || !snapshot.files.some((f) => f.ticket)) {
       sessionStorage.removeItem(key);
     } else {
       sessionStorage.setItem(
@@ -36,7 +38,7 @@ export function rememberSearch(snapshot: Snapshot) {
         }),
       );
     }
-    if (snapshot.scope !== 'picker') current = undefined;
+    if (isDiskScope(snapshot.scope)) current = undefined;
     return true;
   } catch {
     return false;
@@ -49,7 +51,7 @@ export function lastSearch(): Snapshot | undefined {
     if (current && (!data || current.time >= data.time)) return current;
     if (
       data?.progress?.done &&
-      ['home', 'computer', 'picker'].includes(data.scope) &&
+      ['home', 'computer', 'picker', 'files'].includes(data.scope) &&
       Array.isArray(data.files) &&
       data.files.every(
         (f: FoundMap) =>
@@ -68,7 +70,7 @@ export function lastSearch(): Snapshot | undefined {
         const freshAt = typeof session?.grantedAt === 'number' ? session.grantedAt : data.time;
         if (
           session?.time === data.time &&
-          data.scope !== 'picker' &&
+          isDiskScope(data.scope) &&
           Date.now() - freshAt < 1800000
         ) {
           for (const [index, file] of data.files.entries()) {

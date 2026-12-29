@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Radar, FolderOpen, HardDrive, X, Square, House } from 'lucide-react';
+import { Radar, FolderOpen, FileUp, HardDrive, X, Square, House } from 'lucide-react';
 import { useLanguage } from '../../core/model/interfaceLanguage';
 import type { MapSummary } from '../../core/model/types';
 import {
@@ -51,7 +51,8 @@ export function DiscoveryDialog({
 }: Props) {
   const { t, format, locale } = useLanguage();
   const ref = useRef<HTMLDialogElement>(null),
-    picker = useRef<HTMLInputElement>(null);
+    picker = useRef<HTMLInputElement>(null),
+    filePicker = useRef<HTMLInputElement>(null);
   const run = useRef<AbortController | null>(null);
   const verifyRun = useRef<AbortController | null>(null);
   const [snapshot, setSnapshot] = useState(() => {
@@ -133,7 +134,9 @@ export function DiscoveryDialog({
   const file =
     group?.copies.find((c) => c.path === selectedPath && matching.has(c.path)) ??
     group?.copies.find((c) => matching.has(c.path));
-  const canVerify = local && !!snapshot && snapshot.scope !== 'picker';
+  const isDiskScope = (scope: Snapshot['scope']): scope is 'home' | 'computer' =>
+    scope === 'home' || scope === 'computer';
+  const canVerify = local && !!snapshot && isDiskScope(snapshot.scope);
   const hasFullScanTickets = status === 'done' && scanned.some((f) => f.ticket && !f.verifiedOnly);
   const fileState = file ? verification[file.path] : undefined;
   const verifying = fileState === 'checking';
@@ -156,7 +159,7 @@ export function DiscoveryDialog({
   const verifyStar = useCallback(
     async (target: FoundMap, signal?: AbortSignal): Promise<FoundMap | null> => {
       const snap = snapshotRef.current;
-      if (!snap || snap.scope === 'picker' || !local) return null;
+      if (!snap || !isDiskScope(snap.scope) || !local) return null;
       setVerifyState(target.path, 'checking');
       try {
         const result = await verifyFound(target, snap.scope, snap.includeService, signal);
@@ -195,7 +198,7 @@ export function DiscoveryDialog({
     (target: FoundMap) => {
       setSelectedPath(target.path);
       const snap = snapshotRef.current;
-      if (!local || busy || target.file || target.ticket || !snap || snap.scope === 'picker')
+      if (!local || busy || target.file || target.ticket || !snap || !isDiskScope(snap.scope))
         return;
       verifyRun.current?.abort();
       const controller = new AbortController();
@@ -273,7 +276,7 @@ export function DiscoveryDialog({
     run.current?.abort();
     restorePrevious();
   }
-  async function start(source: ScanSource) {
+  async function start(source: ScanSource, pickerScope: 'picker' | 'files' = 'picker') {
     run.current?.abort();
     verifyRun.current?.abort();
     const controller = new AbortController();
@@ -306,7 +309,7 @@ export function DiscoveryDialog({
               progress: stats,
               time: Date.now(),
               includeService,
-              scope: typeof source === 'string' ? source : 'picker',
+              scope: typeof source === 'string' ? source : pickerScope,
             });
           if (received !== next.length || stats.done) {
             received = next.length;
@@ -524,7 +527,19 @@ export function DiscoveryDialog({
               onChange={(e) => {
                 const batch = Array.from(e.target.files ?? []);
                 e.target.value = '';
-                if (batch.length) void start(batch);
+                if (batch.length) void start(batch, 'picker');
+              }}
+            />
+            <input
+              hidden
+              type="file"
+              multiple
+              accept={accept}
+              ref={filePicker}
+              onChange={(e) => {
+                const batch = Array.from(e.target.files ?? []);
+                e.target.value = '';
+                if (batch.length) void start(batch, 'files');
               }}
             />
             {busy ? (
@@ -535,6 +550,9 @@ export function DiscoveryDialog({
               <>
                 <button disabled={importing} onClick={() => picker.current?.click()}>
                   <FolderOpen /> {t('Выбрать папку')}
+                </button>
+                <button disabled={importing} onClick={() => filePicker.current?.click()}>
+                  <FileUp /> {t('Выбрать файл')}
                 </button>
                 {local && (
                   <>
@@ -556,16 +574,20 @@ export function DiscoveryDialog({
                   ? t('Домашняя папка')
                   : snapshot.scope === 'computer'
                     ? t('Все диски')
-                    : t('Выбранная папка')}{' '}
+                    : snapshot.scope === 'files'
+                      ? t('Выбранные файлы')
+                      : t('Выбранная папка')}{' '}
                 · {new Date(snapshot.time).toLocaleString(locale)}
               </small>
               <div className="discover-actions">
                 <button
-                  disabled={importing || (snapshot.scope !== 'picker' && !local)}
+                  disabled={importing || (isDiskScope(snapshot.scope) && !local)}
                   onClick={() =>
                     snapshot.scope === 'picker'
                       ? picker.current?.click()
-                      : void start(snapshot.scope)
+                      : snapshot.scope === 'files'
+                        ? filePicker.current?.click()
+                        : void start(snapshot.scope)
                   }
                 >
                   {t('Обновить')}
@@ -682,7 +704,9 @@ export function DiscoveryDialog({
                 ? t('Нет совпадений')
                 : scanned.length
                   ? t('Все найденные карты скрыты.')
-                  : t('В доступных папках карт не найдено')}
+                  : snapshot?.scope === 'files'
+                    ? t('Выбранный файл не является поддерживаемой картой')
+                    : t('В доступных папках карт не найдено')}
             </p>
           )}
           <small>

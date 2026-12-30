@@ -36,6 +36,7 @@ interface NodeContextPopupProps {
   onStartConnectRelationship: (sourceNodeId: string) => void;
   onOpenInspectorTab: (tab: 'style' | 'content') => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
+  onOpenSendToMap?: (nodeIds: string[]) => void;
 }
 
 export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
@@ -49,6 +50,7 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
   onStartConnectRelationship,
   onOpenInspectorTab,
   onOpenAttachedFiles,
+  onOpenSendToMap,
 }) => {
   const { t, format } = useLanguage();
   const [subPanel, setSubPanel] = useState<'none' | 'brush' | 'attachments'>('none');
@@ -560,6 +562,34 @@ export const NodeContextPopup: React.FC<NodeContextPopupProps> = ({
             >
               {t('📝 Заметка / 🔗 Ссылка / 🖼️ Картинка')}
             </button>
+            {!isLocked && node.childrenIds.length > 0 && (
+              <button
+                type="button"
+                className="popup-chip"
+                data-testid="popup-fold-children-to-note"
+                title={t('Свернуть подветки в заметку')}
+                onClick={() => {
+                  editor.foldChildrenIntoNote(node.id);
+                  onClose();
+                }}
+              >
+                {t('📥 Подветки → заметка')}
+              </button>
+            )}
+            {onOpenSendToMap && (
+              <button
+                type="button"
+                className="popup-chip"
+                data-testid="popup-send-to-map"
+                title={t('Отправить узлы в другую карту')}
+                onClick={() => {
+                  onOpenSendToMap([node.id]);
+                  onClose();
+                }}
+              >
+                {t('↗ Отправить в карту…')}
+              </button>
+            )}
           </div>
         </div>
       )}

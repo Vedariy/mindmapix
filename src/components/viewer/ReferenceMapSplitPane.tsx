@@ -1,14 +1,50 @@
 // SPDX-License-Identifier: MIT
 
-import { ArrowUpRight, Maximize2, Minus, Plus, Sprout, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Columns2,
+  GripVertical,
+  Maximize2,
+  Minus,
+  Plus,
+  Sprout,
+  X,
+} from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { computeBoxDimensions, computeCentralDimensions } from '../../core/geometry/textLayout';
 import { getNodeContent, resolveContentDisplaySummary } from '../../core/model/content';
-import { getVisibleNodeIds, resolveEffectiveMapTitle } from '../../core/model/document';
-import type { MapDocument, MindNode } from '../../core/model/types';
-import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
+import {
+  getVisibleNodeIds,
+  isFreeRootNode,
+  resolveEffectiveMapTitle,
+} from '../../core/model/document';
 import { useLanguage } from '../../core/model/interfaceLanguage';
+import { groupSubmapCandidatesByWorkspace } from '../../core/model/submap';
+import {
+  extractSubtreePacket,
+  graftPacketIntoDocumentInPlace,
+  removeMovedNodesFromDocumentInPlace,
+} from '../../core/model/subtreeTransfer';
+import {
+  DEFAULT_WORKSPACE_ID,
+  type MapDocument,
+  type MapSummary,
+  type MindNode,
+  type Workspace,
+} from '../../core/model/types';
+import type { EditorController } from '../../core/store/editorStore';
+import { renderStandaloneSvg } from '../../io/exporters/svgExporter';
+import {
+  SUBTREE_TRANSFER_MIME,
+  consumeCutPacketSource,
+  readPacketByIdFromCrossMapClipboard,
+  writeSubtreeToCrossMapClipboard,
+} from '../../io/storage/crossMapClipboard';
+import { isEphemeralMap } from '../../io/storage/ephemeralVaultSession';
 import { mapRepository } from '../../io/storage/mapRepository';
+import { ensurePacketAssetsInTargetMap } from '../../io/storage/transferAssetSync';
 import { MindMapixBrandMark } from '../common/MindMapixBrandMark';
 import type { ReferenceMapSplitRequest } from '../horizon/RootsPopover';
 
@@ -18,6 +54,11 @@ export interface ReferenceMapSplitPaneProps {
   onPlantNodeAsSeed: (params: { text: string; notesHtml?: string }) => void;
   onOpenFullMap: (mapId: string, focusNodeId?: string) => void;
   onClose: () => void;
+  activeEditor?: EditorController;
+  availableMaps?: MapSummary[];
+  workspaces?: Workspace[];
+  onSwitchReferenceMap?: (targetMapId: string) => void;
+  onSourceMapSaved?: (savedMapId: string) => void;
 }
 
 function parseSvgViewBox(svgMarkup: string): {
@@ -46,6 +87,11 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
   onPlantNodeAsSeed,
   onOpenFullMap,
   onClose,
+  activeEditor,
+  availableMaps = [],
+  workspaces = [],
+  onSwitchReferenceMap,
+  onSourceMapSaved,
 }) => {
   const { t, format } = useLanguage();
   const [loading, setLoading] = useState(true);
@@ -54,7 +100,19 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(
     request.highlightNodeIds[0] ?? null,
   );
+  const [dropHoverNodeId, setDropHoverNodeId] = useState<string | null>(null);
+  const [dropActive, setDropActive] = useState(false);
+  const [includeSubtree, setIncludeSubtree] = useState(true);
+  const [transferMode, setTransferMode] = useState<'copy' | 'move'>('copy');
   const [plantedFeedback, setPlantedFeedback] = useState<string | null>(null);
+  const [, setActiveEditorTick] = useState(0);
+
+  useEffect(() => {
+    if (!activeEditor) return;
+    return activeEditor.store.subscribe(() => {
+      setActiveEditorTick((n) => n + 1);
+    });
+  }, [activeEditor]);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -66,6 +124,11 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
     initX: number;
     initY: number;
   } | null>(null);
+
+  const showFeedback = useCallback((msg: string) => {
+    setPlantedFeedback(msg);
+    window.setTimeout(() => setPlantedFeedback((cur) => (cur === msg ? null : cur)), 2400);
+  }, []);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -106,7 +169,6 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
   const rendered = useMemo(() => {
     if (!sourceDoc) return null;
     const rawSvg = renderStandaloneSvg(sourceDoc, assetBlobs);
-    // Убираем фиксированные width/height у корневого <svg>, чтобы он идеально заполнял 100% viewBox-слоя
     const fluidSvg = rawSvg
       .replace(/<\?xml[^>]*\?>\s*/i, '')
       .replace(/\swidth="\d+"\sheight="\d+"/, ' width="100%" height="100%"');
@@ -137,17 +199,152 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
     setPan({ x: 0, y: 0 });
   }, []);
 
-  const handlePlantSelected = () => {
-    if (!selectedNode) return;
-    onPlantNodeAsSeed({
-      text: selectedNodeText,
-      notesHtml: selectedNode.attachments.notesHtml,
+  const activeDoc = activeEditor?.store.state.doc ?? null;
+  const activeSelectedIds = useMemo(() => {
+    if (!activeEditor) return [];
+    const st = activeEditor.store.state;
+    if (st.selectedNodeIds.length > 0) return st.selectedNodeIds;
+    return st.selectedNodeId ? [st.selectedNodeId] : [];
+  }, [activeEditor, activeEditor?.store.state.selectedNodeId, activeEditor?.store.state.selectedNodeIds]);
+
+  const isActiveSafeMode = activeDoc ? isEphemeralMap(activeDoc.id) : false;
+
+  const mapGroups = useMemo(() => {
+    if (!activeDoc || availableMaps.length === 0) return [];
+    return groupSubmapCandidatesByWorkspace({
+      maps: availableMaps,
+      currentMapId: activeDoc.id,
+      currentWorkspaceId: activeDoc.meta.workspaceId ?? DEFAULT_WORKSPACE_ID,
+      workspaces,
     });
-    setPlantedFeedback(format('Высажено: «{text}»', { text: selectedNodeText.slice(0, 32) }));
-    window.setTimeout(() => setPlantedFeedback(null), 2200);
+  }, [activeDoc, availableMaps, workspaces]);
+
+  // Перенос Справа -> Налево (в активную левую карту)
+  const handleTransferRightToLeft = async () => {
+    if (!selectedNode || !sourceDoc) return;
+    if (!activeEditor || !activeDoc) {
+      onPlantNodeAsSeed({
+        text: selectedNodeText,
+        notesHtml: selectedNode.attachments.notesHtml,
+      });
+      showFeedback(format('Высажено: «{text}»', { text: selectedNodeText.slice(0, 32) }));
+      return;
+    }
+
+    const packet = extractSubtreePacket(sourceDoc, [selectedNode.id], {
+      includeSubtree,
+      mode: transferMode,
+      recordLineage: true,
+    });
+    if (!packet) return;
+
+    await ensurePacketAssetsInTargetMap({
+      packet,
+      targetMapId: activeDoc.id,
+      sourceAssetBlobs: assetBlobs,
+      persistToStorage: !isActiveSafeMode,
+    });
+
+    const leftPrimaryId = activeEditor.store.state.selectedNodeId;
+    const leftTarget =
+      leftPrimaryId &&
+      activeDoc.nodes[leftPrimaryId] &&
+      !activeDoc.nodes[leftPrimaryId]!.locked &&
+      !isFreeRootNode(activeDoc, leftPrimaryId)
+        ? leftPrimaryId
+        : null;
+
+    const grafted = activeEditor.graftSubtreePacket(
+      packet,
+      leftTarget
+        ? { kind: 'child', parentId: leftTarget }
+        : { kind: 'free', worldPoint: { x: 280, y: -40 } },
+      { recordLineage: true },
+    );
+
+    if (transferMode === 'move' && grafted.createdRootIds.length > 0 && !isActiveSafeMode) {
+      const nextSource: MapDocument = JSON.parse(JSON.stringify(sourceDoc));
+      const removed = removeMovedNodesFromDocumentInPlace(nextSource, [selectedNode.id], {
+        includeSubtree,
+      });
+      if (removed.removedCount > 0) {
+        await mapRepository.saveMap(nextSource);
+        setSourceDoc(nextSource);
+        setSelectedNodeId(nextSource.rootIds[0] ?? null);
+        onSourceMapSaved?.(nextSource.id);
+      }
+    }
+
+    showFeedback(format('Высажено: «{text}»', { text: selectedNodeText.slice(0, 32) }));
+  };
+
+  // Перенос Слева -> Направо (из активной левой карты в открытую правую)
+  const applyPacketIntoReferenceMap = async (
+    packet: NonNullable<ReturnType<typeof extractSubtreePacket>>,
+    targetRefNodeId: string | null,
+    overrideMode?: 'copy' | 'move',
+  ) => {
+    if (!sourceDoc || isActiveSafeMode) return;
+    const effectiveMode = overrideMode ?? packet.mode;
+    const copiedBlobs = await ensurePacketAssetsInTargetMap({
+      packet,
+      targetMapId: sourceDoc.id,
+      persistToStorage: true,
+    });
+
+    const nextSource: MapDocument = JSON.parse(JSON.stringify(sourceDoc));
+    const validParent =
+      targetRefNodeId &&
+      nextSource.nodes[targetRefNodeId] &&
+      !nextSource.nodes[targetRefNodeId]!.locked &&
+      !isFreeRootNode(nextSource, targetRefNodeId)
+        ? targetRefNodeId
+        : null;
+
+    const grafted = graftPacketIntoDocumentInPlace(
+      nextSource,
+      packet,
+      validParent
+        ? { kind: 'child', parentId: validParent }
+        : { kind: 'free', worldPoint: { x: 260, y: 0 } },
+      { recordLineage: true },
+    );
+    if (grafted.createdRootIds.length === 0) return;
+
+    await mapRepository.saveMap(nextSource, copiedBlobs);
+    if (Object.keys(copiedBlobs).length > 0) {
+      setAssetBlobs((prev) => ({ ...prev, ...copiedBlobs }));
+    }
+    setSourceDoc(nextSource);
+    setSelectedNodeId(grafted.createdRootIds[0] ?? selectedNodeId);
+    onSourceMapSaved?.(nextSource.id);
+
+    if (effectiveMode === 'move') {
+      await consumeCutPacketSource(
+        { ...packet, mode: 'move' },
+        { activeEditor },
+      );
+    }
+
+    showFeedback(
+      format('Перенесено сюда узлов: {count}', { count: grafted.allCreatedIds.length }),
+    );
+  };
+
+  const handleTransferLeftToRight = async () => {
+    if (!activeEditor || !activeDoc || !sourceDoc || activeSelectedIds.length === 0) return;
+    if (isActiveSafeMode) return;
+    const packet = extractSubtreePacket(activeDoc, activeSelectedIds, {
+      includeSubtree,
+      mode: transferMode,
+      recordLineage: true,
+    });
+    if (!packet) return;
+    await applyPacketIntoReferenceMap(packet, selectedNodeId, transferMode);
   };
 
   const isPortalMode = request.mode === 'portal';
+  const isTransferMode = request.mode === 'transfer';
   const title = sourceDoc
     ? resolveEffectiveMapTitle(sourceDoc)
     : (request.sourceMapTitle ?? (isPortalMode ? t('Подкарта') : t('Карта-источник')));
@@ -156,7 +353,7 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
     <aside
       className="file-preview-split-pane reference-map-split-pane"
       data-testid="reference-map-split-pane"
-      data-split-mode={isPortalMode ? 'portal' : 'roots'}
+      data-split-mode={isPortalMode ? 'portal' : isTransferMode ? 'transfer' : 'roots'}
       style={{ width: `${widthPercent}%` }}
       aria-label={
         isPortalMode
@@ -167,15 +364,47 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
       <header className="fp-header">
         <div className="fp-header-main">
           <div className="fp-header-icon" style={{ color: '#10b981' }}>
-            {isPortalMode ? <MindMapixBrandMark size={18} /> : <Sprout size={16} />}
+            {isPortalMode ? (
+              <MindMapixBrandMark size={18} />
+            ) : isTransferMode ? (
+              <Columns2 size={16} />
+            ) : (
+              <Sprout size={16} />
+            )}
           </div>
           <div className="fp-header-titles">
-            <div className="fp-header-filename" title={title}>
-              {title}
-            </div>
+            {onSwitchReferenceMap && mapGroups.length > 0 ? (
+              <select
+                className="input reference-map-switcher"
+                aria-label={t('Выбрать карту справа')}
+                data-testid="reference-map-switcher"
+                value={request.sourceMapId}
+                onChange={(e) => {
+                  if (e.target.value) onSwitchReferenceMap(e.target.value);
+                }}
+              >
+                {mapGroups.map((group) => (
+                  <optgroup key={group.workspaceId} label={group.workspaceName}>
+                    {group.maps.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.title}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            ) : (
+              <div className="fp-header-filename" title={title}>
+                {title}
+              </div>
+            )}
             <div className="fp-header-meta">
               <span className="badge" style={{ background: 'rgba(16,185,129,0.14)', color: '#10b981' }}>
-                {isPortalMode ? t('Портал · Просмотр') : t('Корни · Read-Only')}
+                {isPortalMode
+                  ? t('Портал · Просмотр')
+                  : isTransferMode
+                    ? t('Сплит · Перенос')
+                    : t('Корни · Read-Only')}
               </span>
               {request.workspaceName && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -255,6 +484,46 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
           flexDirection: 'column',
           background: sourceDoc?.settings.backgroundColor ?? 'var(--surface-canvas)',
         }}
+        onDragOver={(e) => {
+          if (isActiveSafeMode) return;
+          const types = Array.from(e.dataTransfer?.types ?? []);
+          if (!types.includes(SUBTREE_TRANSFER_MIME)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = e.altKey ? 'move' : 'copy';
+          setDropActive(true);
+          const hitEl =
+            typeof document.elementFromPoint === 'function'
+              ? document.elementFromPoint(e.clientX, e.clientY)
+              : (e.target as Element | null);
+          const refHit = hitEl?.closest?.('[data-ref-node-hit]')?.getAttribute('data-ref-node-hit') ?? null;
+          setDropHoverNodeId(refHit);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setDropActive(false);
+            setDropHoverNodeId(null);
+          }
+        }}
+        onDrop={(e) => {
+          const packetId = e.dataTransfer?.getData(SUBTREE_TRANSFER_MIME)?.trim() || '';
+          const hovered = dropHoverNodeId;
+          setDropActive(false);
+          setDropHoverNodeId(null);
+          if (!packetId || isActiveSafeMode) return;
+          const packet = readPacketByIdFromCrossMapClipboard(packetId);
+          if (!packet) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const hitAttr =
+            (e.target as Element | null)
+              ?.closest?.('[data-ref-node-hit]')
+              ?.getAttribute('data-ref-node-hit') ?? hovered;
+          void applyPacketIntoReferenceMap(
+            packet,
+            hitAttr,
+            e.altKey ? 'move' : packet.mode,
+          );
+        }}
       >
         {loading ? (
           <div className="fp-viewer-empty">{t('Загрузка карты-источника…')}</div>
@@ -264,6 +533,16 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
           </div>
         ) : (
           <>
+            {dropActive && (
+              <div className="reference-map-drop-banner" data-testid="reference-map-drop-banner">
+                {dropHoverNodeId && sourceDoc.nodes[dropHoverNodeId]
+                  ? format('Отпустите, чтобы привить к «{name}»', {
+                      name: (sourceDoc.nodes[dropHoverNodeId]!.text || t('Ветка')).slice(0, 28),
+                    })
+                  : t('Отпустите, чтобы высадить свободным узлом в эту карту')}
+              </div>
+            )}
+
             <div
               ref={viewportRef}
               className="reference-map-viewport"
@@ -340,6 +619,7 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
                     if (!node) return null;
                     const isRootHighlight = highlightSet.has(nid);
                     const isSelected = selectedNodeId === nid;
+                    const isDropHover = dropHoverNodeId === nid;
 
                     let w = 130;
                     let h = 42;
@@ -369,15 +649,19 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
                             opacity={0.92}
                           />
                         )}
-                        {isSelected && (
+                        {(isSelected || isDropHover) && (
                           <rect
                             x={node.geometry.x - w / 2 - 4}
                             y={node.geometry.y - h / 2 - 4}
                             width={w + 8}
                             height={h + 8}
                             rx={14}
-                            fill="rgba(56, 189, 248, 0.12)"
-                            stroke="#38bdf8"
+                            fill={
+                              isDropHover
+                                ? 'rgba(16, 185, 129, 0.22)'
+                                : 'rgba(56, 189, 248, 0.12)'
+                            }
+                            stroke={isDropHover ? '#10b981' : '#38bdf8'}
                             strokeWidth={2.6}
                           />
                         )}
@@ -399,10 +683,10 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
               </div>
             </div>
 
-            {/* Нижняя панель выбранного узла-корня для высадки семенем в активную карту */}
+            {/* Нижняя панель двустороннего переноса и перетаскивания */}
             {selectedNode && (
-              <div className="reference-map-seed-bar">
-                <div style={{ minWidth: 0, flex: 1 }}>
+              <div className="reference-map-seed-bar" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ minWidth: 140, flex: 1 }}>
                   <div
                     style={{
                       display: 'flex',
@@ -445,16 +729,100 @@ export const ReferenceMapSplitPane: React.FC<ReferenceMapSplitPaneProps> = ({
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  style={{ height: 30, fontSize: 12, flexShrink: 0 }}
-                  onClick={handlePlantSelected}
-                  data-testid="plant-reference-seed-btn"
-                >
-                  <Sprout size={13} />
-                  <span>{t('Высадить семенем в карту')}</span>
-                </button>
+                {activeEditor && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`btn fp-mini-btn ${includeSubtree ? 'btn-primary' : ''}`}
+                      data-testid="split-toggle-subtree"
+                      title={t('Переносить выбранный узел вместе со всеми подветками')}
+                      onClick={() => setIncludeSubtree((v) => !v)}
+                    >
+                      <span>{includeSubtree ? t('С подветками') : t('Только узел')}</span>
+                    </button>
+                    {!isActiveSafeMode && (
+                      <button
+                        type="button"
+                        className={`btn fp-mini-btn ${transferMode === 'move' ? 'btn-primary' : ''}`}
+                        data-testid="split-toggle-transfer-mode"
+                        title={t('Копировать или переместить (удалить из исходной карты)')}
+                        onClick={() =>
+                          setTransferMode((m) => (m === 'copy' ? 'move' : 'copy'))
+                        }
+                      >
+                        <span>
+                          {transferMode === 'move' ? t('Переместить') : t('Копировать')}
+                        </span>
+                      </button>
+                    )}
+
+                    <span
+                      className="btn fp-mini-btn"
+                      draggable
+                      data-testid="reference-node-drag-handle"
+                      style={{ cursor: 'grab' }}
+                      title={t('Перетащите этот узел на любую ветку активной карты слева')}
+                      onDragStart={(e) => {
+                        if (!sourceDoc || !selectedNode) {
+                          e.preventDefault();
+                          return;
+                        }
+                        const packet = extractSubtreePacket(sourceDoc, [selectedNode.id], {
+                          includeSubtree,
+                          mode: e.altKey ? 'move' : transferMode,
+                          recordLineage: true,
+                        });
+                        if (!packet) {
+                          e.preventDefault();
+                          return;
+                        }
+                        writeSubtreeToCrossMapClipboard(packet, {
+                          safeMode: isActiveSafeMode,
+                          clipboardData: e.dataTransfer,
+                        });
+                        e.dataTransfer.effectAllowed = 'copyMove';
+                      }}
+                    >
+                      <GripVertical size={12} />
+                      <span>{t('Тянуть ←')}</span>
+                    </span>
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ height: 30, fontSize: 12 }}
+                    onClick={() => void handleTransferRightToLeft()}
+                    data-testid="plant-reference-seed-btn"
+                    title={
+                      activeEditor
+                        ? t('Перенести выбранный справа узел в активную карту слева')
+                        : t('Высадить семенем в карту')
+                    }
+                  >
+                    {activeEditor ? <ArrowLeft size={13} /> : <Sprout size={13} />}
+                    <span>
+                      {activeEditor ? t('В активную карту') : t('Высадить семенем в карту')}
+                    </span>
+                  </button>
+
+                  {activeEditor && !isActiveSafeMode && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ height: 30, fontSize: 12 }}
+                      disabled={activeSelectedIds.length === 0}
+                      onClick={() => void handleTransferLeftToRight()}
+                      data-testid="send-active-to-reference-btn"
+                      title={t('Отправить выделенные слева узлы в эту карту справа')}
+                    >
+                      <span>{t('Сюда из карты')}</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </>

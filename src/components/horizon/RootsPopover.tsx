@@ -14,8 +14,8 @@ export interface ReferenceMapSplitRequest {
   sourceMapId: string;
   sourceMapTitle?: string;
   highlightNodeIds: string[];
-  /** Режим отображения панели: корни пространства (по умолчанию) или портал подкарты */
-  mode?: 'roots' | 'portal';
+  /** Режим отображения панели: корни пространства, портал подкарты или свободный двусторонний перенос */
+  mode?: 'roots' | 'portal' | 'transfer';
   /** Название звезды целевой карты (для межзвёздных порталов) */
   workspaceName?: string;
   /** Цвет звезды целевой карты */

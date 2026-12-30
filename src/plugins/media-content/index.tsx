@@ -1231,6 +1231,7 @@ const MediaNodeInspectorSection: React.FC<{
   if (node.locked) return null;
   const content = getNodeContent(node);
   const markdown = node.attachments.notesFormat === 'markdown';
+  const htmlNote = node.attachments.notesFormat === 'html';
 
   return (
     <div
@@ -1255,7 +1256,13 @@ const MediaNodeInspectorSection: React.FC<{
           className="badge"
           style={{ fontSize: 10.5, padding: '2px 7px', textTransform: 'uppercase' }}
         >
-          {markdown && content.type === 'text' ? 'MD' : content.type === 'link' ? 'Веб-ресурс' : content.type}
+          {htmlNote && content.type === 'text'
+            ? 'HTML'
+            : markdown && content.type === 'text'
+              ? 'MD'
+              : content.type === 'link'
+                ? 'Веб-ресурс'
+                : content.type}
         </span>
       </div>
 
@@ -1331,6 +1338,16 @@ const MediaNodeInspectorSection: React.FC<{
           onClick={() => editor.toggleMarkdownNote(node.id)}
         >
           MD
+        </button>
+        <button
+          type="button"
+          className={htmlNote ? 'btn btn-primary' : 'btn'}
+          style={{ height: 28, padding: '0 8px', fontSize: 11.5 }}
+          aria-pressed={htmlNote}
+          title={htmlNote ? 'Вернуть обычный редактор заметки' : 'Открывать заметку как HTML-страницу'}
+          onClick={() => editor.toggleHtmlNote(node.id)}
+        >
+          HTML
         </button>
       </div>
 

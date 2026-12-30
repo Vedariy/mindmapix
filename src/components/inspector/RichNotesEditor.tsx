@@ -8,6 +8,7 @@ interface RichNotesEditorProps {
   notesHtml: string | undefined;
   onChange: (nextHtml: string) => void;
   disabled?: boolean;
+  headerAction?: React.ReactNode;
 }
 
 function escapeHtmlText(text: string): string {
@@ -57,6 +58,7 @@ export const RichNotesEditor: React.FC<RichNotesEditorProps> = ({
   notesHtml,
   onChange,
   disabled = false,
+  headerAction,
 }) => {
   const { t } = useLanguage();
   const editorRef = useRef<HTMLDivElement | null>(null);
@@ -116,6 +118,7 @@ export const RichNotesEditor: React.FC<RichNotesEditorProps> = ({
       <div className="notes-header-row">
         <span className="field-label">{t('Заметки (Notes)')}</span>
         <div className="notes-toolbar" role="toolbar" aria-label={t('Форматирование заметки')}>
+          {headerAction}
           {!sourceMode && !disabled && (
             <>
               <button

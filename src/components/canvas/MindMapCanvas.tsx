@@ -1,4 +1,15 @@
-import { PasteFormatDialog, markdownFileName } from './PasteFormatDialog';
+import { PasteFormatDialog, type PasteFormatChoice, markdownFileName } from './PasteFormatDialog';
+import { extractHtmlTitle, markdownSource } from '../../core/model/markdownNote';
+import { extractSubtreePacket } from '../../core/model/subtreeTransfer';
+import {
+  SUBTREE_TRANSFER_MIME,
+  consumeCutPacketSource,
+  readPacketByIdFromCrossMapClipboard,
+  readSubtreeFromCrossMapClipboard,
+  writeSubtreeToCrossMapClipboard,
+} from '../../io/storage/crossMapClipboard';
+import { isEphemeralMap } from '../../io/storage/ephemeralVaultSession';
+import { ensurePacketAssetsInTargetMap } from '../../io/storage/transferAssetSync';
 import { useStore } from '@tanstack/react-store';
 import { requestWebResource, resourceAddress } from '../../core/plugins/webResource';
 import { resolveCanvasFolds } from '../../core/model/canvasFolds';
@@ -296,6 +307,9 @@ interface MindMapCanvasProps {
   onPickHorizonRootNode?: (nodeId: string) => boolean;
   onSproutForkVariant?: (parentNodeId: string, variantId: string) => Promise<void> | void;
   onSendNodesToHorizon?: (nodeIds: string[]) => void;
+  onOpenSendToMap?: (nodeIds: string[]) => void;
+  onTransferFeedback?: (message: string) => void;
+  referenceSplitActive?: boolean;
   availableMaps?: import('../../core/model/types').MapSummary[];
 }
 
@@ -572,13 +586,55 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onPickHorizonRootNode,
   onSproutForkVariant,
   onSendNodesToHorizon,
+  onOpenSendToMap,
+  onTransferFeedback,
+  referenceSplitActive = false,
   availableMaps,
 }) => {
   const { t, format } = useLanguage();
+  const [transferDropTargetId, setTransferDropTargetId] = useState<string | null>(null);
   const [pasteChoice, setPasteChoice] = useState<{
     name: string;
-    insert: (format: 'text' | 'markdown') => void;
+    targetNoteLabel?: string;
+    insert: (format: PasteFormatChoice) => void;
   } | null>(null);
+  const [badgePreview, setBadgePreview] = useState<{
+    kind: 'note' | 'files';
+    nodeId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const badgeHoverTimerRef = useRef<number | null>(null);
+  const clearBadgePreview = useCallback(() => {
+    if (badgeHoverTimerRef.current !== null) {
+      window.clearTimeout(badgeHoverTimerRef.current);
+      badgeHoverTimerRef.current = null;
+    }
+    setBadgePreview(null);
+  }, []);
+  const scheduleBadgePreview = useCallback(
+    (kind: 'note' | 'files', nodeId: string, clientX: number, clientY: number) => {
+      if (badgeHoverTimerRef.current !== null) {
+        window.clearTimeout(badgeHoverTimerRef.current);
+      }
+      const rect = containerRef.current?.getBoundingClientRect();
+      const x = rect ? clientX - rect.left : clientX;
+      const y = rect ? clientY - rect.top : clientY;
+      badgeHoverTimerRef.current = window.setTimeout(() => {
+        badgeHoverTimerRef.current = null;
+        setBadgePreview({ kind, nodeId, x, y });
+      }, 220);
+    },
+    [],
+  );
+  useEffect(
+    () => () => {
+      if (badgeHoverTimerRef.current !== null) {
+        window.clearTimeout(badgeHoverTimerRef.current);
+      }
+    },
+    [],
+  );
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const canvasOverlays = useRegisteredCanvasOverlays();
@@ -3058,6 +3114,36 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           : null;
       const pasteWorldPoint = resolvePasteWorldPoint(curDoc);
 
+      // 0. Проверяем кросс-карточный пакет узлов (Cmd/Ctrl+C/X -> Cmd/Ctrl+V)
+      const transferPacket = readSubtreeFromCrossMapClipboard(e.clipboardData);
+      if (transferPacket) {
+        e.preventDefault();
+        const isSafeTarget = isEphemeralMap(curDoc.id);
+        void (async () => {
+          await ensurePacketAssetsInTargetMap({
+            packet: transferPacket,
+            targetMapId: curDoc.id,
+            persistToStorage: !isSafeTarget,
+          });
+          const placement =
+            targetNodeId && !isFreeRootNode(curDoc, targetNodeId)
+              ? ({ kind: 'child', parentId: targetNodeId } as const)
+              : ({ kind: 'free', worldPoint: pasteWorldPoint } as const);
+          const grafted = editor.graftSubtreePacket(transferPacket, placement, {
+            recordLineage: transferPacket.sourceMapId !== curDoc.id,
+          });
+          if (transferPacket.mode === 'move' && grafted.createdRootIds.length > 0) {
+            await consumeCutPacketSource(transferPacket, { activeEditor: editor });
+          }
+          if (grafted.createdRootIds.length > 0) {
+            onTransferFeedback?.(
+              format('Вставлено узлов: {count}', { count: grafted.allCreatedIds.length }),
+            );
+          }
+        })();
+        return;
+      }
+
       const fileHandler = canvasOverlays.find((overlay) => overlay.onCanvasExternalFiles)?.onCanvasExternalFiles;
       const insertFiles = async (files: File[]) => {
         try {
@@ -3135,13 +3221,20 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         });
       };
 
-      if (fileHandler && /[\r\n]/.test(trimmedText)) {
+      const targetNode = targetNodeId ? curDoc.nodes[targetNodeId] : undefined;
+      if ((fileHandler || targetNode) && /[\r\n]/.test(trimmedText)) {
         const name = markdownFileName(rawText);
         setPasteChoice({
           name,
+          targetNoteLabel: targetNode ? (targetNode.text || t('Заметка')) : undefined,
           insert: (format) => {
             if (format === 'text') insertText();
-            else void insertFiles([new File([rawText], name, { type: 'text/markdown' })]);
+            else if (format === 'note' && targetNodeId) {
+              editor.appendMarkdownNote(targetNodeId, rawText);
+              onOpenMarkdownNote?.(targetNodeId);
+            } else if (fileHandler) {
+              void insertFiles([new File([rawText], name, { type: 'text/markdown' })]);
+            }
           },
         });
       } else {
@@ -3149,17 +3242,84 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       }
     };
 
+    const hasNonEmptyDomSelection = (): boolean => {
+      if (typeof window === 'undefined' || typeof window.getSelection !== 'function') return false;
+      const sel = window.getSelection();
+      return Boolean(sel && sel.toString().trim().length > 0);
+    };
+
+    const handleCopyOrCut = (e: ClipboardEvent, mode: 'copy' | 'move') => {
+      if (
+        document.activeElement?.closest('.paste-format') ||
+        isEditableElement(document.activeElement) ||
+        isEditableElement(e.target) ||
+        editor.store.state.editingNodeId ||
+        editor.store.state.editingRelId ||
+        hasNonEmptyDomSelection()
+      ) {
+        return;
+      }
+      const curState = editor.store.state;
+      const ids =
+        curState.selectedNodeIds.length > 0
+          ? curState.selectedNodeIds
+          : curState.selectedNodeId
+            ? [curState.selectedNodeId]
+            : [];
+      if (ids.length === 0) return;
+
+      const packet = extractSubtreePacket(curState.doc, ids, {
+        includeSubtree: true,
+        mode,
+        recordLineage: true,
+      });
+      if (!packet) return;
+      e.preventDefault();
+      writeSubtreeToCrossMapClipboard(packet, {
+        safeMode: isEphemeralMap(curState.doc.id),
+        clipboardData: e.clipboardData,
+      });
+      onTransferFeedback?.(
+        mode === 'move'
+          ? format('Вырезано для переноса: {count}', { count: Object.keys(packet.nodes).length })
+          : format('Скопировано узлов: {count}', { count: Object.keys(packet.nodes).length }),
+      );
+    };
+
+    const onCopy = (e: ClipboardEvent) => handleCopyOrCut(e, 'copy');
+    const onCut = (e: ClipboardEvent) => handleCopyOrCut(e, 'move');
+
+    window.addEventListener('copy', onCopy);
+    window.addEventListener('cut', onCut);
     window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
-  }, [canvasOverlays, editor, isDarkTheme, onOpenAttachedFiles, onOpenInspectorTab]);
+    return () => {
+      window.removeEventListener('copy', onCopy);
+      window.removeEventListener('cut', onCut);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [
+    canvasOverlays,
+    editor,
+    format,
+    isDarkTheme,
+    onOpenAttachedFiles,
+    onOpenInspectorTab,
+    onOpenMarkdownNote,
+    onTransferFeedback,
+    t,
+  ]);
 
   return (
-    <div ref={containerRef} style={{ width: '100%', height: '100%', position: 'relative' }}>
+    <div ref={containerRef} onWheel={clearBadgePreview} style={{ width: '100%', height: '100%', position: 'relative' }}>
       {pasteChoice && (
-        <PasteFormatDialog name={pasteChoice.name} onChoose={(choice) => {
-          setPasteChoice(null);
-          if (choice) pasteChoice.insert(choice);
-        }} />
+        <PasteFormatDialog
+          name={pasteChoice.name}
+          targetNoteLabel={pasteChoice.targetNoteLabel}
+          onChoose={(choice) => {
+            setPasteChoice(null);
+            if (choice) pasteChoice.insert(choice);
+          }}
+        />
       )}
       <svg
         ref={svgRef}
@@ -3204,11 +3364,66 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           }
         }}
         onDragOver={(e) => {
-          if (e.dataTransfer?.types?.includes('Files')) {
+          const types = Array.from(e.dataTransfer?.types ?? []);
+          if (types.includes(SUBTREE_TRANSFER_MIME)) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = e.altKey ? 'move' : 'copy';
+            const worldPoint = clientToWorld(e.clientX, e.clientY);
+            const hitId = findCanvasDropTargetNodeId(doc, worldPoint, { captureRadius: 42 });
+            setTransferDropTargetId(
+              hitId && doc.nodes[hitId] && !doc.nodes[hitId]!.locked ? hitId : null,
+            );
+            return;
+          }
+          if (types.includes('Files')) {
             e.preventDefault();
           }
         }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setTransferDropTargetId(null);
+          }
+        }}
         onDrop={(e) => {
+          const transferPacketId = e.dataTransfer?.getData(SUBTREE_TRANSFER_MIME)?.trim() || '';
+          setTransferDropTargetId(null);
+          if (transferPacketId) {
+            const packet = readPacketByIdFromCrossMapClipboard(transferPacketId);
+            if (packet) {
+              e.preventDefault();
+              e.stopPropagation();
+              const worldPoint = clientToWorld(e.clientX, e.clientY);
+              const hitId = findCanvasDropTargetNodeId(doc, worldPoint, { captureRadius: 42 });
+              const validTargetId =
+                hitId && doc.nodes[hitId] && !doc.nodes[hitId]!.locked && !isFreeRootNode(doc, hitId)
+                  ? hitId
+                  : null;
+              const effectivePacket = e.altKey ? { ...packet, mode: 'move' as const } : packet;
+              void (async () => {
+                await ensurePacketAssetsInTargetMap({
+                  packet: effectivePacket,
+                  targetMapId: doc.id,
+                  persistToStorage: !isEphemeralMap(doc.id),
+                });
+                const placement = validTargetId
+                  ? ({ kind: 'child', parentId: validTargetId } as const)
+                  : ({ kind: 'free', worldPoint } as const);
+                const grafted = editor.graftSubtreePacket(effectivePacket, placement, {
+                  recordLineage: effectivePacket.sourceMapId !== doc.id,
+                });
+                if (effectivePacket.mode === 'move' && grafted.createdRootIds.length > 0) {
+                  await consumeCutPacketSource(effectivePacket, { activeEditor: editor });
+                }
+                if (grafted.createdRootIds.length > 0) {
+                  onTransferFeedback?.(
+                    format('Перенесено узлов: {count}', { count: grafted.allCreatedIds.length }),
+                  );
+                }
+              })();
+              return;
+            }
+          }
+
           const rawFiles = Array.from(e.dataTransfer?.files ?? []);
           if (rawFiles.length === 0) return;
           if (rawFiles.some((f) => isDedicatedMapArchiveFileName(f.name))) {
@@ -6445,10 +6660,15 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   <g
                     transform={badgeTransform(notesShift)}
                     style={{ cursor: 'pointer' }}
+                    onPointerEnter={(e) => {
+                      if (!dragState) scheduleBadgePreview('note', id, e.clientX, e.clientY);
+                    }}
+                    onPointerLeave={clearBadgePreview}
                     onClick={(e) => {
                       e.stopPropagation();
+                      clearBadgePreview();
                       editor.selectNode(id);
-                      if (node.attachments.notesFormat === 'markdown' && onOpenMarkdownNote) {
+                      if (onOpenMarkdownNote) {
                         onOpenMarkdownNote(id);
                       } else onOpenInspectorTab('content');
                     }}
@@ -6474,8 +6694,13 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
                   <g
                     transform={badgeTransform(filesShift)}
                     style={{ cursor: 'pointer' }}
+                    onPointerEnter={(e) => {
+                      if (!dragState) scheduleBadgePreview('files', id, e.clientX, e.clientY);
+                    }}
+                    onPointerLeave={clearBadgePreview}
                     onClick={(e) => {
                       e.stopPropagation();
+                      clearBadgePreview();
                       editor.selectNode(id);
                       const files = node.attachments.attachedFiles ?? [];
                       if (onOpenAttachedFiles && files.length > 0) {
@@ -6610,6 +6835,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           onStartConnectRelationship={(sourceId) => setConnectingSourceId(sourceId)}
           onOpenInspectorTab={onOpenInspectorTab}
           onOpenAttachedFiles={onOpenAttachedFiles}
+          onOpenSendToMap={onOpenSendToMap}
         />
       )}
 
@@ -6977,6 +7203,124 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
           onClose={() => setCreatePadState(null)}
         />
       )}
+
+      {/* Подсветка целевой ветки при перетаскивании узла из соседней карты сплита */}
+      {transferDropTargetId &&
+        doc.nodes[transferDropTargetId] &&
+        (() => {
+          const tgt = doc.nodes[transferDropTargetId]!;
+          const sx = tgt.geometry.x * liveZoom + doc.viewport.x;
+          const sy = tgt.geometry.y * liveZoom + doc.viewport.y;
+          return (
+            <div
+              className="canvas-transfer-drop-pill"
+              data-testid="canvas-transfer-drop-pill"
+              style={{ left: sx, top: sy - 34 }}
+            >
+              ↳ {format('Привить к «{name}»', { name: (tgt.text || t('Ветка')).slice(0, 28) })}
+            </div>
+          );
+        })()}
+
+      {/* Плавающий drag-чип для быстрого перетаскивания выделенной ветки в открытую справа карту */}
+      {referenceSplitActive &&
+        selectedNodeId &&
+        doc.nodes[selectedNodeId] &&
+        !editingNodeId &&
+        !dragState && (
+          <div
+            className="canvas-split-drag-chip"
+            data-testid="canvas-split-drag-chip"
+            draggable
+            title={t('Перетащите на правую карту (удерживайте Alt для перемещения)')}
+            onDragStart={(e) => {
+              const curState = editor.store.state;
+              const ids =
+                curState.selectedNodeIds.length > 0
+                  ? curState.selectedNodeIds
+                  : curState.selectedNodeId
+                    ? [curState.selectedNodeId]
+                    : [];
+              const packet = extractSubtreePacket(curState.doc, ids, {
+                includeSubtree: true,
+                mode: e.altKey ? 'move' : 'copy',
+                recordLineage: true,
+              });
+              if (!packet) {
+                e.preventDefault();
+                return;
+              }
+              writeSubtreeToCrossMapClipboard(packet, {
+                safeMode: isEphemeralMap(curState.doc.id),
+                clipboardData: e.dataTransfer,
+              });
+              e.dataTransfer.effectAllowed = 'copyMove';
+            }}
+          >
+            ⇢ {t('Перетащить в карту справа')}
+          </div>
+        )}
+
+      {/* Ховер-превью содержимого заметки или списка вложений узла */}
+      {badgePreview && !dragState &&
+        (() => {
+          const hoveredNode = doc.nodes[badgePreview.nodeId];
+          if (!hoveredNode) return null;
+          const containerW = containerRef.current?.clientWidth ?? 800;
+          const left = Math.min(Math.max(12, badgePreview.x + 14), Math.max(12, containerW - 310));
+          const top = Math.max(12, badgePreview.y + 14);
+          if (badgePreview.kind === 'note') {
+            const raw = markdownSource(hoveredNode.attachments.notesHtml ?? '').trim();
+            if (!raw) return null;
+            const isHtml = hoveredNode.attachments.notesFormat === 'html';
+            const htmlTitle = isHtml ? extractHtmlTitle(raw) : null;
+            const displayRaw = htmlTitle ?? raw;
+            const lines = displayRaw.split(/\r?\n/).slice(0, 5);
+            const snippet = lines.join('\n').slice(0, 280);
+            const truncated = displayRaw.length > snippet.length;
+            return (
+              <div
+                className="canvas-badge-hover-card"
+                data-testid="canvas-note-hover-preview"
+                style={{ left, top }}
+              >
+                <div className="canvas-badge-hover-title">
+                  {isHtml ? '🌐' : '📝'} {hoveredNode.text || t('Заметка')}
+                  {isHtml ? ' · HTML' : ''}
+                </div>
+                <div className="canvas-badge-hover-body">
+                  {snippet}
+                  {truncated ? '…' : ''}
+                </div>
+              </div>
+            );
+          }
+          const files = hoveredNode.attachments.attachedFiles ?? [];
+          if (files.length === 0) return null;
+          const visibleFiles = files.slice(0, 4);
+          const extra = files.length - visibleFiles.length;
+          return (
+            <div
+              className="canvas-badge-hover-card"
+              data-testid="canvas-files-hover-preview"
+              style={{ left, top }}
+            >
+              <div className="canvas-badge-hover-title">
+                📎 {hoveredNode.text || t('Прикреплённые файлы')}
+              </div>
+              <ul className="canvas-badge-hover-list">
+                {visibleFiles.map((f) => (
+                  <li key={f.id}>{f.name}</li>
+                ))}
+                {extra > 0 && (
+                  <li className="canvas-badge-hover-more">
+                    {format('и ещё {count}', { count: extra })}
+                  </li>
+                )}
+              </ul>
+            </div>
+          );
+        })()}
 
       {/* Полноразмерный просмотр изображения узла (Quick Look) */}
       {quickLookNodeId &&

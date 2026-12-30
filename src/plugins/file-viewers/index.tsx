@@ -8,20 +8,23 @@ import {
   Eye,
   FilePlus2,
   Folder,
+  GitBranchPlus,
   Maximize2,
   Minimize2,
+  Pencil,
   Play,
   Shield,
   ShieldCheck,
   WrapText,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLanguage } from '../../core/model/interfaceLanguage';
 import type { AttachedFile } from '../../core/model/types';
 import { useRegisteredMarkdownCodeBlocks } from '../../core/plugins/registry';
 import type {
   FileViewerRenderContext,
+  HtmlNoteRenderOptions,
   MarkdownCodeBlockContribution,
   MarkdownNoteRenderOptions,
   MindMapixPlugin,
@@ -78,13 +81,22 @@ function MarkdownPreview({
   isDark = false,
   sourceFileName,
   onExtractFileToCanvas,
+  onChange,
+  initialEditMode = false,
+  onExtractToBranches,
 }: {
   sourceText: string;
   isDark?: boolean;
   sourceFileName?: string;
   onExtractFileToCanvas?: (entryFile: File) => Promise<void> | void;
+  onChange?: (source: string) => void;
+  initialEditMode?: boolean;
+  onExtractToBranches?: (selectedText?: string) => void;
 }) {
-  const [rawMode, setRawMode] = useState(false);
+  const { t } = useLanguage();
+  const isEditable = Boolean(onChange);
+  const [rawMode, setRawMode] = useState(() => Boolean(initialEditMode && isEditable));
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const codeBlockRenderers = useRegisteredMarkdownCodeBlocks();
 
   const segments = useMemo(() => {
@@ -111,28 +123,88 @@ function MarkdownPreview({
       <div className="fp-viewer-subbar">
         <span className="fp-viewer-hint">Markdown</span>
         <div className="fp-subbar-actions">
+          {onExtractToBranches && sourceText.trim().length > 0 && (
+            <button
+              type="button"
+              className="btn fp-mini-btn"
+              data-testid="note-extract-to-branches-btn"
+              title={t('Вынести выделенный фрагмент или списки заметки в дочерние ветки')}
+              onClick={() => {
+                const el = textareaRef.current;
+                const selected =
+                  rawMode && el && el.selectionEnd > el.selectionStart
+                    ? el.value.slice(el.selectionStart, el.selectionEnd).trim()
+                    : undefined;
+                onExtractToBranches(selected && selected.length > 0 ? selected : undefined);
+              }}
+            >
+              <GitBranchPlus size={13} />
+              <span>{t('В ветки')}</span>
+            </button>
+          )}
           <button
             type="button"
             className={`btn fp-mini-btn ${!rawMode ? 'btn-primary' : ''}`}
             onClick={() => setRawMode(false)}
           >
             <Eye size={13} />
-            <span>Просмотр</span>
+            <span>{t('Просмотр')}</span>
           </button>
           <button
             type="button"
             className={`btn fp-mini-btn ${rawMode ? 'btn-primary' : ''}`}
             onClick={() => setRawMode(true)}
           >
-            <Code2 size={13} />
-            <span>Исходник</span>
+            {isEditable ? <Pencil size={13} /> : <Code2 size={13} />}
+            <span>{isEditable ? t('Правка') : t('Исходник')}</span>
           </button>
         </div>
       </div>
 
-      <div className="fp-viewer-scroll">
+      <div
+        className={`fp-viewer-scroll${rawMode && isEditable ? ' is-editing' : ''}`}
+        onDoubleClick={(e) => {
+          if (rawMode || !isEditable) return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('a, button, input, textarea, select, .fp-custom-code-block')) {
+            return;
+          }
+          setRawMode(true);
+        }}
+      >
         {rawMode ? (
-          <pre className="fp-plain-pre">{sourceText}</pre>
+          isEditable ? (
+            <textarea
+              ref={textareaRef}
+              className="fp-plain-pre fp-note-editor"
+              value={sourceText}
+              onChange={(e) => onChange?.(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+                  e.preventDefault();
+                  e.nativeEvent.stopPropagation();
+                  setRawMode(false);
+                }
+              }}
+              aria-label={sourceFileName || t('Заметка')}
+              placeholder={t('Введите Markdown…')}
+              autoFocus
+            />
+          ) : (
+            <pre className="fp-plain-pre">{sourceText}</pre>
+          )
+        ) : isEditable && !sourceText.trim() ? (
+          <div className="fp-viewer-empty">
+            <p>{t('У этой ветки пока нет заметки.')}</p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setRawMode(true)}
+            >
+              <Pencil size={14} />
+              <span>{t('Написать заметку')}</span>
+            </button>
+          </div>
         ) : !hasCustomBlocks ? (
           <article
             className="fp-markdown-article"
@@ -231,22 +303,37 @@ const DocxFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => 
 
 const HTML_INTERACTIVE_SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups';
 
-const HtmlFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => {
+function HtmlPreview({
+  sourceText,
+  title,
+  resetKey,
+  onDownload,
+  onChange,
+  initialEditMode = false,
+  renderCodeView,
+}: {
+  sourceText: string;
+  title: string;
+  resetKey?: string;
+  onDownload?: () => void;
+  onChange?: (source: string) => void;
+  initialEditMode?: boolean;
+  renderCodeView?: () => React.ReactNode;
+}) {
   const { t } = useLanguage();
-  const [viewMode, setViewMode] = useState<'page' | 'code'>('page');
+  const isEditable = Boolean(onChange);
+  const [viewMode, setViewMode] = useState<'page' | 'code'>(() =>
+    initialEditMode && isEditable ? 'code' : 'page',
+  );
   const [interactive, setInteractive] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
 
-  const sourceText = useMemo(
-    () => new TextDecoder('utf-8', { fatal: false }).decode(ctx.bytes),
-    [ctx.bytes],
-  );
-
   useEffect(() => {
+    if (!resetKey) return;
     setViewMode('page');
     setInteractive(false);
     setFullscreen(false);
-  }, [ctx.file.id]);
+  }, [resetKey]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -288,14 +375,16 @@ const HtmlFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => 
 
   const iframeEl = (
     <iframe
-      key={`${ctx.file.id}:${interactive ? 'interactive' : 'static'}`}
-      title={ctx.file.name}
+      key={`${resetKey ?? 'html-note'}:${interactive ? 'interactive' : 'static'}`}
+      title={title}
       srcDoc={sourceText}
       sandbox={interactive ? HTML_INTERACTIVE_SANDBOX : ''}
       referrerPolicy="no-referrer"
       className="fp-html-frame"
     />
   );
+
+  const isEmptyEditable = isEditable && !sourceText.trim();
 
   return (
     <div className="fp-viewer-column" data-testid="html-file-viewer">
@@ -318,10 +407,10 @@ const HtmlFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => 
               setViewMode('code');
             }}
           >
-            <Code2 size={13} />
-            <span>{t('Код')}</span>
+            {isEditable ? <Pencil size={13} /> : <Code2 size={13} />}
+            <span>{isEditable ? t('Правка') : t('Код')}</span>
           </button>
-          {viewMode === 'page' && (
+          {viewMode === 'page' && !isEmptyEditable && (
             <button
               type="button"
               className="btn fp-mini-btn"
@@ -336,7 +425,39 @@ const HtmlFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => 
       </div>
 
       {viewMode === 'code' ? (
-        <PlainTextFileViewer ctx={ctx} />
+        isEditable ? (
+          <div className="fp-viewer-scroll is-editing">
+            <textarea
+              className="fp-plain-pre fp-note-editor"
+              value={sourceText}
+              onChange={(e) => onChange?.(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'Enter')) {
+                  e.preventDefault();
+                  e.nativeEvent.stopPropagation();
+                  setViewMode('page');
+                }
+              }}
+              aria-label={title}
+              placeholder={t('Введите HTML…')}
+              autoFocus
+            />
+          </div>
+        ) : renderCodeView ? (
+          renderCodeView()
+        ) : (
+          <div className="fp-viewer-scroll">
+            <pre className="fp-plain-pre">{sourceText}</pre>
+          </div>
+        )
+      ) : isEmptyEditable ? (
+        <div className="fp-viewer-empty">
+          <p>{t('HTML-код пока пуст.')}</p>
+          <button type="button" className="btn btn-primary" onClick={() => setViewMode('code')}>
+            <Pencil size={14} />
+            <span>{t('Написать HTML')}</span>
+          </button>
+        </div>
       ) : (
         <>
           {sandboxBar}
@@ -346,25 +467,28 @@ const HtmlFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => 
 
       {fullscreen &&
         viewMode === 'page' &&
+        !isEmptyEditable &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
             className="fp-html-fullscreen-backdrop"
             role="dialog"
             aria-modal="true"
-            aria-label={ctx.file.name}
+            aria-label={title}
             data-testid="html-fullscreen-overlay"
           >
             <div className="fp-html-fullscreen-sheet">
               <div className="fp-viewer-subbar" style={{ flexWrap: 'wrap' }}>
                 <span className="fp-viewer-hint" style={{ fontSize: 13 }}>
-                  {ctx.file.name}
+                  {title}
                 </span>
                 <div className="fp-subbar-actions">
-                  <button type="button" className="btn fp-mini-btn" onClick={ctx.onDownload}>
-                    <Download size={12} />
-                    <span>{t('Скачать файл')}</span>
-                  </button>
+                  {onDownload && (
+                    <button type="button" className="btn fp-mini-btn" onClick={onDownload}>
+                      <Download size={12} />
+                      <span>{t('Скачать файл')}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn fp-mini-btn"
@@ -383,6 +507,22 @@ const HtmlFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => 
           document.body,
         )}
     </div>
+  );
+}
+
+const HtmlFileViewer: React.FC<{ ctx: FileViewerRenderContext }> = ({ ctx }) => {
+  const sourceText = useMemo(
+    () => new TextDecoder('utf-8', { fatal: false }).decode(ctx.bytes),
+    [ctx.bytes],
+  );
+  return (
+    <HtmlPreview
+      sourceText={sourceText}
+      title={ctx.file.name}
+      resetKey={ctx.file.id}
+      onDownload={ctx.onDownload}
+      renderCodeView={() => <PlainTextFileViewer ctx={ctx} />}
+    />
   );
 };
 
@@ -799,6 +939,9 @@ export const fileViewersPlugin: MindMapixPlugin = {
           isDark={options?.isDark}
           sourceFileName={options?.sourceFileName}
           onExtractFileToCanvas={options?.onExtractFileToCanvas}
+          onChange={options?.onChange}
+          initialEditMode={options?.initialEditMode}
+          onExtractToBranches={options?.onExtractToBranches}
         />
       ),
       label: 'Markdown',
@@ -815,6 +958,14 @@ export const fileViewersPlugin: MindMapixPlugin = {
     },
     {
       id: 'viewer-html',
+      renderHtmlNote: (source: string, options?: HtmlNoteRenderOptions) => (
+        <HtmlPreview
+          sourceText={source}
+          title={options?.sourceFileName || 'HTML'}
+          onChange={options?.onChange}
+          initialEditMode={options?.initialEditMode}
+        />
+      ),
       label: 'HTML',
       priority: 92,
       canHandle: isHtmlFile,

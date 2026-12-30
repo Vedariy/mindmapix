@@ -4803,6 +4803,221 @@ textarea {
   color: var(--text-primary);
 }
 
+.fp-viewer-scroll.is-editing {
+  display: flex;
+  padding: 0;
+  overflow: hidden;
+  cursor: text;
+}
+
+.fp-note-editor {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  padding: 22px 26px 32px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  overflow: auto;
+  box-sizing: border-box;
+}
+
+.fp-embedded-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.fp-embedded-filebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+  flex-shrink: 0;
+}
+
+.fp-quick-add-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-muted);
+  flex-shrink: 0;
+}
+
+.fp-quick-add-bar .input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  font-size: 12px;
+  padding: 0 10px;
+}
+
+.fp-quick-add-error {
+  padding: 6px 14px;
+  font-size: 11.5px;
+  color: var(--danger);
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(239, 68, 68, 0.08);
+  flex-shrink: 0;
+}
+
+.canvas-badge-hover-card {
+  position: absolute;
+  z-index: 65;
+  width: min(296px, calc(100% - 24px));
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.24);
+  color: var(--text-primary);
+  pointer-events: none;
+}
+
+.canvas-badge-hover-title {
+  font-size: 12px;
+  font-weight: 650;
+  margin-bottom: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-badge-hover-body {
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.canvas-badge-hover-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.canvas-badge-hover-list li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-badge-hover-more {
+  list-style: none;
+  margin-left: -16px;
+  opacity: 0.78;
+  font-style: italic;
+}
+
+.canvas-transfer-drop-pill {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  z-index: 70;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.94);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 650;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.canvas-split-drag-chip {
+  position: absolute;
+  top: 64px;
+  right: 14px;
+  z-index: 55;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: grab;
+  user-select: none;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+}
+
+.canvas-split-drag-chip:active {
+  cursor: grabbing;
+}
+
+.reference-map-switcher {
+  height: 28px;
+  font-size: 12.5px;
+  font-weight: 650;
+  padding: 0 8px;
+  max-width: 240px;
+}
+
+.reference-map-drop-banner {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.94);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 650;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+  white-space: nowrap;
+}
+
+.send-to-map-list {
+  max-height: 210px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 6px;
+  background: var(--surface-muted);
+  display: grid;
+  gap: 4px;
+}
+
+.send-to-map-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.send-to-map-option:hover {
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.send-to-map-option.active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  font-weight: 650;
+}
+
 .fp-text-lines {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12.5px;

@@ -4,6 +4,17 @@ import { Store } from '@tanstack/store';
 import { type Patch, applyPatches, enablePatches, produceWithPatches } from 'immer';
 import { computeRelationshipCurve } from '../geometry/annotations';
 import { readSpace, removeOrigins } from '../model/thoughtSpace';
+import { isLikelyHtmlDocument, markdownNoteHtml, markdownSource } from '../model/markdownNote';
+import {
+  type MarkdownBranchDraft,
+  serializeChildrenToMarkdown,
+} from '../model/noteBranchTransfer';
+import {
+  type SubtreeGraftPlacement,
+  type SubtreeTransferPacket,
+  graftPacketIntoDocumentInPlace,
+  removeMovedNodesFromDocumentInPlace,
+} from '../model/subtreeTransfer';
 import { remapClonedProjections } from '../model/projections';
 import {
   absControlPointToRel,
@@ -5227,8 +5238,17 @@ export function createEditorStore(
       applyDocRecipe('Формат заметки', (draft) => {
         const node = draft.nodes[nodeId];
         if (!node || node.locked) return;
-        if (node.attachments.notesFormat) delete node.attachments.notesFormat;
+        if (node.attachments.notesFormat === 'markdown') delete node.attachments.notesFormat;
         else node.attachments.notesFormat = 'markdown';
+      });
+    },
+
+    toggleHtmlNote(nodeId: string) {
+      applyDocRecipe('Формат заметки', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        if (node.attachments.notesFormat === 'html') delete node.attachments.notesFormat;
+        else node.attachments.notesFormat = 'html';
       });
     },
 
@@ -5239,6 +5259,235 @@ export function createEditorStore(
         const trimmed = notesHtml.trim();
         node.attachments.notesHtml = trimmed.length > 0 ? notesHtml : undefined;
       });
+    },
+
+    setMarkdownNote(nodeId: string, source: string) {
+      applyDocRecipe('Обновление заметки', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        const html = markdownNoteHtml(source);
+        const trimmed = html.trim();
+        if (trimmed.length > 0) {
+          node.attachments.notesFormat = 'markdown';
+          node.attachments.notesHtml = html;
+        } else {
+          node.attachments.notesHtml = undefined;
+        }
+      });
+    },
+
+    setHtmlNote(nodeId: string, source: string) {
+      applyDocRecipe('Обновление заметки', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        const html = markdownNoteHtml(source);
+        const trimmed = html.trim();
+        if (trimmed.length > 0) {
+          node.attachments.notesFormat = 'html';
+          node.attachments.notesHtml = html;
+        } else {
+          node.attachments.notesHtml = undefined;
+        }
+      });
+    },
+
+    appendMarkdownNote(nodeId: string, text: string) {
+      const chunk = text.replace(/\r\n/g, '\n').trimEnd();
+      if (!chunk.trim()) return;
+      applyDocRecipe('Добавление текста в заметку', (draft) => {
+        const node = draft.nodes[nodeId];
+        if (!node || node.locked) return;
+        const existing = markdownSource(node.attachments.notesHtml ?? '').trimEnd();
+        const next = existing ? `${existing}\n\n${chunk}` : chunk;
+        const nextFormat =
+          node.attachments.notesFormat === 'html' || (!existing && isLikelyHtmlDocument(chunk))
+            ? 'html'
+            : 'markdown';
+        node.attachments.notesFormat = nextFormat;
+        node.attachments.notesHtml = markdownNoteHtml(next);
+      });
+    },
+
+    sproutBranchesFromMarkdown(
+      parentId: string,
+      items: MarkdownBranchDraft[],
+      options?: { replaceNoteSource?: string },
+    ): string[] {
+      const currentParent = store.state.doc.nodes[parentId];
+      if (!currentParent || currentParent.locked || items.length === 0) return [];
+      const createdIds: string[] = [];
+
+      applyDocRecipe('Вынос заметки в ветки', (draft) => {
+        const rootParent = draft.nodes[parentId];
+        if (!rootParent || rootParent.locked) return;
+        rootParent.collapsed = false;
+
+        const touchedParents: string[] = [];
+        const attachRecursive = (curParentId: string, drafts: MarkdownBranchDraft[]) => {
+          const curParent = draft.nodes[curParentId];
+          if (!curParent || drafts.length === 0) return;
+          curParent.collapsed = false;
+          touchedParents.push(curParentId);
+          const childKind: NodeKind = curParent.kind === 'box' ? 'box' : 'organic';
+          const childDefaults = getNodeVisualDefaults(childKind === 'box' ? 'box' : 'organic');
+
+          for (const item of drafts) {
+            const title = item.text.trim();
+            if (!title) continue;
+            const pos = computeNewChildPlacement(draft, curParentId, childKind);
+            const child = createChildNode({
+              doc: draft,
+              parentId: curParentId,
+              kind: childKind,
+              text: title,
+              x: pos.x,
+              y: pos.y,
+              boxShape: childKind === 'box' ? childDefaults?.boxShape : undefined,
+            });
+            if (childDefaults) {
+              if (childKind === 'box' && childDefaults.fillColor !== undefined) {
+                child.style.fillColor = childDefaults.fillColor;
+              }
+              applyRememberedTypographyDefaults(child, childDefaults);
+            }
+            if (curParent.kind !== 'central' && hasExplicitGrowthAngle(curParent.geometry.growthAngle)) {
+              child.geometry.growthAngle = curParent.geometry.growthAngle;
+            }
+            if (item.notesMarkdown?.trim()) {
+              child.attachments.notesFormat = 'markdown';
+              child.attachments.notesHtml = markdownNoteHtml(item.notesMarkdown.trim());
+            }
+            draft.nodes[child.id] = child;
+            curParent.childrenIds.push(child.id);
+            createdIds.push(child.id);
+            if (child.kind === 'organic') {
+              adjustOrganicBranchLengthForText(draft, child.id);
+            } else if (child.kind === 'box') {
+              child.geometry.width = undefined;
+              child.geometry.height = undefined;
+              const dims = computeBoxDimensions(child, draft);
+              child.geometry.width = dims.width;
+              child.geometry.height = dims.height;
+            }
+            if (item.children.length > 0) {
+              attachRecursive(child.id, item.children);
+            }
+          }
+        };
+
+        attachRecursive(parentId, items);
+
+        for (const pid of touchedParents) {
+          rebalanceSimpleLeafSiblingsFan(draft, pid);
+        }
+        resolveTreeOverlapsFromNode(draft, parentId);
+
+        if (options?.replaceNoteSource !== undefined) {
+          const nextHtml = markdownNoteHtml(options.replaceNoteSource);
+          if (nextHtml.trim().length > 0) {
+            rootParent.attachments.notesFormat = 'markdown';
+            rootParent.attachments.notesHtml = nextHtml;
+          } else {
+            rootParent.attachments.notesHtml = undefined;
+          }
+        }
+      });
+
+      return createdIds;
+    },
+
+    foldChildrenIntoNote(parentId: string): { foldedCount: number; skippedCount: number } {
+      const currentDoc = store.state.doc;
+      const currentParent = currentDoc.nodes[parentId];
+      if (!currentParent || currentParent.locked || currentParent.childrenIds.length === 0) {
+        return { foldedCount: 0, skippedCount: 0 };
+      }
+      const plan = serializeChildrenToMarkdown(currentDoc, parentId);
+      if (plan.foldableChildIds.length === 0 || !plan.markdown.trim()) {
+        return { foldedCount: 0, skippedCount: plan.skippedCount };
+      }
+
+      let foldedCount = 0;
+      applyDocRecipe('Сворачивание подветок в заметку', (draft) => {
+        const parent = draft.nodes[parentId];
+        if (!parent || parent.locked) return;
+
+        const deletedSet = new Set<string>();
+        for (const cid of plan.foldableChildIds) {
+          if (!draft.nodes[cid]) continue;
+          const subtreeIds = getSubtreeIds(draft, cid, true);
+          for (const sid of subtreeIds) {
+            deletedSet.add(sid);
+          }
+        }
+        if (deletedSet.size === 0) return;
+
+        // Переносим вложения и ссылки свёрнутых узлов на родителя, чтобы не потерять артефакты
+        const existingAssetIds = new Set(
+          (parent.attachments.attachedFiles ?? []).map((f) => f.assetId),
+        );
+        const existingLinkUrls = new Set(parent.attachments.links.map((l) => l.url));
+
+        for (const sid of deletedSet) {
+          const child = draft.nodes[sid];
+          if (!child) continue;
+          for (const file of child.attachments.attachedFiles ?? []) {
+            if (!existingAssetIds.has(file.assetId)) {
+              existingAssetIds.add(file.assetId);
+              if (!parent.attachments.attachedFiles) parent.attachments.attachedFiles = [];
+              parent.attachments.attachedFiles.push({ ...file });
+            }
+          }
+          if (child.content?.type === 'link' && !existingLinkUrls.has(child.content.url)) {
+            existingLinkUrls.add(child.content.url);
+            parent.attachments.links.push({
+              id: createId({ entity: 'link', origin: 'manual' }),
+              url: child.content.url,
+              kind: 'WEB',
+            });
+          }
+          for (const link of child.attachments.links) {
+            if (!existingLinkUrls.has(link.url)) {
+              existingLinkUrls.add(link.url);
+              parent.attachments.links.push({ ...link });
+            }
+          }
+        }
+
+        const existingNote = markdownSource(parent.attachments.notesHtml ?? '').trimEnd();
+        const nextNote = existingNote ? `${existingNote}\n\n${plan.markdown}` : plan.markdown;
+        parent.attachments.notesFormat = 'markdown';
+        parent.attachments.notesHtml = markdownNoteHtml(nextNote);
+
+        const removedTop = new Set(plan.foldableChildIds);
+        parent.childrenIds = parent.childrenIds.filter((cid) => !removedTop.has(cid));
+
+        for (const sid of deletedSet) {
+          delete draft.nodes[sid];
+        }
+        removeOrigins(draft, deletedSet);
+        normalizeForkMetadataAfterChildRemoval(draft, parentId);
+        if (draft.meta.narrativeThreads) {
+          draft.meta.narrativeThreads = draft.meta.narrativeThreads.map((t) =>
+            sanitizeNarrativeThread(draft, t),
+          );
+        }
+        if (draft.boundaries) {
+          draft.boundaries = draft.boundaries.filter((b) => !deletedSet.has(b.nodeId));
+        }
+        if (draft.relationships) {
+          draft.relationships = draft.relationships.filter(
+            (r) => !deletedSet.has(r.sourceNodeId) && !deletedSet.has(r.targetNodeId),
+          );
+        }
+        reanchorFreeNodesInDraft(draft, { onlyOrphaned: true });
+        foldedCount = deletedSet.size;
+      });
+
+      if (foldedCount > 0) {
+        this.selectNode(parentId);
+      }
+      return { foldedCount, skippedCount: plan.skippedCount };
     },
 
     addLink(nodeId: string, url: string, kind: NodeLink['kind'] = 'WEB') {
@@ -6300,6 +6549,7 @@ export function createEditorStore(
     plantExternalSeedNode(params: {
       text: string;
       notesHtml?: string;
+      notesFormat?: 'markdown' | 'html';
       colorTone?: FreeNoteTone;
       worldPoint?: Point;
     }): string {
@@ -6325,17 +6575,70 @@ export function createEditorStore(
         startEdit: false,
         idHint: { entity: 'note', origin: 'crystallized', traits: ['free', 'note'] },
       });
-      if (params.notesHtml && createdId) {
+      if ((params.notesHtml || params.notesFormat) && createdId) {
         applyDocRecipe(
           'Перенос заметки семени',
           (draft) => {
             const n = draft.nodes[createdId];
-            if (n) n.attachments.notesHtml = params.notesHtml;
+            if (n) {
+              if (params.notesHtml) n.attachments.notesHtml = params.notesHtml;
+              if (params.notesFormat) n.attachments.notesFormat = params.notesFormat;
+            }
           },
           { recordHistory: false },
         );
       }
       return createdId;
+    },
+
+    graftSubtreePacket(
+      packet: SubtreeTransferPacket,
+      placement: SubtreeGraftPlacement,
+      options?: { recordLineage?: boolean; selectCreated?: boolean },
+    ): { createdRootIds: string[]; allCreatedIds: string[] } {
+      let result: { createdRootIds: string[]; allCreatedIds: string[] } = {
+        createdRootIds: [],
+        allCreatedIds: [],
+      };
+      applyDocRecipe('Вставка узлов из буфера', (draft) => {
+        result = graftPacketIntoDocumentInPlace(draft, packet, placement, {
+          recordLineage: options?.recordLineage,
+        });
+        reanchorFreeNodesInDraft(draft, { onlyOrphaned: true });
+      });
+      if (options?.selectCreated !== false && result.createdRootIds.length > 0) {
+        if (result.createdRootIds.length === 1) {
+          this.selectNode(result.createdRootIds[0]!);
+        } else {
+          store.setState((prev) => ({
+            ...prev,
+            selectedNodeId: result.createdRootIds[0] ?? null,
+            selectedNodeIds: [...result.createdRootIds],
+            selectedRelIds: [],
+          }));
+        }
+      }
+      return result;
+    },
+
+    removeTransferredNodes(
+      rootOriginalIds: string[],
+      options?: { includeSubtree?: boolean },
+    ): { removedCount: number; skippedCount: number } {
+      let outcome = { removedCount: 0, skippedCount: 0 };
+      applyDocRecipe('Перемещение узлов в другую карту', (draft) => {
+        outcome = removeMovedNodesFromDocumentInPlace(draft, rootOriginalIds, options);
+        if (outcome.removedCount > 0) {
+          reanchorFreeNodesInDraft(draft, { onlyOrphaned: true });
+        }
+      });
+      if (outcome.removedCount > 0) {
+        const curSel = store.state.selectedNodeId;
+        if (curSel && !store.state.doc.nodes[curSel]) {
+          this.selectNode(store.state.doc.rootIds[0] ?? null);
+        }
+      }
+      return outcome;
     },
 
     // =========================================================================

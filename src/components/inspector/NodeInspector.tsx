@@ -12,6 +12,7 @@ import {
   Link2,
   ListOrdered,
   Lock,
+  Maximize2,
   Paperclip,
   Pin,
   RotateCcw,
@@ -91,11 +92,13 @@ interface NodeInspectorProps {
   onTabChange: (tab: InspectorTab) => void;
   onClose: () => void;
   onOpenAttachedFiles?: (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => void;
+  onOpenNodeContent?: (nodeId: string) => void;
   availableMaps?: MapSummary[];
   workspaces?: Workspace[];
   onOpenLinkedMap?: (mapId: string) => void;
   onExtractSubmap?: (nodeId: string, clearChildren: boolean) => void;
   onSendNodesToHorizon?: (nodeIds: string[]) => void;
+  onOpenSendToMap?: (nodeIds: string[]) => void;
   onSproutForkVariant?: (parentNodeId: string, variantId: string) => Promise<void> | void;
 }
 
@@ -105,11 +108,13 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
   onTabChange,
   onClose,
   onOpenAttachedFiles,
+  onOpenNodeContent,
   availableMaps = [],
   workspaces = [],
   onOpenLinkedMap,
   onExtractSubmap,
   onSendNodesToHorizon,
+  onOpenSendToMap,
   onSproutForkVariant,
 }) => {
   const { t, format } = useLanguage();
@@ -1942,13 +1947,38 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               </div>
             )}
 
-            {selectedNode.attachments.notesFormat === 'markdown' ? (
+            {selectedNode.attachments.notesFormat === 'markdown' ||
+            selectedNode.attachments.notesFormat === 'html' ? (
               <label className="field-group">
-                <span className="field-label">{t('Заметка · Markdown')}</span>
+                <div className="notes-header-row">
+                  <span className="field-label">
+                    {selectedNode.attachments.notesFormat === 'html'
+                      ? t('Заметка · HTML')
+                      : t('Заметка · Markdown')}
+                  </span>
+                  {onOpenNodeContent && (
+                    <button
+                      type="button"
+                      className="notes-tool-btn"
+                      title={t('Открыть во вьювере')}
+                      aria-label={t('Открыть во вьювере')}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onOpenNodeContent(selectedNode.id);
+                      }}
+                    >
+                      <Maximize2 size={13} />
+                    </button>
+                  )}
+                </div>
                 <textarea
                   className="input"
                   style={{ minHeight: 220, resize: 'vertical', fontFamily: 'monospace', lineHeight: 1.5 }}
-                  placeholder={t('Введите Markdown. Для просмотра нажмите 📝 на ветке.')}
+                  placeholder={
+                    selectedNode.attachments.notesFormat === 'html'
+                      ? t('Вставьте HTML-код. Для просмотра нажмите 📝 на ветке.')
+                      : t('Введите Markdown. Для просмотра нажмите 📝 на ветке.')
+                  }
                   disabled={isSingleLocked}
                   value={markdownSource(selectedNode.attachments.notesHtml)}
                   onChange={(e) => editor.setNotesHtml(selectedNode.id, markdownNoteHtml(e.target.value))}
@@ -1959,6 +1989,19 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
               nodeId={selectedNode!.id}
               notesHtml={selectedNode!.attachments.notesHtml}
               disabled={isSingleLocked}
+              headerAction={
+                onOpenNodeContent ? (
+                  <button
+                    type="button"
+                    className="notes-tool-btn"
+                    title={t('Открыть во вьювере')}
+                    aria-label={t('Открыть во вьювере')}
+                    onClick={() => onOpenNodeContent(selectedNode!.id)}
+                  >
+                    <Maximize2 size={13} />
+                  </button>
+                ) : undefined
+              }
               onChange={(html) => editor.setNotesHtml(selectedNode!.id, html)}
             />
             )}
@@ -2210,6 +2253,18 @@ export const NodeInspector: React.FC<NodeInspectorProps> = ({
                     title={t('Спроецировать этот узел на новый контекст на Поверхности Горизонта')}
                   >
                     <span>{t('✧ На Горизонт (проекция в контекст)…')}</span>
+                  </button>
+                )}
+                {onOpenSendToMap && submapGroups.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn"
+                    data-testid="inspector-send-to-map-btn"
+                    style={{ marginTop: 4 }}
+                    onClick={() => onOpenSendToMap(targetIds)}
+                    title={t('Отправить узлы в другую карту')}
+                  >
+                    <span>{t('↗ Отправить в карту…')}</span>
                   </button>
                 )}
               </div>

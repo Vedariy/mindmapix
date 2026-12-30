@@ -40,6 +40,8 @@ interface FilePreviewSplitPaneProps {
     ownerNodeId: string;
     submapDoc: MapDocument;
   }) => Promise<void> | void;
+  /** Встраиваемый режим (внутри NodeContentSplitPane: без внешнего <aside>, шапки и вкладок файлов) */
+  embedded?: boolean;
 }
 
 function formatByteSize(bytes: number): string {
@@ -94,6 +96,8 @@ const SplitPanePluginAssistantsSlot: React.FC<{
     ownerNodeId: string;
     submapDoc: MapDocument;
   }) => Promise<void> | void;
+  /** Встраиваемый режим (внутри NodeContentSplitPane: без внешнего <aside>, шапки и вкладок файлов) */
+  embedded?: boolean;
 }> = ({
   editor,
   collabSession,
@@ -149,6 +153,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
   editor,
   collabSession,
   onCreateLinkedSubmap,
+  embedded = false,
 }) => {
   const { t, format } = useLanguage();
   const viewers = useRegisteredFileViewers();
@@ -316,6 +321,88 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
     triggerFileDownload(blob, activeFile.name);
   };
 
+  const contentBody = (
+    <>
+      {embedded && (
+        <div className="fp-embedded-filebar">
+          <div className="fp-header-meta">
+            <span>{formatByteSize(activeFile.byteSize)}</span>
+            {matchedViewer && <span className="badge">{t(matchedViewer.label)}</span>}
+          </div>
+          <button
+            type="button"
+            className="btn fp-mini-btn"
+            onClick={handleDownload}
+            disabled={!bytes}
+            title={t('Скачать файл')}
+          >
+            <Download size={13} />
+            <span>{t('Скачать файл')}</span>
+          </button>
+        </div>
+      )}
+
+      {editor && !loading && !errorMsg && bytes && (
+        <SplitPanePluginAssistantsSlot
+          editor={editor}
+          collabSession={collabSession}
+          file={activeFile}
+          extractedText={extracted.plainText}
+          hasTextLayer={extracted.hasTextLayer}
+          selectedQuote={selectedQuote}
+          onChangeSelectedQuote={handleChangeSelectedQuote}
+          isDark={isDark}
+          onCreateLinkedSubmap={onCreateLinkedSubmap}
+        />
+      )}
+
+      <div
+        ref={bodyRef}
+        className="fp-body"
+        onMouseUp={captureDomSelection}
+        onKeyUp={captureDomSelection}
+      >
+        {loading ? (
+          <div className="fp-viewer-empty">{t('Загрузка файла…')}</div>
+        ) : errorMsg ? (
+          <div className="fp-viewer-empty" style={{ color: 'var(--danger)' }}>
+            {errorMsg}
+          </div>
+        ) : bytes && matchedViewer ? (
+          matchedViewer.renderViewer({
+            file: activeFile,
+            bytes,
+            objectUrl,
+            isDark,
+            onDownload: handleDownload,
+            onClose,
+            onExtractFileToCanvas,
+          })
+        ) : bytes ? (
+          <div className="fp-viewer-empty">
+            <FileText size={32} style={{ opacity: 0.45 }} />
+            <div style={{ fontWeight: 650, fontSize: 14 }}>
+              {format('Нет подключённого плагина-просмотрщика для «{name}»', {
+                name: activeFile.name,
+              })}
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', maxWidth: 320 }}>
+              {t('Проверьте настройки модульных плагинов или скачайте файл на компьютер.')}
+            </div>
+            <button type="button" className="btn btn-primary" onClick={handleDownload}>
+              <Download size={14} />
+              <span>{t('Скачать файл')}</span>
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="fp-embedded-host">{contentBody}</div>;
+  }
+
   return (
     <aside
       className="file-preview-split-pane"
@@ -383,60 +470,7 @@ export const FilePreviewSplitPane: React.FC<FilePreviewSplitPaneProps> = ({
         </div>
       )}
 
-      {editor && !loading && !errorMsg && bytes && (
-        <SplitPanePluginAssistantsSlot
-          editor={editor}
-          collabSession={collabSession}
-          file={activeFile}
-          extractedText={extracted.plainText}
-          hasTextLayer={extracted.hasTextLayer}
-          selectedQuote={selectedQuote}
-          onChangeSelectedQuote={handleChangeSelectedQuote}
-          isDark={isDark}
-          onCreateLinkedSubmap={onCreateLinkedSubmap}
-        />
-      )}
-
-      <div
-        ref={bodyRef}
-        className="fp-body"
-        onMouseUp={captureDomSelection}
-        onKeyUp={captureDomSelection}
-      >
-        {loading ? (
-          <div className="fp-viewer-empty">{t('Загрузка файла…')}</div>
-        ) : errorMsg ? (
-          <div className="fp-viewer-empty" style={{ color: 'var(--danger)' }}>
-            {errorMsg}
-          </div>
-        ) : bytes && matchedViewer ? (
-          matchedViewer.renderViewer({
-            file: activeFile,
-            bytes,
-            objectUrl,
-            isDark,
-            onDownload: handleDownload,
-            onClose,
-            onExtractFileToCanvas,
-          })
-        ) : bytes ? (
-          <div className="fp-viewer-empty">
-            <FileText size={32} style={{ opacity: 0.45 }} />
-            <div style={{ fontWeight: 650, fontSize: 14 }}>
-              {format('Нет подключённого плагина-просмотрщика для «{name}»', {
-                name: activeFile.name,
-              })}
-            </div>
-            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', maxWidth: 320 }}>
-              {t('Проверьте настройки модульных плагинов или скачайте файл на компьютер.')}
-            </div>
-            <button type="button" className="btn btn-primary" onClick={handleDownload}>
-              <Download size={14} />
-              <span>{t('Скачать файл')}</span>
-            </button>
-          </div>
-        ) : null}
-      </div>
+      {contentBody}
     </aside>
   );
 };

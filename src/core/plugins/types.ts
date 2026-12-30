@@ -385,6 +385,21 @@ export interface MarkdownNoteRenderOptions {
   isDark?: boolean;
   sourceFileName?: string;
   onExtractFileToCanvas?: (entryFile: File) => Promise<void> | void;
+  /** Если передан, кнопка «Правка» переключает заметку в режим редактирования вместо показа исходника */
+  onChange?: (source: string) => void;
+  /** Открыть сразу в режиме редактирования (например, для новой пустой заметки) */
+  initialEditMode?: boolean;
+  /** Вынести выделенный фрагмент или списки из заметки в дочерние ветки узла */
+  onExtractToBranches?: (selectedText?: string) => void;
+}
+
+export interface HtmlNoteRenderOptions {
+  isDark?: boolean;
+  sourceFileName?: string;
+  /** Если передан, кнопка «Правка» переключает HTML-контент в режим редактирования вместо просмотра кода */
+  onChange?: (source: string) => void;
+  /** Открыть сразу в режиме редактирования (например, для пустого HTML-узла) */
+  initialEditMode?: boolean;
 }
 
 /**
@@ -393,6 +408,7 @@ export interface MarkdownNoteRenderOptions {
  */
 export interface FileViewerContribution {
   renderMarkdownNote?: (source: string, options?: MarkdownNoteRenderOptions) => React.ReactNode;
+  renderHtmlNote?: (source: string, options?: HtmlNoteRenderOptions) => React.ReactNode;
   id: string;
   label: string;
   /** Чем выше приоритет, тем раньше выбирается вьюер при совпадении */

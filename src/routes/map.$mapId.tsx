@@ -6,8 +6,11 @@ import { KeyRound, LockKeyhole, LogOut, Save } from 'lucide-react';
 import { remember, returning } from '../components/dashboard/universeModel';
 import { CanvasMinimap } from '../components/canvas/CanvasMinimap';
 import { MindMapCanvas } from '../components/canvas/MindMapCanvas';
-import { useRegisteredFileViewers } from '../core/plugins/registry';
-import { markdownSource } from '../components/inspector/markdownNote';
+import {
+  NodeContentSplitPane,
+  resolveDefaultNodeContentTab,
+  type NodeContentTab,
+} from '../components/viewer/NodeContentSplitPane';
 import { WebResourcePane } from '../components/viewer/WebResourcePane';
 import {
   WEB_RESOURCE_EVENT, resourceAddress, webAddress, type WebResourceRequest,
@@ -38,6 +41,12 @@ import {
 } from '../components/viewer/FilePreviewSplitPane';
 import { NarrativeThreadSplitPane } from '../components/viewer/NarrativeThreadSplitPane';
 import { ReferenceMapSplitPane } from '../components/viewer/ReferenceMapSplitPane';
+import { SendToMapModal } from '../components/viewer/SendToMapModal';
+import { extractSubtreePacket } from '../core/model/subtreeTransfer';
+import {
+  subscribeCrossMapClipboardChannel,
+  writeSubtreeToCrossMapClipboard,
+} from '../io/storage/crossMapClipboard';
 import {
   doesMapOverflowViewport,
   resolveNextMinimapModeOnToggle,
@@ -54,6 +63,8 @@ import {
   resolveEffectiveMapTitle,
 } from '../core/model/document';
 import { isDarkBackgroundColor, isDarkThemeId } from '../core/model/palettes';
+import { markdownSource } from '../core/model/markdownNote';
+import { parseMarkdownToBranchTree } from '../core/model/noteBranchTransfer';
 import { formatMessage, useLanguage } from '../core/model/interfaceLanguage';
 import {
   buildMapBreadcrumbs,
@@ -280,10 +291,19 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
 
   const [inspectorOpen, setInspectorOpen] = useState(search.overview !== '1' && onboardingStore.state.firstGuideMapId !== mapId);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>(search.panel ?? 'style');
-  const [filePreview, setFilePreview] = useState<(FilePreviewRequest & { noteId?: string }) | null>(null);
+  const [filePreview, setFilePreview] = useState<
+    (FilePreviewRequest & {
+      noteId?: string;
+      contentTab?: NodeContentTab;
+      pinned?: boolean;
+      initialEditMode?: boolean;
+      openNonce?: number;
+    }) | null
+  >(null);
   const [webResource, setWebResource] = useState<WebResourceRequest | null>(null);
   const closeWebResource = useCallback(() => setWebResource(null), []);
   const [referenceSplit, setReferenceSplit] = useState<ReferenceMapSplitRequest | null>(null);
+  const [sendToMapNodeIds, setSendToMapNodeIds] = useState<string[] | null>(null);
   const [splitWidthPct, setSplitWidthPct] = useState(46);
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -372,10 +392,36 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     (files: AttachedFile[], activeIndex: number, sourceLabel?: string) => {
       if (files.length === 0) return;
       setInspectorOpen(false);
+      setWebResource(null);
       setHasOpenedSplitPreview(true);
+      const targetFile = files[activeIndex] ?? files[0];
+      const ownerNode = targetFile
+        ? Object.values(editor.store.state.doc.nodes).find((n) =>
+            n.attachments.attachedFiles?.some(
+              (f) => f.id === targetFile.id || f.assetId === targetFile.assetId,
+            ),
+          )
+        : undefined;
+      if (ownerNode && targetFile) {
+        const matched =
+          ownerNode.attachments.attachedFiles?.find(
+            (f) => f.id === targetFile.id || f.assetId === targetFile.assetId,
+          ) ?? targetFile;
+        setFilePreview((prev) => ({
+          noteId: ownerNode.id,
+          contentTab: { kind: 'file', fileId: matched.id },
+          files,
+          activeIndex,
+          sourceLabel: sourceLabel ?? ownerNode.text,
+          pinned: true,
+          initialEditMode: false,
+          openNonce: (prev?.openNonce ?? 0) + 1,
+        }));
+        return;
+      }
       setFilePreview({ files, activeIndex, sourceLabel });
     },
-    [],
+    [editor],
   );
 
   const handleExtractFileToCanvas = useCallback(
@@ -456,7 +502,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
   useEffect(() => {
     if (!filePreview) return;
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !editor.store.state.editingNodeId) {
+      if (e.key === 'Escape' && !e.defaultPrevented && !editor.store.state.editingNodeId) {
         setFilePreview(null);
       }
     };
@@ -502,16 +548,79 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
       setReferenceSplit(null);
       editor.setNarrativeSplitOpen(false);
       // A native viewer can claim the same gesture before the web fallback.
-      setWebResource(event.defaultPrevented ? null : request);
+      if (event.defaultPrevented) {
+        setWebResource(null);
+        return;
+      }
+      setWebResource(null);
+      setHasOpenedSplitPreview(true);
+      setFilePreview((prev) => ({
+        noteId: request.nodeId,
+        contentTab: { kind: 'link', url: request.url },
+        files: [],
+        activeIndex: 0,
+        pinned: true,
+        initialEditMode: false,
+        openNonce: (prev?.openNonce ?? 0) + 1,
+      }));
     }
     window.addEventListener(WEB_RESOURCE_EVENT, openResource);
     return () => window.removeEventListener(WEB_RESOURCE_EVENT, openResource);
   }, [editor, mapId]);
-  const noteViewer = useRegisteredFileViewers().find((viewer) => viewer.renderMarkdownNote);
   const noteNode = filePreview?.noteId ? editor.store.state.doc.nodes[filePreview.noteId] : undefined;
+  const openNodeNotePreview = useCallback(
+    (noteId: string, opts?: { edit?: boolean }) => {
+      const target = editor.store.state.doc.nodes[noteId];
+      if (!target) return;
+      setReferenceSplit(null);
+      editor.setNarrativeSplitOpen(false);
+      setInspectorOpen(false);
+      setWebResource(null);
+      setHasOpenedSplitPreview(true);
+      const hasNote = Boolean(target.attachments.notesHtml?.trim());
+      setFilePreview((prev) => {
+        const sameNote = prev?.noteId === noteId;
+        const nextEdit =
+          opts?.edit ?? (sameNote ? !target.locked : !hasNote && !target.locked);
+        return {
+          noteId,
+          contentTab: { kind: 'note' },
+          files: [],
+          activeIndex: 0,
+          pinned: sameNote ? prev.pinned : false,
+          initialEditMode: nextEdit,
+          openNonce: (prev?.openNonce ?? 0) + 1,
+        };
+      });
+    },
+    [editor],
+  );
   useEffect(() => {
-    if (filePreview?.noteId && !noteNode?.attachments.notesHtml) setFilePreview(null);
+    if (filePreview?.noteId && !noteNode) setFilePreview(null);
   }, [filePreview, noteNode]);
+  useEffect(() => {
+    if (!filePreview?.noteId || filePreview.pinned) return;
+    if (!selectedNodeId || selectedNodeId === filePreview.noteId) return;
+    const nextNode = editor.store.state.doc.nodes[selectedNodeId];
+    if (!nextNode) return;
+    setFilePreview((prev) => {
+      if (!prev?.noteId || prev.pinned || prev.noteId === selectedNodeId) return prev;
+      const nextTab = resolveDefaultNodeContentTab(nextNode);
+      const nextFiles = nextTab.kind === 'file' ? (nextNode.attachments.attachedFiles ?? []) : [];
+      const nextIdx =
+        nextTab.kind === 'file'
+          ? Math.max(0, nextFiles.findIndex((f) => f.id === nextTab.fileId))
+          : 0;
+      return {
+        ...prev,
+        noteId: selectedNodeId,
+        contentTab: nextTab,
+        files: nextFiles,
+        activeIndex: nextIdx,
+        initialEditMode: false,
+      };
+    });
+  }, [selectedNodeId, filePreview?.noteId, filePreview?.pinned, editor]);
   const webNode = webResource && editor.store.state.doc.nodes[webResource.nodeId];
   const showWebResource = webResource && webResource.mapId === mapId && webNode &&
     !filePreview && !referenceSplit && !narrativeSplitOpen && !presenting && !inspectorOpen &&
@@ -967,6 +1076,56 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     },
     [editor],
   );
+
+  const handleOpenSendToMap = useCallback(
+    (nodeIds: string[]) => {
+      if (isSafeMode) {
+        flashDiskFeedback(
+          t('Недоступно в Сейф-режиме (чтобы не создавать открытую копию в браузере)'),
+        );
+        return;
+      }
+      const valid = Array.from(new Set(nodeIds)).filter((id) =>
+        Boolean(editor.store.state.doc.nodes[id]),
+      );
+      if (valid.length === 0) return;
+      setSendToMapNodeIds(valid);
+    },
+    [editor, flashDiskFeedback, isSafeMode, t],
+  );
+
+  const handleOpenArbitraryMapInSplit = useCallback(
+    (targetMapId: string) => {
+      const targetSummary = allMaps.find((m) => m.id === targetMapId);
+      const targetWsId = targetSummary?.workspaceId ?? DEFAULT_WORKSPACE_ID;
+      const targetWs =
+        targetWsId !== docWorkspaceId
+          ? allWorkspaces.find((w) => w.id === targetWsId)
+          : undefined;
+      handleOpenReferenceSplit({
+        sourceMapId: targetMapId,
+        sourceMapTitle: targetSummary?.title,
+        highlightNodeIds: [],
+        mode: 'transfer',
+        workspaceName: targetWs?.name,
+        workspaceColor: targetWs?.color,
+      });
+    },
+    [allMaps, allWorkspaces, docWorkspaceId, handleOpenReferenceSplit],
+  );
+
+  useEffect(() => {
+    if (isSafeMode) return;
+    return subscribeCrossMapClipboardChannel({
+      onRemoteCut: (msg) => {
+        if (msg.sourceMapId === editor.store.state.doc.id) {
+          editor.removeTransferredNodes(msg.rootOriginalIds, {
+            includeSubtree: msg.includeSubtree,
+          });
+        }
+      },
+    });
+  }, [editor, isSafeMode]);
 
   const handleOpenLinkedMapInSplit = useCallback(
     (params: { linkedMapId: string; linkedMapTitle?: string; portalNodeId: string }) => {
@@ -1706,9 +1865,38 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
         return;
       }
 
+      if (!mod && e.altKey && e.shiftKey && e.code === 'KeyM') {
+        e.preventDefault();
+        handleOpenSendToMap(activeIds);
+        return;
+      }
+
+      if (mod && e.shiftKey && !e.altKey && e.code === 'KeyC') {
+        e.preventDefault();
+        const packet = extractSubtreePacket(editor.store.state.doc, activeIds, {
+          includeSubtree: false,
+          mode: 'copy',
+          recordLineage: true,
+        });
+        if (packet) {
+          writeSubtreeToCrossMapClipboard(packet, { safeMode: isSafeMode });
+          void navigator.clipboard?.writeText?.(packet.markdownPreview).catch(() => {});
+          flashDiskFeedback(
+            format('Скопировано узлов: {count}', { count: Object.keys(packet.nodes).length }),
+          );
+        }
+        return;
+      }
+
+      if (!mod && e.altKey && !e.shiftKey && (e.key === 'Enter' || e.code === 'KeyN')) {
+        e.preventDefault();
+        openNodeNotePreview(selectedId);
+        return;
+      }
+
       const siblingShortcut = mod && !e.shiftKey && !e.altKey && e.code === 'KeyD' &&
         selectedNode.parentId && activeIds.length === 1;
-      if ((e.key === 'Enter' && !mod) || siblingShortcut) {
+      if ((e.key === 'Enter' && !mod && !e.altKey) || siblingShortcut) {
         e.preventDefault();
         editor.addSiblingNode(selectedId, e.shiftKey);
         return;
@@ -1840,8 +2028,11 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
     editor,
     guidesOpen,
     handleOpenFileDialog,
+    handleOpenSendToMap,
     handleSaveOmx,
     horizonOpen,
+    isSafeMode,
+    openNodeNotePreview,
     presenting,
     quickSeedDropOpen,
     settingsOpen,
@@ -2023,6 +2214,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
               onSwitchWorkspaceMap={(targetId) =>
                 void handleOpenLinkedMap(targetId, undefined, { recordPortalOrigin: false })
               }
+              onOpenMapInSplit={handleOpenArbitraryMapInSplit}
               pluginExporters={pluginExporters}
               onRunPluginExporter={(exporter) => void handleRunPluginExporter(exporter)}
               inspectorOpen={inspectorOpen}
@@ -2218,13 +2410,7 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
               editor={editor}
               collabSession={collabSession}
               spacePressed={spacePressed}
-              onOpenMarkdownNote={(noteId) => {
-                setReferenceSplit(null);
-                editor.setNarrativeSplitOpen(false);
-                setInspectorOpen(false);
-                setHasOpenedSplitPreview(true);
-                setFilePreview({ noteId, files: [], activeIndex: 0 });
-              }}
+              onOpenMarkdownNote={(noteId) => openNodeNotePreview(noteId, { edit: false })}
               onOpenInspectorTab={(tab) => {
                 setFilePreview(null);
                 setReferenceSplit(null);
@@ -2243,6 +2429,9 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
               onPickHorizonRootNode={handlePickHorizonRootNode}
               onSproutForkVariant={handleSproutForkVariant}
               onSendNodesToHorizon={handleSendNodesToHorizon}
+              onOpenSendToMap={handleOpenSendToMap}
+              onTransferFeedback={flashDiskFeedback}
+              referenceSplitActive={Boolean(!filePreview && referenceSplit && !presenting)}
               availableMaps={allMaps}
             />
           )}
@@ -2306,11 +2495,13 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
                 setReferenceSplit(null);
                 handleOpenAttachedFiles(files, activeIndex, sourceLabel);
               }}
+              onOpenNodeContent={(nid) => openNodeNotePreview(nid, { edit: false })}
               availableMaps={allMaps}
               workspaces={allWorkspaces}
               onOpenLinkedMap={(targetId) => void handleOpenLinkedMap(targetId)}
               onExtractSubmap={(nid, clear) => void handleExtractSubmap(nid, clear)}
               onSendNodesToHorizon={handleSendNodesToHorizon}
+              onOpenSendToMap={handleOpenSendToMap}
               onSproutForkVariant={handleSproutForkVariant}
             />
           )}
@@ -2358,28 +2549,104 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
               onPointerDown={startSplitResize}
             />
             {filePreview.noteId ? (
-              <aside className="file-preview-split-pane" style={{ width: splitWidthPct + '%' }} aria-label={t('Просмотр заметки')}>
-                <header className="fp-header">
-                  <div className="fp-header-filename">📝 {noteNode?.text || t('Заметка')}</div>
-                  <div className="fp-header-actions">
-                    <button type="button" className="btn" onClick={() => {
-                      editor.selectNode(filePreview.noteId!);
-                      setFilePreview(null);
-                      setInspectorTab('content');
-                      setInspectorOpen(true);
-                    }}>{t('К заметке')}</button>
-                    <button type="button" className="icon-btn" title={t('Закрыть просмотр (Esc)')} onClick={() => setFilePreview(null)}>✕</button>
-                  </div>
-                </header>
-                <div className="fp-body" key={filePreview.noteId}>
-                  {noteViewer?.renderMarkdownNote?.(markdownSource(noteNode?.attachments.notesHtml), {
-                    isDark: shellIsDark,
-                    sourceFileName: noteNode?.text || t('Заметка'),
-                    onExtractFileToCanvas: handleExtractFileToCanvas,
-                  }) ??
-                    <pre className="fp-plain-pre">{markdownSource(noteNode?.attachments.notesHtml)}</pre>}
-                </div>
-              </aside>
+              <NodeContentSplitPane
+                editor={editor}
+                nodeId={filePreview.noteId}
+                activeTab={filePreview.contentTab ?? { kind: 'note' }}
+                pinned={Boolean(filePreview.pinned)}
+                initialEditMode={filePreview.initialEditMode}
+                openNonce={filePreview.openNonce}
+                isDark={shellIsDark}
+                widthPercent={splitWidthPct}
+                collabSession={collabSession}
+                onTabChange={(nextTab) =>
+                  setFilePreview((prev) => {
+                    if (!prev) return null;
+                    const targetNode = prev.noteId
+                      ? editor.store.state.doc.nodes[prev.noteId]
+                      : undefined;
+                    const nodeFiles = targetNode?.attachments.attachedFiles ?? [];
+                    const idx =
+                      nextTab.kind === 'file'
+                        ? Math.max(0, nodeFiles.findIndex((f) => f.id === nextTab.fileId))
+                        : 0;
+                    return {
+                      ...prev,
+                      contentTab: nextTab,
+                      files: nextTab.kind === 'file' ? nodeFiles : [],
+                      activeIndex: idx,
+                      initialEditMode: false,
+                    };
+                  })
+                }
+                onTogglePin={() =>
+                  setFilePreview((prev) => (prev ? { ...prev, pinned: !prev.pinned } : null))
+                }
+                onOpenInspector={() => {
+                  editor.selectNode(filePreview.noteId!);
+                  setFilePreview(null);
+                  setInspectorTab('content');
+                  setInspectorOpen(true);
+                }}
+                onClose={() => setFilePreview(null)}
+                onExtractFileToCanvas={handleExtractFileToCanvas}
+                onExtractNoteToBranches={(nid, selectedText) => {
+                  const target = editor.store.state.doc.nodes[nid];
+                  if (!target || target.locked) return;
+                  const source = selectedText ?? markdownSource(target.attachments.notesHtml);
+                  const items = parseMarkdownToBranchTree(source);
+                  if (items.length > 0) {
+                    editor.sproutBranchesFromMarkdown(nid, items);
+                  }
+                }}
+                onFoldChildrenIntoNote={(nid) => {
+                  editor.foldChildrenIntoNote(nid);
+                }}
+                onCreateLinkedSubmap={async ({ ownerNodeId, submapDoc }) => {
+                  const sourceDoc = editor.store.state.doc;
+                  const activePreviewFile =
+                    filePreview?.files[filePreview.activeIndex] ?? filePreview?.files[0];
+                  const newAssets: Record<string, Uint8Array> = {};
+                  if (activePreviewFile) {
+                    const cached = getCachedAssetBytes(sourceDoc.id, activePreviewFile.assetId);
+                    let fileBytes = cached?.bytes;
+                    if (!fileBytes) {
+                      const loaded = await mapRepository.loadMapWithAssets(sourceDoc.id);
+                      fileBytes = loaded?.assetBlobs[activePreviewFile.assetId];
+                    }
+                    if (fileBytes && fileBytes.byteLength > 0) {
+                      newAssets[activePreviewFile.assetId] = fileBytes;
+                    }
+                    if (sourceDoc.assets[activePreviewFile.assetId] && !submapDoc.assets[activePreviewFile.assetId]) {
+                      submapDoc.assets[activePreviewFile.assetId] = structuredClone(
+                        sourceDoc.assets[activePreviewFile.assetId]!,
+                      );
+                    }
+                    const subRoot = submapDoc.nodes[submapDoc.rootIds[0] ?? ''];
+                    if (subRoot) {
+                      const existingFiles = subRoot.attachments.attachedFiles ?? [];
+                      if (!existingFiles.some((f) => f.assetId === activePreviewFile.assetId)) {
+                        subRoot.attachments.attachedFiles = [
+                          ...existingFiles,
+                          { ...activePreviewFile },
+                        ];
+                      }
+                      for (const node of Object.values(submapDoc.nodes)) {
+                        const anchor = node.pluginData?.sourceAnchor as
+                          | { assetId?: string; ownerNodeId?: string }
+                          | undefined;
+                        if (anchor && anchor.assetId === activePreviewFile.assetId) {
+                          anchor.ownerNodeId = subRoot.id;
+                        }
+                      }
+                    }
+                  }
+                  await mapRepository.saveMap(submapDoc, newAssets);
+                  editor.linkNodeToSubmap(ownerNodeId, submapDoc.id, submapDoc.meta.title);
+                  await mapRepository.saveMap(editor.store.state.doc);
+                  void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+                }}
+              />
             ) : (
             <FilePreviewSplitPane
               docId={editor.store.state.doc.id}
@@ -2455,6 +2722,13 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
             <ReferenceMapSplitPane
               request={referenceSplit}
               widthPercent={splitWidthPct}
+              activeEditor={editor}
+              availableMaps={allMaps}
+              workspaces={allWorkspaces}
+              onSwitchReferenceMap={handleOpenArbitraryMapInSplit}
+              onSourceMapSaved={() => {
+                void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+              }}
               onPlantNodeAsSeed={(seed) => {
                 editor.plantExternalSeedNode({
                   text: seed.text,
@@ -2766,6 +3040,29 @@ function MapEditorInstance({ mapId }: { mapId: string }): React.ReactElement {
           flashDiskFeedback(lex.quickDropSavedFeedback);
         }}
       />
+
+      {sendToMapNodeIds && !isSafeMode && (
+        <SendToMapModal
+          editor={editor}
+          nodeIds={sendToMapNodeIds}
+          availableMaps={allMaps}
+          workspaces={allWorkspaces}
+          onClose={() => setSendToMapNodeIds(null)}
+          onSent={({ targetMapId, targetMapTitle, graftedCount, openInSplit }) => {
+            setSendToMapNodeIds(null);
+            void queryClient.invalidateQueries({ queryKey: mapQueryKeys.list() });
+            flashDiskFeedback(
+              format('Отправлено в «{title}» ({count})', {
+                title: targetMapTitle,
+                count: graftedCount,
+              }),
+            );
+            if (openInSplit) {
+              handleOpenArbitraryMapInSplit(targetMapId);
+            }
+          }}
+        />
+      )}
 
       <ScenarioGuidesModal
         open={guidesOpen}

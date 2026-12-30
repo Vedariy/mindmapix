@@ -34,11 +34,27 @@
   flex: 1;
   font-size: 14px;
 }
+.web-resource-address-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 8px;
+}
 .web-resource-address {
+  flex: 1;
+  min-width: 0;
   color: var(--text-secondary);
-  padding: 0 14px 10px;
   font-size: 12px;
   user-select: all;
+}
+.web-resource-embedded {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  width: 100%;
+  min-height: 0;
+  border-left: none;
+  z-index: auto;
 }
 .web-resource-pane iframe {
   flex: 1;

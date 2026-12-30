@@ -8,6 +8,7 @@ import {
   ChevronsUpDown,
   CircleDot,
   CircleHelp,
+  Columns2,
   Compass,
   CornerLeftUp,
   Disc3,
@@ -137,6 +138,7 @@ interface EditorToolbarsProps {
   workspaceMaps?: Array<{ id: string; title: string; parentMapId?: string }>;
   currentMapId?: string;
   onSwitchWorkspaceMap?: (targetMapId: string) => void;
+  onOpenMapInSplit?: (targetMapId: string) => void;
   pluginExporters?: ExporterContribution[];
   onRunPluginExporter?: (exporter: ExporterContribution) => void;
   inspectorOpen: boolean;
@@ -200,6 +202,7 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
   workspaceMaps = [],
   currentMapId,
   onSwitchWorkspaceMap,
+  onOpenMapInSplit,
   pluginExporters,
   onRunPluginExporter,
   inspectorOpen,
@@ -758,29 +761,50 @@ export const EditorToolbars: React.FC<EditorToolbarsProps> = ({
                         {workspaceMaps.map((m) => {
                           const isCurrent = m.id === currentMapId;
                           return (
-                            <button
+                            <div
                               key={m.id}
-                              type="button"
-                              className="dropdown-item"
-                              style={{ fontWeight: isCurrent ? 700 : 500 }}
-                              onClick={() => {
-                                setWsMenuOpen(false);
-                                if (!isCurrent) {
-                                  onSwitchWorkspaceMap?.(m.id);
-                                }
-                              }}
+                              style={{ display: 'flex', alignItems: 'center', gap: 4 }}
                             >
-                              <span
-                                style={{
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
+                              <button
+                                type="button"
+                                className="dropdown-item"
+                                style={{ flex: 1, minWidth: 0, fontWeight: isCurrent ? 700 : 500 }}
+                                onClick={() => {
+                                  setWsMenuOpen(false);
+                                  if (!isCurrent) {
+                                    onSwitchWorkspaceMap?.(m.id);
+                                  }
                                 }}
                               >
-                                {m.parentMapId ? `↳ ${m.title}` : m.title}
-                              </span>
-                              {isCurrent && <span className="badge">✓</span>}
-                            </button>
+                                <span
+                                  style={{
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {m.parentMapId ? `↳ ${m.title}` : m.title}
+                                </span>
+                                {isCurrent && <span className="badge">✓</span>}
+                              </button>
+                              {!isCurrent && onOpenMapInSplit && !isSafeMode && (
+                                <button
+                                  type="button"
+                                  className="icon-btn"
+                                  data-testid={`open-map-in-split-${m.id}`}
+                                  style={{ height: 28, minWidth: 28, padding: 0, flexShrink: 0 }}
+                                  title={t('Открыть справа в сплите')}
+                                  aria-label={t('Открыть справа в сплите')}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setWsMenuOpen(false);
+                                    onOpenMapInSplit(m.id);
+                                  }}
+                                >
+                                  <Columns2 size={13} />
+                                </button>
+                              )}
+                            </div>
                           );
                         })}
                         {isInStream && <div className="dropdown-divider" />}

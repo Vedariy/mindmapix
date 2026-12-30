@@ -35,10 +35,12 @@ export function WebResourcePane({
   request,
   widthPercent,
   onClose,
+  embedded = false,
 }: {
   request: WebResourceRequest;
   widthPercent: number;
   onClose: () => void;
+  embedded?: boolean;
 }) {
   const { t, format } = useLanguage();
   const { editor, nodeId, url } = request;
@@ -46,16 +48,60 @@ export function WebResourcePane({
   const [version, reload] = useState(0);
   const title = editor.store.state.doc.nodes[nodeId]?.text || new URL(url).hostname;
   useEffect(() => {
+    if (embedded) return;
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented && !editor.store.state.editingNodeId) onClose();
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [editor, onClose]);
+  }, [editor, embedded, onClose]);
   useEffect(() => {
+    if (embedded) return;
     if (editor.store.state.doc.settings.viewMode !== 'radial')
       editor.ensureNodeVisible(nodeId, { requireMountedCanvas: true, includeInlineEditor: false, animate: false });
-  }, [editor, nodeId]);
+  }, [editor, embedded, nodeId]);
+
+  const body = (
+    <>
+      <div className="web-resource-address-bar">
+        <div className="web-resource-address" dir="ltr" title={url}>
+          {url}
+        </div>
+        {embedded && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t('Загрузить исходную страницу заново')}
+            title={t('Загрузить исходную страницу заново')}
+            onClick={() => reload((n) => n + 1)}
+          >
+            <RotateCw size={15} />
+          </button>
+        )}
+      </div>
+      <iframe
+        key={url + '#' + version}
+        src={player ?? url}
+        title={format('Веб-ресурс · {title}', { title })}
+        sandbox={player ? 'allow-scripts allow-same-origin allow-presentation' : 'allow-scripts allow-forms'}
+        referrerPolicy={player ? 'origin' : 'no-referrer'}
+        allowFullScreen={!!player}
+        allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'"
+      />
+      {/* Cross-origin frame policies do not expose a reliable load error. Keep the source accessible. */}
+      <footer>
+        <span>{t('Некоторые сайты запрещают показ внутри карты.')}</span>
+        <a href={url} target="_blank" rel="noopener noreferrer">
+          {t('Открыть в новой вкладке')} <ExternalLink size={14} />
+        </a>
+      </footer>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="web-resource-pane web-resource-embedded">{body}</div>;
+  }
+
   return (
     <aside
       className="web-resource-pane"
@@ -82,25 +128,7 @@ export function WebResourcePane({
           <X size={18} />
         </button>
       </header>
-      <div className="web-resource-address" dir="ltr" title={url}>
-        {url}
-      </div>
-      <iframe
-        key={url + '#' + version}
-        src={player ?? url}
-        title={format('Веб-ресурс · {title}', { title })}
-        sandbox={player ? 'allow-scripts allow-same-origin allow-presentation' : 'allow-scripts allow-forms'}
-        referrerPolicy={player ? 'origin' : 'no-referrer'}
-        allowFullScreen={!!player}
-        allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'"
-      />
-      {/* Cross-origin frame policies do not expose a reliable load error. Keep the source accessible. */}
-      <footer>
-        <span>{t('Некоторые сайты запрещают показ внутри карты.')}</span>
-        <a href={url} target="_blank" rel="noopener noreferrer">
-          {t('Открыть в новой вкладке')} <ExternalLink size={14} />
-        </a>
-      </footer>
+      {body}
     </aside>
   );
 }
